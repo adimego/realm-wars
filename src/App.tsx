@@ -5,12 +5,12 @@ import {
   tick, playerTown, upgradeBuilding, trainTroops, healWounded, startResearch, startMarch, recallMarch, sally, callForAid,
   unlockHero, craftGear, useSpeedup, claimQuest, buildingCost, buildingTimeMs, researchCost, healCost, storageCap, hospitalCap,
   marchSlots, energyMax, productionPerHour, travelMs, heroBusy, siegeWeight, MIN, type SpeedupTarget, type MarchRequest,
-  constructLockReason, constructCastleReq,
+  constructLockReason, constructCastleReq, researchLockReason,
 } from './game/sim/engine';
 import {
   getBuildingUpgradeEffects, tradeResources, marketRate, marketReceive, MARKET_TRADE_AMOUNT, warehouseProtection,
   incomingThreats, watchtowerIntelLabel, BOUNTIES, bountyRewards, claimBounty, gearCosts, smithyDiscount,
-  embassyAid, embassyAidUsed, embassyAidMinutes, embassyGarrisonCap, stationedReliefPop,
+  getResearchUpgradeEffects, embassyAid, embassyAidUsed, embassyAidMinutes, embassyGarrisonCap, stationedReliefPop,
   TRIALS, runHeroTrial, heroTrialPower, TRIAL_DAILY_MS, unitUnlocked, unitLockText, isSiegeUnit, siegeTrainSpeedBonus,
 } from './game/sim/city';
 import {
@@ -20,7 +20,7 @@ import {
 import type { GameState, Troops, MarchKind } from './game/sim/types';
 import { BUILDINGS, BUILDING_IDS, type BuildingId } from './game/config/buildings';
 import { UNITS, UNIT_IDS, type UnitId } from './game/config/units';
-import { HEROES, RESEARCH, RESEARCH_IDS, GEAR_SLOTS, GEAR_NAMES, GEAR_ART, GEAR_MAX_TIER, heroXpForLevel, type HeroId, type GearSlot, type ResearchId } from './game/config/heroes';
+import { HEROES, RESEARCH, RESEARCH_BRANCHES, researchInBranch, GEAR_SLOTS, GEAR_NAMES, GEAR_ART, GEAR_MAX_TIER, heroXpForLevel, type HeroId, type GearSlot, type ResearchId, type ResearchBranch } from './game/config/heroes';
 import { NODE_NAMES, SIEGE, MARCH, MAP_W, MAP_H, MONSTER_BY_KIND, MONSTER_TIER_NAMES, tierForLevel } from './game/config/world';
 import { asset, RES_ICON, CREDITS, NODE_ART, PLAYER_CASTLE_ART, RIVAL_CASTLE_ART, monsterArt } from './ui/assets';
 import { fmt, dur, clock } from './ui/format';
@@ -744,31 +744,89 @@ function HealPanel({ s, now, act }: { s: GameState; now: number; act: Act }) {
   );
 }
 
+function ResearchTip({ d, effects, next }: { d: { name: string; desc: string }; effects: UpgradeEffectL[]; next: number }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <span className="tip-wrap" onMouseEnter={() => setOpen(true)} onMouseLeave={() => setOpen(false)}>
+      <button type="button" className="tip-btn" aria-label={`What does ${d.name} do?`} aria-expanded={open} onClick={(e) => { e.stopPropagation(); setOpen((o) => !o); }} onBlur={() => setOpen(false)}>?</button>
+      {open && (
+        <span className="tip-pop" role="tooltip">
+          <b>{d.name}</b>: {d.desc}
+          {effects.length > 0 && <ul>{effects.map((e, i) => <li key={i}>{e.label}: {e.from} → {e.to}{e.delta ? ` (${e.delta})` : ''}</li>)}</ul>}
+          {effects.length === 0 && <div>Level {next} is the maximum.</div>}
+        </span>
+      )}
+    </span>
+  );
+}
+type UpgradeEffectL = { label: string; from: string; to: string; delta?: string };
+
 function ResearchPanel({ s, now, act }: { s: GameState; now: number; act: Act }) {
   const p = playerTown(s);
   const job = p.researchQueue[0];
+  const [branch, setBranch] = useState<ResearchBranch>('economy');
+  const ids = researchInBranch(branch);
   return (
     <>
-      {job && <div className="card"><div className="muted">Researching {RESEARCH[job.research].name} → Lv {job.toLevel} · {dur(job.endsAt - now)}</div><Progress from={job.startedAt} to={job.endsAt} now={now} cls="green" /></div>}
-      {RESEARCH_IDS.map((r: ResearchId) => {
-        const d = RESEARCH[r];
-        const lvl = p.research[r] ?? 0;
-        const to = lvl + 1;
-        const locked = p.buildings.academy < d.academyLevel || p.buildings.academy < to - 1;
-        return (
-          <div className="card" key={r}>
-            <div className="row between"><b>{d.name}</b><span className="muted">Lv {lvl}/{d.maxLevel}</span></div>
-            <div className="muted">{d.desc}</div>
-            {lvl < d.maxLevel && (locked ? <div className="muted">Requires Academy level {Math.max(d.academyLevel, to - 1)}</div> : (
-              <div className="row between" style={{ marginTop: 4 }}>
-                <Cost s={s} cost={researchCost(r, to)} />
-                <span className="row"><span className="muted">⏱ {dur(((d.baseMinutes * Math.pow(1.4, to - 1)) / s.speed) * MIN)}</span>
-                  <button className="btn small" disabled={!!job} onClick={() => act((st, t) => startResearch(st, 'player', r, t), 'Research started')}>Research</button></span>
-              </div>
-            ))}
+      <div className="rtabs" role="tablist">
+        {RESEARCH_BRANCHES.map((b) => {
+          const list = researchInBranch(b.id);
+          const done = list.reduce((a, r) => a + (p.research[r] ?? 0), 0);
+          const total = list.reduce((a, r) => a + RESEARCH[r].maxLevel, 0);
+          return (
+            <button key={b.id} role="tab" aria-selected={branch === b.id} className={'rtab' + (branch === b.id ? ' active' : '')} onClick={() => setBranch(b.id)}>
+              <span>{b.icon} {b.name}</span><small>{done}/{total}</small>
+            </button>
+          );
+        })}
+      </div>
+      {job && (
+        <div className="card research-queue">
+          <div className="row between"><b>📚 {RESEARCH[job.research].name} → Lv {job.toLevel}</b><span className="muted">{dur(job.endsAt - now)}</span></div>
+          <Progress from={job.startedAt} to={job.endsAt} now={now} cls="green" />
+          <div className="row" style={{ marginTop: 6 }}>
+            <span className="muted">Speed up ({s.speedups}m available):</span>
+            {[5, 15, 60].map((m) => <button key={m} className="btn small gold" disabled={s.speedups < m} onClick={() => act((st, t) => useSpeedup(st, 'research', m, t))}>⏩ {m}m</button>)}
           </div>
-        );
-      })}
+        </div>
+      )}
+      <div className="research-grid">
+        {ids.map((r: ResearchId) => {
+          const d = RESEARCH[r];
+          const lvl = p.research[r] ?? 0;
+          const to = lvl + 1;
+          const maxed = lvl >= d.maxLevel;
+          const lock = researchLockReason(p, r);
+          const effects = maxed ? [] : getResearchUpgradeEffects(s, p, r, lvl, to);
+          const time = ((d.baseMinutes * Math.pow(1.4, to - 1)) / s.speed) * MIN * (p.siegeId ? SIEGE.besiegedSlowdown : 1);
+          return (
+            <div className={'card research-card' + (lock && !maxed ? ' locked' : '')} key={r} data-research={r}>
+              <div className="row between">
+                <b>{d.icon} {d.name}</b>
+                <span className="row" style={{ gap: 6 }}><span className="muted">Lv {lvl}/{d.maxLevel}</span><ResearchTip d={d} effects={effects} next={lvl} /></span>
+              </div>
+              <div className="muted research-desc">{d.desc}</div>
+              {effects.length > 0 && (
+                <div className="upgrade-effects research-effects">
+                  {effects.map((e, i) => (
+                    <div className="effect-row" key={i}>
+                      <span className="effect-label">{e.label}</span>
+                      <span className="effect-vals"><span className="effect-from">{e.from}</span><span className="effect-arrow">→</span><b className="effect-to">{e.to}</b>{e.delta && <span className="effect-delta">({e.delta})</span>}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+              {maxed ? <div className="muted">Maximum level reached.</div> : lock ? <div className="research-lock">🔒 {lock}</div> : (
+                <div className="row between" style={{ marginTop: 4 }}>
+                  <Cost s={s} cost={researchCost(r, to)} />
+                  <span className="row"><span className="muted">⏱ {dur(time)}</span>
+                    <button className="btn small" disabled={!!job} onClick={() => act((st, t) => startResearch(st, 'player', r, t), 'Research started')}>Research</button></span>
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
     </>
   );
 }

@@ -182,6 +182,8 @@ export interface CityFeatures {
 }
 
 export interface GameState {
+  /** Set once the research tree migration ran (older saves are migrated on load). */
+  researchTreeV2?: boolean;
   /** City building features (absent in saves made before the 8 extra buildings). */
   city?: CityFeatures;
   version: 1;

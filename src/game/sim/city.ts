@@ -5,6 +5,7 @@ import { BUILDINGS, BUILDING_IDS, NEW_CITY_BUILDINGS, PRODUCTION_BASE_PER_HOUR, 
 import { UNITS, UNIT_IDS, type UnitId } from '../config/units';
 import { HEROES, GEAR_MATERIAL_COST, GEAR_GOLD_COST, RESEARCH, RESEARCH_IDS, heroXpForLevel, type HeroId } from '../config/heroes';
 import { MARCH, SIEGE } from '../config/world';
+import { researchProductionMult, researchMarchSlotBonus, researchHospitalCapMult, researchEnergyBonus } from '../config/research';
 import type { GameState, Town, Res, Troops, CityFeatures, Hero } from './types';
 
 const MIN = 60_000;
@@ -312,9 +313,7 @@ function text(label: string, from: string, to: string): UpgradeEffect { return {
 function prodAt(s: GameState, t: Town, res: keyof Res, lvl: number): number {
   if (lvl <= 0) return 0;
   let rate = PRODUCTION_BASE_PER_HOUR * Math.pow(PRODUCTION_GROWTH, lvl - 1);
-  const r = t.research;
-  if (res === 'food' || res === 'wood') rate *= 1 + 0.06 * (r.farming ?? 0);
-  else rate *= 1 + 0.06 * (r.masonry ?? 0);
+  rate *= researchProductionMult(t.research, res);
   if (t.siegeId) rate *= SIEGE.besiegedProduction;
   return rate * s.speed;
 }
@@ -323,10 +322,10 @@ function marchSlotsAt(t: Town, castle: number): number {
   let n = MARCH.baseSlots;
   if (castle >= 5) n++;
   if (castle >= 10) n++;
-  if ((t.research.logistics ?? 0) >= 3) n++;
+  n += researchMarchSlotBonus(t.research);
   return n;
 }
-function hospitalCapAt(level: number): number { return level <= 0 ? 0 : HOSPITAL_BASE_CAP + HOSPITAL_CAP_PER_LEVEL * level; }
+function hospitalCapAt(level: number, t?: Town): number { return level <= 0 ? 0 : Math.round((HOSPITAL_BASE_CAP + HOSPITAL_CAP_PER_LEVEL * level) * researchHospitalCapMult(t?.research)); }
 function siegeMinutesAt(t: Town, walls: number): number {
   return Math.round(Math.max(SIEGE.floorGameMinutes, Math.min(SIEGE.capGameMinutes, SIEGE.baseGameMinutes + SIEGE.perCastleLevelGameMinutes * t.buildings.castle + SIEGE.perWallLevelGameMinutes * walls)));
 }
@@ -372,7 +371,7 @@ export function getBuildingUpgradeEffects(s: GameState, town: Town, buildingId: 
       out.push(num('Siege duration against you', siegeMinutesAt(town, a), siegeMinutesAt(town, b), ' game min'));
       break;
     case 'hospital':
-      out.push(num('Wounded capacity', hospitalCapAt(a), hospitalCapAt(b)));
+      out.push(num('Wounded capacity', hospitalCapAt(a, town), hospitalCapAt(b, town)));
       out.push(percent('Healing speed', 0.15 * Math.max(0, a - 1), 0.15 * Math.max(0, b - 1)));
       break;
     case 'academy': {
@@ -384,7 +383,8 @@ export function getBuildingUpgradeEffects(s: GameState, town: Town, buildingId: 
       break;
     }
     case 'herohall': {
-      out.push(num('Max hero energy', 100 + 5 * a, 100 + 5 * b));
+      const eb = researchEnergyBonus(town.research);
+      out.push(num('Max hero energy', 100 + 5 * a + eb, 100 + 5 * b + eb));
       break;
     }
     case 'warehouse':
@@ -433,4 +433,143 @@ export function getBuildingUpgradeEffects(s: GameState, town: Town, buildingId: 
 /** Plain-English summary line, e.g. "Wood production: 1,200/h → 1,440/h (+240/h)". */
 export function formatUpgradeEffect(e: UpgradeEffect): string {
   return `${e.label}: ${e.from} → ${e.to}${e.delta ? ` (${e.delta})` : ''}`;
+}
+
+// ---------- Academy research upgrade previews ----------
+import {
+  researchGatherSpeedMult, researchCarryMult, researchBuildSpeedMult, researchTrainSpeedMult,
+  researchHealSpeedMult, researchHospitalCapMult as hospMult, researchHuntDamageMult, researchHuntXpMult, researchHuntRewardMult,
+  researchMarchSpeedMult, researchCavalrySpeedMult, researchScoutSpeedMult, researchSiegeProgressMult, researchSiegeResistanceMult,
+  researchCityDefenseBonus as cityDefRes, researchMarchSlotBonus as slotBonus, researchUnitAttackMult, researchUnitDefenseMult,
+  type ResearchId,
+} from '../config/research';
+
+function withResearch(town: Town, id: ResearchId, level: number): Town {
+  return { ...town, research: { ...town.research, [id]: level } };
+}
+function pctOf(mult: number): string { return '+' + Math.round((mult - 1) * 100) + '%'; }
+function multLine(label: string, a: number, b: number): UpgradeEffect {
+  const d = Math.round((b - a) * 100);
+  return { label, from: pctOf(a), to: pctOf(b), delta: d !== 0 ? (d > 0 ? '+' : '−') + Math.abs(d) + '%' : undefined };
+}
+function fmtDur(ms: number): string {
+  const sec = Math.max(0, Math.round(ms / 1000));
+  if (sec < 60) return sec + 's';
+  const m = Math.floor(sec / 60), r = sec % 60;
+  if (m < 60) return r ? `${m}m ${r}s` : `${m}m`;
+  const h = Math.floor(m / 60);
+  return m % 60 ? `${h}h ${m % 60}m` : `${h}h`;
+}
+
+/**
+ * Exact before/after effects of raising a research tech from `fromLevel` to `toLevel`,
+ * using the same live formulas as the simulation (production /h, times, capacities, power).
+ */
+export function getResearchUpgradeEffects(s: GameState, town: Town, researchId: ResearchId, fromLevel: number, toLevel: number): UpgradeEffect[] {
+  const a = Math.max(0, fromLevel), b = Math.max(a, toLevel);
+  const ta = withResearch(town, researchId, a), tb = withResearch(town, researchId, b);
+  const ra = ta.research, rb = tb.research;
+  const out: UpgradeEffect[] = [];
+  const prod = (res: keyof Res, t: Town) => {
+    const b = BUILDING_IDS.find((id) => BUILDINGS[id].produces === res);
+    if (!b || t.buildings[b] <= 0) return 0;
+    let rate = PRODUCTION_BASE_PER_HOUR * Math.pow(PRODUCTION_GROWTH, t.buildings[b] - 1) * researchProductionMult(t.research, res);
+    if (t.siegeId) rate *= SIEGE.besiegedProduction;
+    return rate * s.speed;
+  };
+  const prodLine = (res: keyof Res) => {
+    const pa = prod(res, ta), pb = prod(res, tb);
+    const d = Math.round(pb) - Math.round(pa);
+    out.push({ label: `${RES_NAME[res]} production`, from: `${pctOf(researchProductionMult(ra, res))} (${fmtN(pa)}/h)`, to: `${pctOf(researchProductionMult(rb, res))} (${fmtN(pb)}/h)`, delta: d !== 0 ? (d > 0 ? '+' : '−') + fmtN(Math.abs(d)) + '/h' : undefined });
+  };
+  const timeLine = (label: string, base: number, ma: number, mb: number) => {
+    out.push({ label, from: fmtDur(base / ma), to: fmtDur(base / mb), delta: mb > ma ? '−' + Math.round((1 - ma / mb) * 100) + '%' : undefined });
+  };
+  const slots = (t: Town) => { let n = MARCH.baseSlots; if (t.buildings.castle >= 5) n++; if (t.buildings.castle >= 10) n++; return n + slotBonus(t.research); };
+  const hosp = (t: Town) => t.buildings.hospital <= 0 ? 0 : Math.round((HOSPITAL_BASE_CAP + HOSPITAL_CAP_PER_LEVEL * t.buildings.hospital) * hospMult(t.research));
+  const sample = (units: UnitId[]): Troops => { const tr: Troops = {}; for (const u of units) tr[u] = 100; return tr; };
+  const atkPower = (tr: Troops, t: Town) => UNIT_IDS.reduce((x, u) => x + (tr[u] ?? 0) * UNITS[u].attack * researchUnitAttackMult(t.research, u), 0);
+  const defPower = (tr: Troops, t: Town) => UNIT_IDS.reduce((x, u) => x + (tr[u] ?? 0) * UNITS[u].defense * researchUnitDefenseMult(t.research, u), 0);
+  const carryOf = (t: Town) => Math.round(UNIT_IDS.reduce((x, u) => x + 100 * UNITS[u].carry, 0) * researchCarryMult(t.research));
+  const nextBuild = town.buildQueue[0];
+  const buildBase = nextBuild ? Math.max(1000, nextBuild.endsAt - nextBuild.startedAt) * researchBuildSpeedMult(town.research) : ((BUILDINGS.farm.baseMinutes * Math.pow(BUILDINGS.farm.timeGrowth, Math.max(0, Math.max(2, town.buildings.farm + 1) - 2))) / s.speed) * MIN;
+  const trainBase = ((UNITS.militia.minutes * 100) / s.speed) * MIN;
+  const healBase = ((UNITS.militia.minutes * 100 * 0.5) / s.speed) * MIN / (1 + 0.15 * Math.max(0, town.buildings.hospital - 1));
+
+  switch (researchId) {
+    case 'farming': prodLine('food'); break;
+    case 'forestry': prodLine('wood'); break;
+    case 'masonry': prodLine('stone'); prodLine('gold'); break;
+    case 'logistics':
+      out.push(multLine('Gathering speed', researchGatherSpeedMult(ra), researchGatherSpeedMult(rb)));
+      out.push(num('Carry capacity (sample army)', carryOf(ta), carryOf(tb)));
+      if (slots(tb) !== slots(ta) || b >= 3) out.push(num('March slots', slots(ta), slots(tb)));
+      break;
+    case 'architecture':
+      out.push(multLine('Construction speed', researchBuildSpeedMult(ra), researchBuildSpeedMult(rb)));
+      timeLine(nextBuild ? `Current ${BUILDINGS[nextBuild.building].name} build` : 'Farm upgrade time', buildBase, researchBuildSpeedMult(ra), researchBuildSpeedMult(rb));
+      break;
+    case 'drills':
+      out.push(multLine('Infantry attack', researchUnitAttackMult(ra, 'militia'), researchUnitAttackMult(rb, 'militia')));
+      out.push(multLine('Infantry defense', researchUnitDefenseMult(ra, 'militia'), researchUnitDefenseMult(rb, 'militia')));
+      out.push(num('Infantry power (100 Militia + 100 Spearman)', Math.round(atkPower(sample(['militia', 'spearman']), ta)), Math.round(atkPower(sample(['militia', 'spearman']), tb))));
+      out.push(multLine('Other troops attack', researchUnitAttackMult(ra, 'archer'), researchUnitAttackMult(rb, 'archer')));
+      break;
+    case 'fletching':
+      out.push(multLine('Archer attack', researchUnitAttackMult(ra, 'archer'), researchUnitAttackMult(rb, 'archer')));
+      out.push(num('Archer power (100 Archers)', Math.round(atkPower(sample(['archer']), ta)), Math.round(atkPower(sample(['archer']), tb))));
+      break;
+    case 'horsemanship':
+      out.push(multLine('Cavalry attack', researchUnitAttackMult(ra, 'cavalry'), researchUnitAttackMult(rb, 'cavalry')));
+      out.push(num('Cavalry power (100 Cavalry)', Math.round(atkPower(sample(['cavalry']), ta)), Math.round(atkPower(sample(['cavalry']), tb))));
+      out.push(multLine('Cavalry march speed', researchCavalrySpeedMult(ra), researchCavalrySpeedMult(rb)));
+      break;
+    case 'conscription':
+      out.push(multLine('Training speed', researchTrainSpeedMult(ra), researchTrainSpeedMult(rb)));
+      timeLine('Train 100 Militia', trainBase, researchTrainSpeedMult(ra), researchTrainSpeedMult(rb));
+      break;
+    case 'siegeEngineering':
+      out.push(multLine('Siege attack', researchUnitAttackMult(ra, 'ram') / (1 + 0.04 * (ra.drills ?? 0)), researchUnitAttackMult(rb, 'ram') / (1 + 0.04 * (rb.drills ?? 0))));
+      out.push(multLine('Siege progress speed', researchSiegeProgressMult(ra), researchSiegeProgressMult(rb)));
+      break;
+    case 'tracking':
+      out.push(multLine('Hunt damage', researchHuntDamageMult(ra), researchHuntDamageMult(rb)));
+      out.push(multLine('Hero XP from hunts', researchHuntXpMult(ra), researchHuntXpMult(rb)));
+      break;
+    case 'trophyLooting': {
+      out.push(multLine('Hunt rewards', researchHuntRewardMult(ra), researchHuntRewardMult(rb)));
+      const ea = 100 + 5 * town.buildings.herohall + 5 * a;
+      const eb = 100 + 5 * town.buildings.herohall + 5 * b;
+      out.push(num('Max Hero Energy', ea, eb));
+      break;
+    }
+    case 'marching':
+      out.push(multLine('March speed', researchMarchSpeedMult(ra), researchMarchSpeedMult(rb)));
+      break;
+    case 'fieldCommand':
+      out.push(multLine('March speed', researchMarchSpeedMult(ra), researchMarchSpeedMult(rb)));
+      out.push(num('March slots', slots(ta), slots(tb)));
+      break;
+    case 'fortifiedRamparts':
+      out.push(multLine('City wall defense', 1 + cityDefRes(ra), 1 + cityDefRes(rb)));
+      out.push(multLine('Siege resistance', researchSiegeResistanceMult(ra), researchSiegeResistanceMult(rb)));
+      break;
+    case 'armor':
+      out.push(multLine('Troop defense', researchUnitDefenseMult(ra, 'archer'), researchUnitDefenseMult(rb, 'archer')));
+      out.push(num('Army defense (100 of each troop)', Math.round(defPower(sample(UNIT_IDS), ta)), Math.round(defPower(sample(UNIT_IDS), tb))));
+      out.push(multLine('City defense', 1 + cityDefRes(ra), 1 + cityDefRes(rb)));
+      break;
+    case 'medicine':
+      out.push(num('Hospital capacity', hosp(ta), hosp(tb)));
+      out.push(multLine('Healing speed', researchHealSpeedMult(ra), researchHealSpeedMult(rb)));
+      if (town.buildings.hospital > 0) timeLine('Heal 100 Militia', healBase, researchHealSpeedMult(ra), researchHealSpeedMult(rb));
+      break;
+    case 'signalScouts':
+      out.push(multLine('Scout march speed', researchScoutSpeedMult(ra), researchScoutSpeedMult(rb)));
+      out.push(multLine('City defense', 1 + cityDefRes(ra), 1 + cityDefRes(rb)));
+      break;
+    default:
+      break;
+  }
+  return out;
 }

@@ -1,4 +1,3 @@
-import type { Res } from '../sim/types';
 
 export type HeroId = 'warrior' | 'ranger' | 'wizard' | 'paladin';
 export type GearSlot = 'weapon' | 'armor' | 'boots';
@@ -59,24 +58,5 @@ export function heroXpForLevel(level: number): number {
   return Math.round(60 * Math.pow(level, 1.45));
 }
 
-export type ResearchId = 'farming' | 'masonry' | 'drills' | 'armor' | 'marching' | 'logistics' | 'tracking' | 'medicine';
-export interface ResearchDef {
-  id: ResearchId;
-  name: string;
-  desc: string;
-  maxLevel: number;
-  academyLevel: number;
-  baseCost: Res;
-  baseMinutes: number;
-}
-export const RESEARCH: Record<ResearchId, ResearchDef> = {
-  farming:   { id: 'farming', name: 'Crop Rotation', desc: '+6% food and wood production per level.', maxLevel: 10, academyLevel: 1, baseCost: { food: 150, wood: 150, stone: 80, gold: 20 }, baseMinutes: 15 },
-  masonry:   { id: 'masonry', name: 'Masonry', desc: '+6% stone and gold production per level.', maxLevel: 10, academyLevel: 1, baseCost: { food: 150, wood: 120, stone: 150, gold: 30 }, baseMinutes: 15 },
-  drills:    { id: 'drills', name: 'Combat Drills', desc: '+4% troop attack per level.', maxLevel: 10, academyLevel: 2, baseCost: { food: 200, wood: 150, stone: 100, gold: 60 }, baseMinutes: 25 },
-  armor:     { id: 'armor', name: 'Forged Armor', desc: '+4% troop defense per level.', maxLevel: 10, academyLevel: 2, baseCost: { food: 180, wood: 120, stone: 180, gold: 60 }, baseMinutes: 25 },
-  marching:  { id: 'marching', name: 'Forced March', desc: '+5% march speed per level.', maxLevel: 10, academyLevel: 2, baseCost: { food: 160, wood: 160, stone: 60, gold: 40 }, baseMinutes: 20 },
-  logistics: { id: 'logistics', name: 'Logistics', desc: '+10% troop carry capacity per level. Level 3 grants +1 march slot.', maxLevel: 10, academyLevel: 3, baseCost: { food: 220, wood: 220, stone: 120, gold: 80 }, baseMinutes: 30 },
-  tracking:  { id: 'tracking', name: 'Monster Tracking', desc: '+6% hunt rewards per level.', maxLevel: 10, academyLevel: 3, baseCost: { food: 200, wood: 200, stone: 100, gold: 100 }, baseMinutes: 30 },
-  medicine:  { id: 'medicine', name: 'Herbal Medicine', desc: 'Healing 8% faster per level.', maxLevel: 10, academyLevel: 2, baseCost: { food: 240, wood: 120, stone: 80, gold: 60 }, baseMinutes: 25 },
-};
-export const RESEARCH_IDS = Object.keys(RESEARCH) as ResearchId[];
+// Research moved to ./research (4-branch Academy tree); re-exported so existing imports keep working.
+export { RESEARCH, RESEARCH_IDS, RESEARCH_BRANCHES, researchInBranch, type ResearchId, type ResearchDef, type ResearchBranch } from './research';

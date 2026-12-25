@@ -1,5 +1,5 @@
 import type { GameState } from '../sim/types';
-import { newGame, tick, sanitizeMapPlacement, migrateMonsterRoster, migrateHuntProgress, ensureProgressiveApexBosses } from '../sim/engine';
+import { newGame, tick, sanitizeMapPlacement, migrateMonsterRoster, migrateResearchTree, migrateHuntProgress, ensureProgressiveApexBosses } from '../sim/engine';
 import { migrateTutorial } from '../sim/tutorial';
 import { migrateCityBuildings } from '../sim/city';
 
@@ -38,6 +38,8 @@ export function loadGame(storage: StorageLike, now: number): { state: GameState;
   migrateTutorial(s);
   // Saves made before the 8 extra city buildings get them at level 0.
   migrateCityBuildings(s);
+  // Saves made before the 4-branch research tree keep their old Crop Rotation / Monster Tracking bonuses.
+  migrateResearchTree(s);
   sanitizeMapPlacement(s);
   return { state: s, offlineMs, fresh: false };
 }
