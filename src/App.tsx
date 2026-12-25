@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import './index.css';
 import { loadGame, saveGame, clearSave } from './game/save/save';
 import {
@@ -11,7 +11,7 @@ import { BUILDINGS, BUILDING_IDS, type BuildingId } from './game/config/building
 import { UNITS, UNIT_IDS, type UnitId } from './game/config/units';
 import { HEROES, RESEARCH, RESEARCH_IDS, GEAR_SLOTS, GEAR_NAMES, GEAR_ART, GEAR_MATERIAL_COST, GEAR_GOLD_COST, GEAR_MAX_TIER, heroXpForLevel, type HeroId, type GearSlot, type ResearchId } from './game/config/heroes';
 import { NODE_NAMES, SIEGE, MARCH, MAP_W, MAP_H } from './game/config/world';
-import { asset, RES_ICON, CREDITS } from './ui/assets';
+import { asset, RES_ICON, CREDITS, NODE_ART, PLAYER_CASTLE_ART, RIVAL_CASTLE_ART, monsterArt } from './ui/assets';
 import { fmt, dur, clock } from './ui/format';
 
 type Screen = 'city' | 'map' | 'heroes' | 'quests' | 'reports';
@@ -159,47 +159,67 @@ function Progress({ from, to, now, cls }: { from: number; to: number; now: numbe
 }
 
 // ---------------- City ----------------
+// Plot centres measured on the painted city backdrop (percent of the 16:9 image).
 const CITY_POS: Record<BuildingId, { x: number; y: number }> = {
-  castle: { x: 50, y: 40 }, farm: { x: 22, y: 64 }, lumber: { x: 78, y: 62 }, quarry: { x: 24, y: 30 }, goldmine: { x: 76, y: 28 },
-  barracks: { x: 34, y: 80 }, hospital: { x: 66, y: 80 }, academy: { x: 13, y: 47 }, herohall: { x: 87, y: 45 }, walls: { x: 50, y: 90 },
+  quarry: { x: 36, y: 27 }, goldmine: { x: 69.5, y: 28 },
+  academy: { x: 25.5, y: 40 }, castle: { x: 53, y: 40 }, herohall: { x: 76, y: 41.5 },
+  farm: { x: 20.5, y: 55 }, lumber: { x: 78.5, y: 57.5 },
+  barracks: { x: 30.5, y: 69.5 }, hospital: { x: 69, y: 75.5 }, walls: { x: 52, y: 81.5 },
+};
+const CITY_BASE_W: Record<BuildingId, number> = {
+  castle: 19, farm: 16, lumber: 16, quarry: 15.5, goldmine: 15, barracks: 16, hospital: 16, academy: 13.5, herohall: 16, walls: 15.5,
 };
 
 function CityView({ s, now, open }: { s: GameState; now: number; open: (id: BuildingId) => void }) {
   const p = playerTown(s);
+  const ref = useRef<HTMLDivElement>(null);
   const queues: string[] = [];
   for (const j of p.buildQueue) queues.push(`🔨 ${BUILDINGS[j.building].name} → Lv ${j.toLevel} · ${dur(j.endsAt - now)}`);
   for (const j of p.trainQueue) queues.push(`⚔️ Training ${j.count} ${UNITS[j.unit].name} · ${dur(j.endsAt - now)}`);
   for (const j of p.healQueue) queues.push(`✚ Healing · ${dur(j.endsAt - now)}`);
   for (const j of p.researchQueue) queues.push(`📚 ${RESEARCH[j.research].name} → Lv ${j.toLevel} · ${dur(j.endsAt - now)}`);
   const siege = p.siegeId ? s.sieges.find((g) => g.id === p.siegeId) : undefined;
-  const decor = [
-    { art: 'map/tree2.png', x: 8, y: 20, w: 9 }, { art: 'map/tree1.png', x: 92, y: 18, w: 6 }, { art: 'map/tree2.png', x: 90, y: 86, w: 9 },
-    { art: 'map/tree1.png', x: 10, y: 88, w: 6 }, { art: 'map/well.png', x: 50, y: 64, w: 7 }, { art: 'map/rocks.png', x: 40, y: 20, w: 6 },
-    { art: 'map/logs.png', x: 64, y: 52, w: 5 }, { art: 'map/tent.png', x: 36, y: 52, w: 8 },
-  ];
+
+  // Size the painted plateau so the town fills the screen; on narrow phones it is wider than the
+  // screen and can be swiped sideways.
+  useEffect(() => {
+    const el = ref.current; if (!el) return;
+    const layout = () => {
+      const W = el.clientWidth, H = el.clientHeight;
+      const sceneW = Math.max(W, Math.min(H * 16 / 9, W * 2.1));
+      el.style.setProperty('--scene-w', sceneW + 'px');
+      el.scrollLeft = (el.scrollWidth - W) / 2;
+      el.scrollTop = (el.scrollHeight - H) / 2;
+    };
+    layout();
+    const ro = new ResizeObserver(layout);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const order = [...BUILDING_IDS].sort((a, b) => CITY_POS[a].y - CITY_POS[b].y);
   return (
-    <div className="city">
-      <div className="city-ground" style={{ backgroundImage: `url(${asset('map/ground.jpg')})` }} />
-      {decor.map((d, i) => <img key={i} className="decor" src={asset(d.art)} alt="" style={{ left: d.x + '%', top: d.y + '%', width: d.w + '%' }} />)}
-      {BUILDING_IDS.map((id) => {
-        const def = BUILDINGS[id];
-        const lvl = p.buildings[id];
-        const pos = CITY_POS[id];
-        const working = p.buildQueue.some((j) => j.building === id);
-        const scale = 1 + Math.min(0.35, lvl * 0.025);
-        const w = 15 * def.size * scale;
-        return (
-          <button key={id} className="bldg" style={{ left: pos.x + '%', top: pos.y + '%', width: w + '%' }} onClick={() => open(id)} aria-label={def.name}>
-            {lvl >= 5 && <img className="prop" src={asset('map/bannerwall.png')} alt="" style={{ width: '45%', left: '-18%', bottom: '18%' }} />}
-            <img className="sprite" src={asset(def.art)} alt={def.name} />
-            {lvl >= 10 && <img className="prop" src={asset('map/tower.png')} alt="" style={{ width: '38%', right: '-16%', bottom: '20%' }} />}
-            {working && <span className="working">🔨</span>}
-            <span className="label">{def.name} <span className="lvl">{lvl}</span></span>
-          </button>
-        );
-      })}
+    <div className="city" ref={ref}>
+      <div className="city-scene" style={{ backgroundImage: `url(${asset('city/ground.webp')})` }}>
+        {order.map((id, i) => {
+          const def = BUILDINGS[id];
+          const lvl = p.buildings[id];
+          const pos = CITY_POS[id];
+          const working = p.buildQueue.some((j) => j.building === id);
+          const scale = 1 + Math.min(0.18, lvl * 0.012);
+          const w = CITY_BASE_W[id] * scale;
+          return (
+            <button key={id} className={'bldg' + (working ? ' busy' : '')} style={{ left: pos.x + '%', top: pos.y + '%', width: w + '%', zIndex: 10 + i }} onClick={() => open(id)} aria-label={`${def.name}, level ${lvl}`}>
+              <span className="shadow" />
+              <img className="sprite" src={asset(def.art)} alt="" draggable={false} />
+              {working && <span className="working">🔨</span>}
+              <span className="label"><span className="nm">{def.name}</span><span className="lvl">{lvl}</span></span>
+            </button>
+          );
+        })}
+      </div>
       <div className="city-queues">
-        {siege && <div className="queue-chip" style={{ background: 'rgba(150,30,20,.9)' }}>🔥 Under siege · falls in {dur(siege.endsAt - now)}</div>}
+        {siege && <div className="queue-chip danger">🔥 Under siege · falls in {dur(siege.endsAt - now)}</div>}
         {queues.map((q, i) => <div className="queue-chip" key={i}>{q}</div>)}
       </div>
     </div>
@@ -437,52 +457,54 @@ function MapView({ s, now, openTarget, act }: { s: GameState; now: number; openT
   };
   const onWheel = (e: React.WheelEvent) => setView((v) => clampView({ ...v, z: v.z * (e.deltaY < 0 ? 1.1 : 0.9) }));
 
-  const decor = useMemo(() => {
-    let seed = s.seed || 1;
-    const r = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
-    const arts = ['map/tree2.png', 'map/tree1.png', 'map/tree2.png', 'map/rocks.png', 'map/logs.png'];
-    return Array.from({ length: 90 }, () => ({ x: r() * MAP_W, y: r() * MAP_H, art: arts[Math.floor(r() * arts.length)], w: 40 + r() * 50 }));
-  }, [s.seed]);
-
   const myMarches = s.marches.filter((m) => m.owner === 'player');
 
   return (
     <div className="map" ref={ref} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp} onWheel={onWheel}>
-      <div className="map-world" style={{ width: MAP_W, height: MAP_H, transform: `translate(${tx}px, ${ty}px) scale(${view.z})`, backgroundImage: `url(${asset('map/grass.jpg')})`, backgroundSize: '520px auto' }}>
-        {decor.map((d, i) => <img key={i} className="decor-map" src={asset(d.art)} alt="" style={{ left: d.x, top: d.y, width: d.w }} />)}
+      <div className="map-world" style={{ width: MAP_W, height: MAP_H, transform: `translate(${tx}px, ${ty}px) scale(${view.z})`, backgroundImage: `url(${asset('map/ground.webp')})` }}>
         <svg className="map-svg" width={MAP_W} height={MAP_H}>
+          <defs>
+            <filter id="marchGlow" x="-20%" y="-20%" width="140%" height="140%">
+              <feGaussianBlur stdDeviation="5" result="b" />
+              <feMerge><feMergeNode in="b" /><feMergeNode in="SourceGraphic" /></feMerge>
+            </filter>
+          </defs>
           {s.marches.map((m) => {
             const mine = m.owner === 'player';
-            const color = mine ? (m.phase === 'returning' ? '#6cc4f7' : '#ffe27a') : '#ff8a70';
-            return <line key={m.id} className="march-line" x1={m.sx} y1={m.sy} x2={m.tx} y2={m.ty} stroke={color} strokeWidth={mine ? 5 : 3} strokeLinecap="round" opacity={0.9} />;
+            const color = mine ? (m.phase === 'returning' ? '#8fd3ff' : '#ffd23a') : '#ff9a80';
+            return (
+              <g key={m.id} filter="url(#marchGlow)">
+                <line className="march-glow" x1={m.sx} y1={m.sy} x2={m.tx} y2={m.ty} stroke={color} strokeWidth={mine ? 12 : 8} strokeLinecap="round" opacity={0.35} />
+                <line className="march-line" x1={m.sx} y1={m.sy} x2={m.tx} y2={m.ty} stroke={color} strokeWidth={mine ? 9 : 6} strokeLinecap="round" opacity={0.98} />
+              </g>
+            );
           })}
           {s.sieges.map((g) => {
             const t = s.towns.find((t) => t.id === g.targetTownId);
-            return t ? <circle key={g.id} cx={t.x} cy={t.y} r={70} fill="none" stroke="#ff5020" strokeWidth={6} strokeDasharray="12 8" /> : null;
+            return t ? <circle key={g.id} cx={t.x} cy={t.y} r={78} fill="none" stroke="#ff5020" strokeWidth={6} strokeDasharray="12 8" opacity={0.9} /> : null;
           })}
         </svg>
         {s.nodes.filter((n) => n.respawnAt === null).map((n) => {
-          const art = n.kind === 'food' ? 'city/farm.png' : n.kind === 'wood' ? 'map/logs.png' : n.kind === 'stone' ? 'map/rocks.png' : 'city/goldmine.png';
-          const w = 44 + n.tier * 8;
+          const w = 62 + n.tier * 9;
           return (
-            <button key={n.id} className="map-obj" style={{ left: n.x, top: n.y }} onClick={() => { if (!drag.current?.moved) openTarget(n.id, 'node'); }}>
-              <img src={asset(art)} alt="" style={{ width: w }} />
-              <span className="tag">{NODE_NAMES[n.kind]} {n.tier}{n.gathererMarchId ? ' ⛏' : ''}</span>
+            <button key={n.id} className="map-obj node" style={{ left: n.x, top: n.y, zIndex: 100 + Math.round(n.y) }} onClick={() => { if (!drag.current?.moved) openTarget(n.id, 'node'); }} aria-label={`${NODE_NAMES[n.kind]} level ${n.tier}`}>
+              <img src={asset(NODE_ART[n.kind])} alt="" style={{ width: w }} draggable={false} />
+              <span className={'tag tier-' + n.kind}>{n.tier}{n.gathererMarchId ? ' ⛏' : ''}</span>
             </button>
           );
         })}
         {s.monsters.filter((m) => m.alive).map((m) => (
-          <button key={m.id} className="map-obj" style={{ left: m.x, top: m.y }} onClick={() => openTarget(m.id, 'monster')}>
-            <img src={asset(m.art)} alt="" style={{ width: m.boss ? 110 : 40 + m.level * 8 }} />
-            <span className="tag" style={m.boss ? { background: 'rgba(110,30,140,.9)' } : undefined}>{m.boss ? '👑 ' : ''}{m.name} {m.level}</span>
+          <button key={m.id} className={'map-obj monster' + (m.boss ? ' boss' : '')} style={{ left: m.x, top: m.y, zIndex: 100 + Math.round(m.y) }} onClick={() => { if (!drag.current?.moved) openTarget(m.id, 'monster'); }} aria-label={`${m.name} level ${m.level}`}>
+            <img src={asset(monsterArt(m))} alt="" style={{ width: m.boss ? 120 : 46 + m.level * 7 }} draggable={false} />
+            <span className={'tag' + (m.boss ? ' boss' : ' mon')}>{m.boss ? '👑 ' : ''}{m.level}</span>
           </button>
         ))}
         {s.towns.map((t) => {
           const mine = t.owner === 'player';
           return (
-            <button key={t.id} className={'map-obj ' + (mine ? 'mine' : 'rival') + (t.siegeId ? ' besieged' : '')} style={{ left: t.x, top: t.y }} onClick={() => openTarget(t.id, 'town')}>
-              <img src={asset(mine ? 'city/castle.png' : 'map/botcastle.png')} alt="" style={{ width: 70 + t.buildings.castle * 4 }} />
-              <span className="tag">{t.name} {t.buildings.castle}{t.siegeId ? ' 🔥' : ''}</span>
+            <button key={t.id} className={'map-obj ' + (mine ? 'mine' : 'rival') + (t.siegeId ? ' besieged' : '')} style={{ left: t.x, top: t.y, zIndex: 100 + Math.round(t.y) }} onClick={() => { if (!drag.current?.moved) openTarget(t.id, 'town'); }} aria-label={`${t.name}, castle level ${t.buildings.castle}`}>
+              <img src={asset(mine ? PLAYER_CASTLE_ART : RIVAL_CASTLE_ART)} alt="" style={{ width: 96 + t.buildings.castle * 4 }} draggable={false} />
+              <span className="tag">{mine ? '★ ' : ''}{t.buildings.castle}{t.siegeId ? ' 🔥' : ''}</span>
             </button>
           );
         })}
@@ -491,8 +513,8 @@ function MapView({ s, now, openTarget, act }: { s: GameState; now: number; openT
           const x = m.sx + (m.tx - m.sx) * f, y = m.sy + (m.ty - m.sy) * f;
           const mine = m.owner === 'player';
           return (
-            <div key={m.id} className="map-obj" style={{ left: x, top: y, pointerEvents: 'none' }}>
-              <div style={{ width: 26, height: 26, borderRadius: '50%', background: mine ? '#ffe27a' : '#ff8a70', border: '3px solid #5e3314', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 14 }}>
+            <div key={m.id} className="map-obj marcher" style={{ left: x, top: y, pointerEvents: 'none', zIndex: 5000 }}>
+              <div className={'march-icon' + (mine ? '' : ' foe')}>
                 {m.phase === 'gathering' ? '⛏' : m.kind === 'hunt' ? '🏹' : '🛡️'}
               </div>
               {mine && <span className="tag">{m.phase === 'gathering' && m.gatherDoneAt ? dur(m.gatherDoneAt - now) : dur(m.arriveAt - now)}</span>}
@@ -537,7 +559,7 @@ function TargetPanel({ s, now, targetId, targetType, close, act }: { s: GameStat
     if (!err) close();
   };
   const title = node ? `${NODE_NAMES[node.kind]} · Level ${node.tier}` : mon ? `${mon.name} · Level ${mon.level}` : town!.name;
-  const icon = node ? (node.kind === 'food' ? 'city/farm.png' : node.kind === 'wood' ? 'map/logs.png' : node.kind === 'stone' ? 'map/rocks.png' : 'city/goldmine.png') : mon ? mon.art : town!.owner === 'player' ? 'city/castle.png' : 'map/botcastle.png';
+  const icon = node ? NODE_ART[node.kind] : mon ? monsterArt(mon) : town!.owner === 'player' ? PLAYER_CASTLE_ART : RIVAL_CASTLE_ART;
   const mine = town?.owner === 'player';
   const townSiege = town?.siegeId ? s.sieges.find((g) => g.id === town.siegeId) : undefined;
   return (
@@ -705,10 +727,10 @@ function SpeedupsModal({ s, now, close, act }: { s: GameState; now: number; clos
 function CreditsModal({ close }: { close: () => void }) {
   return (
     <Modal title="Art Credits" close={close}>
-      <p>Realm Wars uses openly licensed art that may be freely redistributed. Thank you to these artists!</p>
+      <p>Realm Wars uses original custom art plus openly licensed icons that may be freely redistributed. Thank you to these artists!</p>
       {CREDITS.map((c) => (
         <div className="card" key={c.title}>
-          <b><a href={c.url} target="_blank" rel="noreferrer">{c.title}</a></b>
+          <b>{c.url ? <a href={c.url} target="_blank" rel="noreferrer">{c.title}</a> : c.title}</b>
           <div className="muted">by {c.author} · {c.license}</div>
           <div style={{ fontSize: 13 }}>{c.used}</div>
         </div>

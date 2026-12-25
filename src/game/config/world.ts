@@ -41,19 +41,19 @@ export interface MonsterDef {
 }
 
 export const MONSTERS: MonsterDef[] = [
-  { kind: 'slime', name: 'Meadow Slime', art: 'monsters/slime.png' },
-  { kind: 'mushroom', name: 'Mushroom Sprite', art: 'monsters/mushroom.png' },
-  { kind: 'boar', name: 'Wild Boar', art: 'monsters/boar.png' },
-  { kind: 'bat', name: 'Cave Bat', art: 'monsters/bat.png' },
-  { kind: 'goblin', name: 'Goblin Scout', art: 'monsters/goblin.png' },
-  { kind: 'spider', name: 'Giant Spider', art: 'monsters/spider.png' },
-  { kind: 'ghost', name: 'Wandering Ghost', art: 'monsters/ghost.png' },
-  { kind: 'orc', name: 'Orc Brute', art: 'monsters/orc.png' },
-  { kind: 'treant', name: 'Angry Treant', art: 'monsters/treant.png' },
-  { kind: 'ogre', name: 'Ogre', art: 'monsters/ogre.png' },
-  { kind: 'golem', name: 'Stone Golem', art: 'monsters/golem.png' },
-  { kind: 'necromancer', name: 'Necromancer', art: 'monsters/necromancer.png' },
-  { kind: 'dragon', name: 'Melon Dragon (Boss)', art: 'monsters/dragon.png', boss: true },
+  { kind: 'slime', name: 'Meadow Slime', art: 'monsters/goblin.webp' },
+  { kind: 'mushroom', name: 'Mushroom Sprite', art: 'monsters/goblin.webp' },
+  { kind: 'boar', name: 'Wild Boar', art: 'monsters/goblin.webp' },
+  { kind: 'bat', name: 'Cave Bat', art: 'monsters/goblin.webp' },
+  { kind: 'goblin', name: 'Goblin Scout', art: 'monsters/goblin.webp' },
+  { kind: 'spider', name: 'Giant Spider', art: 'monsters/goblin.webp' },
+  { kind: 'ghost', name: 'Wandering Ghost', art: 'monsters/orc.webp' },
+  { kind: 'orc', name: 'Orc Brute', art: 'monsters/orc.webp' },
+  { kind: 'treant', name: 'Angry Treant', art: 'monsters/golem.webp' },
+  { kind: 'ogre', name: 'Ogre', art: 'monsters/orc.webp' },
+  { kind: 'golem', name: 'Stone Golem', art: 'monsters/golem.webp' },
+  { kind: 'necromancer', name: 'Necromancer', art: 'monsters/orc.webp' },
+  { kind: 'dragon', name: 'Melon Dragon (Boss)', art: 'monsters/dragon.webp', boss: true },
 ];
 
 export const MONSTER_POWER = [0, 260, 620, 1250, 2300, 4000];
