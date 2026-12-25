@@ -3,7 +3,7 @@ import { BUILDINGS, BUILDING_IDS, PRODUCTION_BASE_PER_HOUR, PRODUCTION_GROWTH, S
 import { UNITS, UNIT_IDS, type UnitId } from '../config/units';
 import { HEROES, HERO_IDS, GEAR_MATERIAL_COST, GEAR_GOLD_COST, GEAR_MAX_TIER, GEAR_BONUS, RESEARCH, RESEARCH_IDS, heroXpForLevel, type HeroId, type GearSlot, type ResearchId } from '../config/heroes';
 import { PERSONALITIES, WAKE_SPREAD, GROGGY_MIN_REAL_MIN, GROGGY_MAX_REAL_MIN, type Personality } from '../config/ai';
-import { STANDARD_SPEED, MAP_W, MAP_H, SIEGE, NODE_KINDS, NODE_NAMES, NODE_TIER_RATE, NODE_BASE_AMOUNT, NODE_GATHER_PER_MIN, NODE_RESPAWN_REAL_MIN, MONSTERS, MONSTER_POWER, BOSS_POWER_MULT, MONSTER_RESPAWN_REAL_MIN, BOSS_RESPAWN_REAL_MIN, MARCH, ENERGY, WOUNDED_SHARE, DEFENDER_WOUNDED_SHARE } from '../config/world';
+import { STANDARD_SPEED, MAP_W, MAP_H, SIEGE, NODE_KINDS, NODE_NAMES, NODE_TIER_RATE, NODE_BASE_AMOUNT, NODE_GATHER_PER_MIN, NODE_RESPAWN_REAL_MIN, MONSTERS, MONSTER_POWER, BOSS_POWER_MULT, MONSTER_RESPAWN_REAL_MIN, BOSS_RESPAWN_REAL_MIN, MARCH, ENERGY, WOUNDED_SHARE, DEFENDER_WOUNDED_SHARE, footprintInWater, minSpacing, MAP_EDGE_MARGIN, type MapPlaceKind } from '../config/world';
 import type { GameState, Town, Res, Troops, March, MarchKind, Hero, Report, BotMind, Siege, Quest } from './types';
 
 export const MIN = 60_000;
@@ -90,6 +90,94 @@ function questProgress(s: GameState, track: Quest['track'], n = 1) {
 const BOT_NAMES = ['Ironvale', 'Dunmoor', 'Redhollow', 'Silverfen', 'Oakenshield', 'Blackbriar', 'Highmarch', 'Thornwick'];
 const PERSONALITY_ORDER: Personality[] = ['steward', 'raider', 'castellan', 'claimant'];
 
+
+// ---------- map placement (river exclusion + spacing) ----------
+interface Placed { x: number; y: number; kind: MapPlaceKind; ref: object }
+
+/** Visible map entities that occupy space: all castles, live nodes, living monsters. */
+function placedEntities(s: GameState, skip?: object): Placed[] {
+  const out: Placed[] = [];
+  for (const t of s.towns) if (t !== skip) out.push({ x: t.x, y: t.y, kind: 'castle', ref: t });
+  for (const n of s.nodes) if (n !== skip && n.respawnAt === null) out.push({ x: n.x, y: n.y, kind: 'other', ref: n });
+  for (const m of s.monsters) if (m !== skip && m.alive) out.push({ x: m.x, y: m.y, kind: 'other', ref: m });
+  return out;
+}
+
+function fitsAgainst(x: number, y: number, kind: MapPlaceKind, others: Placed[]): boolean {
+  const edge = MAP_EDGE_MARGIN[kind];
+  if (x < edge || y < edge || x > MAP_W - edge || y > MAP_H - edge) return false;
+  if (footprintInWater(x, y, kind)) return false;
+  for (const o of others) if (dist(o.x, o.y, x, y) < minSpacing(kind, o.kind)) return false;
+  return true;
+}
+
+function canPlaceAt(s: GameState, x: number, y: number, kind: MapPlaceKind, skip?: object): boolean {
+  return fitsAgainst(x, y, kind, placedEntities(s, skip));
+}
+
+/** Closest valid spot to (fx, fy) on a lattice; relaxes spacing only as a last resort. */
+function nearestValidSpot(kind: MapPlaceKind, fx: number, fy: number, others: Placed[]): { x: number; y: number } | null {
+  const edge = MAP_EDGE_MARGIN[kind];
+  for (const relax of [1, 0.85, 0.7, 0.5, 0]) {
+    let best: { x: number; y: number } | null = null, bestD = Infinity;
+    for (let y = edge; y <= MAP_H - edge; y += 20) for (let x = edge; x <= MAP_W - edge; x += 20) {
+      const d = dist(x, y, fx, fy);
+      if (d >= bestD) continue;
+      if (footprintInWater(x, y, kind)) continue;
+      let ok = true;
+      for (const o of others) if (dist(o.x, o.y, x, y) < minSpacing(kind, o.kind) * relax) { ok = false; break; }
+      if (ok) { best = { x, y }; bestD = d; }
+    }
+    if (best) return best;
+  }
+  return null;
+}
+
+/** Random valid spot, falling back to a lattice search. `skip` is the entity being respawned. */
+function randomValidSpot(s: GameState, kind: MapPlaceKind, skip?: object): { x: number; y: number } {
+  const edge = MAP_EDGE_MARGIN[kind];
+  for (let tries = 0; tries < 400; tries++) {
+    const x = rint(s, edge, MAP_W - edge), y = rint(s, edge, MAP_H - edge);
+    if (canPlaceAt(s, x, y, kind, skip)) return { x, y };
+  }
+  return nearestValidSpot(kind, MAP_W / 2, MAP_H / 2, placedEntities(s, skip)) ?? { x: MAP_W / 2, y: MAP_H / 2 };
+}
+
+/** Move a map entity and keep any marches tied to it pointing at the new spot. */
+function relocateEntity(s: GameState, ref: { id: string; x: number; y: number }, kind: MapPlaceKind, x: number, y: number) {
+  const ox = ref.x, oy = ref.y;
+  ref.x = x; ref.y = y;
+  for (const m of s.marches) {
+    if (m.targetId === ref.id && m.phase !== 'returning') { m.tx = x; m.ty = y; }
+    if (kind === 'castle') {
+      if (m.fromTownId === ref.id && m.phase !== 'returning' && m.sx === ox && m.sy === oy) { m.sx = x; m.sy = y; }
+      if (m.phase === 'returning' && m.tx === ox && m.ty === oy) { m.tx = x; m.ty = y; }
+    }
+  }
+}
+
+/**
+ * Fix an existing map: any castle, live node or living monster that sits in the river
+ * exclusion zone or breaks the minimum spacing is moved to the nearest dry, well-spaced spot.
+ * Valid entities never move. Used when loading saves made before these rules existed.
+ */
+export function sanitizeMapPlacement(s: GameState): number {
+  if (!Array.isArray(s.towns) || !Array.isArray(s.nodes) || !Array.isArray(s.monsters)) return 0;
+  const all: { ref: { id: string; x: number; y: number }; kind: MapPlaceKind }[] = [];
+  for (const t of s.towns) all.push({ ref: t, kind: 'castle' });
+  for (const n of s.nodes) if (n.respawnAt === null) all.push({ ref: n, kind: 'other' });
+  for (const m of s.monsters) if (m.alive) all.push({ ref: m, kind: 'other' });
+  const accepted: Placed[] = [];
+  let moved = 0;
+  for (const e of all) {
+    if (fitsAgainst(e.ref.x, e.ref.y, e.kind, accepted)) { accepted.push({ x: e.ref.x, y: e.ref.y, kind: e.kind, ref: e.ref }); continue; }
+    const spot = nearestValidSpot(e.kind, e.ref.x, e.ref.y, accepted);
+    if (spot) { relocateEntity(s, e.ref, e.kind, spot.x, spot.y); moved++; }
+    accepted.push({ x: e.ref.x, y: e.ref.y, kind: e.kind, ref: e.ref });
+  }
+  return moved;
+}
+
 export function newGame(now: number, seed = Math.floor(Math.random() * 1e9)): GameState {
   const s: GameState = {
     version: 1, seed, rngState: seed >>> 0, createdAt: now, lastTick: now, speed: STANDARD_SPEED, nextId: 1,
@@ -97,7 +185,8 @@ export function newGame(now: number, seed = Math.floor(Math.random() * 1e9)): Ga
     speedups: 10, materials: 0, medals: 0, quests: [], stats: { hunts: 0, gathers: 0, upgrades: 0, trained: 0, researched: 0 },
   };
   const buildings = () => ({ castle: 1, farm: 1, lumber: 1, quarry: 1, goldmine: 1, barracks: 1, hospital: 1, academy: 1, herohall: 1, walls: 1 });
-  const px = MAP_W * 0.5 + rint(s, -150, 150), py = MAP_H * 0.52 + rint(s, -120, 120);
+  let px = MAP_W * 0.5 + rint(s, -150, 150), py = MAP_H * 0.52 + rint(s, -120, 120);
+  if (!canPlaceAt(s, px, py, 'castle')) ({ x: px, y: py } = randomValidSpot(s, 'castle'));
   s.towns.push({ id: 'town_player', owner: 'player', name: 'My Castle', x: px, y: py, buildings: buildings(),
     resources: { food: 1500, wood: 1500, stone: 1200, gold: 600 }, troops: { militia: 40, archer: 10 }, wounded: {},
     buildQueue: [], trainQueue: [], healQueue: [], researchQueue: [], research: {}, siegeId: null });
@@ -106,8 +195,18 @@ export function newGame(now: number, seed = Math.floor(Math.random() * 1e9)): Ga
   for (let i = 0; i < botCount; i++) {
     const ang = (i / botCount) * Math.PI * 2 + rand(s) * 0.5;
     const rad = 520 + rand(s) * 380;
-    const x = clamp(px + Math.cos(ang) * rad * 1.25, 120, MAP_W - 120);
-    const y = clamp(py + Math.sin(ang) * rad * 0.95, 120, MAP_H - 120);
+    let x = clamp(px + Math.cos(ang) * rad * 1.25, 120, MAP_W - 120);
+    let y = clamp(py + Math.sin(ang) * rad * 0.95, 120, MAP_H - 120);
+    if (!canPlaceAt(s, x, y, 'castle')) {
+      let found = false;
+      for (let tries = 0; tries < 200 && !found; tries++) {
+        const a2 = rand(s) * Math.PI * 2, r2 = 420 + rand(s) * 700;
+        const cx2 = clamp(px + Math.cos(a2) * r2 * 1.25, 120, MAP_W - 120);
+        const cy2 = clamp(py + Math.sin(a2) * r2 * 0.95, 120, MAP_H - 120);
+        if (canPlaceAt(s, cx2, cy2, 'castle')) { x = cx2; y = cy2; found = true; }
+      }
+      if (!found) ({ x, y } = randomValidSpot(s, 'castle'));
+    }
     const id = 'bot' + (i + 1);
     const lvl = 1 + (i % 4);
     const b = buildings();
@@ -131,8 +230,15 @@ export function newGame(now: number, seed = Math.floor(Math.random() * 1e9)): Ga
   // nodes: spread across the map, tiers rise toward the center
   const cx = MAP_W / 2, cy = MAP_H / 2;
   for (let i = 0; i < 44; i++) {
-    const x = rint(s, 80, MAP_W - 80), y = rint(s, 80, MAP_H - 80);
-    if (s.towns.some((t) => dist(t.x, t.y, x, y) < 110)) { i--; continue; }
+    let x = rint(s, 80, MAP_W - 80), y = rint(s, 80, MAP_H - 80);
+    if (!canPlaceAt(s, x, y, 'other')) {
+      let found = false;
+      for (let tries = 0; tries < 300 && !found; tries++) {
+        x = rint(s, 80, MAP_W - 80); y = rint(s, 80, MAP_H - 80);
+        if (canPlaceAt(s, x, y, 'other')) found = true;
+      }
+      if (!found) ({ x, y } = randomValidSpot(s, 'other'));
+    }
     const dc = dist(cx, cy, x, y) / 1400;
     let tier = dc < 0.18 ? 5 : dc < 0.32 ? 4 : dc < 0.48 ? 3 : dc < 0.66 ? 2 : 1;
     if (rand(s) < 0.25) tier = clamp(tier + (rand(s) < 0.5 ? -1 : 1), 1, 5);
@@ -162,11 +268,8 @@ function makeQuests(): Quest[] {
 
 function spawnMonster(s: GameState, i: number) {
   const cx = MAP_W / 2, cy = MAP_H / 2;
-  let x = 0, y = 0;
-  for (let tries = 0; tries < 20; tries++) {
-    x = rint(s, 80, MAP_W - 80); y = rint(s, 80, MAP_H - 80);
-    if (!s.towns.some((t) => dist(t.x, t.y, x, y) < 120)) break;
-  }
+  const spot = randomValidSpot(s, 'other');
+  const x = spot.x, y = spot.y;
   const dc = dist(cx, cy, x, y) / 1400;
   const boss = i % 13 === 12;
   let level = dc < 0.2 ? 5 : dc < 0.35 ? 4 : dc < 0.5 ? 3 : dc < 0.68 ? 2 : 1;
@@ -988,17 +1091,13 @@ function processEvents(s: GameState, now: number) {
     n.kind = pick(s, NODE_KINDS);
     n.maxAmount = NODE_BASE_AMOUNT[n.tier - 1];
     n.amount = n.maxAmount;
-    for (let tries = 0; tries < 15; tries++) {
-      const x = rint(s, 80, MAP_W - 80), y = rint(s, 80, MAP_H - 80);
-      if (!s.towns.some((t) => dist(t.x, t.y, x, y) < 110)) { n.x = x; n.y = y; break; }
-    }
+    const spot = randomValidSpot(s, 'other', n);
+    n.x = spot.x; n.y = spot.y;
   }
   for (const m of s.monsters) if (!m.alive && m.respawnAt !== null && m.respawnAt <= now) {
     m.alive = true; m.respawnAt = null;
-    for (let tries = 0; tries < 15; tries++) {
-      const x = rint(s, 80, MAP_W - 80), y = rint(s, 80, MAP_H - 80);
-      if (!s.towns.some((t) => dist(t.x, t.y, x, y) < 120)) { m.x = x; m.y = y; break; }
-    }
+    const spot = randomValidSpot(s, 'other', m);
+    m.x = spot.x; m.y = spot.y;
   }
   processBots(s, now);
 }

@@ -78,3 +78,88 @@ export const ENERGY = {
 /** Share of losses that are wounded (rest die) for the attacker in hunts/field fights. */
 export const WOUNDED_SHARE = 0.65;
 export const DEFENDER_WOUNDED_SHARE = 0.5;
+
+
+// ---------- World map placement: river exclusion + spacing ----------
+/**
+ * River exclusion zone, derived offline from public/assets/map/ground.webp (1536x1152).
+ * Turquoise river pixels were detected by colour, the rocky riverbanks were added
+ * (grey rock pixels within ~45 image px of the water), then a ~40 map-px safety
+ * buffer was applied. The result is rasterised onto a 120x90 grid (20x20 map px
+ * per cell); a cell is blocked if any of it touches the buffered river/bank.
+ * Stored as base64 of row-major, MSB-first packed bits. No runtime image decoding.
+ */
+export const WATER_GRID_W = 120;
+export const WATER_GRID_H = 90;
+const WATER_BITS_B64 =
+  'AA////wAAAAAAAAAAAAAAA////wAAAAAAAAAAAAAAAf///8AAAAAAAAAAAAAAAf///8AAAAAAAAAAAAAAAf////wAAAAAAAAAAAAAAP////4AAAAAAAAAAAAAAAP///4AAAAAAAAAAAAAAAH////AAAAAAAAAAAAAAAA////4AAAAAAAAAAAAAAAH///+AAAAAAAAAAAAAAAA////AAAAAAAAAAAAAAAA////+AAAAAAAAAAAAAAAf////wAAAAAAAAAAAAAAH////wAAAAAAAAAAAAAAD////8AAAAAAAAAAAAAAA////+AAAAAAAAAAAAAAAH///+AAAAAAAAAAAAAAAD////+AAAAAAAAAAAAAAA/////AAAAAAAAAAAAAAAf////wAAAAAAAAAAAAAAD////wAAAAAAAAAAAAAAAf///4AAAAAAAAAAAAAAAP////AAAAAAAAAAAAAAAP////gAAAAAAAAAAAAAAH////gAAAAAAAAAAAAAAH////gAAAAAAAAAAAAAAB////wAAAAAAAAAAAAAAA////4AAAAAAAAAAAAAAAf///+AAAAAAAAAAAAAAAf////4AAAAAAAAAAAAAAP////4AAAAAAAAAAAAAAB////8AAAAAAAAAAAAAAA/////AAAAAAAAAAAAAAAf////+AAAAAAAAAAAAAAH////+AAAAAAAAAAAAAAH/////gAAAAAAAAAAAAAB/////+AAAAAAAAAAAAAB//////+AAAAAAAAAAAAAf//////AAAAAAAAAAAAAP///////gAAAAAAAAAAAH///////4AAAAAAAAAAAAf///////AAAAAAAAAAAAf///////AAAAAAAAAAAAD///////AAAAAAAAAAAAAB//////AAAAAAAAAAAAAB//////AAAAAAAAAAAAAAD/////AAAAAAAAAAAAAAAP////AAAAAAAAAAAAAAAD////AAAAAAAAAAAAAAAA////AAAAAAAAAAAAAAAAH///AAAAAAAAAAAAAAAAD///AAAAAAAAAAAAAAAAAD//AAAAAAAAAAAAAAAAAA//AAAAAAAAAAAAAAAAAAP/AAAAAAAAAAAAAAAAAAD/AAAAAAAAAAAAAAAAAAB/AAAAAAAAAAAAAAAAAAB8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
+
+let waterCells: Uint8Array | null = null;
+function waterGrid(): Uint8Array {
+  if (waterCells) return waterCells;
+  const bin = atob(WATER_BITS_B64);
+  const cells = new Uint8Array(WATER_GRID_W * WATER_GRID_H);
+  for (let i = 0; i < cells.length; i++) cells[i] = (bin.charCodeAt(i >> 3) >> (7 - (i & 7))) & 1;
+  waterCells = cells;
+  return cells;
+}
+
+function cellBlocked(cx: number, cy: number): boolean {
+  if (cx < 0 || cy < 0 || cx >= WATER_GRID_W || cy >= WATER_GRID_H) return false;
+  return waterGrid()[cy * WATER_GRID_W + cx] === 1;
+}
+
+/** True if map point (x, y) lies in the river / riverbank exclusion zone (optionally expanded by extraMargin map px). */
+export function isWaterAt(x: number, y: number, extraMargin = 0): boolean {
+  const cw = MAP_W / WATER_GRID_W, ch = MAP_H / WATER_GRID_H;
+  if (extraMargin <= 0) return cellBlocked(Math.floor(x / cw), Math.floor(y / ch));
+  const i0 = Math.floor((x - extraMargin) / cw), i1 = Math.floor((x + extraMargin) / cw);
+  const j0 = Math.floor((y - extraMargin) / ch), j1 = Math.floor((y + extraMargin) / ch);
+  for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+    if (!cellBlocked(i, j)) continue;
+    // distance from point to this cell's rectangle
+    const dx = Math.max(i * cw - x, 0, x - (i + 1) * cw);
+    const dy = Math.max(j * ch - y, 0, y - (j + 1) * ch);
+    if (dx * dx + dy * dy <= extraMargin * extraMargin) return true;
+  }
+  return false;
+}
+
+export type MapPlaceKind = 'castle' | 'other';
+
+/**
+ * Rendered footprint of each map object relative to its anchor point (x, y),
+ * in map px, sized for the largest level (castle Lv 25, node tier 5, boss).
+ * Sprites are anchored at 78% of their height, so tall castles reach far upward.
+ */
+export const MAP_FOOTPRINT: Record<MapPlaceKind, { halfW: number; up: number; down: number }> = {
+  castle: { halfW: 100, up: 222, down: 64 },
+  other: { halfW: 62, up: 80, down: 36 },
+};
+
+/** True if the sprite drawn at (x, y) would overlap the river exclusion zone. */
+export function footprintInWater(x: number, y: number, kind: MapPlaceKind): boolean {
+  if (isWaterAt(x, y)) return true;
+  const f = MAP_FOOTPRINT[kind];
+  const cw = MAP_W / WATER_GRID_W, ch = MAP_H / WATER_GRID_H;
+  const i0 = Math.floor((x - f.halfW) / cw), i1 = Math.floor((x + f.halfW) / cw);
+  const j0 = Math.floor((y - f.up) / ch), j1 = Math.floor((y + f.down) / ch);
+  for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) if (cellBlocked(i, j)) return true;
+  return false;
+}
+
+/** Minimum centre-to-centre distance (map px) between map entities. */
+export const MAP_SPACING = {
+  castleCastle: 290,
+  castleOther: 240,
+  otherOther: 150,
+};
+
+export function minSpacing(a: MapPlaceKind, b: MapPlaceKind): number {
+  if (a === 'castle' && b === 'castle') return MAP_SPACING.castleCastle;
+  if (a === 'castle' || b === 'castle') return MAP_SPACING.castleOther;
+  return MAP_SPACING.otherOther;
+}
+
+/** Distance kept from the map edge so sprites stay fully on the map. */
+export const MAP_EDGE_MARGIN: Record<MapPlaceKind, number> = { castle: 120, other: 70 };

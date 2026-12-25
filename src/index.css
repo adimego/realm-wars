@@ -259,19 +259,26 @@ html, body, #root { background: #7cc24a; }
 .map-obj.marcher::before { display: none; }
 .map-obj:active img { transform: scale(.95); }
 .map-obj .tag {
+  position: relative;
+  z-index: 3; /* above the sprite (1) and the ground shadow/smoothing (::before, 0) */
   margin-top: -6px;
-  background: linear-gradient(#fff3c8, #f5cf6e);
-  color: #5a3410;
-  border: 1.5px solid #a8741f;
+  background: #ffe08a;
+  color: #3a2008;
+  border: 1.5px solid #8a5414;
   border-radius: 999px;
   padding: 0 6px;
   font-size: 11px; font-weight: 900; line-height: 15px;
-  box-shadow: 0 1px 2px rgba(60,35,5,.35);
+  box-shadow: 0 1px 2px rgba(60,35,5,.45);
+  opacity: 1;
+  filter: none;
+  mix-blend-mode: normal;
 }
-.map-obj.mine .tag { background: linear-gradient(#7fc0f5, #2f7fc8); color: #fff; border-color: #1b4f80; }
-.map-obj.rival .tag { background: linear-gradient(#ff9a84, #d8432c); color: #fff; border-color: #7a1f10; }
-.map-obj .tag.mon { background: linear-gradient(#e6f5c8, #b9dc7a); border-color: #5f8a24; color: #2f4a10; }
-.map-obj .tag.boss { background: linear-gradient(#d9b3ff, #8e4fd0); color: #fff; border-color: #4e2280; }
+.map-obj.mine .tag { background: #2f7fc8; color: #fff; border-color: #1b4f80; }
+.map-obj.rival .tag { background: #d8432c; color: #fff; border-color: #7a1f10; }
+.map-obj .tag.mon { background: #e3f5b8; border-color: #4f7a1c; color: #233a0a; }
+.map-obj .tag.boss { background: #c79bff; color: #2c0f4a; border-color: #4e2280; }
+/* level pills on nodes and monsters: sit just below the contact shadow / smoothing halo, never inside it */
+.map-obj.node .tag, .map-obj.monster .tag { margin-top: 7px; min-width: 12px; text-align: center; }
 .map-obj.monster img { filter: none; }
 .map-obj.boss img { filter: drop-shadow(0 0 8px rgba(255, 120, 40, .75)); }
 .map-obj.besieged img { filter: drop-shadow(0 0 10px #ff5020); }

@@ -1,5 +1,5 @@
 import type { GameState } from '../sim/types';
-import { newGame, tick } from '../sim/engine';
+import { newGame, tick, sanitizeMapPlacement } from '../sim/engine';
 
 export const SAVE_KEY = 'realm-wars-save-v1';
 
@@ -26,6 +26,8 @@ export function loadGame(storage: StorageLike, now: number): { state: GameState;
   if (!s) return { state: newGame(now), offlineMs: 0, fresh: true };
   const offlineMs = Math.max(0, now - s.lastTick);
   tick(s, now);
+  // Older saves may have castles/nodes/monsters in the river or stacked together.
+  sanitizeMapPlacement(s);
   return { state: s, offlineMs, fresh: false };
 }
 
