@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import './index.css';
 import { loadGame, saveGame, clearSave } from './game/save/save';
 import {
@@ -918,122 +918,214 @@ function RealmPanel({ s, now, act }: { s: GameState; now: number; act: Act }) {
 }
 
 // ---------------- World map ----------------
-function MapView({ s, now, openTarget, act, highlightId, focusReq }: { s: GameState; now: number; openTarget: (id: string, type: 'node' | 'monster' | 'town') => void; act: Act; highlightId?: string | null; focusReq?: { x: number; y: number; n: number } | null }) {
+type MapTargetType = 'node' | 'monster' | 'town';
+type OpenTarget = (id: string, type: MapTargetType) => void;
+
+/**
+ * The simulation mutates GameState in place, so memo comparisons can't rely on object identity.
+ * Each static layer compares a cheap signature of everything it draws instead, which lets the
+ * 500 ms game tick skip re-rendering map objects that haven't changed.
+ */
+const MapNodes = memo(function MapNodes({ s, highlightId, open }: { s: GameState; highlightId?: string | null; open: OpenTarget }) {
+  return (
+    <>
+      {s.nodes.filter((n) => n.respawnAt === null).map((n) => {
+        const w = 62 + n.tier * 9;
+        return (
+          <button key={n.id} className={'map-obj node' + (highlightId === n.id ? ' tutorial-target' : '')} style={{ left: n.x, top: n.y, zIndex: 100 + Math.round(n.y) }} onClick={() => open(n.id, 'node')} aria-label={NODE_NAMES[n.kind] + ' level ' + n.tier}>
+            <img src={asset(NODE_ART[n.kind])} alt="" style={{ width: w }} draggable={false} decoding="async" />
+            <span className={'tag tier-' + n.kind}>{n.tier}{n.gathererMarchId ? ' ⛏' : ''}</span>
+          </button>
+        );
+      })}
+    </>
+  );
+}, (a, b) => a.open === b.open && nodesSig(a.s, a.highlightId) === nodesSig(b.s, b.highlightId));
+
+function nodesSig(s: GameState, highlightId?: string | null) {
+  let out = highlightId ?? '';
+  for (const n of s.nodes) if (n.respawnAt === null) out += '+' + n.id + ',' + n.kind + ',' + n.tier + ',' + n.x + ',' + n.y + ',' + (n.gathererMarchId ? 1 : 0);
+  return out;
+}
+
+const MapMonsters = memo(function MapMonsters({ s, highlightId, open }: { s: GameState; highlightId?: string | null; open: OpenTarget }) {
+  return (
+    <>
+      {s.monsters.filter((m) => m.alive).map((m) => (
+        <button key={m.id} className={'map-obj monster' + (m.boss ? ' boss' : '') + (highlightId === m.id ? ' tutorial-target' : '')} style={{ left: m.x, top: m.y, zIndex: 100 + Math.round(m.y) }} onClick={() => open(m.id, 'monster')} aria-label={m.name + ' level ' + m.level}>
+          <img src={asset(monsterArt(m))} alt="" style={{ width: m.boss ? 124 : Math.round(44 + m.level * 4.2) }} draggable={false} decoding="async" />
+          <span className={'tag' + (m.boss ? ' boss' : ' mon')}>{m.boss ? '👑 ' : ''}{m.level}</span>
+        </button>
+      ))}
+    </>
+  );
+}, (a, b) => a.open === b.open && monstersSig(a.s, a.highlightId) === monstersSig(b.s, b.highlightId));
+
+function monstersSig(s: GameState, highlightId?: string | null) {
+  let out = highlightId ?? '';
+  for (const m of s.monsters) if (m.alive) out += '+' + m.id + ',' + m.kind + ',' + (m.art ?? '') + ',' + (m.boss ? 1 : 0) + ',' + m.level + ',' + m.x + ',' + m.y + ',' + m.name;
+  return out;
+}
+
+const MapTowns = memo(function MapTowns({ s, open }: { s: GameState; open: OpenTarget }) {
+  return (
+    <>
+      {s.towns.map((t) => {
+        const mine = t.owner === 'player';
+        return (
+          <button key={t.id} className={'map-obj ' + (mine ? 'mine' : 'rival') + (t.siegeId ? ' besieged' : '')} style={{ left: t.x, top: t.y, zIndex: 100 + Math.round(t.y) }} onClick={() => open(t.id, 'town')} aria-label={t.name + ', castle level ' + t.buildings.castle}>
+            <img src={asset(mine ? PLAYER_CASTLE_ART : RIVAL_CASTLE_ART)} alt="" style={{ width: 96 + t.buildings.castle * 4 }} draggable={false} decoding="async" />
+            <span className="tag">{mine ? '★ ' : ''}{t.buildings.castle}{t.siegeId ? ' 🔥' : ''}</span>
+          </button>
+        );
+      })}
+    </>
+  );
+}, (a, b) => a.open === b.open && townsSig(a.s) === townsSig(b.s));
+
+function townsSig(s: GameState) {
+  let out = '';
+  for (const t of s.towns) out += '+' + t.id + ',' + t.owner + ',' + t.x + ',' + t.y + ',' + t.buildings.castle + ',' + (t.siegeId ? 1 : 0) + ',' + t.name;
+  return out;
+}
+
+/** March routes and siege rings. Only re-rendered when a route, owner or phase changes. */
+const MapRoutes = memo(function MapRoutes({ s }: { s: GameState }) {
+  return (
+    <svg className="map-svg" width={MAP_W} height={MAP_H}>
+      {s.marches.map((m) => {
+        const mine = m.owner === 'player';
+        const color = mine ? (m.phase === 'returning' ? '#8fd3ff' : '#ffd23a') : '#ff9a80';
+        return (
+          <g key={m.id}>
+            <line className="march-glow" x1={m.sx} y1={m.sy} x2={m.tx} y2={m.ty} stroke={color} strokeWidth={mine ? 12 : 8} strokeLinecap="round" opacity={0.35} />
+            <line className="march-line" x1={m.sx} y1={m.sy} x2={m.tx} y2={m.ty} stroke={color} strokeWidth={mine ? 9 : 6} strokeLinecap="round" opacity={0.98} />
+          </g>
+        );
+      })}
+      {s.sieges.map((g) => {
+        const t = s.towns.find((t) => t.id === g.targetTownId);
+        return t ? <circle key={g.id} cx={t.x} cy={t.y} r={78} fill="none" stroke="#ff5020" strokeWidth={6} strokeDasharray="12 8" opacity={0.9} /> : null;
+      })}
+    </svg>
+  );
+}, (a, b) => routesSig(a.s) === routesSig(b.s));
+
+function routesSig(s: GameState) {
+  let out = '';
+  for (const m of s.marches) out += '+' + m.id + ',' + m.owner + ',' + (m.phase === 'returning' ? 1 : 0) + ',' + m.sx + ',' + m.sy + ',' + m.tx + ',' + m.ty;
+  for (const g of s.sieges) { const t = s.towns.find((t) => t.id === g.targetTownId); out += '+s' + g.id + ',' + (t ? t.x + ',' + t.y : ''); }
+  return out;
+}
+
+type MapViewT = { x: number; y: number; z: number };
+const clampView = (v: MapViewT): MapViewT => ({ z: Math.max(0.35, Math.min(1.6, v.z)), x: Math.max(0, Math.min(MAP_W, v.x)), y: Math.max(0, Math.min(MAP_H, v.y)) });
+
+function MapView({ s, now, openTarget, act, highlightId, focusReq }: { s: GameState; now: number; openTarget: OpenTarget; act: Act; highlightId?: string | null; focusReq?: { x: number; y: number; n: number } | null }) {
   const ref = useRef<HTMLDivElement>(null);
+  const camRef = useRef<HTMLDivElement>(null);
   const p = playerTown(s);
-  const [view, setView] = useState(() => ({ x: p.x, y: p.y, z: 0.8 }));
-  const drag = useRef<{ x: number; y: number; vx: number; vy: number; moved: boolean } | null>(null);
+  // Camera lives in a ref: drags and pinches write the DOM transform directly inside requestAnimationFrame,
+  // so panning and pinching never trigger a React render.
+  const view = useRef<MapViewT>(clampView({ x: p.x, y: p.y, z: 0.8 }));
+  const size = useRef({ w: 800, h: 600 });
+  const raf = useRef(0);
+  const drag = useRef<{ x: number; y: number; vx: number; vy: number } | null>(null);
+  const moved = useRef(false); // survives pointerup so the click that follows a drag can be ignored
   const pointers = useRef(new Map<number, { x: number; y: number }>());
   const pinch = useRef<number | null>(null);
-  const [size, setSize] = useState({ w: 800, h: 600 });
 
-  useEffect(() => {
-    const el = ref.current; if (!el) return;
-    const ro = new ResizeObserver(() => setSize({ w: el.clientWidth, h: el.clientHeight }));
-    ro.observe(el);
-    setSize({ w: el.clientWidth, h: el.clientHeight });
-    return () => ro.disconnect();
+  const applyView = useCallback(() => {
+    raf.current = 0;
+    const el = camRef.current; if (!el) return;
+    const v = view.current, sz = size.current;
+    const tx = sz.w / 2 - v.x * v.z, ty = sz.h / 2 - v.y * v.z;
+    el.style.transform = 'translate3d(' + tx + 'px, ' + ty + 'px, 0) scale(' + v.z + ')';
   }, []);
+  const scheduleView = useCallback(() => {
+    if (!raf.current) raf.current = requestAnimationFrame(applyView);
+  }, [applyView]);
+  const setView = useCallback((next: MapViewT) => { view.current = clampView(next); scheduleView(); }, [scheduleView]);
+
+  useLayoutEffect(() => {
+    const el = ref.current; if (!el) return;
+    size.current = { w: el.clientWidth, h: el.clientHeight };
+    applyView();
+    const ro = new ResizeObserver(() => { size.current = { w: el.clientWidth, h: el.clientHeight }; applyView(); });
+    ro.observe(el);
+    return () => { ro.disconnect(); if (raf.current) cancelAnimationFrame(raf.current); raf.current = 0; };
+  }, [applyView]);
 
   useEffect(() => {
-    if (focusReq) setView((v) => clampView({ ...v, x: focusReq.x, y: focusReq.y }));
+    if (focusReq) setView({ ...view.current, x: focusReq.x, y: focusReq.y });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focusReq?.n]);
 
-  const clampView = (v: { x: number; y: number; z: number }) => ({ z: Math.max(0.35, Math.min(1.6, v.z)), x: Math.max(0, Math.min(MAP_W, v.x)), y: Math.max(0, Math.min(MAP_H, v.y)) });
-  const tx = size.w / 2 - view.x * view.z, ty = size.h / 2 - view.y * view.z;
-
   const onPointerDown = (e: React.PointerEvent) => {
-    (e.target as Element).setPointerCapture?.(e.pointerId);
+    // capture on the pressed element (as before) so the click still lands on the tapped map object
+    try { (e.target as Element).setPointerCapture?.(e.pointerId); } catch { /* ignore */ }
     pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    drag.current = { x: e.clientX, y: e.clientY, vx: view.x, vy: view.y, moved: false };
+    if (pointers.current.size === 1) moved.current = false;
+    const v = view.current;
+    drag.current = { x: e.clientX, y: e.clientY, vx: v.x, vy: v.y };
   };
   const onPointerMove = (e: React.PointerEvent) => {
     if (!pointers.current.has(e.pointerId)) return;
     pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const v = view.current;
     if (pointers.current.size === 2) {
       const [a, b] = [...pointers.current.values()];
       const d = Math.hypot(a.x - b.x, a.y - b.y);
-      if (pinch.current) { const f = d / pinch.current; setView((v) => clampView({ ...v, z: v.z * f })); }
+      if (pinch.current) setView({ ...v, z: v.z * (d / pinch.current) });
       pinch.current = d;
+      moved.current = true;
       return;
     }
     const d = drag.current; if (!d) return;
     const dx = e.clientX - d.x, dy = e.clientY - d.y;
-    if (Math.hypot(dx, dy) > 6) d.moved = true;
-    if (d.moved) setView((v) => clampView({ ...v, x: d.vx - dx / v.z, y: d.vy - dy / v.z }));
+    if (!moved.current && Math.hypot(dx, dy) > 6) moved.current = true;
+    if (moved.current) setView({ ...v, x: d.vx - dx / v.z, y: d.vy - dy / v.z });
   };
   const onPointerUp = (e: React.PointerEvent) => {
     pointers.current.delete(e.pointerId);
     if (pointers.current.size < 2) pinch.current = null;
-    drag.current = null;
+    if (pointers.current.size === 1) {
+      // pinch ended with one finger still down: keep panning from there
+      const [rest] = [...pointers.current.values()];
+      const v = view.current;
+      drag.current = { x: rest.x, y: rest.y, vx: v.x, vy: v.y };
+    } else if (pointers.current.size === 0) drag.current = null;
   };
-  const onWheel = (e: React.WheelEvent) => setView((v) => clampView({ ...v, z: v.z * (e.deltaY < 0 ? 1.1 : 0.9) }));
+  const onWheel = (e: React.WheelEvent) => { const v = view.current; setView({ ...v, z: v.z * (e.deltaY < 0 ? 1.1 : 0.9) }); };
+
+  const openRef = useRef(openTarget);
+  openRef.current = openTarget;
+  const open = useCallback<OpenTarget>((id, type) => { if (!moved.current) openRef.current(id, type); }, []);
 
   const myMarches = s.marches.filter((m) => m.owner === 'player');
 
   return (
     <div className="map" ref={ref} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp} onWheel={onWheel}>
-      <div className="map-world" style={{ width: MAP_W, height: MAP_H, transform: `translate(${tx}px, ${ty}px) scale(${view.z})`, backgroundImage: `url(${asset('map/ground.webp')})` }}>
-        <svg className="map-svg" width={MAP_W} height={MAP_H}>
-          <defs>
-            <filter id="marchGlow" x="-20%" y="-20%" width="140%" height="140%">
-              <feGaussianBlur stdDeviation="5" result="b" />
-              <feMerge><feMergeNode in="b" /><feMergeNode in="SourceGraphic" /></feMerge>
-            </filter>
-          </defs>
+      <div className="map-cam" ref={camRef}>
+        <div className="map-world" style={{ width: MAP_W, height: MAP_H, backgroundImage: 'url(' + asset('map/ground.webp') + ')' }}>
+          <MapRoutes s={s} />
+          <MapNodes s={s} highlightId={highlightId} open={open} />
+          <MapMonsters s={s} highlightId={highlightId} open={open} />
+          <MapTowns s={s} open={open} />
           {s.marches.map((m) => {
+            const f = m.phase === 'gathering' || m.phase === 'besieging' ? 1 : Math.max(0, Math.min(1, (now - m.departAt) / Math.max(1, m.arriveAt - m.departAt)));
+            const x = m.sx + (m.tx - m.sx) * f, y = m.sy + (m.ty - m.sy) * f;
             const mine = m.owner === 'player';
-            const color = mine ? (m.phase === 'returning' ? '#8fd3ff' : '#ffd23a') : '#ff9a80';
             return (
-              <g key={m.id} filter="url(#marchGlow)">
-                <line className="march-glow" x1={m.sx} y1={m.sy} x2={m.tx} y2={m.ty} stroke={color} strokeWidth={mine ? 12 : 8} strokeLinecap="round" opacity={0.35} />
-                <line className="march-line" x1={m.sx} y1={m.sy} x2={m.tx} y2={m.ty} stroke={color} strokeWidth={mine ? 9 : 6} strokeLinecap="round" opacity={0.98} />
-              </g>
+              <div key={m.id} className="map-obj marcher" style={{ left: x, top: y, pointerEvents: 'none', zIndex: 5000 }}>
+                <div className={'march-icon' + (mine ? '' : ' foe')}>
+                  {m.phase === 'gathering' ? '⛏' : m.kind === 'hunt' ? '🏹' : '🛡️'}
+                </div>
+                {mine && <span className="tag">{m.phase === 'gathering' && m.gatherDoneAt ? dur(m.gatherDoneAt - now) : dur(m.arriveAt - now)}</span>}
+              </div>
             );
           })}
-          {s.sieges.map((g) => {
-            const t = s.towns.find((t) => t.id === g.targetTownId);
-            return t ? <circle key={g.id} cx={t.x} cy={t.y} r={78} fill="none" stroke="#ff5020" strokeWidth={6} strokeDasharray="12 8" opacity={0.9} /> : null;
-          })}
-        </svg>
-        {s.nodes.filter((n) => n.respawnAt === null).map((n) => {
-          const w = 62 + n.tier * 9;
-          return (
-            <button key={n.id} className={'map-obj node' + (highlightId === n.id ? ' tutorial-target' : '')} style={{ left: n.x, top: n.y, zIndex: 100 + Math.round(n.y) }} onClick={() => { if (!drag.current?.moved) openTarget(n.id, 'node'); }} aria-label={`${NODE_NAMES[n.kind]} level ${n.tier}`}>
-              <img src={asset(NODE_ART[n.kind])} alt="" style={{ width: w }} draggable={false} />
-              <span className={'tag tier-' + n.kind}>{n.tier}{n.gathererMarchId ? ' ⛏' : ''}</span>
-            </button>
-          );
-        })}
-        {s.monsters.filter((m) => m.alive).map((m) => (
-          <button key={m.id} className={'map-obj monster' + (m.boss ? ' boss' : '') + (highlightId === m.id ? ' tutorial-target' : '')} style={{ left: m.x, top: m.y, zIndex: 100 + Math.round(m.y) }} onClick={() => { if (!drag.current?.moved) openTarget(m.id, 'monster'); }} aria-label={`${m.name} level ${m.level}`}>
-            <img src={asset(monsterArt(m))} alt="" style={{ width: m.boss ? 124 : Math.round(44 + m.level * 4.2) }} draggable={false} />
-            <span className={'tag' + (m.boss ? ' boss' : ' mon')}>{m.boss ? '👑 ' : ''}{m.level}</span>
-          </button>
-        ))}
-        {s.towns.map((t) => {
-          const mine = t.owner === 'player';
-          return (
-            <button key={t.id} className={'map-obj ' + (mine ? 'mine' : 'rival') + (t.siegeId ? ' besieged' : '')} style={{ left: t.x, top: t.y, zIndex: 100 + Math.round(t.y) }} onClick={() => { if (!drag.current?.moved) openTarget(t.id, 'town'); }} aria-label={`${t.name}, castle level ${t.buildings.castle}`}>
-              <img src={asset(mine ? PLAYER_CASTLE_ART : RIVAL_CASTLE_ART)} alt="" style={{ width: 96 + t.buildings.castle * 4 }} draggable={false} />
-              <span className="tag">{mine ? '★ ' : ''}{t.buildings.castle}{t.siegeId ? ' 🔥' : ''}</span>
-            </button>
-          );
-        })}
-        {s.marches.map((m) => {
-          const f = m.phase === 'gathering' || m.phase === 'besieging' ? 1 : Math.max(0, Math.min(1, (now - m.departAt) / Math.max(1, m.arriveAt - m.departAt)));
-          const x = m.sx + (m.tx - m.sx) * f, y = m.sy + (m.ty - m.sy) * f;
-          const mine = m.owner === 'player';
-          return (
-            <div key={m.id} className="map-obj marcher" style={{ left: x, top: y, pointerEvents: 'none', zIndex: 5000 }}>
-              <div className={'march-icon' + (mine ? '' : ' foe')}>
-                {m.phase === 'gathering' ? '⛏' : m.kind === 'hunt' ? '🏹' : '🛡️'}
-              </div>
-              {mine && <span className="tag">{m.phase === 'gathering' && m.gatherDoneAt ? dur(m.gatherDoneAt - now) : dur(m.arriveAt - now)}</span>}
-            </div>
-          );
-        })}
+        </div>
       </div>
       <div className="march-tray">
         {myMarches.map((m) => (
@@ -1045,9 +1137,9 @@ function MapView({ s, now, openTarget, act, highlightId, focusReq }: { s: GameSt
         {s.sieges.filter((g) => g.attacker === 'player').map((g) => <div className="queue-chip" key={g.id}>🔥 Sieging · {dur(g.endsAt - now)}</div>)}
       </div>
       <div className="map-controls" onPointerDown={(e) => e.stopPropagation()}>
-        <button className="iconbtn" onClick={() => setView((v) => clampView({ ...v, z: v.z * 1.2 }))}>＋</button>
-        <button className="iconbtn" onClick={() => setView((v) => clampView({ ...v, z: v.z / 1.2 }))}>－</button>
-        <button className="iconbtn" onClick={() => setView((v) => clampView({ ...v, x: playerTown(s).x, y: playerTown(s).y }))}>🏰</button>
+        <button className="iconbtn" onClick={() => { const v = view.current; setView({ ...v, z: v.z * 1.2 }); }}>＋</button>
+        <button className="iconbtn" onClick={() => { const v = view.current; setView({ ...v, z: v.z / 1.2 }); }}>－</button>
+        <button className="iconbtn" onClick={() => { const v = view.current; const t = playerTown(s); setView({ ...v, x: t.x, y: t.y }); }}>🏰</button>
       </div>
     </div>
   );

@@ -89,6 +89,9 @@ input[type=range] { flex: 1; }
 /* Map */
 .map { position: absolute; inset: 0; overflow: hidden; touch-action: none; cursor: grab; background: #5aa63a; }
 .map-world { position: absolute; left: 0; top: 0; transform-origin: 0 0; background-repeat: repeat; }
+/* camera wrapper: the pan/zoom transform is written here directly (no React render per pointer move).
+   will-change keeps it on its own GPU layer so Safari/Chrome move it without re-rasterizing the map each frame. */
+.map-cam { position: absolute; left: 0; top: 0; transform-origin: 0 0; will-change: transform; -webkit-backface-visibility: hidden; backface-visibility: hidden; }
 .map-obj { position: absolute; transform: translate(-50%, -70%); background: none; border: none; padding: 0; display: flex; flex-direction: column; align-items: center; }
 .map-obj img { filter: drop-shadow(0 4px 2px rgba(0,0,0,.35)); }
 .map-obj .tag { margin-top: -2px; background: rgba(62, 35, 12, .8); color: #fff3d0; border-radius: 8px; padding: 0 5px; font-size: 11px; font-weight: 800; white-space: nowrap; border: 1px solid #e2b25a; }
@@ -284,8 +287,20 @@ html, body, #root { background: #7cc24a; }
 /* level pills on nodes and monsters: sit just below the contact shadow / smoothing halo, never inside it */
 .map-obj.node .tag, .map-obj.monster .tag { margin-top: 7px; min-width: 12px; text-align: center; }
 .map-obj.monster img { filter: none; }
-.map-obj.boss img { filter: drop-shadow(0 0 7px rgba(255, 200, 60, .9)) drop-shadow(0 0 2px rgba(255, 240, 170, .9)); }
-.map-obj.besieged img { filter: drop-shadow(0 0 10px #ff5020); }
+/* boss / siege glows are pre-baked box-free radial halos behind the sprite instead of CSS filters,
+   which force expensive offscreen rasterization of the scaled map layer on iOS Safari */
+.map-obj.boss img { filter: none; }
+.map-obj.boss:not(.tutorial-target)::after {
+  content: ""; position: absolute; left: 50%; top: 42%; width: 135%; aspect-ratio: 1 / 1;
+  transform: translate(-50%, -50%); border-radius: 50%; pointer-events: none; z-index: 0;
+  background: radial-gradient(circle, rgba(255, 214, 80, .62) 0%, rgba(255, 204, 60, .38) 42%, rgba(255, 200, 60, .14) 62%, rgba(255, 200, 60, 0) 76%);
+}
+.map-obj.besieged img { filter: none; }
+.map-obj.besieged:not(.tutorial-target)::after {
+  content: ""; position: absolute; left: 50%; top: 45%; width: 140%; aspect-ratio: 1 / 1;
+  transform: translate(-50%, -50%); border-radius: 50%; pointer-events: none; z-index: 0;
+  background: radial-gradient(circle, rgba(255, 80, 32, .6) 0%, rgba(255, 80, 32, .32) 45%, rgba(255, 80, 32, 0) 74%);
+}
 .march-line { stroke-dasharray: 0.1 22; animation: marchDots 1.1s linear infinite; }
 @keyframes marchDots { to { stroke-dashoffset: -44.1; } }
 .march-icon {
