@@ -1,0 +1,168 @@
+import type { BuildingId } from '../config/buildings';
+import type { UnitId } from '../config/units';
+import type { HeroId, GearSlot, ResearchId } from '../config/heroes';
+import type { Personality } from '../config/ai';
+import type { NodeKind } from '../config/world';
+
+export interface Res { food: number; wood: number; stone: number; gold: number }
+export type Troops = Partial<Record<UnitId, number>>;
+
+export type OwnerId = string; // 'player' or bot id
+
+export interface BuildJob { building: BuildingId; toLevel: number; startedAt: number; endsAt: number }
+export interface TrainJob { unit: UnitId; count: number; startedAt: number; endsAt: number }
+export interface HealJob { troops: Troops; startedAt: number; endsAt: number }
+export interface ResearchJob { research: ResearchId; toLevel: number; startedAt: number; endsAt: number }
+
+export interface Town {
+  id: string;
+  owner: OwnerId;
+  name: string;
+  x: number;
+  y: number;
+  buildings: Record<BuildingId, number>;
+  resources: Res;
+  troops: Troops;
+  wounded: Troops;
+  buildQueue: BuildJob[];
+  trainQueue: TrainJob[];
+  healQueue: HealJob[];
+  researchQueue: ResearchJob[];
+  research: Partial<Record<ResearchId, number>>;
+  /** Siege currently underway against this town, if any. */
+  siegeId: string | null;
+}
+
+/** SECRET bot mind. Never expose to the UI. */
+export interface BotMind {
+  id: string;
+  personality: Personality;
+  /** Local wall-clock hours [0..24). */
+  sleepStart: number;
+  sleepEnd: number;
+  wakeOnAlert: number;
+  nextLoginAt: number;
+  groggyWakeAt: number | null;
+  pendingAlerts: string[];
+  lastActionAt: number;
+}
+
+export interface Hero {
+  id: HeroId;
+  unlocked: boolean;
+  level: number;
+  xp: number;
+  gear: Record<GearSlot, number>;
+  medals: number;
+}
+
+export interface Node {
+  id: string;
+  kind: NodeKind;
+  tier: number;
+  x: number;
+  y: number;
+  amount: number;
+  maxAmount: number;
+  gathererMarchId: string | null;
+  respawnAt: number | null;
+}
+
+export interface Monster {
+  id: string;
+  kind: string;
+  name: string;
+  art: string;
+  level: number;
+  boss: boolean;
+  x: number;
+  y: number;
+  power: number;
+  alive: boolean;
+  respawnAt: number | null;
+}
+
+export type MarchKind = 'gather' | 'hunt' | 'attack' | 'siege' | 'reinforce' | 'scout';
+export type MarchPhase = 'outbound' | 'gathering' | 'returning' | 'besieging';
+
+export interface March {
+  id: string;
+  owner: OwnerId;
+  kind: MarchKind;
+  phase: MarchPhase;
+  fromTownId: string;
+  targetId: string;
+  targetType: 'node' | 'monster' | 'town';
+  sx: number; sy: number; // start
+  tx: number; ty: number; // end
+  departAt: number;
+  arriveAt: number;
+  troops: Troops;
+  heroId: HeroId | null;
+  cargo: Res;
+  gatherStartAt: number | null;
+  gatherDoneAt: number | null;
+  /** For return legs, where the march is heading home. */
+  label: string;
+}
+
+export interface Siege {
+  id: string;
+  attacker: OwnerId;
+  attackerMarchId: string;
+  targetTownId: string;
+  startedAt: number;
+  endsAt: number;
+  troops: Troops;
+  heroId: HeroId | null;
+  relief: { owner: OwnerId; troops: Troops }[];
+  alertedAt: number;
+}
+
+export interface Report {
+  id: string;
+  at: number;
+  kind: 'hunt' | 'battle' | 'gather' | 'siege' | 'info';
+  title: string;
+  lines: string[];
+  win?: boolean;
+}
+
+export interface Speedup { minutes: number; count: number }
+
+export interface Quest {
+  id: string;
+  title: string;
+  desc: string;
+  goal: number;
+  progress: number;
+  claimed: boolean;
+  rewardSpeedupMin: number;
+  reward: Partial<Res>;
+  track: 'upgrade' | 'train' | 'gather' | 'hunt' | 'research' | 'hero';
+}
+
+export interface GameState {
+  version: 1;
+  seed: number;
+  rngState: number;
+  createdAt: number;
+  lastTick: number;
+  speed: number;
+  nextId: number;
+  towns: Town[];
+  bots: BotMind[];
+  heroes: Hero[];
+  energy: number;
+  energyUpdatedAt: number;
+  nodes: Node[];
+  monsters: Monster[];
+  marches: March[];
+  sieges: Siege[];
+  reports: Report[];
+  speedups: number; // total speedup minutes in inventory
+  materials: number;
+  medals: number;
+  quests: Quest[];
+  stats: { hunts: number; gathers: number; upgrades: number; trained: number; researched: number };
+}

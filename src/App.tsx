@@ -1,0 +1,719 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import './index.css';
+import { loadGame, saveGame, clearSave } from './game/save/save';
+import {
+  tick, playerTown, upgradeBuilding, trainTroops, healWounded, startResearch, startMarch, recallMarch, sally, callForAid,
+  unlockHero, craftGear, useSpeedup, claimQuest, buildingCost, buildingTimeMs, researchCost, healCost, storageCap, hospitalCap,
+  marchSlots, energyMax, productionPerHour, travelMs, heroBusy, siegeWeight, MIN, type SpeedupTarget, type MarchRequest,
+} from './game/sim/engine';
+import type { GameState, Troops, MarchKind } from './game/sim/types';
+import { BUILDINGS, BUILDING_IDS, type BuildingId } from './game/config/buildings';
+import { UNITS, UNIT_IDS, type UnitId } from './game/config/units';
+import { HEROES, RESEARCH, RESEARCH_IDS, GEAR_SLOTS, GEAR_NAMES, GEAR_ART, GEAR_MATERIAL_COST, GEAR_GOLD_COST, GEAR_MAX_TIER, heroXpForLevel, type HeroId, type GearSlot, type ResearchId } from './game/config/heroes';
+import { NODE_NAMES, SIEGE, MARCH, MAP_W, MAP_H } from './game/config/world';
+import { asset, RES_ICON, CREDITS } from './ui/assets';
+import { fmt, dur, clock } from './ui/format';
+
+type Screen = 'city' | 'map' | 'heroes' | 'quests' | 'reports';
+type Panel =
+  | { kind: 'building'; id: BuildingId }
+  | { kind: 'credits' }
+  | { kind: 'settings' }
+  | { kind: 'march'; targetId: string; targetType: 'node' | 'monster' | 'town' }
+  | { kind: 'speedups' }
+  | null;
+
+const RES = ['food', 'wood', 'stone', 'gold'] as const;
+
+export default function App() {
+  const [state, setState] = useState<GameState>(() => loadGame(localStorage, Date.now()).state);
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  const [, force] = useState(0);
+  const [screen, setScreen] = useState<Screen>('city');
+  const [panel, setPanel] = useState<Panel>(null);
+  const [toast, setToast] = useState<string | null>(null);
+  const [now, setNow] = useState(Date.now());
+
+  const notify = useCallback((msg: string | null) => {
+    if (!msg) return;
+    setToast(msg);
+    window.setTimeout(() => setToast((t) => (t === msg ? null : t)), 2600);
+  }, []);
+
+  // simulation loop
+  useEffect(() => {
+    const iv = window.setInterval(() => {
+      const t = Date.now();
+      tick(stateRef.current, t);
+      setNow(t);
+      force((x) => x + 1);
+    }, 500);
+    const save = window.setInterval(() => saveGame(localStorage, stateRef.current), 5000);
+    const onHide = () => saveGame(localStorage, stateRef.current);
+    window.addEventListener('beforeunload', onHide);
+    document.addEventListener('visibilitychange', onHide);
+    return () => { clearInterval(iv); clearInterval(save); window.removeEventListener('beforeunload', onHide); document.removeEventListener('visibilitychange', onHide); };
+  }, []);
+
+  const act = useCallback((fn: (s: GameState, now: number) => string | null, okMsg?: string) => {
+    const t = Date.now();
+    tick(stateRef.current, t);
+    const err = fn(stateRef.current, t);
+    if (err) notify(err); else if (okMsg) notify(okMsg);
+    saveGame(localStorage, stateRef.current);
+    force((x) => x + 1);
+    return err;
+  }, [notify]);
+
+  const p = playerTown(state);
+  const unclaimed = state.quests.filter((q) => !q.claimed && q.progress >= q.goal).length;
+  const incoming = state.sieges.filter((g) => p.siegeId === g.id).length;
+
+  return (
+    <div className="app">
+      <div className="topbar">
+        <span className="brand">Realm Wars</span>
+        {RES.map((k) => (
+          <div className="res" key={k} title={`${k}: ${Math.floor(p.resources[k])} / ${storageCap(p)} (+${Math.round(productionPerHour(p, k) * state.speed)}/h)`.replace('\u007f', '')}>
+            <img src={asset(RES_ICON[k])} alt={k} />
+            <span>{fmt(p.resources[k])}<small>+{fmt(productionPerHour(p, k) * state.speed)}/h</small></span>
+          </div>
+        ))}
+        <div className="res" title="Hero energy (used for hunts)">
+          <span style={{ fontSize: 18 }}>⚡</span>
+          <span>{Math.floor(state.energy)}/{energyMax(state)}<small>energy</small></span>
+        </div>
+        <div className="spacer" />
+        <button className="iconbtn" onClick={() => setPanel({ kind: 'speedups' })} title="Speedups (earned in play)">⏩ {state.speedups}m</button>
+        <button className="iconbtn" onClick={() => setPanel({ kind: 'settings' })} title="Settings">☰</button>
+      </div>
+      <div className="stage">
+        {screen === 'city' && <CityView s={state} now={now} open={(id) => setPanel({ kind: 'building', id })} />}
+        {screen === 'map' && <MapView s={state} now={now} openTarget={(targetId, targetType) => setPanel({ kind: 'march', targetId, targetType })} act={act} />}
+        {screen === 'heroes' && <HeroesScreen s={state} act={act} />}
+        {screen === 'quests' && <QuestsScreen s={state} act={act} />}
+        {screen === 'reports' && <ReportsScreen s={state} />}
+        {toast && <div className="toast">{toast}</div>}
+        {incoming > 0 && screen !== 'city' && <div className="toast" style={{ top: 44, background: 'rgba(150,30,20,.92)' }}>Your castle is under siege!</div>}
+
+        {panel?.kind === 'building' && <BuildingPanel s={state} now={now} id={panel.id} close={() => setPanel(null)} act={act} />}
+        {panel?.kind === 'march' && <TargetPanel s={state} now={now} targetId={panel.targetId} targetType={panel.targetType} close={() => setPanel(null)} act={act} />}
+        {panel?.kind === 'credits' && <CreditsModal close={() => setPanel(null)} />}
+        {panel?.kind === 'speedups' && <SpeedupsModal s={state} now={now} close={() => setPanel(null)} act={act} />}
+        {panel?.kind === 'settings' && (
+          <Modal title="Settings" close={() => setPanel(null)}>
+            <p>Realm Wars is a single-player strategy game. Rival castles are run by computer players. There are no purchases: every speedup and boost is earned by hunting monsters, completing quests and winning battles.</p>
+            <p className="muted">World speed: Standard (1 real minute = {state.speed} game minutes). Progress continues while you are away.</p>
+            <div className="row">
+              <button className="btn gold" onClick={() => setPanel({ kind: 'credits' })}>Art Credits</button>
+              <button className="btn red" onClick={() => { if (confirm('Start a new realm? Your current progress will be lost.')) { clearSave(localStorage); setState(loadGame(localStorage, Date.now()).state); setPanel(null); } }}>New Game</button>
+            </div>
+          </Modal>
+        )}
+      </div>
+      <div className="navbar">
+        {([['city', '🏰 City'], ['map', '🗺️ World Map'], ['heroes', '🦸 Heroes'], ['quests', '📜 Quests'], ['reports', '📋 Reports']] as [Screen, string][]).map(([id, label]) => (
+          <button key={id} className={'navbtn' + (screen === id ? ' active' : '')} onClick={() => setScreen(id)}>
+            {label}
+            {id === 'quests' && unclaimed > 0 && <span className="badge">{unclaimed}</span>}
+            {id === 'city' && incoming > 0 && <span className="badge">!</span>}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+type Act = (fn: (s: GameState, now: number) => string | null, okMsg?: string) => string | null;
+
+function Modal({ title, close, children, icon }: { title: string; close: () => void; children: React.ReactNode; icon?: string }) {
+  return (
+    <div className="panel-back" onClick={close}>
+      <div className="panel" onClick={(e) => e.stopPropagation()}>
+        <div className="panel-head">
+          {icon && <img src={asset(icon)} alt="" />}
+          <h2>{title}</h2>
+          <button className="close" onClick={close}>✕</button>
+        </div>
+        <div className="panel-body">{children}</div>
+      </div>
+    </div>
+  );
+}
+
+function Cost({ s, cost }: { s: GameState; cost: Partial<Record<(typeof RES)[number], number>> }) {
+  const p = playerTown(s);
+  return (
+    <span>
+      {RES.filter((k) => (cost[k] ?? 0) > 0).map((k) => (
+        <span key={k} className={'cost' + (p.resources[k] < (cost[k] ?? 0) ? ' lack' : '')}><img src={asset(RES_ICON[k])} alt={k} />{fmt(cost[k] ?? 0)}</span>
+      ))}
+    </span>
+  );
+}
+
+function Progress({ from, to, now, cls }: { from: number; to: number; now: number; cls?: string }) {
+  const f = Math.max(0, Math.min(1, (now - from) / Math.max(1, to - from)));
+  return <div className={'bar ' + (cls ?? '')}><div style={{ width: f * 100 + '%' }} /></div>;
+}
+
+// ---------------- City ----------------
+const CITY_POS: Record<BuildingId, { x: number; y: number }> = {
+  castle: { x: 50, y: 40 }, farm: { x: 22, y: 64 }, lumber: { x: 78, y: 62 }, quarry: { x: 24, y: 30 }, goldmine: { x: 76, y: 28 },
+  barracks: { x: 34, y: 80 }, hospital: { x: 66, y: 80 }, academy: { x: 13, y: 47 }, herohall: { x: 87, y: 45 }, walls: { x: 50, y: 90 },
+};
+
+function CityView({ s, now, open }: { s: GameState; now: number; open: (id: BuildingId) => void }) {
+  const p = playerTown(s);
+  const queues: string[] = [];
+  for (const j of p.buildQueue) queues.push(`🔨 ${BUILDINGS[j.building].name} → Lv ${j.toLevel} · ${dur(j.endsAt - now)}`);
+  for (const j of p.trainQueue) queues.push(`⚔️ Training ${j.count} ${UNITS[j.unit].name} · ${dur(j.endsAt - now)}`);
+  for (const j of p.healQueue) queues.push(`✚ Healing · ${dur(j.endsAt - now)}`);
+  for (const j of p.researchQueue) queues.push(`📚 ${RESEARCH[j.research].name} → Lv ${j.toLevel} · ${dur(j.endsAt - now)}`);
+  const siege = p.siegeId ? s.sieges.find((g) => g.id === p.siegeId) : undefined;
+  const decor = [
+    { art: 'map/tree2.png', x: 8, y: 20, w: 9 }, { art: 'map/tree1.png', x: 92, y: 18, w: 6 }, { art: 'map/tree2.png', x: 90, y: 86, w: 9 },
+    { art: 'map/tree1.png', x: 10, y: 88, w: 6 }, { art: 'map/well.png', x: 50, y: 64, w: 7 }, { art: 'map/rocks.png', x: 40, y: 20, w: 6 },
+    { art: 'map/logs.png', x: 64, y: 52, w: 5 }, { art: 'map/tent.png', x: 36, y: 52, w: 8 },
+  ];
+  return (
+    <div className="city">
+      <div className="city-ground" style={{ backgroundImage: `url(${asset('map/ground.jpg')})` }} />
+      {decor.map((d, i) => <img key={i} className="decor" src={asset(d.art)} alt="" style={{ left: d.x + '%', top: d.y + '%', width: d.w + '%' }} />)}
+      {BUILDING_IDS.map((id) => {
+        const def = BUILDINGS[id];
+        const lvl = p.buildings[id];
+        const pos = CITY_POS[id];
+        const working = p.buildQueue.some((j) => j.building === id);
+        const scale = 1 + Math.min(0.35, lvl * 0.025);
+        const w = 15 * def.size * scale;
+        return (
+          <button key={id} className="bldg" style={{ left: pos.x + '%', top: pos.y + '%', width: w + '%' }} onClick={() => open(id)} aria-label={def.name}>
+            {lvl >= 5 && <img className="prop" src={asset('map/bannerwall.png')} alt="" style={{ width: '45%', left: '-18%', bottom: '18%' }} />}
+            <img className="sprite" src={asset(def.art)} alt={def.name} />
+            {lvl >= 10 && <img className="prop" src={asset('map/tower.png')} alt="" style={{ width: '38%', right: '-16%', bottom: '20%' }} />}
+            {working && <span className="working">🔨</span>}
+            <span className="label">{def.name} <span className="lvl">{lvl}</span></span>
+          </button>
+        );
+      })}
+      <div className="city-queues">
+        {siege && <div className="queue-chip" style={{ background: 'rgba(150,30,20,.9)' }}>🔥 Under siege · falls in {dur(siege.endsAt - now)}</div>}
+        {queues.map((q, i) => <div className="queue-chip" key={i}>{q}</div>)}
+      </div>
+    </div>
+  );
+}
+
+function BuildingPanel({ s, now, id, close, act }: { s: GameState; now: number; id: BuildingId; close: () => void; act: Act }) {
+  const p = playerTown(s);
+  const def = BUILDINGS[id];
+  const lvl = p.buildings[id];
+  const hasAction = ['barracks', 'hospital', 'academy', 'herohall', 'castle', 'walls'].includes(id);
+  const [tab, setTab] = useState<'upgrade' | 'action'>(hasAction && id !== 'castle' && id !== 'walls' ? 'action' : 'upgrade');
+  const to = lvl + 1;
+  const cost = buildingCost(id, to);
+  const time = buildingTimeMs(s, p, id, to);
+  const job = p.buildQueue[0];
+  const actionLabel: Record<string, string> = { barracks: 'Train', hospital: 'Heal', academy: 'Research', herohall: 'Heroes', castle: 'Realm', walls: 'Defense' };
+  return (
+    <div className="panel-back" onClick={close}>
+      <div className="panel" onClick={(e) => e.stopPropagation()}>
+        <div className="panel-head">
+          <img src={asset(def.art)} alt="" />
+          <div><h2>{def.name}</h2><div className="muted" style={{ color: '#ffe9b8' }}>Level {lvl}</div></div>
+          <button className="close" onClick={close}>✕</button>
+        </div>
+        {hasAction && (
+          <div className="tabs">
+            <button className={'tab' + (tab === 'action' ? ' active' : '')} onClick={() => setTab('action')}>{actionLabel[id]}</button>
+            <button className={'tab' + (tab === 'upgrade' ? ' active' : '')} onClick={() => setTab('upgrade')}>Upgrade</button>
+          </div>
+        )}
+        <div className="panel-body">
+          {tab === 'upgrade' || !hasAction ? (
+            <>
+              <p>{def.desc}</p>
+              {def.produces && <p>Production: <b>{fmt(productionPerHour(p, def.produces) * s.speed)}</b> {def.produces} per hour{p.siegeId ? ' (reduced while besieged)' : ''}.</p>}
+              {id === 'hospital' && <p>Beds: <b>{hospitalCap(p)}</b></p>}
+              {lvl >= def.maxLevel ? <p>Maximum level reached.</p> : (
+                <div className="card">
+                  <div className="row between"><b>Upgrade to level {to}</b><span>⏱ {dur(time)}</span></div>
+                  <div style={{ margin: '6px 0' }}><Cost s={s} cost={cost} /></div>
+                  {job ? (
+                    <div>
+                      <div className="muted">Building {BUILDINGS[job.building].name} → Lv {job.toLevel} · {dur(job.endsAt - now)}</div>
+                      <Progress from={job.startedAt} to={job.endsAt} now={now} />
+                    </div>
+                  ) : (
+                    <button className="btn" onClick={() => act((st, t) => upgradeBuilding(st, 'player', id, t), 'Construction started')}>Upgrade</button>
+                  )}
+                </div>
+              )}
+            </>
+          ) : id === 'barracks' ? <TrainPanel s={s} now={now} act={act} />
+            : id === 'hospital' ? <HealPanel s={s} now={now} act={act} />
+            : id === 'academy' ? <ResearchPanel s={s} now={now} act={act} />
+            : id === 'herohall' ? <HeroHallPanel s={s} />
+            : <RealmPanel s={s} now={now} act={act} />}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function TrainPanel({ s, now, act }: { s: GameState; now: number; act: Act }) {
+  const p = playerTown(s);
+  const [qty, setQty] = useState<Partial<Record<UnitId, number>>>({});
+  const job = p.trainQueue[0];
+  return (
+    <>
+      {job && <div className="card"><div className="muted">Training {job.count} {UNITS[job.unit].name} · {dur(job.endsAt - now)}</div><Progress from={job.startedAt} to={job.endsAt} now={now} cls="green" /></div>}
+      {UNIT_IDS.map((u) => {
+        const d = UNITS[u];
+        const locked = p.buildings.barracks < d.barracksLevel;
+        const q = qty[u] ?? 10;
+        return (
+          <div className="card" key={u}>
+            <div className="row between"><b>{d.name}</b><span className="muted">Owned: {p.troops[u] ?? 0} · T{d.tier}</span></div>
+            <div className="muted">Atk {d.attack} · Def {d.defense} · Carry {d.carry} · Speed {d.speed}{d.siege ? ` · Siege weight ${d.siege}` : ''}</div>
+            {locked ? <div className="muted">Requires Barracks level {d.barracksLevel}</div> : (
+              <>
+                <div style={{ margin: '4px 0' }}><Cost s={s} cost={{ food: d.cost.food * q, wood: d.cost.wood * q, stone: d.cost.stone * q, gold: d.cost.gold * q }} /></div>
+                <div className="row">
+                  <input type="number" min={1} value={q} onChange={(e) => setQty({ ...qty, [u]: Math.max(1, Math.floor(+e.target.value || 1)) })} />
+                  <span className="muted">⏱ {dur(((d.minutes * q) / s.speed) * MIN)}</span>
+                  <button className="btn small" disabled={!!job} onClick={() => act((st, t) => trainTroops(st, 'player', u, q, t), 'Training started')}>Train</button>
+                </div>
+              </>
+            )}
+          </div>
+        );
+      })}
+    </>
+  );
+}
+
+function HealPanel({ s, now, act }: { s: GameState; now: number; act: Act }) {
+  const p = playerTown(s);
+  const wounded = UNIT_IDS.reduce((a, u) => a + (p.wounded[u] ?? 0), 0);
+  const job = p.healQueue[0];
+  return (
+    <>
+      <p>Most troops lost in hunts and battles are wounded, not killed. Wounded troops wait here for healing. Beds: <b>{hospitalCap(p)}</b>. If the Hospital is full, extra wounded are lost.</p>
+      <div className="card">
+        <b>Wounded: {wounded}</b>
+        <div className="muted">{UNIT_IDS.filter((u) => (p.wounded[u] ?? 0) > 0).map((u) => `${p.wounded[u]} ${UNITS[u].name}`).join(', ') || 'None'}</div>
+        {wounded > 0 && <div style={{ marginTop: 4 }}>Heal cost: <Cost s={s} cost={healCost(p.wounded)} /></div>}
+      </div>
+      {job ? <div className="card"><div className="muted">Healing {UNIT_IDS.reduce((a, u) => a + (job.troops[u] ?? 0), 0)} troops · {dur(job.endsAt - now)}</div><Progress from={job.startedAt} to={job.endsAt} now={now} cls="green" /></div>
+        : <button className="btn" disabled={wounded === 0} onClick={() => act((st, t) => healWounded(st, 'player', t), 'Healing started')}>Heal all</button>}
+    </>
+  );
+}
+
+function ResearchPanel({ s, now, act }: { s: GameState; now: number; act: Act }) {
+  const p = playerTown(s);
+  const job = p.researchQueue[0];
+  return (
+    <>
+      {job && <div className="card"><div className="muted">Researching {RESEARCH[job.research].name} → Lv {job.toLevel} · {dur(job.endsAt - now)}</div><Progress from={job.startedAt} to={job.endsAt} now={now} cls="green" /></div>}
+      {RESEARCH_IDS.map((r: ResearchId) => {
+        const d = RESEARCH[r];
+        const lvl = p.research[r] ?? 0;
+        const to = lvl + 1;
+        const locked = p.buildings.academy < d.academyLevel || p.buildings.academy < to - 1;
+        return (
+          <div className="card" key={r}>
+            <div className="row between"><b>{d.name}</b><span className="muted">Lv {lvl}/{d.maxLevel}</span></div>
+            <div className="muted">{d.desc}</div>
+            {lvl < d.maxLevel && (locked ? <div className="muted">Requires Academy level {Math.max(d.academyLevel, to - 1)}</div> : (
+              <div className="row between" style={{ marginTop: 4 }}>
+                <Cost s={s} cost={researchCost(r, to)} />
+                <span className="row"><span className="muted">⏱ {dur(((d.baseMinutes * Math.pow(1.4, to - 1)) / s.speed) * MIN)}</span>
+                  <button className="btn small" disabled={!!job} onClick={() => act((st, t) => startResearch(st, 'player', r, t), 'Research started')}>Research</button></span>
+              </div>
+            ))}
+          </div>
+        );
+      })}
+    </>
+  );
+}
+
+function HeroHallPanel({ s }: { s: GameState }) {
+  const p = playerTown(s);
+  return (
+    <>
+      <p>Hero energy: <b>{Math.floor(s.energy)}/{energyMax(s)}</b>. Hero medals: <b>{s.medals}</b>. Gear materials: <b>{s.materials}</b>.</p>
+      {s.heroes.map((h) => {
+        const d = HEROES[h.id];
+        return (
+          <div className={'card hero-card' + (h.unlocked ? '' : ' locked')} key={h.id}>
+            <img className="portrait" src={asset(d.art)} alt={d.name} />
+            <div style={{ flex: 1 }}>
+              <b>{d.name}</b> <span className="muted">{d.title}</span>
+              {h.unlocked ? <div className="muted">Level {h.level} · XP {Math.floor(h.xp)}/{heroXpForLevel(h.level)} {heroBusy(s, 'player', h.id) ? '· marching' : ''}</div>
+                : <div className="muted">Locked · unlock with {d.medalsToUnlock} hero medals (earned by hunting)</div>}
+            </div>
+          </div>
+        );
+      })}
+      <p className="muted">Open the Heroes tab to level details, unlock heroes and craft gear. Hero Hall level {p.buildings.herohall}.</p>
+    </>
+  );
+}
+
+function RealmPanel({ s, now, act }: { s: GameState; now: number; act: Act }) {
+  const p = playerTown(s);
+  const siege = p.siegeId ? s.sieges.find((g) => g.id === p.siegeId) : undefined;
+  const mine = s.towns.filter((t) => t.owner === 'player');
+  return (
+    <>
+      <p>March slots: <b>{s.marches.filter((m) => m.owner === 'player' && m.phase !== 'returning').length + s.sieges.filter((g) => g.attacker === 'player').length}/{marchSlots(s, 'player')}</b>. Storage per resource: <b>{fmt(storageCap(p))}</b>.</p>
+      <p>Castles held: <b>{mine.length}</b></p>
+      {siege && (
+        <div className="card" style={{ borderColor: '#e2503b' }}>
+          <b>🔥 Your castle is under siege!</b>
+          <div className="muted">Falls in {dur(siege.endsAt - now)}. Besiegers: {UNIT_IDS.filter((u) => (siege.troops[u] ?? 0) > 0).map((u) => `${siege.troops[u]} ${UNITS[u].name}`).join(', ')}. Relief forces: {siege.relief.length}.</div>
+          <Progress from={siege.startedAt} to={siege.endsAt} now={now} cls="red" />
+          <div className="row" style={{ marginTop: 6 }}>
+            <button className="btn red small" onClick={() => act((st, t) => sally(st, 'player', t))}>Sally out</button>
+            <button className="btn blue small" onClick={() => act((st, t) => callForAid(st, 'player', t), 'Messengers sent')}>Call for aid</button>
+          </div>
+        </div>
+      )}
+      <p className="muted">Send relief to a besieged castle from the World Map.</p>
+    </>
+  );
+}
+
+// ---------------- World map ----------------
+function MapView({ s, now, openTarget, act }: { s: GameState; now: number; openTarget: (id: string, type: 'node' | 'monster' | 'town') => void; act: Act }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const p = playerTown(s);
+  const [view, setView] = useState(() => ({ x: p.x, y: p.y, z: 0.8 }));
+  const drag = useRef<{ x: number; y: number; vx: number; vy: number; moved: boolean } | null>(null);
+  const pointers = useRef(new Map<number, { x: number; y: number }>());
+  const pinch = useRef<number | null>(null);
+  const [size, setSize] = useState({ w: 800, h: 600 });
+
+  useEffect(() => {
+    const el = ref.current; if (!el) return;
+    const ro = new ResizeObserver(() => setSize({ w: el.clientWidth, h: el.clientHeight }));
+    ro.observe(el);
+    setSize({ w: el.clientWidth, h: el.clientHeight });
+    return () => ro.disconnect();
+  }, []);
+
+  const clampView = (v: { x: number; y: number; z: number }) => ({ z: Math.max(0.35, Math.min(1.6, v.z)), x: Math.max(0, Math.min(MAP_W, v.x)), y: Math.max(0, Math.min(MAP_H, v.y)) });
+  const tx = size.w / 2 - view.x * view.z, ty = size.h / 2 - view.y * view.z;
+
+  const onPointerDown = (e: React.PointerEvent) => {
+    (e.target as Element).setPointerCapture?.(e.pointerId);
+    pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    drag.current = { x: e.clientX, y: e.clientY, vx: view.x, vy: view.y, moved: false };
+  };
+  const onPointerMove = (e: React.PointerEvent) => {
+    if (!pointers.current.has(e.pointerId)) return;
+    pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pointers.current.size === 2) {
+      const [a, b] = [...pointers.current.values()];
+      const d = Math.hypot(a.x - b.x, a.y - b.y);
+      if (pinch.current) { const f = d / pinch.current; setView((v) => clampView({ ...v, z: v.z * f })); }
+      pinch.current = d;
+      return;
+    }
+    const d = drag.current; if (!d) return;
+    const dx = e.clientX - d.x, dy = e.clientY - d.y;
+    if (Math.hypot(dx, dy) > 6) d.moved = true;
+    if (d.moved) setView((v) => clampView({ ...v, x: d.vx - dx / v.z, y: d.vy - dy / v.z }));
+  };
+  const onPointerUp = (e: React.PointerEvent) => {
+    pointers.current.delete(e.pointerId);
+    if (pointers.current.size < 2) pinch.current = null;
+    drag.current = null;
+  };
+  const onWheel = (e: React.WheelEvent) => setView((v) => clampView({ ...v, z: v.z * (e.deltaY < 0 ? 1.1 : 0.9) }));
+
+  const decor = useMemo(() => {
+    let seed = s.seed || 1;
+    const r = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+    const arts = ['map/tree2.png', 'map/tree1.png', 'map/tree2.png', 'map/rocks.png', 'map/logs.png'];
+    return Array.from({ length: 90 }, () => ({ x: r() * MAP_W, y: r() * MAP_H, art: arts[Math.floor(r() * arts.length)], w: 40 + r() * 50 }));
+  }, [s.seed]);
+
+  const myMarches = s.marches.filter((m) => m.owner === 'player');
+
+  return (
+    <div className="map" ref={ref} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp} onWheel={onWheel}>
+      <div className="map-world" style={{ width: MAP_W, height: MAP_H, transform: `translate(${tx}px, ${ty}px) scale(${view.z})`, backgroundImage: `url(${asset('map/grass.jpg')})`, backgroundSize: '520px auto' }}>
+        {decor.map((d, i) => <img key={i} className="decor-map" src={asset(d.art)} alt="" style={{ left: d.x, top: d.y, width: d.w }} />)}
+        <svg className="map-svg" width={MAP_W} height={MAP_H}>
+          {s.marches.map((m) => {
+            const mine = m.owner === 'player';
+            const color = mine ? (m.phase === 'returning' ? '#6cc4f7' : '#ffe27a') : '#ff8a70';
+            return <line key={m.id} className="march-line" x1={m.sx} y1={m.sy} x2={m.tx} y2={m.ty} stroke={color} strokeWidth={mine ? 5 : 3} strokeLinecap="round" opacity={0.9} />;
+          })}
+          {s.sieges.map((g) => {
+            const t = s.towns.find((t) => t.id === g.targetTownId);
+            return t ? <circle key={g.id} cx={t.x} cy={t.y} r={70} fill="none" stroke="#ff5020" strokeWidth={6} strokeDasharray="12 8" /> : null;
+          })}
+        </svg>
+        {s.nodes.filter((n) => n.respawnAt === null).map((n) => {
+          const art = n.kind === 'food' ? 'city/farm.png' : n.kind === 'wood' ? 'map/logs.png' : n.kind === 'stone' ? 'map/rocks.png' : 'city/goldmine.png';
+          const w = 44 + n.tier * 8;
+          return (
+            <button key={n.id} className="map-obj" style={{ left: n.x, top: n.y }} onClick={() => { if (!drag.current?.moved) openTarget(n.id, 'node'); }}>
+              <img src={asset(art)} alt="" style={{ width: w }} />
+              <span className="tag">{NODE_NAMES[n.kind]} {n.tier}{n.gathererMarchId ? ' ⛏' : ''}</span>
+            </button>
+          );
+        })}
+        {s.monsters.filter((m) => m.alive).map((m) => (
+          <button key={m.id} className="map-obj" style={{ left: m.x, top: m.y }} onClick={() => openTarget(m.id, 'monster')}>
+            <img src={asset(m.art)} alt="" style={{ width: m.boss ? 110 : 40 + m.level * 8 }} />
+            <span className="tag" style={m.boss ? { background: 'rgba(110,30,140,.9)' } : undefined}>{m.boss ? '👑 ' : ''}{m.name} {m.level}</span>
+          </button>
+        ))}
+        {s.towns.map((t) => {
+          const mine = t.owner === 'player';
+          return (
+            <button key={t.id} className={'map-obj ' + (mine ? 'mine' : 'rival') + (t.siegeId ? ' besieged' : '')} style={{ left: t.x, top: t.y }} onClick={() => openTarget(t.id, 'town')}>
+              <img src={asset(mine ? 'city/castle.png' : 'map/botcastle.png')} alt="" style={{ width: 70 + t.buildings.castle * 4 }} />
+              <span className="tag">{t.name} {t.buildings.castle}{t.siegeId ? ' 🔥' : ''}</span>
+            </button>
+          );
+        })}
+        {s.marches.map((m) => {
+          const f = m.phase === 'gathering' || m.phase === 'besieging' ? 1 : Math.max(0, Math.min(1, (now - m.departAt) / Math.max(1, m.arriveAt - m.departAt)));
+          const x = m.sx + (m.tx - m.sx) * f, y = m.sy + (m.ty - m.sy) * f;
+          const mine = m.owner === 'player';
+          return (
+            <div key={m.id} className="map-obj" style={{ left: x, top: y, pointerEvents: 'none' }}>
+              <div style={{ width: 26, height: 26, borderRadius: '50%', background: mine ? '#ffe27a' : '#ff8a70', border: '3px solid #5e3314', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 14 }}>
+                {m.phase === 'gathering' ? '⛏' : m.kind === 'hunt' ? '🏹' : '🛡️'}
+              </div>
+              {mine && <span className="tag">{m.phase === 'gathering' && m.gatherDoneAt ? dur(m.gatherDoneAt - now) : dur(m.arriveAt - now)}</span>}
+            </div>
+          );
+        })}
+      </div>
+      <div className="march-tray">
+        {myMarches.map((m) => (
+          <div className="queue-chip row" key={m.id}>
+            <span>{m.kind} · {m.phase} · {m.phase === 'gathering' && m.gatherDoneAt ? dur(m.gatherDoneAt - now) : m.phase === 'besieging' ? '' : dur(m.arriveAt - now)}</span>
+            {m.phase !== 'returning' && m.phase !== 'besieging' && <button className="btn small red" onPointerDown={(e) => e.stopPropagation()} onClick={() => act((st, t) => recallMarch(st, 'player', m.id, t))}>Recall</button>}
+          </div>
+        ))}
+        {s.sieges.filter((g) => g.attacker === 'player').map((g) => <div className="queue-chip" key={g.id}>🔥 Sieging · {dur(g.endsAt - now)}</div>)}
+      </div>
+      <div className="map-controls" onPointerDown={(e) => e.stopPropagation()}>
+        <button className="iconbtn" onClick={() => setView((v) => clampView({ ...v, z: v.z * 1.2 }))}>＋</button>
+        <button className="iconbtn" onClick={() => setView((v) => clampView({ ...v, z: v.z / 1.2 }))}>－</button>
+        <button className="iconbtn" onClick={() => setView((v) => clampView({ ...v, x: playerTown(s).x, y: playerTown(s).y }))}>🏰</button>
+      </div>
+    </div>
+  );
+}
+
+function TargetPanel({ s, now, targetId, targetType, close, act }: { s: GameState; now: number; targetId: string; targetType: 'node' | 'monster' | 'town'; close: () => void; act: Act }) {
+  const p = playerTown(s);
+  const [troops, setTroops] = useState<Troops>(() => ({ militia: p.troops.militia ?? 0 }));
+  const unlocked = s.heroes.filter((h) => h.unlocked);
+  const [hero, setHero] = useState<HeroId | null>(unlocked.find((h) => !heroBusy(s, 'player', h.id))?.id ?? null);
+  const node = targetType === 'node' ? s.nodes.find((n) => n.id === targetId) : undefined;
+  const mon = targetType === 'monster' ? s.monsters.find((m) => m.id === targetId) : undefined;
+  const town = targetType === 'town' ? s.towns.find((t) => t.id === targetId) : undefined;
+  const pos = node ?? mon ?? town;
+  if (!pos) return null;
+  const dist = Math.hypot(pos.x - p.x, pos.y - p.y);
+  const chosen: Troops = {};
+  for (const u of UNIT_IDS) if ((troops[u] ?? 0) > 0) chosen[u] = troops[u];
+  const travel = travelMs(s, 'player', dist, chosen, hero ? s.heroes.find((h) => h.id === hero) : undefined);
+  const send = (kind: MarchKind) => {
+    const err = act((st, t) => startMarch(st, 'player', { kind, targetId, troops: chosen, heroId: hero } as MarchRequest, t), 'March departed');
+    if (!err) close();
+  };
+  const title = node ? `${NODE_NAMES[node.kind]} · Level ${node.tier}` : mon ? `${mon.name} · Level ${mon.level}` : town!.name;
+  const icon = node ? (node.kind === 'food' ? 'city/farm.png' : node.kind === 'wood' ? 'map/logs.png' : node.kind === 'stone' ? 'map/rocks.png' : 'city/goldmine.png') : mon ? mon.art : town!.owner === 'player' ? 'city/castle.png' : 'map/botcastle.png';
+  const mine = town?.owner === 'player';
+  const townSiege = town?.siegeId ? s.sieges.find((g) => g.id === town.siegeId) : undefined;
+  return (
+    <Modal title={title} close={close} icon={icon}>
+      {node && <p>Resources left: <b>{fmt(node.amount)}</b> / {fmt(node.maxAmount)}. {node.gathererMarchId ? 'Someone is gathering here.' : 'Unoccupied.'}</p>}
+      {mon && <p>Power: <b>{fmt(mon.power)}</b>. {mon.boss ? 'Boss: bigger rewards, costs ' + MARCH.bossEnergy + ' hero energy.' : 'Hunts cost ' + MARCH.huntEnergy + ' hero energy.'} Rewards: hero XP, resources, gear materials, medals and speedups.</p>}
+      {town && !mine && <p>Castle level {town.buildings.castle}, walls level {town.buildings.walls}.{townSiege ? ' Currently under siege.' : ''}</p>}
+      {town && mine && townSiege && (
+        <div className="card"><b>Under siege · falls in {dur(townSiege.endsAt - now)}</b>
+          <div className="row" style={{ marginTop: 6 }}>
+            <button className="btn red small" onClick={() => act((st, t) => sally(st, 'player', t))}>Sally out</button>
+            <button className="btn blue small" onClick={() => act((st, t) => callForAid(st, 'player', t), 'Messengers sent')}>Call for aid</button>
+          </div>
+        </div>
+      )}
+      {town && mine && !townSiege ? <p>This is your castle.</p> : (
+        <>
+          <div className="card">
+            <b>Troops</b>
+            {UNIT_IDS.filter((u) => (p.troops[u] ?? 0) > 0).map((u) => (
+              <div className="row" key={u} style={{ marginTop: 4 }}>
+                <span style={{ width: 110 }}>{UNITS[u].name} <span className="muted">/{p.troops[u]}</span></span>
+                <input type="range" min={0} max={p.troops[u]} value={troops[u] ?? 0} onChange={(e) => setTroops({ ...troops, [u]: +e.target.value })} />
+                <input type="number" min={0} max={p.troops[u]} value={troops[u] ?? 0} onChange={(e) => setTroops({ ...troops, [u]: Math.max(0, Math.min(p.troops[u] ?? 0, Math.floor(+e.target.value || 0))) })} />
+              </div>
+            ))}
+            <div className="row" style={{ marginTop: 6 }}>
+              <button className="btn small gold" onClick={() => { const all: Troops = {}; for (const u of UNIT_IDS) if (p.troops[u]) all[u] = p.troops[u]; setTroops(all); }}>All</button>
+              <button className="btn small gold" onClick={() => setTroops({})}>None</button>
+              {(targetType === 'town') && <span className="muted">Siege weight: {siegeWeight(chosen, hero)} (need {SIEGE.minWeight})</span>}
+            </div>
+          </div>
+          <div className="card">
+            <b>Hero</b>
+            <div className="row" style={{ marginTop: 4 }}>
+              <button className={'btn small' + (hero === null ? '' : ' gold')} onClick={() => setHero(null)}>No hero</button>
+              {unlocked.map((h) => (
+                <button key={h.id} className={'btn small' + (hero === h.id ? '' : ' gold')} disabled={heroBusy(s, 'player', h.id)} onClick={() => setHero(h.id)}>
+                  {HEROES[h.id].name} Lv{h.level}{heroBusy(s, 'player', h.id) ? ' (busy)' : ''}
+                </button>
+              ))}
+            </div>
+          </div>
+          <p className="muted">Travel time: about {dur(travel)} · March slots {s.marches.filter((m) => m.owner === 'player' && m.phase !== 'returning').length + s.sieges.filter((g) => g.attacker === 'player').length}/{marchSlots(s, 'player')}</p>
+          <div className="row">
+            {node && <button className="btn" onClick={() => send('gather')}>Gather</button>}
+            {mon && <button className="btn" onClick={() => send('hunt')}>Hunt</button>}
+            {town && !mine && <button className="btn red" onClick={() => send('attack')}>Attack</button>}
+            {town && !mine && <button className="btn" onClick={() => send('siege')}>Besiege</button>}
+            {town && townSiege && townSiege.attacker !== 'player' && !mine && <button className="btn blue" onClick={() => send('reinforce')}>Send relief</button>}
+            {town && mine && townSiege && <button className="btn blue" onClick={() => send('reinforce')}>Reinforce</button>}
+          </div>
+          {town && !mine && <p className="muted">A siege needs siege engines or a commander hero and takes at least 20 minutes. The defender can sally or call for aid.</p>}
+        </>
+      )}
+      <span style={{ display: 'none' }}>{now}</span>
+    </Modal>
+  );
+}
+
+// ---------------- Heroes, quests, reports ----------------
+function HeroesScreen({ s, act }: { s: GameState; act: Act }) {
+  return (
+    <div className="list-screen">
+      <h2>Heroes</h2>
+      <div className="card row">
+        <span>🏅 Hero medals: <b>{s.medals}</b></span>
+        <span><img src={asset('icons/material.png')} alt="" style={{ width: 20, verticalAlign: 'middle' }} /> Gear materials: <b>{s.materials}</b></span>
+        <span>⚡ Energy: <b>{Math.floor(s.energy)}/{energyMax(s)}</b></span>
+      </div>
+      {s.heroes.map((h) => {
+        const d = HEROES[h.id];
+        return (
+          <div className={'card hero-card' + (h.unlocked ? '' : ' locked')} key={h.id}>
+            <img className="portrait" src={asset(d.art)} alt={d.name} />
+            <div style={{ flex: 1 }}>
+              <div className="row between"><b>{d.name}</b><span className="muted">{d.role}</span></div>
+              <div className="muted">{d.title}</div>
+              <div style={{ fontSize: 13 }}>✦ {d.active.name}: <span className="muted">{d.active.desc}</span></div>
+              <div style={{ fontSize: 13 }}>✧ {d.passive.name}: <span className="muted">{d.passive.desc}</span></div>
+              {h.unlocked ? (
+                <>
+                  <div className="muted">Level {h.level}{heroBusy(s, 'player', h.id) ? ' · marching' : ''}</div>
+                  <Progress from={0} to={heroXpForLevel(h.level)} now={h.xp} />
+                  <div className="muted">XP {Math.floor(h.xp)} / {heroXpForLevel(h.level)}</div>
+                  <div className="gear">
+                    {GEAR_SLOTS.map((slot: GearSlot) => {
+                      const tier = h.gear[slot];
+                      const to = tier + 1;
+                      return (
+                        <span className="slot" key={slot}>
+                          <img src={asset(GEAR_ART[slot])} alt="" /> {GEAR_NAMES[slot]} T{tier}
+                          {tier < GEAR_MAX_TIER && <button className="btn small" onClick={() => act((st) => craftGear(st, h.id, slot), 'Gear crafted')}>{tier === 0 ? 'Craft' : 'Upgrade'} ({GEAR_MATERIAL_COST[to]} mat, {GEAR_GOLD_COST[to]} gold)</button>}
+                        </span>
+                      );
+                    })}
+                  </div>
+                </>
+              ) : (
+                <button className="btn small" style={{ marginTop: 6 }} onClick={() => act((st) => unlockHero(st, h.id), 'Hero unlocked!')}>Unlock ({d.medalsToUnlock} medals)</button>
+              )}
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function QuestsScreen({ s, act }: { s: GameState; act: Act }) {
+  return (
+    <div className="list-screen">
+      <h2>Quests</h2>
+      <p className="muted" style={{ color: '#fff8e0' }}>Quests reward speedups and resources. Nothing in Realm Wars can be bought.</p>
+      {s.quests.map((q) => (
+        <div className="card" key={q.id}>
+          <div className="row between"><b>{q.title}</b><span className="muted">{Math.min(q.progress, q.goal)}/{q.goal}</span></div>
+          <div className="muted">{q.desc}</div>
+          <Progress from={0} to={q.goal} now={q.progress} cls="green" />
+          <div className="row between" style={{ marginTop: 6 }}>
+            <span className="muted">Reward: ⏩ {q.rewardSpeedupMin}m {RES.filter((k) => q.reward[k]).map((k) => `· ${q.reward[k]} ${k}`).join(' ')}</span>
+            {q.claimed ? <span className="muted">Claimed</span> : <button className="btn small" disabled={q.progress < q.goal} onClick={() => act((st) => claimQuest(st, q.id), 'Reward claimed')}>Claim</button>}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function ReportsScreen({ s }: { s: GameState }) {
+  return (
+    <div className="list-screen">
+      <h2>Battle & Hunt Reports</h2>
+      {s.reports.map((r) => (
+        <div className={'card report' + (r.win === true ? ' win' : r.win === false ? ' loss' : '')} key={r.id}>
+          <div className="row between"><b>{r.title}</b><span className="muted">{new Date(r.at).toLocaleDateString()} {clock(r.at)}</span></div>
+          {r.lines.filter(Boolean).map((l, i) => <div key={i} style={{ fontSize: 13 }}>{l}</div>)}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function SpeedupsModal({ s, now, close, act }: { s: GameState; now: number; close: () => void; act: Act }) {
+  const p = playerTown(s);
+  const rows: [SpeedupTarget, string, { startedAt: number; endsAt: number } | undefined][] = [
+    ['build', 'Construction', p.buildQueue[0]], ['train', 'Training', p.trainQueue[0]], ['heal', 'Healing', p.healQueue[0]], ['research', 'Research', p.researchQueue[0]],
+  ];
+  return (
+    <Modal title={`Speedups · ${s.speedups} minutes`} close={close}>
+      <p className="muted">Speedups are earned from monster hunts, quests and conquests only.</p>
+      {rows.map(([k, label, job]) => (
+        <div className="card" key={k}>
+          <div className="row between"><b>{label}</b><span className="muted">{job ? dur(job.endsAt - now) + ' left' : 'Idle'}</span></div>
+          {job && <Progress from={job.startedAt} to={job.endsAt} now={now} />}
+          <div className="row" style={{ marginTop: 6 }}>
+            {[5, 15, 60].map((m) => <button key={m} className="btn small gold" disabled={!job || s.speedups < m} onClick={() => act((st, t) => useSpeedup(st, k, m, t))}>⏩ {m}m</button>)}
+          </div>
+        </div>
+      ))}
+    </Modal>
+  );
+}
+
+function CreditsModal({ close }: { close: () => void }) {
+  return (
+    <Modal title="Art Credits" close={close}>
+      <p>Realm Wars uses openly licensed art that may be freely redistributed. Thank you to these artists!</p>
+      {CREDITS.map((c) => (
+        <div className="card" key={c.title}>
+          <b><a href={c.url} target="_blank" rel="noreferrer">{c.title}</a></b>
+          <div className="muted">by {c.author} · {c.license}</div>
+          <div style={{ fontSize: 13 }}>{c.used}</div>
+        </div>
+      ))}
+      <p className="muted">CC-BY and CC-BY-SA art is used under its license with attribution. Modified versions of CC-BY-SA art, if any, remain under the same license.</p>
+    </Modal>
+  );
+}

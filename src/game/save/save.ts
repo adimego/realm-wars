@@ -1,0 +1,38 @@
+import type { GameState } from '../sim/types';
+import { newGame, tick } from '../sim/engine';
+
+export const SAVE_KEY = 'realm-wars-save-v1';
+
+export interface StorageLike { getItem(k: string): string | null; setItem(k: string, v: string): void; removeItem(k: string): void }
+
+export function serialize(s: GameState): string {
+  return JSON.stringify(s);
+}
+
+export function deserialize(raw: string): GameState | null {
+  try {
+    const s = JSON.parse(raw) as GameState;
+    if (!s || s.version !== 1 || !Array.isArray(s.towns) || !Array.isArray(s.bots)) return null;
+    return s;
+  } catch {
+    return null;
+  }
+}
+
+/** Load the save and catch up offline time up to `now`. Creates a new game if none exists. */
+export function loadGame(storage: StorageLike, now: number): { state: GameState; offlineMs: number; fresh: boolean } {
+  const raw = storage.getItem(SAVE_KEY);
+  const s = raw ? deserialize(raw) : null;
+  if (!s) return { state: newGame(now), offlineMs: 0, fresh: true };
+  const offlineMs = Math.max(0, now - s.lastTick);
+  tick(s, now);
+  return { state: s, offlineMs, fresh: false };
+}
+
+export function saveGame(storage: StorageLike, s: GameState): void {
+  storage.setItem(SAVE_KEY, serialize(s));
+}
+
+export function clearSave(storage: StorageLike): void {
+  storage.removeItem(SAVE_KEY);
+}
