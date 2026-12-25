@@ -51,10 +51,10 @@ describe('world map placement', () => {
       const s = newGame(T0, seed);
       expect(s.towns.length).toBe(8);
       expect(s.nodes.length).toBe(14);
-      expect(s.monsters.length).toBe(9);
+      expect(s.monsters.length).toBe(7);
       expect(new Set(s.nodes.map((n) => n.kind)).size).toBe(4);
       expect(new Set(s.nodes.map((n) => n.tier)).size).toBe(5);
-      expect(new Set(s.monsters.map((m) => m.tier)).size).toBe(3);
+      expect(new Set(s.monsters.map((m) => m.tier)).size).toBe(1);
       expect(s.monsters.some((m) => m.boss)).toBe(true);
       expect(s.towns.length).toBe(8);
       expect(problems(s), 'seed ' + seed).toEqual([]);

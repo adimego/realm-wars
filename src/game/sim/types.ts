@@ -162,8 +162,17 @@ export interface TutorialState {
   markBarracks: number;
 }
 
+/** The player's own hunt victories, which drive how monster levels scale on the world map. */
+export interface HuntProgress {
+  totalKills: number;
+  killsByLevel: Record<number, number>;
+  highestDefeatedLevel: number;
+}
+
 export interface GameState {
   version: 1;
+  /** Player hunt victories (absent in saves made before hunt-scaled monster spawning). */
+  huntProgress?: HuntProgress;
   tutorial: TutorialState;
   seed: number;
   rngState: number;

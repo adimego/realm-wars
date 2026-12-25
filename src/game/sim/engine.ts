@@ -5,7 +5,7 @@ import { HEROES, HERO_IDS, GEAR_MATERIAL_COST, GEAR_GOLD_COST, GEAR_MAX_TIER, GE
 import { PERSONALITIES, WAKE_SPREAD, GROGGY_MIN_REAL_MIN, GROGGY_MAX_REAL_MIN, type Personality } from '../config/ai';
 import { STANDARD_SPEED, MAP_W, MAP_H, SIEGE, NODE_KINDS, NODE_NAMES, NODE_TIER_RATE, NODE_BASE_AMOUNT, NODE_GATHER_PER_MIN, NODE_RESPAWN_REAL_MIN, MONSTERS, MONSTER_POWER, BOSS_POWER_MULT, APEX_BOSSES, MONSTER_BY_KIND, monsterPool, regularLevels, tierForLevel, type MonsterTier, MONSTER_RESPAWN_REAL_MIN, BOSS_RESPAWN_REAL_MIN, MARCH, ENERGY, WOUNDED_SHARE, DEFENDER_WOUNDED_SHARE, footprintOnBlocked, minSpacing, MAP_EDGE_MARGIN, type MapPlaceKind } from '../config/world';
 import { freshTutorial } from './tutorial';
-import type { GameState, Town, Res, Troops, March, MarchKind, Hero, Report, BotMind, Siege, Quest, Monster } from './types';
+import type { GameState, Town, Res, Troops, March, MarchKind, Hero, Report, BotMind, Siege, Quest, Monster, HuntProgress } from './types';
 
 export const MIN = 60_000;
 const RES_KEYS: (keyof Res)[] = ['food', 'wood', 'stone', 'gold'];
@@ -120,7 +120,7 @@ function questProgress(s: GameState, track: Quest['track'], n = 1) {
 
 // ---------- new game ----------
 const INITIAL_NODES = 14;
-const INITIAL_MONSTERS = 9;
+const INITIAL_MONSTERS = 7;
 const BOT_NAMES = ['Ironvale', 'Dunmoor', 'Redhollow', 'Silverfen', 'Oakenshield', 'Blackbriar', 'Highmarch', 'Thornwick'];
 const PERSONALITY_ORDER: Personality[] = ['steward', 'raider', 'castellan', 'claimant'];
 
@@ -279,6 +279,7 @@ export function newGame(now: number, seed = Math.floor(Math.random() * 1e9)): Ga
     towns: [], bots: [], heroes: [], energy: 0, energyUpdatedAt: now, nodes: [], monsters: [], marches: [], sieges: [], reports: [],
     speedups: 10, materials: 0, medals: 0, quests: [], stats: { hunts: 0, gathers: 0, upgrades: 0, trained: 0, researched: 0 },
     tutorial: freshTutorial(),
+    huntProgress: freshHuntProgress(),
   };
   // Bots keep fully built starting cities; the player starts with only the Castle and resource buildings.
   const buildings = () => ({ castle: 1, farm: 1, lumber: 1, quarry: 1, goldmine: 1, barracks: 1, hospital: 1, academy: 1, herohall: 1, walls: 1 });
@@ -404,30 +405,184 @@ function setApexBoss(s: GameState, m: Monster, def: (typeof MONSTERS)[number]) {
   m.power = monsterPower(s, def.minLevel, true);
 }
 
+
+// ---------- hunt progress: monster levels scale with the player's own hunts ----------
+/** Regular (non-apex) monster levels in ascending order; apex levels 5 / 10 / 15 are bosses only. */
+export const REGULAR_MONSTER_LEVELS: number[] = [1, 2, 3, 4, 6, 7, 8, 9, 11, 12, 13, 14];
+/** Ladder steps the spawn curve advances per player kill (about two kills per level). */
+const HUNT_STEP_PER_KILL = 0.55;
+const HUNT_SPREAD = 0.72;
+
+export function freshHuntProgress(): HuntProgress {
+  return { totalKills: 0, killsByLevel: {}, highestDefeatedLevel: 0 };
+}
+
+function killsAtLevel(p: HuntProgress, level: number): number {
+  const v = (p.killsByLevel as Record<string, number> | undefined)?.[String(level)];
+  return typeof v === 'number' && isFinite(v) ? Math.max(0, v) : 0;
+}
+
+/** Ladder index of a level (boss levels map onto the regular level just below them). */
+function ladderIndexAtOrBelow(level: number): number {
+  let idx = 0;
+  REGULAR_MONSTER_LEVELS.forEach((l, i) => { if (l <= level) idx = i; });
+  return idx;
+}
+
 /**
- * Starting lineup: a clear progression across all three tiers plus all three Named Apex Bosses.
- * 9 monsters: 2 regular + apex per tier.
+ * Position of the player's hunting frontier on the regular-level ladder (0 = Lv 1).
+ * Every player kill advances it by ~0.55 steps, and defeating a high level (or an Apex Boss)
+ * pulls it straight up to that band.
  */
-const MONSTER_LINEUP: { tier: MonsterTier; level?: number; apex?: boolean }[] = [
-  { tier: 1, level: 1 }, { tier: 1, level: 3 }, { tier: 1, apex: true },
-  { tier: 2, level: 6 }, { tier: 2, level: 8 }, { tier: 2, apex: true },
-  { tier: 3, level: 11 }, { tier: 3, level: 13 }, { tier: 3, apex: true },
+export function huntLadderPosition(p: HuntProgress): number {
+  const total = Math.max(0, Number(p.totalKills) || 0);
+  let pos = total * HUNT_STEP_PER_KILL;
+  const h = Math.max(0, Number(p.highestDefeatedLevel) || 0);
+  if (h > 0) {
+    let reached: number;
+    if (h === 5 || h === 10 || h === 15) {
+      const next = REGULAR_MONSTER_LEVELS.findIndex((l) => l > h);
+      reached = next === -1 ? REGULAR_MONSTER_LEVELS.length - 1 : next;
+    } else reached = ladderIndexAtOrBelow(h);
+    const extra = Math.max(0, killsAtLevel(p, h) - 1) * 0.35;
+    pos = Math.max(pos, reached + extra);
+  }
+  return Math.min(REGULAR_MONSTER_LEVELS.length - 1, pos);
+}
+
+/** Spawn weights per regular level for the given hunt progress (sums to 1). */
+export function monsterLevelWeights(progress: HuntProgress): { level: number; weight: number }[] {
+  const total = Math.max(0, Number(progress.totalKills) || 0);
+  const highest = Math.max(0, Number(progress.highestDefeatedLevel) || 0);
+  if (total === 0 && highest === 0) {
+    // Fresh map: strong Lv 1 bias.
+    return REGULAR_MONSTER_LEVELS.map((level) => ({ level, weight: level === 1 ? 0.7 : level === 2 ? 0.3 : 0 }));
+  }
+  const pos = huntLadderPosition(progress);
+  const raw = REGULAR_MONSTER_LEVELS.map((level, i) => ({ level, weight: Math.exp(-((i - pos) ** 2) / (2 * HUNT_SPREAD * HUNT_SPREAD)) }));
+  const sum = raw.reduce((a, b) => a + b.weight, 0);
+  return raw.map((w) => ({ level: w.level, weight: w.weight / sum }));
+}
+
+/**
+ * Level for a respawning regular monster, based on the player's hunt progress.
+ * Safety floor: if fewer than 2 living monsters are at or below the highest level the player has
+ * defeated (at least Lv 1), the respawn is kept at or below that level so easy targets remain.
+ */
+export function pickNextMonsterLevel(progress: HuntProgress, existingMonsters: Monster[], rng: () => number, exclude?: Monster): number {
+  let weights = monsterLevelWeights(progress);
+  const cap = Math.max(1, Number(progress.highestDefeatedLevel) || 0);
+  const approachable = existingMonsters.filter((m) => m !== exclude && m.alive && m.level <= cap).length;
+  if (approachable < 2) {
+    const low = weights.filter((w) => w.level <= cap);
+    const sum = low.reduce((a, b) => a + b.weight, 0);
+    if (sum <= 0) return Math.min(cap, REGULAR_MONSTER_LEVELS.filter((l) => l <= cap).pop() ?? 1);
+    weights = low.map((w) => ({ level: w.level, weight: w.weight / sum }));
+  }
+  let roll = rng();
+  for (const w of weights) {
+    if (w.weight <= 0) continue;
+    roll -= w.weight;
+    if (roll < 0) return w.level;
+  }
+  for (let i = weights.length - 1; i >= 0; i--) if (weights[i].weight > 0) return weights[i].level;
+  return 1;
+}
+
+/** Record a monster victory by the player. */
+function recordPlayerHunt(s: GameState, level: number) {
+  const p = (s.huntProgress ??= freshHuntProgress());
+  p.totalKills = (Number(p.totalKills) || 0) + 1;
+  p.killsByLevel ??= {};
+  p.killsByLevel[level] = killsAtLevel(p, level) + 1;
+  p.highestDefeatedLevel = Math.max(Number(p.highestDefeatedLevel) || 0, level);
+}
+
+/** Whether a tier's Named Apex Boss has been unlocked by the player's hunting progress. */
+export function apexUnlocked(s: GameState, tier: MonsterTier): boolean {
+  if (tier === 1) return true;
+  const p = s.huntProgress ?? freshHuntProgress();
+  const h = Number(p.highestDefeatedLevel) || 0;
+  // A player victory over Skarr (Lv 5) or Kragor (Lv 10) already lifts highestDefeatedLevel past these thresholds.
+  if (tier === 2) return h >= 4;
+  return h >= 9;
+}
+
+function addApexBoss(s: GameState, def: (typeof MONSTERS)[number]) {
+  const spot = randomValidSpot(s, 'other');
+  const m: Monster = { id: uid(s, 'm'), kind: '', name: '', art: '', level: 1, boss: false, x: spot.x, y: spot.y, power: 0, alive: true, respawnAt: null };
+  setApexBoss(s, m, def);
+  s.monsters.push(m);
+}
+
+/**
+ * Bring Tier 2 / Tier 3 Named Apex Bosses onto the map once the player has reached their tier.
+ * Never removes a boss that is already on the map. Announces each newly arrived boss once.
+ */
+export function ensureProgressiveApexBosses(s: GameState, now: number, announce = true): number {
+  if (!Array.isArray(s.monsters)) return 0;
+  let added = 0;
+  for (const def of APEX_BOSSES) {
+    if (s.monsters.some((m) => m.kind === def.kind)) continue;
+    if (!apexUnlocked(s, def.tier)) continue;
+    addApexBoss(s, def);
+    added++;
+    if (announce && def.tier !== 1) {
+      const hero = def.unlocksHero ? HEROES[def.unlocksHero].name : 'a new hero';
+      report(s, 'info', def.name + ' has entered the realm!', [
+        'The Lv ' + def.minLevel + ' Named Apex Boss ' + def.name + ' now roams the world map as stronger monsters appear.',
+        'Defeat it to unlock ' + hero + '.',
+      ], now);
+    }
+  }
+  return added;
+}
+
+/**
+ * Ensure huntProgress exists. Saves made before hunt-scaled spawning get their past player hunts
+ * (stats.hunts) as totalKills, with a highest defeated level estimated from that count, so a
+ * veteran realm keeps spawning monsters near the levels it already hunts.
+ */
+export function migrateHuntProgress(s: GameState): boolean {
+  const p = s.huntProgress as HuntProgress | undefined;
+  if (p && typeof p === 'object' && typeof p.totalKills === 'number' && typeof p.highestDefeatedLevel === 'number') {
+    if (!p.killsByLevel || typeof p.killsByLevel !== 'object') p.killsByLevel = {};
+    return false;
+  }
+  const np = freshHuntProgress();
+  const hunts = Math.max(0, Number(s.stats?.hunts) || 0);
+  np.totalKills = hunts;
+  if (hunts > 0) {
+    const pos = Math.min(REGULAR_MONSTER_LEVELS.length - 1, Math.floor(hunts * HUNT_STEP_PER_KILL));
+    np.highestDefeatedLevel = Math.max(1, REGULAR_MONSTER_LEVELS[pos] - 1);
+  }
+  s.huntProgress = np;
+  return true;
+}
+
+/**
+ * Starting lineup for a fresh map: approachable Tier 1 monsters only.
+ * 6 regulars (4x Lv 1, 2x Lv 2) plus the Tier 1 Named Apex Boss Skarr the Skyfang (Lv 5).
+ * Tier 2 / Tier 3 monsters and bosses arrive later as the player's hunts progress.
+ */
+const MONSTER_LINEUP: { level?: number; apex?: boolean }[] = [
+  { level: 1 }, { level: 1 }, { level: 2 }, { level: 1 }, { level: 2 }, { level: 1 }, { apex: true },
 ];
 
 function spawnMonster(s: GameState, i: number) {
   const spot = randomValidSpot(s, 'other');
   const slot = MONSTER_LINEUP[i % MONSTER_LINEUP.length];
   const m: Monster = { id: uid(s, 'm'), kind: '', name: '', art: '', level: 1, boss: false, x: spot.x, y: spot.y, power: 0, alive: true, respawnAt: null };
-  if (slot.apex) setApexBoss(s, m, APEX_BOSSES.find((b) => b.tier === slot.tier)!);
-  else {
-    // vary the second regular of each tier a little (+0 or +1 level)
-    const lvl = (slot.level ?? 1) + (i % 3 === 1 && rand(s) < 0.5 ? 1 : 0);
-    setRegularMonster(s, m, slot.tier, lvl);
-  }
+  if (slot.apex) setApexBoss(s, m, APEX_BOSSES.find((b) => b.tier === 1)!);
+  else setRegularMonster(s, m, 1, slot.level ?? 1);
   s.monsters.push(m);
 }
 
-/** Respawn: a level-appropriate monster of the same tier; Named Apex Bosses always return at 5 / 10 / 15. */
+/**
+ * Respawn: regular monsters return at a level chosen from the player's hunt progress
+ * (fresh realms lean Lv 1, and levels climb as the player hunts more).
+ * Named Apex Bosses always return at their own level 5 / 10 / 15.
+ */
 function respawnMonsterKind(s: GameState, m: Monster) {
   const def = MONSTER_BY_KIND[m.kind];
   const tier: MonsterTier = def?.tier ?? m.tier ?? tierForLevel(m.level);
@@ -435,9 +590,9 @@ function respawnMonsterKind(s: GameState, m: Monster) {
     setApexBoss(s, m, APEX_BOSSES.find((b) => b.tier === tier) ?? APEX_BOSSES[0]);
     return;
   }
-  const lv = regularLevels(tier);
-  const base = Math.max(lv[0], Math.min(lv[lv.length - 1], m.level));
-  setRegularMonster(s, m, tier, base + rint(s, -1, 1));
+  const progress = s.huntProgress ?? freshHuntProgress();
+  const level = pickNextMonsterLevel(progress, s.monsters.filter((o) => o.alive), () => rand(s), m);
+  setRegularMonster(s, m, tierForLevel(level), level);
 }
 
 /**
@@ -476,8 +631,11 @@ export function migrateMonsterRoster(s: GameState): number {
       changed++;
     }
   }
+  // Fresh maps now start with Tier 1 only, so only saves that still had legacy monsters are topped up
+  // to all three tiers and all three Named Apex Bosses. Current-roster saves keep exactly what they have.
+  const toppedUp = legacy.length > 0;
   // Make sure every Named Apex Boss is present (alive or waiting to respawn).
-  for (const apex of APEX_BOSSES) {
+  for (const apex of toppedUp ? APEX_BOSSES : []) {
     if (s.monsters.some((m) => m.kind === apex.kind)) continue;
     const regulars = s.monsters.filter((m) => !m.boss);
     const tierOf = (m: Monster) => m.tier ?? tierForLevel(m.level);
@@ -492,7 +650,7 @@ export function migrateMonsterRoster(s: GameState): number {
     changed++;
   }
   // Make sure every tier has at least one regular monster.
-  for (const tier of [1, 2, 3] as MonsterTier[]) {
+  for (const tier of (toppedUp ? [1, 2, 3] : []) as MonsterTier[]) {
     const tierOf = (m: Monster) => m.tier ?? tierForLevel(m.level);
     if (s.monsters.some((m) => !m.boss && tierOf(m) === tier)) continue;
     const regulars = s.monsters.filter((m) => !m.boss);
@@ -852,6 +1010,8 @@ function arriveHunt(s: GameState, m: March, now: number) {
         }
       }
       s.stats.hunts++; questProgress(s, 'hunt');
+      recordPlayerHunt(s, mon.level);
+      ensureProgressiveApexBosses(s, now);
       report(s, 'hunt', `Victory: ${mon.name} Lv ${mon.level}`, lines, now, true);
     }
   } else if (isPlayer(m.owner)) {
@@ -1359,6 +1519,7 @@ function processEvents(s: GameState, now: number) {
     const spot = randomValidSpot(s, 'other', m);
     m.x = spot.x; m.y = spot.y;
   }
+  if (s.huntProgress) ensureProgressiveApexBosses(s, now);
   processBots(s, now);
 }
 

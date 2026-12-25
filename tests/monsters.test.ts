@@ -54,7 +54,7 @@ describe('tiered monster roster', () => {
     expect(HEROES.paladin.unlockBossName).toBe('Ignis the Cinderlord');
   });
 
-  it('spawns all three tiers and all three Named Apex Bosses, each species matching its tier, quickly', () => {
+  it('starts a fresh map with Tier 1 only: mostly Lv 1, some Lv 2, and Skarr the Skyfang, quickly', () => {
     newGame(T0, 1);
     const t = performance.now();
     for (const seed of SEEDS) newGame(T0, seed);
@@ -62,13 +62,17 @@ describe('tiered monster roster', () => {
     for (const seed of SEEDS) {
       const s = newGame(T0, seed);
       for (const m of s.monsters) expect(tierMatches(m), seed + ' ' + m.kind + ' ' + m.level).toBe(true);
-      for (const tier of [1, 2, 3]) expect(s.monsters.filter((m) => !m.boss && m.tier === tier).length, 'seed ' + seed).toBeGreaterThanOrEqual(2);
-      expect(s.monsters.filter((m) => m.boss).map((m) => m.kind).sort()).toEqual(['apex_cinderlord', 'apex_ironback', 'apex_skyfang']);
-      expect(s.monsters.filter((m) => m.boss).map((m) => m.level).sort((a, b) => a - b)).toEqual([5, 10, 15]);
+      const regulars = s.monsters.filter((m) => !m.boss);
+      expect(regulars.length, 'seed ' + seed).toBe(6);
+      expect(regulars.filter((m) => m.level === 1).length).toBe(4);
+      expect(regulars.filter((m) => m.level === 2).length).toBe(2);
+      expect(s.monsters.every((m) => m.tier === 1)).toBe(true);
+      expect(s.monsters.filter((m) => m.boss).map((m) => [m.kind, m.level])).toEqual([['apex_skyfang', 5]]);
+      expect(s.huntProgress).toEqual({ totalKills: 0, killsByLevel: {}, highestDefeatedLevel: 0 });
     }
   });
 
-  it('respawns regular monsters within their tier and Named Apex Bosses at their apex levels', () => {
+  it('respawns regular monsters at valid roster levels and Named Apex Bosses at their apex levels', () => {
     for (const seed of SEEDS.slice(0, 6)) {
       const s = newGame(T0, seed);
       s.bots = [];
@@ -80,9 +84,10 @@ describe('tiered monster roster', () => {
           expect(m.alive).toBe(true);
           expect(tierMatches(m), m.kind + ' ' + m.level).toBe(true);
           expect(m.boss).toBe(before[i].boss);
-          if (!m.boss) expect(m.tier).toBe(before[i].tier);
+          if (!m.boss) expect([5, 10, 15]).not.toContain(m.level);
         });
-        expect(s.monsters.filter((m) => m.boss).map((m) => m.level).sort((a, b) => a - b)).toEqual([5, 10, 15]);
+        // No hunts yet, so only the Tier 1 Apex Boss is on the map.
+        expect(s.monsters.filter((m) => m.boss).map((m) => m.level)).toEqual([5]);
       }
     }
   });
@@ -92,6 +97,12 @@ describe('tiered monster roster', () => {
     for (const [kind, heroId, heroName] of cases) {
       const s = newGame(T0, 42);
       s.bots = [];
+      // Later-tier bosses only enter the realm as hunting progresses; place them for this reward check.
+      if (!s.monsters.some((m) => m.kind === kind)) {
+        const base = s.monsters.find((m) => !m.boss)!;
+        const def = MONSTER_BY_KIND[kind];
+        s.monsters.push({ ...base, id: 'test_' + kind, kind, name: def.name, art: def.art, level: def.minLevel, boss: true, tier: def.tier, alive: true, respawnAt: null });
+      }
       const mon = s.monsters.find((m) => m.kind === kind)!;
       expect(s.heroes.find((h) => h.id === heroId)!.unlocked).toBe(false);
       hunt(s, mon);
