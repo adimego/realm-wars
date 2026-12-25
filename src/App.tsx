@@ -159,20 +159,29 @@ function Progress({ from, to, now, cls }: { from: number; to: number; now: numbe
 }
 
 // ---------------- City ----------------
-// Plot centres measured on the painted city backdrop (percent of the 16:9 image).
+// Plot centres on the mountain-ridge / walled-town city backdrop (percent of the 16:9 image).
+// Eight more plots stay open grass for planned buildings: Hero Monument (central plaza),
+// Tavern, Smithy and Siege Workshop (west), Embassy, Warehouse and Marketplace (east),
+// and the Watchtower on the round bastion left of the gate.
 const CITY_POS: Record<BuildingId, { x: number; y: number }> = {
-  quarry: { x: 36, y: 27 }, goldmine: { x: 69.5, y: 28 },
-  academy: { x: 25.5, y: 40 }, castle: { x: 53, y: 40 }, herohall: { x: 76, y: 41.5 },
-  farm: { x: 20.5, y: 55 }, lumber: { x: 78.5, y: 57.5 },
-  barracks: { x: 30.5, y: 69.5 }, hospital: { x: 69, y: 75.5 }, walls: { x: 52, y: 81.5 },
+  quarry: { x: 20, y: 34 }, goldmine: { x: 82, y: 27 },
+  academy: { x: 11, y: 40 }, castle: { x: 50, y: 25 }, herohall: { x: 67, y: 36.5 },
+  farm: { x: 19, y: 85 }, lumber: { x: 75, y: 84 },
+  barracks: { x: 15, y: 56 }, hospital: { x: 83, y: 56.5 }, walls: { x: 50, y: 79.5 },
 };
-// Labels that would otherwise sit on top of a neighbouring building.
+// Labels that would otherwise sit on top of a neighbouring building or the gate.
 const LABEL_NUDGE: Partial<Record<BuildingId, React.CSSProperties>> = {
-  academy: { transform: 'translate(-150%, 72%)' },
-  herohall: { transform: 'translate(62%, 78%)' },
+  walls: { transform: 'translate(-50%, 135%)' },
+  // Sits on the grass left of the Academy so it never covers the Barracks roof below.
+  academy: { transform: 'translate(-118%, 10%)' },
 };
 const CITY_BASE_W: Record<BuildingId, number> = {
-  castle: 19, farm: 16, lumber: 16, quarry: 15.5, goldmine: 15, barracks: 16, hospital: 16, academy: 13.5, herohall: 16, walls: 15.5,
+  castle: 11.5, farm: 15, lumber: 13, quarry: 12, goldmine: 11, barracks: 10.5, hospital: 11.5, academy: 8.5, herohall: 10.5, walls: 13,
+};
+// City-scene art overrides: the gold mine is feathered so it merges into the painted cliff cave,
+// and the Walls use the gatehouse already painted into the backdrop (invisible click target).
+const CITY_ART: Partial<Record<BuildingId, string>> = {
+  goldmine: 'city/goldmine_blend.webp',
 };
 
 function CityView({ s, now, open }: { s: GameState; now: number; open: (id: BuildingId) => void }) {
@@ -191,7 +200,8 @@ function CityView({ s, now, open }: { s: GameState; now: number; open: (id: Buil
     const el = ref.current; if (!el) return;
     const layout = () => {
       const W = el.clientWidth, H = el.clientHeight;
-      const sceneW = Math.max(W, Math.min(H * 16 / 9, W * 2.1));
+      // Desktop: fit the whole 16:9 backdrop inside the stage. Phones: keep it large and swipe sideways.
+      const sceneW = W < 700 ? Math.max(W, H * 16 / 9) : Math.min(W, H * 16 / 9);
       el.style.setProperty('--scene-w', sceneW + 'px');
       el.scrollLeft = (el.scrollWidth - W) / 2;
       el.scrollTop = (el.scrollHeight - H) / 2;
@@ -214,9 +224,9 @@ function CityView({ s, now, open }: { s: GameState; now: number; open: (id: Buil
           const scale = 1 + Math.min(0.18, lvl * 0.012);
           const w = CITY_BASE_W[id] * scale;
           return (
-            <button key={id} className={'bldg' + (working ? ' busy' : '')} style={{ left: pos.x + '%', top: pos.y + '%', width: w + '%', zIndex: 10 + i }} onClick={() => open(id)} aria-label={`${def.name}, level ${lvl}`}>
+            <button key={id} className={'bldg' + (working ? ' busy' : '') + (id === 'walls' ? ' gate' : '')} style={{ left: pos.x + '%', top: pos.y + '%', width: w + '%', zIndex: 10 + i }} onClick={() => open(id)} aria-label={`${def.name}, level ${lvl}`}>
               <span className="shadow" />
-              <img className="sprite" src={asset(def.art)} alt="" draggable={false} />
+              <img className="sprite" src={asset(CITY_ART[id] ?? def.art)} alt="" draggable={false} />
               {working && <span className="working">🔨</span>}
             </button>
           );
@@ -229,8 +239,8 @@ function CityView({ s, now, open }: { s: GameState; now: number; open: (id: Buil
           const scale = 1 + Math.min(0.18, lvl * 0.012);
           const w = CITY_BASE_W[id] * scale;
           return (
-            <div key={'lbl-' + id} className="bldg label-anchor" aria-hidden="true" style={{ left: pos.x + '%', top: pos.y + '%', width: w + '%', zIndex: 2000 }}>
-              <img className="sprite" src={asset(def.art)} alt="" draggable={false} />
+            <div key={'lbl-' + id} className={'bldg label-anchor' + (id === 'walls' ? ' gate' : '')} aria-hidden="true" style={{ left: pos.x + '%', top: pos.y + '%', width: w + '%', zIndex: 2000 }}>
+              <img className="sprite" src={asset(CITY_ART[id] ?? def.art)} alt="" draggable={false} />
               <span className="label" style={LABEL_NUDGE[id]}><span className="nm">{def.name}</span><span className="lvl">{lvl}</span></span>
             </div>
           );

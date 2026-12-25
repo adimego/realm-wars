@@ -303,14 +303,15 @@ html, body, #root { background: #7cc24a; }
 .hero-card.locked img.portrait { filter: grayscale(.9) brightness(.85); }
 .toast { background: linear-gradient(#fff6df, #f6e1b0); color: #4a2c12; border: 2px solid #d9a441; box-shadow: 0 3px 8px rgba(80,45,5,.3); }
 
-@media (max-width: 640px) {
-  .bldg .label { padding: 0 2px; }
-  .bldg .label .nm { display: none; }
-  .bldg .label .lvl { min-width: 18px; font-size: 11px; line-height: 17px; }
-}
+/* Phones pan a large city scene, so labels keep the building name next to its level. */
 
 /* list screens: readable secondary text on parchment */
 .list-screen .muted { color: #6b4416; opacity: .85; }
 
 .bldg.label-anchor { pointer-events: none; }
 .bldg.label-anchor img.sprite { visibility: hidden; }
+
+/* Walls: the gatehouse is painted into the city backdrop, so the building is an invisible click target over it. */
+.bldg.gate img.sprite { visibility: hidden; }
+.bldg.gate .shadow { display: none; }
+.bldg.gate:hover, .bldg.gate:focus-visible { filter: drop-shadow(0 0 6px rgba(255, 225, 120, .9)); }
