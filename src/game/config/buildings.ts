@@ -3,7 +3,8 @@ import type { Res } from '../sim/types';
 
 export type BuildingId =
   | 'castle' | 'farm' | 'lumber' | 'quarry' | 'goldmine'
-  | 'barracks' | 'hospital' | 'academy' | 'herohall' | 'walls';
+  | 'barracks' | 'hospital' | 'academy' | 'herohall' | 'walls'
+  | 'warehouse' | 'watchtower' | 'marketplace' | 'smithy' | 'tavern' | 'embassy' | 'siegeWorkshop' | 'heroMonument';
 
 export interface BuildingDef {
   id: BuildingId;
@@ -35,7 +36,18 @@ export const BUILDINGS: Record<BuildingId, BuildingDef> = {
   academy:  { id: 'academy', name: 'Academy', art: 'city/academy.webp', desc: 'Researches economy, military and march technologies.', maxLevel: 20, baseCost: { food: 220, wood: 220, stone: 200, gold: 120 }, costGrowth: 1.52, baseMinutes: 20, timeGrowth: 1.4, x: 14, y: 46, size: 1 },
   herohall: { id: 'herohall', name: 'Hero Hall', art: 'city/herohall.webp', desc: 'Home of your heroes. Raises hero energy and unlocks hero slots.', maxLevel: 20, baseCost: { food: 200, wood: 240, stone: 180, gold: 140 }, costGrowth: 1.52, baseMinutes: 20, timeGrowth: 1.4, x: 86, y: 44, size: 1 },
   walls:    { id: 'walls', name: 'Walls', art: 'city/walls.webp', desc: 'Defenses that strengthen your garrison and lengthen sieges against you.', maxLevel: 25, baseCost: { food: 60, wood: 120, stone: 300, gold: 20 }, costGrowth: 1.5, baseMinutes: 12, timeGrowth: 1.4, x: 50, y: 88, size: 0.9 },
+  warehouse:     { id: 'warehouse', name: 'Warehouse', art: 'city/warehouse.webp', desc: 'Stores supplies safely. Protects resources of every kind from enemy raids.', maxLevel: 25, baseCost: { food: 120, wood: 200, stone: 160, gold: 20 }, costGrowth: 1.5, baseMinutes: 12, timeGrowth: 1.4, x: 35, y: 47, size: 0.9 },
+  watchtower:    { id: 'watchtower', name: 'Watchtower', art: 'city/watchtower.webp', desc: 'Watches the roads for incoming enemy marches. Higher levels reveal more about attackers and add city defense.', maxLevel: 25, baseCost: { food: 80, wood: 160, stone: 220, gold: 30 }, costGrowth: 1.5, baseMinutes: 12, timeGrowth: 1.4, x: 36, y: 77, size: 0.8 },
+  marketplace:   { id: 'marketplace', name: 'Marketplace', art: 'city/marketplace.webp', desc: 'Trade one resource for another. The exchange rate improves with level.', maxLevel: 25, baseCost: { food: 160, wood: 180, stone: 120, gold: 60 }, costGrowth: 1.5, baseMinutes: 14, timeGrowth: 1.4, x: 62, y: 66, size: 0.95 },
+  smithy:        { id: 'smithy', name: 'Smithy', art: 'city/smithy.webp', desc: 'Forges hero gear. Each level discounts gear crafting and upgrade costs.', maxLevel: 25, baseCost: { food: 140, wood: 200, stone: 180, gold: 60 }, costGrowth: 1.5, baseMinutes: 14, timeGrowth: 1.4, x: 28, y: 66, size: 0.9 },
+  tavern:        { id: 'tavern', name: 'Tavern', art: 'city/tavern.webp', desc: 'Posts Hero Bounties that reward hero XP, medals, resources and speedups.', maxLevel: 25, baseCost: { food: 180, wood: 200, stone: 120, gold: 80 }, costGrowth: 1.5, baseMinutes: 14, timeGrowth: 1.4, x: 73, y: 47, size: 0.9 },
+  embassy:       { id: 'embassy', name: 'Embassy', art: 'city/embassy.webp', desc: 'Welcomes allied reinforcements and sends Kingdom Aid to speed up construction and research.', maxLevel: 25, baseCost: { food: 200, wood: 220, stone: 220, gold: 120 }, costGrowth: 1.52, baseMinutes: 18, timeGrowth: 1.4, x: 60, y: 33, size: 0.85 },
+  siegeWorkshop: { id: 'siegeWorkshop', name: 'Siege Workshop', art: 'city/siegeWorkshop.webp', desc: 'Builds Battering Rams and Catapults. Boosts siege unit attack and training speed.', maxLevel: 25, baseCost: { food: 160, wood: 280, stone: 180, gold: 80 }, costGrowth: 1.52, baseMinutes: 18, timeGrowth: 1.4, x: 37, y: 60, size: 0.9 },
+  heroMonument:  { id: 'heroMonument', name: 'Hero Monument', art: 'city/heroMonument.webp', desc: 'A monument to your heroes. Grants a hero XP and power aura and hosts the Hero Stage Trials.', maxLevel: 25, baseCost: { food: 200, wood: 200, stone: 260, gold: 140 }, costGrowth: 1.52, baseMinutes: 18, timeGrowth: 1.4, x: 50, y: 53, size: 0.85 },
 };
+
+/** The 8 buildings added with the 18-plot city. Saves made earlier get them at level 0. */
+export const NEW_CITY_BUILDINGS: BuildingId[] = ['warehouse', 'watchtower', 'marketplace', 'smithy', 'tavern', 'embassy', 'siegeWorkshop', 'heroMonument'];
 
 export const BUILDING_IDS = Object.keys(BUILDINGS) as BuildingId[];
 

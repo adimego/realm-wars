@@ -8,13 +8,19 @@ import {
   constructLockReason, constructCastleReq,
 } from './game/sim/engine';
 import {
+  getBuildingUpgradeEffects, tradeResources, marketRate, marketReceive, MARKET_TRADE_AMOUNT, warehouseProtection,
+  incomingThreats, watchtowerIntelLabel, BOUNTIES, bountyRewards, claimBounty, gearCosts, smithyDiscount,
+  embassyAid, embassyAidUsed, embassyAidMinutes, embassyGarrisonCap, stationedReliefPop,
+  TRIALS, runHeroTrial, heroTrialPower, TRIAL_DAILY_MS, unitUnlocked, unitLockText, isSiegeUnit, siegeTrainSpeedBonus,
+} from './game/sim/city';
+import {
   syncTutorialProgress, advanceTutorial, skipTutorial, restartTutorial, finishTutorial, tutorialNextAvailable, stepOneIsBarracks,
   nearestResourceNode, nearestTier1Monster, TUTORIAL_STEPS, TUTORIAL_REWARD,
 } from './game/sim/tutorial';
 import type { GameState, Troops, MarchKind } from './game/sim/types';
 import { BUILDINGS, BUILDING_IDS, type BuildingId } from './game/config/buildings';
 import { UNITS, UNIT_IDS, type UnitId } from './game/config/units';
-import { HEROES, RESEARCH, RESEARCH_IDS, GEAR_SLOTS, GEAR_NAMES, GEAR_ART, GEAR_MATERIAL_COST, GEAR_GOLD_COST, GEAR_MAX_TIER, heroXpForLevel, type HeroId, type GearSlot, type ResearchId } from './game/config/heroes';
+import { HEROES, RESEARCH, RESEARCH_IDS, GEAR_SLOTS, GEAR_NAMES, GEAR_ART, GEAR_MAX_TIER, heroXpForLevel, type HeroId, type GearSlot, type ResearchId } from './game/config/heroes';
 import { NODE_NAMES, SIEGE, MARCH, MAP_W, MAP_H, MONSTER_BY_KIND, MONSTER_TIER_NAMES, tierForLevel } from './game/config/world';
 import { asset, RES_ICON, CREDITS, NODE_ART, PLAYER_CASTLE_ART, RIVAL_CASTLE_ART, monsterArt } from './ui/assets';
 import { fmt, dur, clock } from './ui/format';
@@ -79,6 +85,7 @@ export default function App() {
   const p = playerTown(state);
   const unclaimed = state.quests.filter((q) => !q.claimed && q.progress >= q.goal).length;
   const incoming = state.sieges.filter((g) => p.siegeId === g.id).length;
+  const threats = incomingThreats(state);
 
   const tut = state.tutorial;
   const tutOn = !!tut?.active;
@@ -117,11 +124,16 @@ export default function App() {
           <span>{Math.floor(state.energy)}/{energyMax(state)}<small>energy</small></span>
         </div>
         <div className="spacer" />
+        {threats.length > 0 && (
+          <button className="iconbtn threat-badge" title="Enemy march inbound" onClick={() => { setScreen('city'); setPanel({ kind: 'building', id: 'watchtower' }); }}>
+            ⚠️ {threats.length}<small> incoming</small>
+          </button>
+        )}
         <button className="iconbtn" onClick={() => setPanel({ kind: 'speedups' })} title="Speedups (earned in play)">⏩ {state.speedups}m</button>
         <button className="iconbtn" onClick={() => setPanel({ kind: 'settings' })} title="Settings">☰</button>
       </div>
       <div className="stage">
-        {screen === 'city' && <CityView s={state} now={now} open={(id) => setPanel({ kind: 'building', id })} highlight={cityHighlight} />}
+        {screen === 'city' && <CityView s={state} now={now} open={(id) => setPanel({ kind: 'building', id })} highlight={cityHighlight} threat={threats.length > 0} />}
         {screen === 'map' && <MapView s={state} now={now} openTarget={(targetId, targetType) => setPanel({ kind: 'march', targetId, targetType })} act={act} highlightId={mapHighlightId} focusReq={focusReq} />}
         {screen === 'heroes' && <HeroesScreen s={state} act={act} />}
         {screen === 'quests' && <QuestsScreen s={state} act={act} />}
@@ -273,6 +285,14 @@ const CONSTRUCT_UNLOCKS: Partial<Record<BuildingId, string>> = {
   hospital: 'healing wounded troops after hunts and battles.',
   herohall: 'more hero energy and Hero Hall perks.',
   academy: 'researching economy, military and march technologies.',
+  warehouse: 'protecting your resources from enemy raids.',
+  watchtower: 'warnings about incoming enemy marches.',
+  marketplace: 'trading one resource for another.',
+  smithy: 'discounted hero gear forging.',
+  tavern: 'Hero Bounties with XP, medal and resource rewards.',
+  embassy: 'Kingdom Aid and allied reinforcement capacity.',
+  siegeWorkshop: 'building Battering Rams and Catapults.',
+  heroMonument: 'the hero XP and power aura and Hero Stage Trials.',
 };
 
 // ---------------- City ----------------
@@ -285,6 +305,10 @@ const CITY_POS: Record<BuildingId, { x: number; y: number }> = {
   academy: { x: 11, y: 40 }, castle: { x: 50, y: 25 }, herohall: { x: 67, y: 36.5 },
   farm: { x: 19, y: 85 }, lumber: { x: 75, y: 84 },
   barracks: { x: 15, y: 56 }, hospital: { x: 83, y: 56.5 }, walls: { x: 50, y: 79.5 },
+  heroMonument: { x: 50, y: 52 },
+  warehouse: { x: 35, y: 47 }, embassy: { x: 58.5, y: 31.5 }, tavern: { x: 73, y: 47 },
+  siegeWorkshop: { x: 38.5, y: 58.5 }, smithy: { x: 25.5, y: 64 }, marketplace: { x: 64, y: 61.5 },
+  watchtower: { x: 35, y: 77 },
 };
 // Labels that would otherwise sit on top of a neighbouring building or the gate.
 const LABEL_NUDGE: Partial<Record<BuildingId, React.CSSProperties>> = {
@@ -294,6 +318,7 @@ const LABEL_NUDGE: Partial<Record<BuildingId, React.CSSProperties>> = {
 };
 const CITY_BASE_W: Record<BuildingId, number> = {
   castle: 11.5, farm: 15, lumber: 13, quarry: 12, goldmine: 11, barracks: 10.5, hospital: 11.5, academy: 8.5, herohall: 10.5, walls: 13,
+  heroMonument: 8.5, warehouse: 9, embassy: 7.2, tavern: 8.5, siegeWorkshop: 8.5, smithy: 8.5, marketplace: 9.5, watchtower: 5.5,
 };
 // City-scene art overrides: the gold mine is feathered so it merges into the painted cliff cave,
 // and the Walls use the gatehouse already painted into the backdrop (invisible click target).
@@ -301,7 +326,7 @@ const CITY_ART: Partial<Record<BuildingId, string>> = {
   goldmine: 'city/goldmine_blend.webp',
 };
 
-function CityView({ s, now, open, highlight }: { s: GameState; now: number; open: (id: BuildingId) => void; highlight?: BuildingId | null }) {
+function CityView({ s, now, open, highlight, threat }: { s: GameState; now: number; open: (id: BuildingId) => void; highlight?: BuildingId | null; threat?: boolean }) {
   const p = playerTown(s);
   const ref = useRef<HTMLDivElement>(null);
   const queues: string[] = [];
@@ -348,6 +373,7 @@ function CityView({ s, now, open, highlight }: { s: GameState; now: number; open
               <img className="sprite" src={asset(CITY_ART[id] ?? def.art)} alt="" draggable={false} />
               {lvl === 0 && !working && <span className="plot-badge">{constructLockReason(p, id) ? '🔒' : '🔨'}</span>}
               {working && <span className="working">🔨</span>}
+              {id === 'watchtower' && threat && <span className="threat-flag">⚠️</span>}
             </button>
           );
         })}
@@ -380,17 +406,51 @@ function CityView({ s, now, open, highlight }: { s: GameState; now: number; open
   );
 }
 
+function UpgradeEffects({ s, id, from, to }: { s: GameState; id: BuildingId; from: number; to: number }) {
+  const p = playerTown(s);
+  const [open, setOpen] = useState(false);
+  const effects = getBuildingUpgradeEffects(s, p, id, from, to);
+  if (!effects.length) return null;
+  return (
+    <div className="upgrade-effects" data-upgrade-effects={id}>
+      <div className="row between">
+        <b>{from === 0 ? 'Construction Effects' : 'Upgrade Effects'}</b>
+        <span className="tip-wrap" onMouseEnter={() => setOpen(true)} onMouseLeave={() => setOpen(false)}>
+          <button type="button" className="tip-btn" aria-label="What does this upgrade do?" aria-expanded={open} onClick={(e) => { e.stopPropagation(); setOpen((o) => !o); }} onBlur={() => setOpen(false)}>?</button>
+          {open && (
+            <span className="tip-pop" role="tooltip">
+              {from === 0 ? `Constructing the ${BUILDINGS[id].name} gives:` : `Upgrading to level ${to}:`}
+              <ul>{effects.map((e, i) => <li key={i}>{e.label}: {e.from} → {e.to}{e.delta ? ` (${e.delta})` : ''}</li>)}</ul>
+            </span>
+          )}
+        </span>
+      </div>
+      <div className="muted" style={{ fontSize: 11.5 }}>{from === 0 ? 'Not built' : `Level ${from}`} → Level {to}</div>
+      {effects.map((e, i) => (
+        <div className="effect-row" key={i}>
+          <span className="effect-label">{e.label}</span>
+          <span className="effect-vals"><span className="effect-from">{e.from}</span><span className="effect-arrow">→</span><b className="effect-to">{e.to}</b>{e.delta && <span className="effect-delta">({e.delta})</span>}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+const ACTION_LABEL: Partial<Record<BuildingId, string>> = {
+  barracks: 'Train', hospital: 'Heal', academy: 'Research', herohall: 'Heroes', castle: 'Realm', walls: 'Defense',
+  warehouse: 'Storage', watchtower: 'Watch', marketplace: 'Trade', smithy: 'Forge', tavern: 'Bounties', embassy: 'Aid', siegeWorkshop: 'Siege', heroMonument: 'Trials',
+};
+
 function BuildingPanel({ s, now, id, close, act }: { s: GameState; now: number; id: BuildingId; close: () => void; act: Act }) {
   const p = playerTown(s);
   const def = BUILDINGS[id];
-  const lvl = p.buildings[id];
-  const hasAction = ['barracks', 'hospital', 'academy', 'herohall', 'castle', 'walls'].includes(id);
+  const lvl = p.buildings[id] ?? 0;
+  const hasAction = !!ACTION_LABEL[id];
   const [tab, setTab] = useState<'upgrade' | 'action'>(hasAction && id !== 'castle' && id !== 'walls' && lvl > 0 ? 'action' : 'upgrade');
   const to = lvl + 1;
   const cost = buildingCost(id, to);
   const time = buildingTimeMs(s, p, id, to);
   const job = p.buildQueue[0];
-  const actionLabel: Record<string, string> = { barracks: 'Train', hospital: 'Heal', academy: 'Research', herohall: 'Heroes', castle: 'Realm', walls: 'Defense' };
   return (
     <div className="panel-back" onClick={close}>
       <div className="panel" onClick={(e) => e.stopPropagation()}>
@@ -401,20 +461,22 @@ function BuildingPanel({ s, now, id, close, act }: { s: GameState; now: number; 
         </div>
         {hasAction && lvl > 0 && (
           <div className="tabs">
-            <button className={'tab' + (tab === 'action' ? ' active' : '')} onClick={() => setTab('action')}>{actionLabel[id]}</button>
+            <button className={'tab' + (tab === 'action' ? ' active' : '')} onClick={() => setTab('action')}>{ACTION_LABEL[id]}</button>
             <button className={'tab' + (tab === 'upgrade' ? ' active' : '')} onClick={() => setTab('upgrade')}>Upgrade</button>
           </div>
         )}
         <div className="panel-body">
-          {tab === 'upgrade' || !hasAction ? (
+          {tab === 'upgrade' || !hasAction || lvl === 0 ? (
             <>
               <p>{def.desc}</p>
               {def.produces && <p>Production: <b>{fmt(productionPerHour(p, def.produces) * s.speed)}</b> {def.produces} per hour{p.siegeId ? ' (reduced while besieged)' : ''}.</p>}
               {id === 'hospital' && <p>Beds: <b>{hospitalCap(p)}</b></p>}
+              {id === 'warehouse' && lvl > 0 && <p>Protected from raids: <b>{fmt(warehouseProtection(p))}</b> of each resource.</p>}
               {lvl === 0 && <p className="unlock-hint">🔨 Construct the {def.name} to unlock: {CONSTRUCT_UNLOCKS[id] ?? def.desc}</p>}
               {lvl >= def.maxLevel ? <p>Maximum level reached.</p> : (
                 <div className="card">
                   <div className="row between"><b>{lvl === 0 ? `Construct ${def.name}` : `Upgrade to level ${to}`}</b><span>⏱ {dur(time)}</span></div>
+                  <UpgradeEffects s={s} id={id} from={lvl} to={to} />
                   <div style={{ margin: '6px 0' }}><Cost s={s} cost={cost} /></div>
                   {lvl === 0 && constructLockReason(p, id) && <div className="err">🔒 {constructLockReason(p, id)} to construct the {def.name}.</div>}
                   {job ? (
@@ -432,6 +494,14 @@ function BuildingPanel({ s, now, id, close, act }: { s: GameState; now: number; 
             : id === 'hospital' ? <HealPanel s={s} now={now} act={act} />
             : id === 'academy' ? <ResearchPanel s={s} now={now} act={act} />
             : id === 'herohall' ? <HeroHallPanel s={s} />
+            : id === 'warehouse' ? <WarehousePanel s={s} />
+            : id === 'watchtower' ? <WatchtowerPanel s={s} now={now} />
+            : id === 'marketplace' ? <MarketplacePanel s={s} act={act} />
+            : id === 'smithy' ? <SmithyPanel s={s} act={act} />
+            : id === 'tavern' ? <TavernPanel s={s} now={now} act={act} />
+            : id === 'embassy' ? <EmbassyPanel s={s} now={now} act={act} />
+            : id === 'siegeWorkshop' ? <TrainPanel s={s} now={now} act={act} siegeOnly />
+            : id === 'heroMonument' ? <MonumentPanel s={s} now={now} act={act} />
             : <RealmPanel s={s} now={now} act={act} />}
         </div>
       </div>
@@ -439,27 +509,212 @@ function BuildingPanel({ s, now, id, close, act }: { s: GameState; now: number; 
   );
 }
 
-function TrainPanel({ s, now, act }: { s: GameState; now: number; act: Act }) {
+function WarehousePanel({ s }: { s: GameState }) {
+  const p = playerTown(s);
+  const safe = warehouseProtection(p);
+  return (
+    <>
+      <p>Your Warehouse keeps supplies safe from raiders. Enemy raids cannot steal the protected amount of each resource.</p>
+      <div className="card">
+        <div className="row between"><b>Protected per resource</b><b>{fmt(safe)}</b></div>
+        <div className="res-grid">
+          {RES.map((k) => (
+            <div key={k} className="row"><img src={asset(RES_ICON[k])} alt={k} style={{ width: 20 }} /><span>{fmt(p.resources[k])}</span><span className="muted">· safe {fmt(Math.min(safe, p.resources[k]))}</span></div>
+          ))}
+        </div>
+      </div>
+    </>
+  );
+}
+
+function WatchtowerPanel({ s, now }: { s: GameState; now: number }) {
+  const p = playerTown(s);
+  const lvl = p.buildings.watchtower ?? 0;
+  const threats = incomingThreats(s);
+  return (
+    <>
+      <p>Intel level: <b>{watchtowerIntelLabel(lvl)}</b> · City defense: <b>+{2 * lvl}%</b></p>
+      {threats.length === 0 ? <div className="card">🕊️ No enemy marches are heading for your castle.</div> : threats.map((t) => (
+        <div className="card" key={t.id} style={{ borderColor: '#e2503b' }}>
+          <div className="row between"><b>⚠️ {t.kind === 'besieging' ? 'Siege underway' : 'Incoming ' + (lvl >= 2 ? t.kind : 'enemy march')}</b><span>{t.kind === 'besieging' ? 'falls in ' : 'arrives in '}{dur(t.arriveAt - now)}</span></div>
+          {lvl >= 2 && <div className="muted">From {t.attackerName}{lvl < 3 ? ` · ${t.kind === 'besieging' ? 'siege' : t.kind}` : ''}</div>}
+          {lvl >= 3 && <div className="muted">{t.kind === 'besieging' ? 'Siege' : t.kind[0].toUpperCase() + t.kind.slice(1)} · {fmt(t.troopCount)} troops ({UNIT_IDS.filter((u) => (t.troops[u] ?? 0) > 0).map((u) => `${t.troops[u]} ${UNITS[u].name}`).join(', ') || 'none'}) · Hero: {t.heroName ?? 'none'}</div>}
+          {lvl < 2 && <div className="muted">Upgrade the Watchtower to Lv 2 to learn who is attacking.</div>}
+        </div>
+      ))}
+      <p className="muted">Lv 1: incoming alerts and arrival times · Lv 2: attacker name and march type · Lv 3+: troop count and hero.</p>
+    </>
+  );
+}
+
+function MarketplacePanel({ s, act }: { s: GameState; act: Act }) {
+  const p = playerTown(s);
+  const lvl = p.buildings.marketplace ?? 0;
+  const [give, setGive] = useState<(typeof RES)[number]>('food');
+  const [get, setGet] = useState<(typeof RES)[number]>('wood');
+  const [mult, setMult] = useState(1);
+  const amount = MARKET_TRADE_AMOUNT * mult;
+  const receive = marketReceive(lvl, amount);
+  return (
+    <>
+      <p>Exchange rate: <b>{Math.round(marketRate(lvl) * 100)}%</b> · {fmt(MARKET_TRADE_AMOUNT)} → <b>{fmt(marketReceive(lvl))}</b></p>
+      <div className="card">
+        <div className="row"><span>Give</span>{RES.map((k) => <button key={k} className={'btn small' + (give === k ? ' gold' : '')} onClick={() => { setGive(k); if (get === k) setGet(RES.find((r) => r !== k)!); }}><img src={asset(RES_ICON[k])} alt="" style={{ width: 16, verticalAlign: 'middle' }} /> {k}</button>)}</div>
+        <div className="row" style={{ marginTop: 6 }}><span>Get</span>{RES.filter((k) => k !== give).map((k) => <button key={k} className={'btn small' + (get === k ? ' gold' : '')} onClick={() => setGet(k)}><img src={asset(RES_ICON[k])} alt="" style={{ width: 16, verticalAlign: 'middle' }} /> {k}</button>)}</div>
+        <div className="row" style={{ marginTop: 6 }}><span>Amount</span>{[1, 2, 4, 10].map((m) => <button key={m} className={'btn small' + (mult === m ? ' gold' : '')} onClick={() => setMult(m)}>×{m}</button>)}</div>
+        <div className="row between" style={{ margin: '8px 0' }}>
+          <span><img src={asset(RES_ICON[give])} alt={give} style={{ width: 18, verticalAlign: 'middle' }} /> {fmt(amount)} {give}</span>
+          <b>→</b>
+          <span><img src={asset(RES_ICON[get])} alt={get} style={{ width: 18, verticalAlign: 'middle' }} /> {fmt(receive)} {get}</span>
+        </div>
+        <button className="btn" disabled={p.resources[give] < amount} onClick={() => act(() => tradeResources(s, give, get, amount), `Traded ${fmt(amount)} ${give} for ${fmt(receive)} ${get}`)}>Trade</button>
+      </div>
+    </>
+  );
+}
+
+function GearForge({ s, act }: { s: GameState; act: Act }) {
+  return (
+    <>
+      {s.heroes.filter((h) => h.unlocked).map((h) => (
+        <div className="card" key={h.id}>
+          <b>{HEROES[h.id].name}</b> <span className="muted">Lv {h.level}</span>
+          <div className="gear">
+            {GEAR_SLOTS.map((slot: GearSlot) => {
+              const tier = h.gear[slot];
+              const to = tier + 1;
+              const c = gearCosts(s, to);
+              return (
+                <span className="slot" key={slot}>
+                  <img src={asset(GEAR_ART[slot])} alt="" /> {GEAR_NAMES[slot]} T{tier}
+                  {tier < GEAR_MAX_TIER && <button className="btn small" onClick={() => act((st) => craftGear(st, h.id, slot), 'Gear forged')}>{tier === 0 ? 'Craft' : 'Upgrade'} ({c.materials} mat, {c.gold} gold)</button>}
+                </span>
+              );
+            })}
+          </div>
+        </div>
+      ))}
+    </>
+  );
+}
+
+function SmithyPanel({ s, act }: { s: GameState; act: Act }) {
+  const p = playerTown(s);
+  return (
+    <>
+      <p>Forge discount: <b>{Math.round(smithyDiscount(p) * 100)}%</b> off gear materials and gold. <img src={asset('icons/material.png')} alt="" style={{ width: 18, verticalAlign: 'middle' }} /> Materials: <b>{s.materials}</b> · Gold: <b>{fmt(p.resources.gold)}</b></p>
+      <h3 style={{ margin: '6px 0' }}>Forge Hero Gear</h3>
+      <GearForge s={s} act={act} />
+    </>
+  );
+}
+
+function TavernPanel({ s, now, act }: { s: GameState; now: number; act: Act }) {
+  const p = playerTown(s);
+  const lvl = p.buildings.tavern ?? 0;
+  const unlocked = s.heroes.filter((h) => h.unlocked);
+  const [hero, setHero] = useState<HeroId>(unlocked[0]?.id ?? 'warrior');
+  const ready = s.city?.bountyReadyAt ?? [0, 0, 0];
+  return (
+    <>
+      <div className="row between">
+        <span>Bounty reward bonus: <b>+{15 * lvl}%</b></span>
+        <span className="row">Hero {unlocked.map((h) => <button key={h.id} className={'btn small' + (hero === h.id ? ' gold' : '')} onClick={() => setHero(h.id)}>{HEROES[h.id].name}</button>)}</span>
+      </div>
+      {BOUNTIES.map((b) => {
+        const r = bountyRewards(lvl, b.id);
+        const wait = (ready[b.id] ?? 0) - now;
+        return (
+          <div className="card" key={b.id}>
+            <div className="row between"><b>{b.name}</b><span className="muted">cooldown {b.cooldownMin}m</span></div>
+            <div className="muted">{b.desc}</div>
+            <div style={{ fontSize: 13, margin: '4px 0' }}>
+              +{r.xp} hero XP{r.medals ? ` · +${r.medals} medals` : ''}{r.materials ? ` · +${r.materials} materials` : ''}{r.speedups ? ` · +${r.speedups}m speedups` : ''}
+              {RES.filter((k) => r.reward[k]).map((k) => <span key={k}> · +{fmt(r.reward[k]!)} {k}</span>)}
+            </div>
+            <button className="btn small" disabled={wait > 0} onClick={() => act((st, t) => claimBounty(st, b.id, hero, t), `${b.name} complete!`)}>{wait > 0 ? `Ready in ${dur(wait)}` : 'Send Hero'}</button>
+          </div>
+        );
+      })}
+    </>
+  );
+}
+
+function EmbassyPanel({ s, now, act }: { s: GameState; now: number; act: Act }) {
+  const p = playerTown(s);
+  const lvl = p.buildings.embassy ?? 0;
+  const rows: ['build' | 'research', string, { endsAt: number } | undefined][] = [['build', 'Construction', p.buildQueue[0]], ['research', 'Research', p.researchQueue[0]]];
+  return (
+    <>
+      <p>Kingdom Aid shaves <b>{embassyAidMinutes(lvl)}m</b> off an active construction or research, once per queue item. Reinforcement capacity: <b>{fmt(embassyGarrisonCap(lvl))}</b> pop{p.siegeId ? ` (stationed ${fmt(stationedReliefPop(s))})` : ''}.</p>
+      {rows.map(([k, label, job]) => {
+        const used = embassyAidUsed(s, k);
+        return (
+          <div className="card" key={k}>
+            <div className="row between"><b>{label}</b><span className="muted">{job ? dur(job.endsAt - now) + ' left' : 'Idle'}</span></div>
+            <button className="btn small blue" disabled={!job || used} onClick={() => act((st, t) => embassyAid(st, k, t), `Kingdom Aid: −${embassyAidMinutes(lvl)}m`)}>{used ? 'Aid already sent' : `Send Kingdom Aid (−${embassyAidMinutes(lvl)}m)`}</button>
+          </div>
+        );
+      })}
+    </>
+  );
+}
+
+function MonumentPanel({ s, now, act }: { s: GameState; now: number; act: Act }) {
+  const p = playerTown(s);
+  const lvl = p.buildings.heroMonument ?? 0;
+  const c = s.city;
+  const cleared = c?.trialsCleared ?? 0;
+  const [msg, setMsg] = useState<string | null>(null);
+  return (
+    <>
+      <p>Hero XP aura: <b>+{4 * lvl}%</b> · Hero power aura: <b>+{2 * lvl}%</b> · Your heroes' trial power: <b>{fmt(heroTrialPower(s))}</b></p>
+      <h3 style={{ margin: '6px 0' }}>Hero Stage Trials</h3>
+      {msg && <div className="card" style={{ whiteSpace: 'pre-line' }}>{msg}</div>}
+      {TRIALS.map((t) => {
+        const done = t.stage <= cleared;
+        const locked = t.stage > cleared + 1;
+        const dailyAt = (c?.trialDailyAt?.[t.stage - 1] ?? 0) + TRIAL_DAILY_MS;
+        const dailyWait = done ? dailyAt - now : 0;
+        return (
+          <div className="card" key={t.stage}>
+            <div className="row between"><b>Stage {t.stage}: {t.name}</b><span className="muted">{done ? '✅ Cleared' : locked ? '🔒 Locked' : 'Available'}</span></div>
+            <div className="muted">{t.enemy} · power {fmt(t.power)}</div>
+            <div style={{ fontSize: 13 }}>First clear: +{t.medals} medals, +{t.materials} materials, +{t.xp} XP · Daily repeat: half rewards</div>
+            <button className="btn small" disabled={locked || dailyWait > 0} onClick={() => {
+              let text: string | null = null;
+              act((st, n) => { const r = runHeroTrial(st, t.stage, n); if (r.result) text = (r.result.win ? '🏆 ' : '💥 ') + r.result.lines.join(' '); return r.error; });
+              if (text) setMsg(text);
+            }}>{locked ? `Clear Stage ${t.stage - 1} first` : dailyWait > 0 ? `Daily reward in ${dur(dailyWait)}` : done ? 'Repeat (daily)' : 'Challenge'}</button>
+          </div>
+        );
+      })}
+    </>
+  );
+}
+
+function TrainPanel({ s, now, act, siegeOnly }: { s: GameState; now: number; act: Act; siegeOnly?: boolean }) {
   const p = playerTown(s);
   const [qty, setQty] = useState<Partial<Record<UnitId, number>>>({});
   const job = p.trainQueue[0];
   return (
     <>
       {job && <div className="card"><div className="muted">Training {job.count} {UNITS[job.unit].name} · {dur(job.endsAt - now)}</div><Progress from={job.startedAt} to={job.endsAt} now={now} cls="green" /></div>}
-      {UNIT_IDS.map((u) => {
+      {siegeOnly && <p>Siege Workshop Lv {p.buildings.siegeWorkshop ?? 0}: siege attack <b>+{4 * (p.buildings.siegeWorkshop ?? 0)}%</b>, siege training speed <b>+{5 * (p.buildings.siegeWorkshop ?? 0)}%</b>. Rams unlock at Lv 1, Catapults at Lv 3.</p>}
+      {UNIT_IDS.filter((u) => !siegeOnly || isSiegeUnit(u)).map((u) => {
         const d = UNITS[u];
-        const locked = p.buildings.barracks < d.barracksLevel;
+        const locked = !unitUnlocked(p, u);
         const q = qty[u] ?? 10;
         return (
           <div className="card" key={u}>
             <div className="row between"><b>{d.name}</b><span className="muted">Owned: {p.troops[u] ?? 0} · T{d.tier}</span></div>
             <div className="muted">Atk {d.attack} · Def {d.defense} · Carry {d.carry} · Speed {d.speed}{d.siege ? ` · Siege weight ${d.siege}` : ''}</div>
-            {locked ? <div className="muted">Requires Barracks level {d.barracksLevel}</div> : (
+            {locked ? <div className="muted">{unitLockText(u)}</div> : (
               <>
                 <div style={{ margin: '4px 0' }}><Cost s={s} cost={{ food: d.cost.food * q, wood: d.cost.wood * q, stone: d.cost.stone * q, gold: d.cost.gold * q }} /></div>
                 <div className="row">
                   <input type="number" min={1} value={q} onChange={(e) => setQty({ ...qty, [u]: Math.max(1, Math.floor(+e.target.value || 1)) })} />
-                  <span className="muted">⏱ {dur(((d.minutes * q) / s.speed) * MIN)}</span>
+                  <span className="muted">⏱ {dur(((d.minutes * q) / s.speed) * MIN / (isSiegeUnit(u) ? 1 + siegeTrainSpeedBonus(p.buildings.siegeWorkshop ?? 0) : 1))}</span>
                   <button className="btn small" disabled={!!job} onClick={() => act((st, t) => trainTroops(st, 'player', u, q, t), 'Training started')}>Train</button>
                 </div>
               </>
@@ -826,7 +1081,7 @@ function HeroesScreen({ s, act }: { s: GameState; act: Act }) {
                       return (
                         <span className="slot" key={slot}>
                           <img src={asset(GEAR_ART[slot])} alt="" /> {GEAR_NAMES[slot]} T{tier}
-                          {tier < GEAR_MAX_TIER && <button className="btn small" onClick={() => act((st) => craftGear(st, h.id, slot), 'Gear crafted')}>{tier === 0 ? 'Craft' : 'Upgrade'} ({GEAR_MATERIAL_COST[to]} mat, {GEAR_GOLD_COST[to]} gold)</button>}
+                          {tier < GEAR_MAX_TIER && <button className="btn small" onClick={() => act((st) => craftGear(st, h.id, slot), 'Gear crafted')}>{tier === 0 ? 'Craft' : 'Upgrade'} ({gearCosts(s, to).materials} mat, {gearCosts(s, to).gold} gold)</button>}
                         </span>
                       );
                     })}

@@ -1,6 +1,7 @@
 import type { GameState } from '../sim/types';
 import { newGame, tick, sanitizeMapPlacement, migrateMonsterRoster, migrateHuntProgress, ensureProgressiveApexBosses } from '../sim/engine';
 import { migrateTutorial } from '../sim/tutorial';
+import { migrateCityBuildings } from '../sim/city';
 
 export const SAVE_KEY = 'realm-wars-save-v1';
 
@@ -35,6 +36,8 @@ export function loadGame(storage: StorageLike, now: number): { state: GameState;
   // Bosses unlocked by progress but not yet on the map appear (existing bosses are never removed).
   ensureProgressiveApexBosses(s, now, false);
   migrateTutorial(s);
+  // Saves made before the 8 extra city buildings get them at level 0.
+  migrateCityBuildings(s);
   sanitizeMapPlacement(s);
   return { state: s, offlineMs, fresh: false };
 }

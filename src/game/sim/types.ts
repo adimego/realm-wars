@@ -169,7 +169,21 @@ export interface HuntProgress {
   highestDefeatedLevel: number;
 }
 
+/** Player city features tied to the extra city buildings (absent in older saves). */
+export interface CityFeatures {
+  /** When each of the 3 Tavern bounties becomes available again (real ms). */
+  bountyReadyAt: number[];
+  /** Key of the construction / research job that already received Embassy Kingdom Aid. */
+  embassyAid: { build?: string; research?: string };
+  /** Highest Hero Stage Trial cleared (0-5). */
+  trialsCleared: number;
+  /** When each trial stage was last won (for the daily repeat reward). */
+  trialDailyAt: number[];
+}
+
 export interface GameState {
+  /** City building features (absent in saves made before the 8 extra buildings). */
+  city?: CityFeatures;
   version: 1;
   /** Player hunt victories (absent in saves made before hunt-scaled monster spawning). */
   huntProgress?: HuntProgress;
