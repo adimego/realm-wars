@@ -5,7 +5,12 @@ import {
   tick, playerTown, upgradeBuilding, trainTroops, healWounded, startResearch, startMarch, recallMarch, sally, callForAid,
   unlockHero, craftGear, useSpeedup, claimQuest, buildingCost, buildingTimeMs, researchCost, healCost, storageCap, hospitalCap,
   marchSlots, energyMax, productionPerHour, travelMs, heroBusy, siegeWeight, MIN, type SpeedupTarget, type MarchRequest,
+  constructLockReason, constructCastleReq,
 } from './game/sim/engine';
+import {
+  syncTutorialProgress, advanceTutorial, skipTutorial, restartTutorial, finishTutorial, tutorialNextAvailable, stepOneIsBarracks,
+  nearestResourceNode, nearestTier1Monster, TUTORIAL_STEPS, TUTORIAL_REWARD,
+} from './game/sim/tutorial';
 import type { GameState, Troops, MarchKind } from './game/sim/types';
 import { BUILDINGS, BUILDING_IDS, type BuildingId } from './game/config/buildings';
 import { UNITS, UNIT_IDS, type UnitId } from './game/config/units';
@@ -34,6 +39,9 @@ export default function App() {
   const [panel, setPanel] = useState<Panel>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [now, setNow] = useState(Date.now());
+  const [focusReq, setFocusReq] = useState<{ x: number; y: number; n: number } | null>(null);
+  const screenRef = useRef<Screen>('city');
+  screenRef.current = screen;
 
   const notify = useCallback((msg: string | null) => {
     if (!msg) return;
@@ -46,6 +54,7 @@ export default function App() {
     const iv = window.setInterval(() => {
       const t = Date.now();
       tick(stateRef.current, t);
+      syncTutorialProgress(stateRef.current, screenRef.current);
       setNow(t);
       force((x) => x + 1);
     }, 500);
@@ -61,6 +70,7 @@ export default function App() {
     tick(stateRef.current, t);
     const err = fn(stateRef.current, t);
     if (err) notify(err); else if (okMsg) notify(okMsg);
+    syncTutorialProgress(stateRef.current, screenRef.current);
     saveGame(localStorage, stateRef.current);
     force((x) => x + 1);
     return err;
@@ -69,6 +79,28 @@ export default function App() {
   const p = playerTown(state);
   const unclaimed = state.quests.filter((q) => !q.claimed && q.progress >= q.goal).length;
   const incoming = state.sieges.filter((g) => p.siegeId === g.id).length;
+
+  const tut = state.tutorial;
+  const tutOn = !!tut?.active;
+  const cityHighlight: BuildingId | null = tutOn && (tut.step === 1 || tut.step === 2) ? 'barracks' : null;
+  const tutNode = tutOn && tut.step === 4 ? nearestResourceNode(state) : null;
+  const tutMonster = tutOn && tut.step === 5 ? nearestTier1Monster(state) : null;
+  const mapHighlightId = tutNode?.id ?? tutMonster?.id ?? null;
+  const navHighlight: Screen[] = !tutOn ? []
+    : tut.step === 3 ? ['map']
+    : (tut.step === 1 || tut.step === 2) && screen !== 'city' ? ['city']
+    : (tut.step === 4 || tut.step === 5) && screen !== 'map' ? ['map']
+    : tut.step === 6 ? ['heroes', 'quests'] : [];
+  const focusTutorialTarget = () => {
+    const tgt = tutNode ?? tutMonster;
+    if (tgt) setFocusReq((f) => ({ x: tgt.x, y: tgt.y, n: (f?.n ?? 0) + 1 }));
+  };
+  const tutorialAction = (fn: (st: GameState) => void) => {
+    fn(stateRef.current);
+    syncTutorialProgress(stateRef.current, screenRef.current);
+    saveGame(localStorage, stateRef.current);
+    force((x) => x + 1);
+  };
 
   return (
     <div className="app">
@@ -89,11 +121,25 @@ export default function App() {
         <button className="iconbtn" onClick={() => setPanel({ kind: 'settings' })} title="Settings">☰</button>
       </div>
       <div className="stage">
-        {screen === 'city' && <CityView s={state} now={now} open={(id) => setPanel({ kind: 'building', id })} />}
-        {screen === 'map' && <MapView s={state} now={now} openTarget={(targetId, targetType) => setPanel({ kind: 'march', targetId, targetType })} act={act} />}
+        {screen === 'city' && <CityView s={state} now={now} open={(id) => setPanel({ kind: 'building', id })} highlight={cityHighlight} />}
+        {screen === 'map' && <MapView s={state} now={now} openTarget={(targetId, targetType) => setPanel({ kind: 'march', targetId, targetType })} act={act} highlightId={mapHighlightId} focusReq={focusReq} />}
         {screen === 'heroes' && <HeroesScreen s={state} act={act} />}
         {screen === 'quests' && <QuestsScreen s={state} act={act} />}
         {screen === 'reports' && <ReportsScreen s={state} />}
+        {tutOn && !panel && (
+          <TutorialBanner
+            s={state} screen={screen}
+            onNext={() => tutorialAction(advanceTutorial)}
+            onSkip={() => tutorialAction(skipTutorial)}
+            onFocus={focusTutorialTarget}
+            canFocus={!!(tutNode ?? tutMonster) && screen === 'map'}
+            onFinish={() => {
+              let granted = false;
+              tutorialAction((st) => { granted = finishTutorial(st); });
+              notify(granted ? `🎁 Starter Gift claimed: +${TUTORIAL_REWARD.food} food, +${TUTORIAL_REWARD.wood} wood, +${TUTORIAL_REWARD.stone} stone, +${TUTORIAL_REWARD.gold} gold, +${TUTORIAL_REWARD.speedupMin}m speedup!` : 'Tutorial complete. Good luck, commander!');
+            }}
+          />
+        )}
         {toast && <div className="toast">{toast}</div>}
         {incoming > 0 && screen !== 'city' && <div className="toast" style={{ top: 44, background: 'rgba(150,30,20,.92)' }}>Your castle is under siege!</div>}
 
@@ -107,19 +153,82 @@ export default function App() {
             <p className="muted">World speed: Standard (1 real minute = {state.speed} game minutes). Progress continues while you are away.</p>
             <div className="row">
               <button className="btn gold" onClick={() => setPanel({ kind: 'credits' })}>Art Credits</button>
-              <button className="btn red" onClick={() => { if (confirm('Start a new realm? Your current progress will be lost.')) { clearSave(localStorage); setState(loadGame(localStorage, Date.now()).state); setPanel(null); } }}>New Game</button>
+              <button className="btn" onClick={() => { tutorialAction(restartTutorial); setScreen('city'); setPanel(null); }}>🎓 Replay Tutorial</button>
+              <button className="btn red" onClick={() => { if (confirm('Start a new realm? Your current progress will be lost.')) { clearSave(localStorage); setState(loadGame(localStorage, Date.now()).state); setScreen('city'); setPanel(null); } }}>New Game</button>
             </div>
           </Modal>
         )}
       </div>
       <div className="navbar">
         {([['city', '🏰 City'], ['map', '🗺️ World Map'], ['heroes', '🦸 Heroes'], ['quests', '📜 Quests'], ['reports', '📋 Reports']] as [Screen, string][]).map(([id, label]) => (
-          <button key={id} className={'navbtn' + (screen === id ? ' active' : '')} onClick={() => setScreen(id)}>
+          <button key={id} data-nav={id} className={'navbtn' + (screen === id ? ' active' : '') + (navHighlight.includes(id) ? ' tutorial-pulse' : '')} onClick={() => { setScreen(id); screenRef.current = id; syncTutorialProgress(stateRef.current, id); force((x) => x + 1); }}>
             {label}
             {id === 'quests' && unclaimed > 0 && <span className="badge">{unclaimed}</span>}
             {id === 'city' && incoming > 0 && <span className="badge">!</span>}
           </button>
         ))}
+      </div>
+    </div>
+  );
+}
+
+
+// ---------------- Tutorial ----------------
+function TutorialBanner({ s, screen, onNext, onSkip, onFocus, canFocus, onFinish }: {
+  s: GameState; screen: Screen; onNext: () => void; onSkip: () => void; onFocus: () => void; canFocus: boolean; onFinish: () => void;
+}) {
+  const t = s.tutorial;
+  const p = playerTown(s);
+  const step = t.step;
+  const barracksLvl = p.buildings.barracks;
+  const barracksJob = p.buildQueue.find((j) => j.building === 'barracks');
+  let text: React.ReactNode;
+  switch (step) {
+    case 0:
+      text = <>Welcome to Realm Wars! Let&apos;s get your kingdom ready for war.</>;
+      break;
+    case 1:
+      text = stepOneIsBarracks(s)
+        ? <>Tap the <b>Barracks</b> plot and press <b>Construct</b>. It only takes a few seconds!</>
+        : <>Tap your <b>Barracks</b> (or any building) and start an upgrade to boost your kingdom.</>;
+      if (screen !== 'city') text = <>Head back to the <b>City</b> tab. {text}</>;
+      break;
+    case 2:
+      if (barracksLvl < 1 && barracksJob) text = <>Your <b>Barracks</b> is being built. Once it&apos;s done, tap it and <b>train some troops</b>.</>;
+      else if (barracksLvl < 1) text = <>Build the <b>Barracks</b> first, then tap it and <b>train some troops</b>.</>;
+      else text = <>Tap the <b>Barracks</b> and train some troops to build your army.</>;
+      if (screen !== 'city') text = <>Head back to the <b>City</b> tab. {text}</>;
+      break;
+    case 3:
+      text = <>Now let&apos;s scout the realm! Tap <b>World Map</b> below.</>;
+      break;
+    case 4:
+      text = <>Tap any <b>resource node</b> (grain, timber, stone or gold) on the map and send troops to gather.</>;
+      if (screen !== 'map') text = <>Open the <b>World Map</b>. {text}</>;
+      break;
+    case 5:
+      text = <>Tap a <b>Lv 1–5 monster</b> and send <b>Sir Bram</b> with troops to hunt for XP, gear materials and speedups. Defeat gold-crowned <b>Apex Bosses</b> to unlock new heroes!</>;
+      if (screen !== 'map') text = <>Open the <b>World Map</b>. {text}</>;
+      break;
+    default:
+      text = <>Check <b>Heroes</b> to equip gear &amp; level skills, and <b>Quests</b> for free rewards. You&apos;re ready to conquer the realm!</>;
+  }
+  const showNext = tutorialNextAvailable(s);
+  return (
+    <div className={'tutorial' + (step === 0 ? ' welcome' : '')} role="dialog" aria-label="Tutorial">
+      <img className="tut-portrait" src={asset(HEROES.warrior.art)} alt="Sir Bram" />
+      <div className="tut-body">
+        <div className="tut-step">{step === 0 ? 'Sir Bram' : `Step ${step + 1} of ${TUTORIAL_STEPS}`}{step !== 0 && t.replay ? ' · Replay' : ''}</div>
+        <div className="tut-text">{text}</div>
+      </div>
+      <div className="tut-actions">
+        {step === 0 && <button className="btn small" onClick={onNext}>Let&apos;s Go</button>}
+        {canFocus && <button className="btn small gold" onClick={onFocus}>🎯 Focus</button>}
+        {showNext && <button className="btn small gold" onClick={onNext}>Next ›</button>}
+        {step === TUTORIAL_STEPS - 1 && (
+          <button className="btn small" onClick={onFinish}>{t.rewardClaimed ? 'Finish' : '🎁 Claim Starter Gift & Finish'}</button>
+        )}
+        <button className="tut-skip" onClick={onSkip}>Skip</button>
       </div>
     </div>
   );
@@ -158,6 +267,14 @@ function Progress({ from, to, now, cls }: { from: number; to: number; now: numbe
   return <div className={'bar ' + (cls ?? '')}><div style={{ width: f * 100 + '%' }} /></div>;
 }
 
+const CONSTRUCT_UNLOCKS: Partial<Record<BuildingId, string>> = {
+  barracks: 'training troops for your army.',
+  walls: 'stronger defenses and longer sieges against your castle.',
+  hospital: 'healing wounded troops after hunts and battles.',
+  herohall: 'more hero energy and Hero Hall perks.',
+  academy: 'researching economy, military and march technologies.',
+};
+
 // ---------------- City ----------------
 // Plot centres on the mountain-ridge / walled-town city backdrop (percent of the 16:9 image).
 // Eight more plots stay open grass for planned buildings: Hero Monument (central plaza),
@@ -184,7 +301,7 @@ const CITY_ART: Partial<Record<BuildingId, string>> = {
   goldmine: 'city/goldmine_blend.webp',
 };
 
-function CityView({ s, now, open }: { s: GameState; now: number; open: (id: BuildingId) => void }) {
+function CityView({ s, now, open, highlight }: { s: GameState; now: number; open: (id: BuildingId) => void; highlight?: BuildingId | null }) {
   const p = playerTown(s);
   const ref = useRef<HTMLDivElement>(null);
   const queues: string[] = [];
@@ -224,9 +341,12 @@ function CityView({ s, now, open }: { s: GameState; now: number; open: (id: Buil
           const scale = 1 + Math.min(0.18, lvl * 0.012);
           const w = CITY_BASE_W[id] * scale;
           return (
-            <button key={id} className={'bldg' + (working ? ' busy' : '') + (id === 'walls' ? ' gate' : '')} style={{ left: pos.x + '%', top: pos.y + '%', width: w + '%', zIndex: 10 + i }} onClick={() => open(id)} aria-label={`${def.name}, level ${lvl}`}>
+            <button key={id} data-bldg={id} className={'bldg' + (working ? ' busy' : '') + (id === 'walls' ? ' gate' : '') + (lvl === 0 ? ' unbuilt' : '') + (highlight === id ? ' tutorial-target' : '')} style={{ left: pos.x + '%', top: pos.y + '%', width: w + '%', zIndex: 10 + i }} onClick={() => open(id)} aria-label={lvl === 0 ? `${def.name}, not built` : `${def.name}, level ${lvl}`}>
+              {highlight === id && <span className="tut-ring" />}
+              {lvl === 0 && <span className="plot" />}
               <span className="shadow" />
               <img className="sprite" src={asset(CITY_ART[id] ?? def.art)} alt="" draggable={false} />
+              {lvl === 0 && !working && <span className="plot-badge">{constructLockReason(p, id) ? '🔒' : '🔨'}</span>}
               {working && <span className="working">🔨</span>}
             </button>
           );
@@ -239,9 +359,15 @@ function CityView({ s, now, open }: { s: GameState; now: number; open: (id: Buil
           const scale = 1 + Math.min(0.18, lvl * 0.012);
           const w = CITY_BASE_W[id] * scale;
           return (
-            <div key={'lbl-' + id} className={'bldg label-anchor' + (id === 'walls' ? ' gate' : '')} aria-hidden="true" style={{ left: pos.x + '%', top: pos.y + '%', width: w + '%', zIndex: 2000 }}>
+            <div key={'lbl-' + id} className={'bldg label-anchor' + (id === 'walls' ? ' gate' : '') + (lvl === 0 ? ' unbuilt' : '')} aria-hidden="true" style={{ left: pos.x + '%', top: pos.y + '%', width: w + '%', zIndex: 2000 }}>
               <img className="sprite" src={asset(CITY_ART[id] ?? def.art)} alt="" draggable={false} />
-              <span className="label" style={LABEL_NUDGE[id]}><span className="nm">{def.name}</span><span className="lvl">{lvl}</span></span>
+              {lvl === 0 ? (
+                <span className={'label unbuilt-label' + (constructLockReason(p, id) ? ' locked' : '')} style={LABEL_NUDGE[id]}>
+                  {constructLockReason(p, id) ? <><span className="nm">{def.name}</span><span className="req">🔒{constructCastleReq(id)}</span></> : <><span className="nm">{def.name}</span><span className="build">Build</span></>}
+                </span>
+              ) : (
+                <span className="label" style={LABEL_NUDGE[id]}><span className="nm">{def.name}</span><span className="lvl">{lvl}</span></span>
+              )}
             </div>
           );
         })}
@@ -259,7 +385,7 @@ function BuildingPanel({ s, now, id, close, act }: { s: GameState; now: number; 
   const def = BUILDINGS[id];
   const lvl = p.buildings[id];
   const hasAction = ['barracks', 'hospital', 'academy', 'herohall', 'castle', 'walls'].includes(id);
-  const [tab, setTab] = useState<'upgrade' | 'action'>(hasAction && id !== 'castle' && id !== 'walls' ? 'action' : 'upgrade');
+  const [tab, setTab] = useState<'upgrade' | 'action'>(hasAction && id !== 'castle' && id !== 'walls' && lvl > 0 ? 'action' : 'upgrade');
   const to = lvl + 1;
   const cost = buildingCost(id, to);
   const time = buildingTimeMs(s, p, id, to);
@@ -270,10 +396,10 @@ function BuildingPanel({ s, now, id, close, act }: { s: GameState; now: number; 
       <div className="panel" onClick={(e) => e.stopPropagation()}>
         <div className="panel-head">
           <img src={asset(def.art)} alt="" />
-          <div><h2>{def.name}</h2><div className="muted" style={{ color: '#ffe9b8' }}>Level {lvl}</div></div>
+          <div><h2>{def.name}</h2><div className="muted" style={{ color: '#ffe9b8' }}>{lvl === 0 ? 'Not built yet' : `Level ${lvl}`}</div></div>
           <button className="close" onClick={close}>✕</button>
         </div>
-        {hasAction && (
+        {hasAction && lvl > 0 && (
           <div className="tabs">
             <button className={'tab' + (tab === 'action' ? ' active' : '')} onClick={() => setTab('action')}>{actionLabel[id]}</button>
             <button className={'tab' + (tab === 'upgrade' ? ' active' : '')} onClick={() => setTab('upgrade')}>Upgrade</button>
@@ -285,17 +411,19 @@ function BuildingPanel({ s, now, id, close, act }: { s: GameState; now: number; 
               <p>{def.desc}</p>
               {def.produces && <p>Production: <b>{fmt(productionPerHour(p, def.produces) * s.speed)}</b> {def.produces} per hour{p.siegeId ? ' (reduced while besieged)' : ''}.</p>}
               {id === 'hospital' && <p>Beds: <b>{hospitalCap(p)}</b></p>}
+              {lvl === 0 && <p className="unlock-hint">🔨 Construct the {def.name} to unlock: {CONSTRUCT_UNLOCKS[id] ?? def.desc}</p>}
               {lvl >= def.maxLevel ? <p>Maximum level reached.</p> : (
                 <div className="card">
-                  <div className="row between"><b>Upgrade to level {to}</b><span>⏱ {dur(time)}</span></div>
+                  <div className="row between"><b>{lvl === 0 ? `Construct ${def.name}` : `Upgrade to level ${to}`}</b><span>⏱ {dur(time)}</span></div>
                   <div style={{ margin: '6px 0' }}><Cost s={s} cost={cost} /></div>
+                  {lvl === 0 && constructLockReason(p, id) && <div className="err">🔒 {constructLockReason(p, id)} to construct the {def.name}.</div>}
                   {job ? (
                     <div>
-                      <div className="muted">Building {BUILDINGS[job.building].name} → Lv {job.toLevel} · {dur(job.endsAt - now)}</div>
+                      <div className="muted">{job.toLevel === 1 ? 'Constructing' : 'Building'} {BUILDINGS[job.building].name}{job.toLevel === 1 ? '' : ` → Lv ${job.toLevel}`} · {dur(job.endsAt - now)}</div>
                       <Progress from={job.startedAt} to={job.endsAt} now={now} />
                     </div>
                   ) : (
-                    <button className="btn" onClick={() => act((st, t) => upgradeBuilding(st, 'player', id, t), 'Construction started')}>Upgrade</button>
+                    <button className="btn" disabled={lvl === 0 && !!constructLockReason(p, id)} onClick={() => act((st, t) => upgradeBuilding(st, 'player', id, t), 'Construction started')}>{lvl === 0 ? (constructLockReason(p, id) ?? 'Construct') : 'Upgrade'}</button>
                   )}
                 </div>
               )}
@@ -438,7 +566,7 @@ function RealmPanel({ s, now, act }: { s: GameState; now: number; act: Act }) {
 }
 
 // ---------------- World map ----------------
-function MapView({ s, now, openTarget, act }: { s: GameState; now: number; openTarget: (id: string, type: 'node' | 'monster' | 'town') => void; act: Act }) {
+function MapView({ s, now, openTarget, act, highlightId, focusReq }: { s: GameState; now: number; openTarget: (id: string, type: 'node' | 'monster' | 'town') => void; act: Act; highlightId?: string | null; focusReq?: { x: number; y: number; n: number } | null }) {
   const ref = useRef<HTMLDivElement>(null);
   const p = playerTown(s);
   const [view, setView] = useState(() => ({ x: p.x, y: p.y, z: 0.8 }));
@@ -454,6 +582,11 @@ function MapView({ s, now, openTarget, act }: { s: GameState; now: number; openT
     setSize({ w: el.clientWidth, h: el.clientHeight });
     return () => ro.disconnect();
   }, []);
+
+  useEffect(() => {
+    if (focusReq) setView((v) => clampView({ ...v, x: focusReq.x, y: focusReq.y }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusReq?.n]);
 
   const clampView = (v: { x: number; y: number; z: number }) => ({ z: Math.max(0.35, Math.min(1.6, v.z)), x: Math.max(0, Math.min(MAP_W, v.x)), y: Math.max(0, Math.min(MAP_H, v.y)) });
   const tx = size.w / 2 - view.x * view.z, ty = size.h / 2 - view.y * view.z;
@@ -515,14 +648,14 @@ function MapView({ s, now, openTarget, act }: { s: GameState; now: number; openT
         {s.nodes.filter((n) => n.respawnAt === null).map((n) => {
           const w = 62 + n.tier * 9;
           return (
-            <button key={n.id} className="map-obj node" style={{ left: n.x, top: n.y, zIndex: 100 + Math.round(n.y) }} onClick={() => { if (!drag.current?.moved) openTarget(n.id, 'node'); }} aria-label={`${NODE_NAMES[n.kind]} level ${n.tier}`}>
+            <button key={n.id} className={'map-obj node' + (highlightId === n.id ? ' tutorial-target' : '')} style={{ left: n.x, top: n.y, zIndex: 100 + Math.round(n.y) }} onClick={() => { if (!drag.current?.moved) openTarget(n.id, 'node'); }} aria-label={`${NODE_NAMES[n.kind]} level ${n.tier}`}>
               <img src={asset(NODE_ART[n.kind])} alt="" style={{ width: w }} draggable={false} />
               <span className={'tag tier-' + n.kind}>{n.tier}{n.gathererMarchId ? ' ⛏' : ''}</span>
             </button>
           );
         })}
         {s.monsters.filter((m) => m.alive).map((m) => (
-          <button key={m.id} className={'map-obj monster' + (m.boss ? ' boss' : '')} style={{ left: m.x, top: m.y, zIndex: 100 + Math.round(m.y) }} onClick={() => { if (!drag.current?.moved) openTarget(m.id, 'monster'); }} aria-label={`${m.name} level ${m.level}`}>
+          <button key={m.id} className={'map-obj monster' + (m.boss ? ' boss' : '') + (highlightId === m.id ? ' tutorial-target' : '')} style={{ left: m.x, top: m.y, zIndex: 100 + Math.round(m.y) }} onClick={() => { if (!drag.current?.moved) openTarget(m.id, 'monster'); }} aria-label={`${m.name} level ${m.level}`}>
             <img src={asset(monsterArt(m))} alt="" style={{ width: m.boss ? 124 : Math.round(44 + m.level * 4.2) }} draggable={false} />
             <span className={'tag' + (m.boss ? ' boss' : ' mon')}>{m.boss ? '👑 ' : ''}{m.level}</span>
           </button>
@@ -572,7 +705,8 @@ function TargetPanel({ s, now, targetId, targetType, close, act }: { s: GameStat
   const p = playerTown(s);
   const [troops, setTroops] = useState<Troops>(() => ({ militia: p.troops.militia ?? 0 }));
   const unlocked = s.heroes.filter((h) => h.unlocked);
-  const [hero, setHero] = useState<HeroId | null>(unlocked.find((h) => !heroBusy(s, 'player', h.id))?.id ?? null);
+  // Gather marches default to no hero so Sir Bram stays free for the hunt that follows in the tutorial.
+  const [hero, setHero] = useState<HeroId | null>(targetType === 'node' ? null : unlocked.find((h) => !heroBusy(s, 'player', h.id))?.id ?? null);
   const node = targetType === 'node' ? s.nodes.find((n) => n.id === targetId) : undefined;
   const mon = targetType === 'monster' ? s.monsters.find((m) => m.id === targetId) : undefined;
   const town = targetType === 'town' ? s.towns.find((t) => t.id === targetId) : undefined;

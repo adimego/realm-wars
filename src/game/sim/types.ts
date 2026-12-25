@@ -146,8 +146,25 @@ export interface Quest {
   track: 'upgrade' | 'train' | 'gather' | 'hunt' | 'research' | 'hero';
 }
 
+export interface TutorialState {
+  active: boolean;
+  step: number;
+  completed: boolean;
+  rewardClaimed: boolean;
+  /** True when started from the menu's Replay Tutorial (enables fallback Next buttons). */
+  replay: boolean;
+  /** Progress markers captured when the current step began, so only NEW actions advance it. */
+  markBuild: number;
+  markTrain: number;
+  markGather: number;
+  markHunt: number;
+  /** Barracks level when the current step began (step 1 asks to build it when it was 0). */
+  markBarracks: number;
+}
+
 export interface GameState {
   version: 1;
+  tutorial: TutorialState;
   seed: number;
   rngState: number;
   createdAt: number;

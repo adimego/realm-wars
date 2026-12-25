@@ -124,6 +124,7 @@ describe('building timers and queues', () => {
 
   it('trains troops after a timer and researches at the academy', () => {
     const s = fresh();
+    Object.assign(playerTown(s).buildings, { barracks: 1, academy: 1 }); // built after the tutorial start
     expect(trainTroops(s, 'player', 'militia', 10, T0)).toBeNull();
     const tj = playerTown(s).trainQueue[0];
     tick(s, tj.endsAt + 1);
@@ -285,6 +286,7 @@ describe('hospital wounding', () => {
     } else {
       // ensure the wounded mechanic works directly
       p.wounded = { militia: 5 };
+      p.buildings.hospital = 1;
       p.resources = { food: 1e5, wood: 1e5, stone: 1e5, gold: 1e5 };
       expect(healWounded(s, 'player', t)).toBeNull();
       tick(s, playerTown(s).healQueue[0].endsAt + 1);

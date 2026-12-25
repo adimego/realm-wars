@@ -341,3 +341,104 @@ html, body, #root { background: #7cc24a; }
   .panel-body { padding: 8px 12px calc(10px + env(safe-area-inset-bottom)); }
   .panel-body .card { margin-top: 6px; }
 }
+
+/* ===================== Unbuilt (level 0) building plots ===================== */
+.bldg.unbuilt img.sprite {
+  opacity: .34;
+  filter: grayscale(.75) sepia(.45) brightness(1.08);
+}
+.bldg.unbuilt .shadow { opacity: .45; }
+.bldg .plot {
+  position: absolute; left: -4%; right: -4%; bottom: -2%; height: 46%;
+  border: 2.5px dashed rgba(255, 236, 180, .95);
+  border-radius: 50%;
+  background: radial-gradient(ellipse at 50% 50%, rgba(255, 240, 190, .34) 0%, rgba(214, 176, 96, .18) 60%, rgba(214, 176, 96, 0) 78%);
+  pointer-events: none; z-index: 0;
+}
+.bldg.gate.unbuilt .plot { bottom: -6%; height: 70%; border-color: rgba(120, 74, 20, .9); background: radial-gradient(ellipse at 50% 50%, rgba(255, 240, 190, .45), rgba(214, 176, 96, 0) 75%); }
+.bldg .plot-badge {
+  position: absolute; left: 50%; top: 38%; transform: translate(-50%, -50%);
+  z-index: 2; font-size: 15px; line-height: 1;
+  background: rgba(255, 246, 216, .92); border: 1.5px solid #b07a22; border-radius: 50%;
+  width: 24px; height: 24px; display: flex; align-items: center; justify-content: center;
+  box-shadow: 0 1px 3px rgba(60, 35, 5, .4);
+  pointer-events: none;
+}
+.bldg .label.unbuilt-label { background: linear-gradient(#fff8e4, #f1dca6); border-style: dashed; }
+.bldg .label .build { color: #fff8dc; background: linear-gradient(#7cc94f, #3f8f24); border-radius: 999px; padding: 0 6px; font-size: 10px; }
+.bldg .label .req { color: #fff3d0; background: #7a4a1a; border-radius: 999px; padding: 0 6px; font-size: 9.5px; }
+.bldg .label.locked { opacity: .92; }
+
+/* ===================== Beginner tutorial ===================== */
+@keyframes tutorialPulse {
+  0%, 100% { box-shadow: 0 0 0 3px rgba(255, 214, 80, .95), 0 0 10px 4px rgba(255, 200, 50, .75); transform: translate(-50%, -50%) scale(1); opacity: 1; }
+  50% { box-shadow: 0 0 0 6px rgba(255, 230, 130, .75), 0 0 26px 12px rgba(255, 200, 50, .55); transform: translate(-50%, -50%) scale(1.12); opacity: .85; }
+}
+@keyframes tutorialTabPulse {
+  0%, 100% { box-shadow: 0 3px 0 #1b5486, 0 0 0 3px rgba(255, 214, 80, .95), 0 0 12px 4px rgba(255, 210, 60, .8); }
+  50% { box-shadow: 0 3px 0 #1b5486, 0 0 0 5px rgba(255, 236, 150, .9), 0 0 22px 10px rgba(255, 210, 60, .6); }
+}
+.tut-ring {
+  position: absolute; left: 50%; top: 55%; width: 118%; aspect-ratio: 1.25 / 1;
+  border-radius: 50%; pointer-events: none; z-index: 3;
+  animation: tutorialPulse 1.3s ease-in-out infinite;
+}
+.bldg.tutorial-target img.sprite { filter: drop-shadow(0 0 8px rgba(255, 220, 90, .95)); }
+.bldg.unbuilt.tutorial-target img.sprite { filter: grayscale(.6) sepia(.4) drop-shadow(0 0 8px rgba(255, 220, 90, .95)); }
+.map-obj.tutorial-target::after {
+  content: ""; position: absolute; left: 50%; top: 48%; width: 130%; aspect-ratio: 1.3 / 1;
+  border-radius: 50%; pointer-events: none; z-index: 2;
+  animation: tutorialPulse 1.3s ease-in-out infinite;
+}
+.navbtn.tutorial-pulse { animation: tutorialTabPulse 1.2s ease-in-out infinite; border-color: #8a5414; z-index: 2; }
+
+.tutorial {
+  position: absolute; left: 10px; bottom: 10px; z-index: 4000;
+  display: flex; align-items: center; gap: 10px;
+  width: min(520px, calc(100% - 80px));
+  padding: 8px 10px;
+  background: linear-gradient(#fff7e2, #f6e2b2);
+  border: 3px solid #d9a441; outline: 2px solid #8a5414;
+  border-radius: 16px;
+  box-shadow: 0 6px 18px rgba(70, 40, 10, .4);
+  color: #4a2c12;
+}
+.tutorial.welcome { left: 50%; bottom: auto; top: 50%; transform: translate(-50%, -50%); width: min(460px, calc(100% - 24px)); flex-wrap: wrap; padding: 12px 14px; }
+.tut-portrait {
+  width: 58px; height: 58px; flex: none; object-fit: cover; border-radius: 50%;
+  border: 3px solid #e2b25a; background: #7a451c; box-shadow: 0 2px 4px rgba(60, 35, 5, .35);
+}
+.tutorial.welcome .tut-portrait { width: 76px; height: 76px; }
+.tut-body { flex: 1; min-width: 0; }
+.tut-step { font-size: 11px; font-weight: 900; letter-spacing: .4px; text-transform: uppercase; color: #9a6410; }
+.tut-text { font-size: 14px; font-weight: 600; line-height: 1.3; }
+.tut-text b { color: #7a3e08; }
+.tut-actions { display: flex; align-items: center; gap: 6px; flex: none; flex-wrap: wrap; justify-content: flex-end; }
+.tutorial.welcome .tut-actions { flex: 0 0 100%; width: 100%; }
+.tut-skip { background: none; border: none; color: #7a5526; font-size: 12px; font-weight: 700; text-decoration: underline; padding: 4px 4px; }
+
+/* Short landscape phones: slim single-row bar pinned to the top of the stage, clear of buildings' lower plots, map tray and nav. */
+@media (max-height: 460px) {
+  .tutorial {
+    left: 50%; bottom: auto; top: 6px; transform: translateX(-50%);
+    width: min(640px, calc(100% - 16px));
+    padding: 3px 8px; gap: 8px; border-width: 2px; border-radius: 12px;
+  }
+  .tutorial.welcome { top: 50%; transform: translate(-50%, -50%); width: min(520px, calc(100% - 24px)); padding: 8px 10px; }
+  .tut-portrait { width: 34px; height: 34px; border-width: 2px; }
+  .tutorial.welcome .tut-portrait { width: 56px; height: 56px; }
+  .tut-body { display: flex; align-items: baseline; gap: 8px; }
+  .tutorial.welcome .tut-body { display: block; }
+  .tut-step { white-space: nowrap; font-size: 10px; }
+  .tut-text { font-size: 12.5px; line-height: 1.2; }
+  .tut-actions { flex-wrap: nowrap; }
+  .tutorial .btn.small { padding: 3px 8px; font-size: 12px; }
+}
+
+/* Modals and toasts must sit above the city label layer (z-index 2000) and the tutorial banner (4000). */
+.panel-back { z-index: 5000; }
+.toast { z-index: 6000; }
+@media (max-height: 460px) {
+  /* Keep toasts clear of the slim tutorial bar at the top of the stage. */
+  .toast { top: auto; bottom: 10px; }
+}

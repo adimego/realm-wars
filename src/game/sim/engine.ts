@@ -4,6 +4,7 @@ import { UNITS, UNIT_IDS, type UnitId } from '../config/units';
 import { HEROES, HERO_IDS, GEAR_MATERIAL_COST, GEAR_GOLD_COST, GEAR_MAX_TIER, GEAR_BONUS, RESEARCH, RESEARCH_IDS, heroXpForLevel, type HeroId, type GearSlot, type ResearchId } from '../config/heroes';
 import { PERSONALITIES, WAKE_SPREAD, GROGGY_MIN_REAL_MIN, GROGGY_MAX_REAL_MIN, type Personality } from '../config/ai';
 import { STANDARD_SPEED, MAP_W, MAP_H, SIEGE, NODE_KINDS, NODE_NAMES, NODE_TIER_RATE, NODE_BASE_AMOUNT, NODE_GATHER_PER_MIN, NODE_RESPAWN_REAL_MIN, MONSTERS, MONSTER_POWER, BOSS_POWER_MULT, APEX_BOSSES, MONSTER_BY_KIND, monsterPool, regularLevels, tierForLevel, type MonsterTier, MONSTER_RESPAWN_REAL_MIN, BOSS_RESPAWN_REAL_MIN, MARCH, ENERGY, WOUNDED_SHARE, DEFENDER_WOUNDED_SHARE, footprintOnBlocked, minSpacing, MAP_EDGE_MARGIN, type MapPlaceKind } from '../config/world';
+import { freshTutorial } from './tutorial';
 import type { GameState, Town, Res, Troops, March, MarchKind, Hero, Report, BotMind, Siege, Quest, Monster } from './types';
 
 export const MIN = 60_000;
@@ -40,7 +41,7 @@ export function townById(s: GameState, id: string): Town | undefined { return s.
 export function heroById(s: GameState, id: HeroId | null): Hero | undefined { return id ? s.heroes.find((h) => h.id === id) : undefined; }
 
 export function storageCap(t: Town): number { return Math.round(STORAGE_BASE * Math.pow(STORAGE_GROWTH, t.buildings.castle - 1)); }
-export function hospitalCap(t: Town): number { return HOSPITAL_BASE_CAP + HOSPITAL_CAP_PER_LEVEL * t.buildings.hospital; }
+export function hospitalCap(t: Town): number { return t.buildings.hospital <= 0 ? 0 : HOSPITAL_BASE_CAP + HOSPITAL_CAP_PER_LEVEL * t.buildings.hospital; }
 export function marchSlots(s: GameState, owner: string): number {
   const t = townOf(s, owner); if (!t) return 0;
   let n = MARCH.baseSlots;
@@ -51,14 +52,45 @@ export function marchSlots(s: GameState, owner: string): number {
 }
 export function energyMax(s: GameState): number { return ENERGY.baseMax + ENERGY.perHeroHallLevel * playerTown(s).buildings.herohall; }
 
+/**
+ * Construction of buildings that start unbuilt (level 0) in a new game.
+ * `castle` is the Castle level required before construction may begin.
+ */
+export const CONSTRUCT: Partial<Record<BuildingId, { castle: number; seconds: number; cost: Res }>> = {
+  barracks: { castle: 1, seconds: 5, cost: { food: 60, wood: 80, stone: 30, gold: 0 } },
+  walls: { castle: 1, seconds: 10, cost: { food: 30, wood: 60, stone: 120, gold: 0 } },
+  hospital: { castle: 2, seconds: 30, cost: { food: 120, wood: 140, stone: 100, gold: 20 } },
+  herohall: { castle: 2, seconds: 30, cost: { food: 140, wood: 160, stone: 120, gold: 40 } },
+  academy: { castle: 3, seconds: 45, cost: { food: 160, wood: 160, stone: 140, gold: 60 } },
+};
+
+/** Castle level needed to construct a level-0 building (1 when there is no special requirement). */
+export function constructCastleReq(b: BuildingId): number { return CONSTRUCT[b]?.castle ?? 1; }
+
+/** Why a level-0 building cannot be constructed yet, or null if it is constructible (or already built). */
+export function constructLockReason(t: Town, b: BuildingId): string | null {
+  if (t.buildings[b] > 0) return null;
+  const req = constructCastleReq(b);
+  return t.buildings.castle < req ? `Requires Castle Lv ${req}` : null;
+}
+
 export function buildingCost(b: BuildingId, toLevel: number): Res {
   const d = BUILDINGS[b];
+  if (toLevel === 1 && CONSTRUCT[b]) {
+    const c = CONSTRUCT[b]!;
+    return { food: c.cost.food, wood: c.cost.wood, stone: c.cost.stone, gold: c.cost.gold };
+  }
   const m = Math.pow(d.costGrowth, toLevel - 2 + 1) * (toLevel === 1 ? 0.6 : 1);
   return { food: Math.round(d.baseCost.food * m), wood: Math.round(d.baseCost.wood * m), stone: Math.round(d.baseCost.stone * m), gold: Math.round(d.baseCost.gold * m) };
 }
 /** Build duration in real ms. */
 export function buildingTimeMs(s: GameState, t: Town, b: BuildingId, toLevel: number): number {
   const d = BUILDINGS[b];
+  if (toLevel === 1 && CONSTRUCT[b]) {
+    let cms = CONSTRUCT[b]!.seconds * 1000;
+    if (t.siegeId) cms *= SIEGE.besiegedSlowdown;
+    return cms;
+  }
   const gameMin = d.baseMinutes * Math.pow(d.timeGrowth, Math.max(0, toLevel - 2)) * (toLevel === 1 ? 0.5 : 1);
   let ms = (gameMin / s.speed) * MIN;
   if (t.siegeId) ms *= SIEGE.besiegedSlowdown;
@@ -246,11 +278,14 @@ export function newGame(now: number, seed = Math.floor(Math.random() * 1e9)): Ga
     version: 1, seed, rngState: seed >>> 0, createdAt: now, lastTick: now, speed: STANDARD_SPEED, nextId: 1,
     towns: [], bots: [], heroes: [], energy: 0, energyUpdatedAt: now, nodes: [], monsters: [], marches: [], sieges: [], reports: [],
     speedups: 10, materials: 0, medals: 0, quests: [], stats: { hunts: 0, gathers: 0, upgrades: 0, trained: 0, researched: 0 },
+    tutorial: freshTutorial(),
   };
+  // Bots keep fully built starting cities; the player starts with only the Castle and resource buildings.
   const buildings = () => ({ castle: 1, farm: 1, lumber: 1, quarry: 1, goldmine: 1, barracks: 1, hospital: 1, academy: 1, herohall: 1, walls: 1 });
+  const playerBuildings = () => ({ castle: 1, farm: 1, lumber: 1, quarry: 1, goldmine: 1, barracks: 0, hospital: 0, academy: 0, herohall: 0, walls: 0 });
   let px = MAP_W * 0.5 + rint(s, -150, 150), py = MAP_H * 0.52 + rint(s, -120, 120);
   if (!canPlaceAt(s, px, py, 'castle')) ({ x: px, y: py } = randomValidSpot(s, 'castle'));
-  s.towns.push({ id: 'town_player', owner: 'player', name: 'My Castle', x: px, y: py, buildings: buildings(),
+  s.towns.push({ id: 'town_player', owner: 'player', name: 'My Castle', x: px, y: py, buildings: playerBuildings(),
     resources: { food: 1500, wood: 1500, stone: 1200, gold: 600 }, troops: { militia: 40, archer: 10 }, wounded: {},
     buildQueue: [], trainQueue: [], healQueue: [], researchQueue: [], research: {}, siegeId: null });
 
@@ -1008,6 +1043,10 @@ export function upgradeBuilding(s: GameState, owner: string, b: BuildingId, now:
   const to = t.buildings[b] + 1;
   if (to > BUILDINGS[b].maxLevel) return 'Already at max level.';
   if (b !== 'castle' && to > t.buildings.castle + 1) return 'Upgrade the Castle first.';
+  if (t.buildings[b] === 0) {
+    const locked = constructLockReason(t, b);
+    if (locked) return locked + '.';
+  }
   const cost = buildingCost(b, to);
   if (!canAfford(t.resources, cost)) return 'Not enough resources.';
   pay(t.resources, cost);
@@ -1021,6 +1060,7 @@ export function trainTroops(s: GameState, owner: string, u: UnitId, count: numbe
   count = Math.floor(count);
   if (count <= 0) return 'Choose a quantity.';
   if (t.trainQueue.length > 0) return 'The Barracks is busy.';
+  if (t.buildings.barracks <= 0) return 'Build the Barracks first.';
   if (t.buildings.barracks < UNITS[u].barracksLevel) return `Requires Barracks level ${UNITS[u].barracksLevel}.`;
   if (!canAfford(t.resources, UNITS[u].cost, count)) return 'Not enough resources.';
   pay(t.resources, UNITS[u].cost, count);
@@ -1038,6 +1078,7 @@ export function healCost(troops: Troops): Res {
 export function healWounded(s: GameState, owner: string, now: number): string | null {
   now = Math.max(now, s.lastTick);
   const t = townOf(s, owner); if (!t) return 'No town.';
+  if (t.buildings.hospital <= 0) return 'Build the Hospital first.';
   if (t.healQueue.length > 0) return 'The Hospital is busy.';
   if (troopCount(t.wounded) === 0) return 'No wounded troops.';
   const cost = healCost(t.wounded);
@@ -1060,6 +1101,7 @@ export function researchCost(r: ResearchId, toLevel: number): Res {
 export function startResearch(s: GameState, owner: string, r: ResearchId, now: number): string | null {
   now = Math.max(now, s.lastTick);
   const t = townOf(s, owner); if (!t) return 'No town.';
+  if (t.buildings.academy <= 0) return 'Build the Academy first.';
   if (t.researchQueue.length > 0) return 'The Academy is busy.';
   const to = (t.research[r] ?? 0) + 1;
   if (to > RESEARCH[r].maxLevel) return 'Already at max level.';
@@ -1168,10 +1210,12 @@ function botAct(s: GameState, b: BotMind, now: number) {
   // train
   if (t.trainQueue.length === 0 && rand(s) < 0.6) {
     const opts = UNIT_IDS.filter((u) => t.buildings.barracks >= UNITS[u].barracksLevel);
-    const u = pick(s, opts);
+    const u = opts.length ? pick(s, opts) : null;
     let n = 1;
+    if (u) {
     while (n < 40 && canAfford(t.resources, UNITS[u].cost, n + 1)) n++;
     if (canAfford(t.resources, UNITS[u].cost, 1)) trainTroops(s, b.id, u, Math.max(1, Math.floor(n * 0.6)), now);
+    }
   }
   // heal
   if (t.healQueue.length === 0 && troopCount(t.wounded) > 0) healWounded(s, b.id, now);
