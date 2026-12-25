@@ -69,7 +69,7 @@ describe('save and offline catch-up', () => {
     const st = memStorage();
     saveGame(st, fresh(9));
     const offline = loadGame(st, T0 + 120 * MIN).state;
-    expect(Math.floor(playerTown(offline).resources.wood)).toBe(Math.floor(playerTown(online).resources.wood));
+    expect(playerTown(offline).resources.wood).toBeCloseTo(playerTown(online).resources.wood, 6);
     expect(offline.marches.length).toBe(online.marches.length);
   });
 

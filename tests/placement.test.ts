@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { newGame, tick, sanitizeMapPlacement, MIN } from '../src/game/sim/engine';
 import { loadGame, saveGame, serialize, SAVE_KEY, type StorageLike } from '../src/game/save/save';
-import { isWaterAt, footprintInWater, minSpacing, MAP_SPACING, type MapPlaceKind } from '../src/game/config/world';
+import { isWaterAt, footprintInWater, footprintOnBlocked, terrainAt, TERRAIN_ROCK, TERRAIN_TREE, minSpacing, MAP_SPACING, type MapPlaceKind } from '../src/game/config/world';
 import type { GameState } from '../src/game/sim/types';
 
 const T0 = new Date(2026, 5, 1, 12, 0, 0).getTime();
@@ -22,6 +22,7 @@ function problems(s: GameState): string[] {
   for (const e of es) {
     if (isWaterAt(e.x, e.y)) out.push(e.label + ' anchor in river');
     if (footprintInWater(e.x, e.y, e.kind)) out.push(e.label + ' sprite overlaps river');
+    if (footprintOnBlocked(e.x, e.y, e.kind)) out.push(e.label + ' overlaps water, a boulder or trees');
   }
   for (let i = 0; i < es.length; i++) for (let j = i + 1; j < es.length; j++) {
     const d = Math.hypot(es[i].x - es[j].x, es[i].y - es[j].y);
@@ -45,17 +46,22 @@ describe('world map placement', () => {
     expect(isWaterAt(300, 900)).toBe(false);
   });
 
-  it('keeps every castle, node and monster out of the river and well spaced across seeds', () => {
+  it('keeps every castle, node and monster off the river, boulders and trees, and well spaced across seeds', () => {
     for (const seed of SEEDS) {
       const s = newGame(T0, seed);
       expect(s.towns.length).toBe(8);
-      expect(s.nodes.length).toBe(44);
-      expect(s.monsters.length).toBe(26);
+      expect(s.nodes.length).toBe(14);
+      expect(s.monsters.length).toBe(8);
+      expect(new Set(s.nodes.map((n) => n.kind)).size).toBe(4);
+      expect(new Set(s.nodes.map((n) => n.tier)).size).toBe(5);
+      expect(new Set(s.monsters.map((m) => m.level)).size).toBe(5);
+      expect(s.monsters.some((m) => m.boss)).toBe(true);
+      expect(s.towns.length).toBe(8);
       expect(problems(s), 'seed ' + seed).toEqual([]);
     }
   });
 
-  it('respawned nodes and monsters stay out of the river and respect spacing', () => {
+  it('respawned nodes and monsters stay off the river, boulders and trees and respect spacing', () => {
     for (const seed of SEEDS.slice(0, 6)) {
       const s = newGame(T0, seed);
       // deplete / slay everything so it all respawns elsewhere
@@ -107,6 +113,51 @@ describe('world map placement', () => {
   });
 
   it('uses the documented spacing thresholds', () => {
-    expect(MAP_SPACING).toEqual({ castleCastle: 290, castleOther: 240, otherOther: 150 });
+    expect(MAP_SPACING).toEqual({ castleCastle: 290, castleOther: 210, otherOther: 125 });
   });
+  it('rock and tree masks cover boulders and dense trees but leave open meadow', () => {
+    // a boulder field in the lower meadow, and pine forest along the left edge
+    let rock = 0, tree = 0, open = 0, n = 0;
+    for (let y = 0; y < 1800; y += 20) for (let x = 0; x < 2400; x += 20) {
+      const f = terrainAt(x, y);
+      n++;
+      if (f & TERRAIN_ROCK) rock++;
+      if (f & TERRAIN_TREE) tree++;
+      if (f === 0) open++;
+    }
+    expect(rock).toBeGreaterThan(0);
+    expect(tree).toBeGreaterThan(0);
+    expect(open / n).toBeGreaterThan(0.3);
+  });
+
+  it('moves a grain farm off a boulder, a monster out of the trees and a node out of the river in an old save', () => {
+    for (const seed of SEEDS.slice(0, 6)) {
+      const s = newGame(T0, seed);
+      const farm = s.nodes.find((n) => n.kind === 'food') ?? s.nodes[0];
+      farm.kind = 'food';
+      farm.x = 740; farm.y = 280;
+      expect(terrainAt(farm.x, farm.y) & TERRAIN_ROCK).toBeTruthy();
+      s.monsters[0].x = 320; s.monsters[0].y = 260;
+      expect(terrainAt(s.monsters[0].x, s.monsters[0].y) & TERRAIN_TREE).toBeTruthy();
+      s.nodes[s.nodes.length - 1].x = 1000; s.nodes[s.nodes.length - 1].y = 300;
+      expect(isWaterAt(1000, 300)).toBe(true);
+      const st = memStorage();
+      saveGame(st, s);
+      const loaded = loadGame(st, T0 + MIN).state;
+      expect(problems(loaded), 'seed ' + seed).toEqual([]);
+      const before = loaded.towns.map((t) => [t.x, t.y]).concat(loaded.nodes.map((n) => [n.x, n.y]), loaded.monsters.map((m) => [m.x, m.y]));
+      expect(sanitizeMapPlacement(loaded)).toBe(0);
+      const after = loaded.towns.map((t) => [t.x, t.y]).concat(loaded.nodes.map((n) => [n.x, n.y]), loaded.monsters.map((m) => [m.x, m.y]));
+      expect(after).toEqual(before);
+    }
+  });
+
+  it('generates a new map quickly', () => {
+    newGame(T0, 1);
+    const t = performance.now();
+    for (const seed of SEEDS) newGame(T0, seed);
+    const per = (performance.now() - t) / SEEDS.length;
+    expect(per).toBeLessThan(50);
+  });
+
 });
