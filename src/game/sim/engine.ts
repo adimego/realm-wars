@@ -3,8 +3,8 @@ import { BUILDINGS, BUILDING_IDS, PRODUCTION_BASE_PER_HOUR, PRODUCTION_GROWTH, S
 import { UNITS, UNIT_IDS, type UnitId } from '../config/units';
 import { HEROES, HERO_IDS, GEAR_MATERIAL_COST, GEAR_GOLD_COST, GEAR_MAX_TIER, GEAR_BONUS, RESEARCH, RESEARCH_IDS, heroXpForLevel, type HeroId, type GearSlot, type ResearchId } from '../config/heroes';
 import { PERSONALITIES, WAKE_SPREAD, GROGGY_MIN_REAL_MIN, GROGGY_MAX_REAL_MIN, type Personality } from '../config/ai';
-import { STANDARD_SPEED, MAP_W, MAP_H, SIEGE, NODE_KINDS, NODE_NAMES, NODE_TIER_RATE, NODE_BASE_AMOUNT, NODE_GATHER_PER_MIN, NODE_RESPAWN_REAL_MIN, MONSTERS, MONSTER_POWER, BOSS_POWER_MULT, MONSTER_RESPAWN_REAL_MIN, BOSS_RESPAWN_REAL_MIN, MARCH, ENERGY, WOUNDED_SHARE, DEFENDER_WOUNDED_SHARE, footprintOnBlocked, minSpacing, MAP_EDGE_MARGIN, type MapPlaceKind } from '../config/world';
-import type { GameState, Town, Res, Troops, March, MarchKind, Hero, Report, BotMind, Siege, Quest } from './types';
+import { STANDARD_SPEED, MAP_W, MAP_H, SIEGE, NODE_KINDS, NODE_NAMES, NODE_TIER_RATE, NODE_BASE_AMOUNT, NODE_GATHER_PER_MIN, NODE_RESPAWN_REAL_MIN, MONSTERS, MONSTER_POWER, BOSS_POWER_MULT, APEX_BOSSES, MONSTER_BY_KIND, monsterPool, regularLevels, tierForLevel, type MonsterTier, MONSTER_RESPAWN_REAL_MIN, BOSS_RESPAWN_REAL_MIN, MARCH, ENERGY, WOUNDED_SHARE, DEFENDER_WOUNDED_SHARE, footprintOnBlocked, minSpacing, MAP_EDGE_MARGIN, type MapPlaceKind } from '../config/world';
+import type { GameState, Town, Res, Troops, March, MarchKind, Hero, Report, BotMind, Siege, Quest, Monster } from './types';
 
 export const MIN = 60_000;
 const RES_KEYS: (keyof Res)[] = ['food', 'wood', 'stone', 'gold'];
@@ -88,7 +88,7 @@ function questProgress(s: GameState, track: Quest['track'], n = 1) {
 
 // ---------- new game ----------
 const INITIAL_NODES = 14;
-const INITIAL_MONSTERS = 8;
+const INITIAL_MONSTERS = 9;
 const BOT_NAMES = ['Ironvale', 'Dunmoor', 'Redhollow', 'Silverfen', 'Oakenshield', 'Blackbriar', 'Highmarch', 'Thornwick'];
 const PERSONALITY_ORDER: Personality[] = ['steward', 'raider', 'castellan', 'claimant'];
 
@@ -329,7 +329,7 @@ function makeQuests(): Quest[] {
 }
 
 
-/** With fewer nodes and monsters, make sure every node tier and monster level still appears at least once. */
+/** With fewer nodes, make sure every node tier still appears at least once. */
 function ensureTierSpread(s: GameState) {
   for (let tier = 1; tier <= 5; tier++) {
     if (s.nodes.some((n) => n.tier === tier)) continue;
@@ -345,37 +345,139 @@ function ensureTierSpread(s: GameState) {
     best.maxAmount = NODE_BASE_AMOUNT[tier - 1];
     best.amount = best.maxAmount;
   }
-  for (let level = 1; level <= 5; level++) {
-    if (s.monsters.some((m) => m.level === level && !m.boss)) continue;
-    const counts = [0, 0, 0, 0, 0, 0];
-    for (const m of s.monsters) if (!m.boss) counts[m.level]++;
-    let best = s.monsters.find((m) => !m.boss) ?? s.monsters[0];
-    let bestScore = Infinity;
-    for (const m of s.monsters) {
-      if (m.boss || counts[m.level] < 2) continue;
-      const score = Math.abs(m.level - level);
-      if (score < bestScore) { best = m; bestScore = score; }
-    }
-    const mult = best.boss ? BOSS_POWER_MULT : 1;
-    const base = MONSTER_POWER[best.level] * mult;
-    const ratio = base > 0 ? best.power / base : 1;
-    best.level = level;
-    best.power = Math.round(MONSTER_POWER[level] * (best.boss ? BOSS_POWER_MULT : 1) * ratio);
-  }
 }
 
+function monsterPower(s: GameState, level: number, boss: boolean): number {
+  return Math.round(MONSTER_POWER[level] * (boss ? BOSS_POWER_MULT : 1) * (0.9 + rand(s) * 0.2));
+}
+
+/** Turn a map monster into the given roster entry at the given level. */
+function applyMonsterDef(m: Monster, def: (typeof MONSTERS)[number], level: number) {
+  m.kind = def.kind; m.name = def.name; m.art = def.art; m.level = level; m.boss = !!def.boss; m.tier = def.tier;
+}
+
+/** Pick a regular monster of tier at level (level is clamped into the tier's regular range). */
+function setRegularMonster(s: GameState, m: Monster, tier: MonsterTier, level: number) {
+  const lv = regularLevels(tier);
+  level = Math.max(lv[0], Math.min(lv[lv.length - 1], level));
+  applyMonsterDef(m, pick(s, monsterPool(tier, level)), level);
+  m.power = monsterPower(s, level, false);
+}
+
+function setApexBoss(s: GameState, m: Monster, def: (typeof MONSTERS)[number]) {
+  applyMonsterDef(m, def, def.minLevel);
+  m.power = monsterPower(s, def.minLevel, true);
+}
+
+/**
+ * Starting lineup: a clear progression across all three tiers plus all three Named Apex Bosses.
+ * 9 monsters: 2 regular + apex per tier.
+ */
+const MONSTER_LINEUP: { tier: MonsterTier; level?: number; apex?: boolean }[] = [
+  { tier: 1, level: 1 }, { tier: 1, level: 3 }, { tier: 1, apex: true },
+  { tier: 2, level: 6 }, { tier: 2, level: 8 }, { tier: 2, apex: true },
+  { tier: 3, level: 11 }, { tier: 3, level: 13 }, { tier: 3, apex: true },
+];
+
 function spawnMonster(s: GameState, i: number) {
-  const cx = MAP_W / 2, cy = MAP_H / 2;
   const spot = randomValidSpot(s, 'other');
-  const x = spot.x, y = spot.y;
-  const dc = dist(cx, cy, x, y) / 1400;
-  const boss = i % 13 === 12 || i === INITIAL_MONSTERS - 1;
-  let level = dc < 0.2 ? 5 : dc < 0.35 ? 4 : dc < 0.5 ? 3 : dc < 0.68 ? 2 : 1;
-  const pool = MONSTERS.filter((m) => !m.boss && (level <= 2 ? ['slime', 'mushroom', 'boar', 'bat', 'goblin'].includes(m.kind) : level <= 3 ? ['goblin', 'spider', 'ghost', 'orc', 'boar'].includes(m.kind) : ['orc', 'treant', 'ogre', 'golem', 'necromancer'].includes(m.kind)));
-  const def = boss ? MONSTERS.find((m) => m.boss)! : pick(s, pool);
-  if (boss) level = Math.max(3, level);
-  const power = Math.round(MONSTER_POWER[level] * (boss ? BOSS_POWER_MULT : 1) * (0.9 + rand(s) * 0.2));
-  s.monsters.push({ id: uid(s, 'm'), kind: def.kind, name: def.name, art: def.art, level, boss, x, y, power, alive: true, respawnAt: null });
+  const slot = MONSTER_LINEUP[i % MONSTER_LINEUP.length];
+  const m: Monster = { id: uid(s, 'm'), kind: '', name: '', art: '', level: 1, boss: false, x: spot.x, y: spot.y, power: 0, alive: true, respawnAt: null };
+  if (slot.apex) setApexBoss(s, m, APEX_BOSSES.find((b) => b.tier === slot.tier)!);
+  else {
+    // vary the second regular of each tier a little (+0 or +1 level)
+    const lvl = (slot.level ?? 1) + (i % 3 === 1 && rand(s) < 0.5 ? 1 : 0);
+    setRegularMonster(s, m, slot.tier, lvl);
+  }
+  s.monsters.push(m);
+}
+
+/** Respawn: a level-appropriate monster of the same tier; Named Apex Bosses always return at 5 / 10 / 15. */
+function respawnMonsterKind(s: GameState, m: Monster) {
+  const def = MONSTER_BY_KIND[m.kind];
+  const tier: MonsterTier = def?.tier ?? m.tier ?? tierForLevel(m.level);
+  if (m.boss || def?.boss) {
+    setApexBoss(s, m, APEX_BOSSES.find((b) => b.tier === tier) ?? APEX_BOSSES[0]);
+    return;
+  }
+  const lv = regularLevels(tier);
+  const base = Math.max(lv[0], Math.min(lv[lv.length - 1], m.level));
+  setRegularMonster(s, m, tier, base + rint(s, -1, 1));
+}
+
+/**
+ * Migrate saves made before the tiered roster: old kinds (slime, boar, dragon, ...) are mapped onto the
+ * new tiered monsters, and the map is topped up so all three tiers and all three Named Apex Bosses appear.
+ * Idempotent: a map already on the new roster is left unchanged.
+ */
+export function migrateMonsterRoster(s: GameState): number {
+  if (!Array.isArray(s.monsters)) return 0;
+  let changed = 0;
+  // Legacy = unknown kind, an old display name (e.g. "Wild Boar"), or a kind/level/boss combination
+  // that does not fit the tiered roster. Such monsters are rebuilt from their level.
+  const isLegacy = (m: Monster) => {
+    const def = MONSTER_BY_KIND[m.kind];
+    if (!def) return true;
+    if (m.name !== def.name) return true;
+    if (!!m.boss !== !!def.boss) return true;
+    if (m.level < def.minLevel || m.level > def.maxLevel) return true;
+    return false;
+  };
+  const legacy = s.monsters.filter(isLegacy);
+  if (legacy.length) {
+    // Old bosses become Named Apex Bosses (spread over the three tiers); old regulars keep their
+    // relative strength inside Tier 1 (old levels 1-5 map onto Tier 1 levels 1-4).
+    let bossIdx = 0;
+    for (const m of legacy) {
+      if (m.boss) {
+        setApexBoss(s, m, APEX_BOSSES[bossIdx % 3]);
+        bossIdx++;
+      } else {
+        // Keep the saved level where it fits the new roster (1-15), otherwise fold old levels into Tier 1.
+        const lvl = Math.max(1, Math.min(15, Math.round(m.level) || 1));
+        if (lvl === 5 || lvl === 10 || lvl === 15) setRegularMonster(s, m, tierForLevel(lvl), lvl - 1);
+        else setRegularMonster(s, m, tierForLevel(lvl), lvl);
+      }
+      changed++;
+    }
+  }
+  // Make sure every Named Apex Boss is present (alive or waiting to respawn).
+  for (const apex of APEX_BOSSES) {
+    if (s.monsters.some((m) => m.kind === apex.kind)) continue;
+    const regulars = s.monsters.filter((m) => !m.boss);
+    const tierOf = (m: Monster) => m.tier ?? tierForLevel(m.level);
+    const dup = regulars.find((m) => tierOf(m) === apex.tier && regulars.filter((o) => o.level === m.level).length > 1)
+      ?? regulars.find((m) => tierOf(m) === apex.tier)
+      ?? (regulars.length > 3 ? regulars[regulars.length - 1] : undefined);
+    if (dup) { setApexBoss(s, dup, apex); changed++; continue; }
+    const spot = randomValidSpot(s, 'other');
+    const m: Monster = { id: uid(s, 'm'), kind: '', name: '', art: '', level: 1, boss: false, x: spot.x, y: spot.y, power: 0, alive: true, respawnAt: null };
+    setApexBoss(s, m, apex);
+    s.monsters.push(m);
+    changed++;
+  }
+  // Make sure every tier has at least one regular monster.
+  for (const tier of [1, 2, 3] as MonsterTier[]) {
+    const tierOf = (m: Monster) => m.tier ?? tierForLevel(m.level);
+    if (s.monsters.some((m) => !m.boss && tierOf(m) === tier)) continue;
+    const regulars = s.monsters.filter((m) => !m.boss);
+    const counts: Record<number, number> = { 1: 0, 2: 0, 3: 0 };
+    for (const m of regulars) counts[tierOf(m)]++;
+    const donor = regulars.find((m) => counts[tierOf(m)] > 1);
+    if (donor) { setRegularMonster(s, donor, tier, regularLevels(tier)[0]); changed++; continue; }
+    const spot = randomValidSpot(s, 'other');
+    const m: Monster = { id: uid(s, 'm'), kind: '', name: '', art: '', level: 1, boss: false, x: spot.x, y: spot.y, power: 0, alive: true, respawnAt: null };
+    setRegularMonster(s, m, tier, regularLevels(tier)[0]);
+    s.monsters.push(m);
+    changed++;
+  }
+  // Refresh tier/art/name on roster monsters (keeps saves consistent).
+  for (const m of s.monsters) {
+    const def = MONSTER_BY_KIND[m.kind];
+    if (def && (m.tier !== def.tier || m.art !== def.art || m.name !== def.name || m.boss !== !!def.boss)) { m.tier = def.tier; m.art = def.art; m.name = def.name; m.boss = !!def.boss; changed++; }
+    if (def?.boss && m.level !== def.minLevel) { m.level = def.minLevel; m.power = Math.round(MONSTER_POWER[def.minLevel] * BOSS_POWER_MULT); changed++; }
+  }
+  return changed;
 }
 
 // ---------- time / bots secrecy helpers ----------
@@ -682,23 +784,38 @@ function arriveHunt(s: GameState, m: March, now: number) {
     mon.alive = false;
     mon.respawnAt = now + (mon.boss ? BOSS_RESPAWN_REAL_MIN : MONSTER_RESPAWN_REAL_MIN) * MIN;
     const track = t ? 1 + 0.06 * (t.research.tracking ?? 0) : 1;
-    const mult = (mon.boss ? 3 : 1) * track;
+    const firstKill = mon.boss && !(mon.kills ?? 0);
+    mon.kills = (mon.kills ?? 0) + 1;
+    // Named Apex Bosses pay richer rewards than regular monsters; the first victory over each is richer still.
+    const mult = (mon.boss ? (firstKill ? 5 : 4) : 1) * track;
     const xp = Math.round((25 + 20 * mon.level) * mult);
     const loot = Math.round((150 + 120 * mon.level) * mult);
     const kinds: (keyof Res)[] = ['food', 'wood', 'stone', 'gold'];
     m.cargo[pick(s, kinds)] += loot;
     m.cargo[pick(s, kinds)] += Math.round(loot * 0.5);
     if (isPlayer(m.owner)) {
-      const mats = Math.round((1 + mon.level * (mon.boss ? 2 : 1)) * (0.8 + rand(s) * 0.5));
+      const mats = Math.round((1 + mon.level * (mon.boss ? 2 : 1)) * (firstKill ? 1.5 : 1) * (0.8 + rand(s) * 0.5));
       s.materials += mats;
-      const sp = mon.boss ? 30 : rand(s) < 0.35 + 0.1 * mon.level ? 5 * Math.ceil(mon.level / 2) : 0;
+      const sp = mon.boss ? (firstKill ? 60 : 30) + 2 * mon.level : rand(s) < Math.min(0.9, 0.35 + 0.05 * mon.level) ? 5 * Math.ceil(mon.level / 2) : 0;
       s.speedups += sp;
       let medals = 0;
-      if (mon.boss || rand(s) < 0.3 + 0.08 * mon.level) { medals = mon.boss ? 3 : 1; s.medals += medals; }
-      lines.push(`Hero XP: +${xp}. Loot: ${resList(m.cargo)}. Gear materials: +${mats}.`);
-      if (sp) lines.push(`Earned speedups: ${sp} minutes.`);
-      if (medals) lines.push(`Hero medals: +${medals} (total ${s.medals}).`);
+      if (mon.boss) medals = (firstKill ? 4 : 2) + (mon.tier ?? tierForLevel(mon.level));
+      else if (rand(s) < Math.min(0.95, 0.3 + 0.05 * mon.level)) medals = 1;
+      s.medals += medals;
+      lines.push('Hero XP: +' + xp + '. Loot: ' + resList(m.cargo) + '. Gear materials: +' + mats + '.');
+      if (sp) lines.push('Earned speedups: ' + sp + ' minutes.');
+      if (medals) lines.push('Hero medals: +' + medals + ' (total ' + s.medals + ').');
+      if (mon.boss && firstKill) lines.push('First victory over ' + mon.name + ': bonus rewards!');
       lines.push(...grantXp(hero, xp));
+      const apex = MONSTER_BY_KIND[mon.kind];
+      if (mon.boss && apex?.unlocksHero) {
+        const h = heroById(s, apex.unlocksHero);
+        if (h && !h.unlocked) {
+          h.unlocked = true;
+          questProgress(s, 'hero');
+          lines.push('Unlocked Hero: ' + HEROES[apex.unlocksHero].name + '!');
+        }
+      }
       s.stats.hunts++; questProgress(s, 'hunt');
       report(s, 'hunt', `Victory: ${mon.name} Lv ${mon.level}`, lines, now, true);
     }
@@ -1194,6 +1311,7 @@ function processEvents(s: GameState, now: number) {
   }
   for (const m of s.monsters) if (!m.alive && m.respawnAt !== null && m.respawnAt <= now) {
     m.alive = true; m.respawnAt = null;
+    respawnMonsterKind(s, m);
     const spot = randomValidSpot(s, 'other', m);
     m.x = spot.x; m.y = spot.y;
   }

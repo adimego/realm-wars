@@ -10,6 +10,10 @@ export interface HeroDef {
   art: string;
   role: string;
   medalsToUnlock: number;
+  /** Named Apex Boss whose defeat unlocks this hero. */
+  unlockBossName?: string;
+  unlockBossKind?: string;
+  unlockBossLevel?: number;
   active: { name: string; desc: string };
   passive: { name: string; desc: string };
   /** Bonuses at hero level 1, scaled by level. */
@@ -26,15 +30,15 @@ export const HEROES: Record<HeroId, HeroDef> = {
     active: { name: 'Shield Bash', desc: 'Opens battle with a crushing blow: +15% army attack.' },
     passive: { name: 'Hold the Line', desc: '+1% army defense per hero level.' },
     attackBonus: 0.06, defenseBonus: 0.05, marchBonus: 0, gatherBonus: 0, huntBonus: 0.05, siegeWeight: 4 },
-  ranger: { id: 'ranger', name: 'Wren', title: 'Forest Ranger', art: 'heroes/ranger.webp', role: 'Archer', medalsToUnlock: 3,
+  ranger: { id: 'ranger', name: 'Wren', title: 'Forest Ranger', art: 'heroes/ranger.webp', role: 'Archer', medalsToUnlock: 3, unlockBossName: 'Skarr the Skyfang', unlockBossKind: 'apex_skyfang', unlockBossLevel: 5,
     active: { name: 'Volley', desc: 'Rains arrows on monsters: +20% damage while hunting.' },
     passive: { name: 'Trailblazer', desc: '+1.5% march speed per hero level.' },
     attackBonus: 0.05, defenseBonus: 0.02, marchBonus: 0.08, gatherBonus: 0, huntBonus: 0.15, siegeWeight: 0 },
-  wizard: { id: 'wizard', name: 'Merlin the Younger', title: 'Court Wizard', art: 'heroes/wizard.webp', role: 'Gatherer support', medalsToUnlock: 8,
+  wizard: { id: 'wizard', name: 'Merlin the Younger', title: 'Court Wizard', art: 'heroes/wizard.webp', role: 'Gatherer support', medalsToUnlock: 8, unlockBossName: 'Kragor the Ironback', unlockBossKind: 'apex_ironback', unlockBossLevel: 10,
     active: { name: 'Arcane Surge', desc: 'Blasts foes: +12% army attack.' },
     passive: { name: 'Bountiful Harvest', desc: '+2% gather speed per hero level.' },
     attackBonus: 0.04, defenseBonus: 0.03, marchBonus: 0, gatherBonus: 0.15, huntBonus: 0.05, siegeWeight: 0 },
-  paladin: { id: 'paladin', name: 'Lady Aurelia', title: 'Paladin', art: 'heroes/paladin.webp', role: 'Cavalry', medalsToUnlock: 15,
+  paladin: { id: 'paladin', name: 'Lady Aurelia', title: 'Paladin', art: 'heroes/paladin.webp', role: 'Cavalry', medalsToUnlock: 15, unlockBossName: 'Ignis the Cinderlord', unlockBossKind: 'apex_cinderlord', unlockBossLevel: 15,
     active: { name: 'Radiant Charge', desc: 'Charges the enemy: +18% army attack.' },
     passive: { name: 'Guardian Light', desc: 'Fewer troops are wounded: -1% wounded share per hero level.' },
     attackBonus: 0.07, defenseBonus: 0.07, marchBonus: 0.03, gatherBonus: 0, huntBonus: 0.05, siegeWeight: 4 },

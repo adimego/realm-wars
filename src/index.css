@@ -276,11 +276,15 @@ html, body, #root { background: #7cc24a; }
 .map-obj.mine .tag { background: #2f7fc8; color: #fff; border-color: #1b4f80; }
 .map-obj.rival .tag { background: #d8432c; color: #fff; border-color: #7a1f10; }
 .map-obj .tag.mon { background: #e3f5b8; border-color: #4f7a1c; color: #233a0a; }
-.map-obj .tag.boss { background: #c79bff; color: #2c0f4a; border-color: #4e2280; }
+.map-obj .tag.boss {
+  background: linear-gradient(180deg, #fff3b0 0%, #ffd24a 55%, #f0a81c 100%);
+  color: #4a2a00; border: 2px solid #9a6410; font-size: 12px; padding: 0 7px;
+  box-shadow: 0 0 0 1.5px #fff1b8, 0 0 8px rgba(255, 196, 40, .85), 0 1px 2px rgba(60,35,5,.5);
+}
 /* level pills on nodes and monsters: sit just below the contact shadow / smoothing halo, never inside it */
 .map-obj.node .tag, .map-obj.monster .tag { margin-top: 7px; min-width: 12px; text-align: center; }
 .map-obj.monster img { filter: none; }
-.map-obj.boss img { filter: drop-shadow(0 0 8px rgba(255, 120, 40, .75)); }
+.map-obj.boss img { filter: drop-shadow(0 0 7px rgba(255, 200, 60, .9)) drop-shadow(0 0 2px rgba(255, 240, 170, .9)); }
 .map-obj.besieged img { filter: drop-shadow(0 0 10px #ff5020); }
 .march-line { stroke-dasharray: 0.1 22; animation: marchDots 1.1s linear infinite; }
 @keyframes marchDots { to { stroke-dashoffset: -44.1; } }
@@ -315,3 +319,25 @@ html, body, #root { background: #7cc24a; }
 .bldg.gate img.sprite { visibility: hidden; }
 .bldg.gate .shadow { display: none; }
 .bldg.gate:hover, .bldg.gate:focus-visible { filter: drop-shadow(0 0 6px rgba(255, 225, 120, .9)); }
+
+/* Monster tier / apex boss info in the hunt sheet, and hero unlock hints */
+.mon-meta { gap: 6px; flex-wrap: wrap; margin: 2px 0 6px; }
+.pill { display: inline-block; border-radius: 999px; padding: 1px 9px; font-size: 12px; font-weight: 800; border: 1.5px solid; }
+.pill.tier-1 { background: #e3f5b8; border-color: #4f7a1c; color: #233a0a; }
+.pill.tier-2 { background: #ffe0b0; border-color: #a35f12; color: #4a2a00; }
+.pill.tier-3 { background: #ffd0c4; border-color: #a32c1c; color: #4a0f08; }
+.pill.apex { background: linear-gradient(180deg, #fff3b0, #f0a81c); border-color: #9a6410; color: #4a2a00; }
+.pill.unlock { background: #e6d6ff; border-color: #5b2ea6; color: #2c0f4a; }
+.unlock-hint { margin-top: 6px; font-weight: 800; color: #6a3d0a; background: #fff1c2; border: 1.5px solid #d9a23a; border-radius: 8px; padding: 4px 8px; font-size: 13px; }
+
+/* Target sheets (monster Hunt, node Gather, castle actions): always fit short landscape viewports and scroll inside. */
+.panel { max-height: 100%; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+.panel-body { overflow-y: visible; }
+@media (max-height: 520px) {
+  .panel-back { align-items: center; padding: 6px; }
+  .panel { width: min(560px, 100%); max-height: 100%; border-radius: 16px; border-bottom: 4px solid #d9a441; }
+  .panel-head { padding: 6px 10px; border-radius: 11px 11px 0 0; }
+  .panel-head img { width: 36px; height: 36px; }
+  .panel-body { padding: 8px 12px calc(10px + env(safe-area-inset-bottom)); }
+  .panel-body .card { margin-top: 6px; }
+}

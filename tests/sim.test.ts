@@ -229,6 +229,7 @@ describe('monster hunting, heroes, loot and gear', () => {
 
   it('wins a low-level hunt, grants XP, materials and a report', () => {
     const s = fresh(3);
+    s.bots = []; // keep rival bots from slaying the target or attacking mid-hunt
     let mon = huntOnce(s, 1, 40);
     for (let k = 0; k < 3 && s.stats.hunts === 0; k++) { playerTown(s).troops.militia = 40; mon = huntOnce(s, 1, 40); }
     if (mon.alive) { /* retry with a bigger army on an unlucky roll */ }

@@ -33,30 +33,61 @@ export const NODE_BASE_AMOUNT = [3000, 5000, 8000, 13000, 20000];
 export const NODE_GATHER_PER_MIN = 90;
 export const NODE_RESPAWN_REAL_MIN = 20;
 
+export type MonsterTier = 1 | 2 | 3;
+export type UnlockableHeroId = 'ranger' | 'wizard' | 'paladin';
+
 export interface MonsterDef {
   kind: string;
   name: string;
   art: string;
+  tier: MonsterTier;
+  minLevel: number;
+  maxLevel: number;
   boss?: boolean;
+  /** Named Apex Boss: hero unlocked on the first victory over it. */
+  unlocksHero?: UnlockableHeroId;
 }
 
+export const MONSTER_TIER_NAMES: Record<MonsterTier, string> = { 1: 'Frontier Beasts', 2: 'Wildlands Titans', 3: "Dragon's Reach" };
+
+/** Three tiers of huntable monsters, levels 1-15, each tier capped by a Named Apex Boss. */
 export const MONSTERS: MonsterDef[] = [
-  { kind: 'slime', name: 'Meadow Slime', art: 'monsters/goblin.webp' },
-  { kind: 'mushroom', name: 'Mushroom Sprite', art: 'monsters/goblin.webp' },
-  { kind: 'boar', name: 'Wild Boar', art: 'monsters/goblin.webp' },
-  { kind: 'bat', name: 'Cave Bat', art: 'monsters/goblin.webp' },
-  { kind: 'goblin', name: 'Goblin Scout', art: 'monsters/goblin.webp' },
-  { kind: 'spider', name: 'Giant Spider', art: 'monsters/goblin.webp' },
-  { kind: 'ghost', name: 'Wandering Ghost', art: 'monsters/orc.webp' },
-  { kind: 'orc', name: 'Orc Brute', art: 'monsters/orc.webp' },
-  { kind: 'treant', name: 'Angry Treant', art: 'monsters/golem.webp' },
-  { kind: 'ogre', name: 'Ogre', art: 'monsters/orc.webp' },
-  { kind: 'golem', name: 'Stone Golem', art: 'monsters/golem.webp' },
-  { kind: 'necromancer', name: 'Necromancer', art: 'monsters/orc.webp' },
-  { kind: 'dragon', name: 'Melon Dragon (Boss)', art: 'monsters/dragon.webp', boss: true },
+  // Tier 1 (Lv 1-5) - Frontier Beasts
+  { kind: 'goblin_chieftain', name: 'Goblin Chieftain', art: 'monsters/goblin.webp', tier: 1, minLevel: 1, maxLevel: 2 },
+  { kind: 'harpy', name: 'Storm Harpy', art: 'monsters/harpy.webp', tier: 1, minLevel: 2, maxLevel: 3 },
+  { kind: 'gryphon', name: 'Suncrest Gryphon', art: 'monsters/gryphon.webp', tier: 1, minLevel: 3, maxLevel: 4 },
+  { kind: 'apex_skyfang', name: 'Skarr the Skyfang', art: 'monsters/gryphon.webp', tier: 1, minLevel: 5, maxLevel: 5, boss: true, unlocksHero: 'ranger' },
+  // Tier 2 (Lv 6-10) - Wildlands Titans
+  { kind: 'dire_lion', name: 'Armored Dire Lion', art: 'monsters/lion.webp', tier: 2, minLevel: 6, maxLevel: 7 },
+  { kind: 'orc_warlord', name: 'Orc Warlord', art: 'monsters/orc.webp', tier: 2, minLevel: 7, maxLevel: 8 },
+  { kind: 'stone_golem', name: 'Stone Golem', art: 'monsters/golem.webp', tier: 2, minLevel: 8, maxLevel: 9 },
+  { kind: 'apex_ironback', name: 'Kragor the Ironback', art: 'monsters/golem.webp', tier: 2, minLevel: 10, maxLevel: 10, boss: true, unlocksHero: 'wizard' },
+  // Tier 3 (Lv 11-15) - Dragon's Reach
+  { kind: 'emerald_wyvern', name: 'Emerald Wyvern', art: 'monsters/wyvern.webp', tier: 3, minLevel: 11, maxLevel: 12 },
+  { kind: 'crimson_dragon', name: 'Crimson Dragon', art: 'monsters/dragon.webp', tier: 3, minLevel: 13, maxLevel: 14 },
+  { kind: 'apex_cinderlord', name: 'Ignis the Cinderlord', art: 'monsters/dragon.webp', tier: 3, minLevel: 15, maxLevel: 15, boss: true, unlocksHero: 'paladin' },
 ];
 
-export const MONSTER_POWER = [0, 260, 620, 1250, 2300, 4000];
+export const MAX_MONSTER_LEVEL = 15;
+export const APEX_BOSSES: MonsterDef[] = MONSTERS.filter((m) => m.boss);
+export const MONSTER_BY_KIND: Record<string, MonsterDef> = Object.fromEntries(MONSTERS.map((m) => [m.kind, m]));
+
+export function tierForLevel(level: number): MonsterTier {
+  return level <= 5 ? 1 : level <= 10 ? 2 : 3;
+}
+/** Regular (non-apex) species of a tier that can appear at this level. */
+export function monsterPool(tier: MonsterTier, level: number): MonsterDef[] {
+  const pool = MONSTERS.filter((m) => !m.boss && m.tier === tier && level >= m.minLevel && level <= m.maxLevel);
+  return pool.length ? pool : MONSTERS.filter((m) => !m.boss && m.tier === tier);
+}
+/** Regular levels available inside a tier (apex levels 5/10/15 excluded). */
+export function regularLevels(tier: MonsterTier): number[] {
+  const top = tier * 5;
+  return [top - 4, top - 3, top - 2, top - 1];
+}
+
+/** index = level (0..15). Lv 1-5 stay close to the original early-game balance. */
+export const MONSTER_POWER = [0, 260, 560, 1050, 1850, 3200, 4800, 7000, 9800, 13500, 18500, 25000, 34000, 46000, 62000, 85000];
 export const BOSS_POWER_MULT = 1.8;
 export const MONSTER_RESPAWN_REAL_MIN = 12;
 export const BOSS_RESPAWN_REAL_MIN = 45;

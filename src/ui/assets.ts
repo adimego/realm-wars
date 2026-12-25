@@ -11,16 +11,22 @@ export const NODE_ART: Record<'food' | 'wood' | 'stone' | 'gold', string> = {
 export const PLAYER_CASTLE_ART = 'map/castle.webp';
 export const RIVAL_CASTLE_ART = 'map/rival.webp';
 
-/** Map monster kinds onto the four painted monster sprites (by saved kind, so older saves update too). */
+/** Sprite for a map monster: its saved art if it is on the tiered roster, else mapped from older kinds. */
 const MONSTER_SPRITE: Record<string, string> = {
+  goblin_chieftain: 'goblin', harpy: 'harpy', gryphon: 'gryphon', apex_skyfang: 'gryphon',
+  dire_lion: 'lion', orc_warlord: 'orc', stone_golem: 'golem', apex_ironback: 'golem',
+  emerald_wyvern: 'wyvern', crimson_dragon: 'dragon', apex_cinderlord: 'dragon',
+  // legacy kinds from older saves
   slime: 'goblin', mushroom: 'goblin', boar: 'goblin', bat: 'goblin', goblin: 'goblin', spider: 'goblin',
   ghost: 'orc', orc: 'orc', ogre: 'orc', necromancer: 'orc',
   treant: 'golem', golem: 'golem',
   dragon: 'dragon',
 };
-export function monsterArt(m: { kind: string; boss: boolean }): string {
-  if (m.boss) return 'monsters/dragon.webp';
-  return 'monsters/' + (MONSTER_SPRITE[m.kind] ?? 'goblin') + '.webp';
+export function monsterArt(m: { kind: string; boss: boolean; art?: string }): string {
+  const sprite = MONSTER_SPRITE[m.kind];
+  if (sprite) return 'monsters/' + sprite + '.webp';
+  if (m.art && m.art.startsWith('monsters/')) return m.art;
+  return m.boss ? 'monsters/dragon.webp' : 'monsters/goblin.webp';
 }
 
 export const CREDITS: { title: string; author: string; license: string; url?: string; used: string }[] = [

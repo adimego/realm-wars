@@ -1,5 +1,5 @@
 import type { GameState } from '../sim/types';
-import { newGame, tick, sanitizeMapPlacement } from '../sim/engine';
+import { newGame, tick, sanitizeMapPlacement, migrateMonsterRoster } from '../sim/engine';
 
 export const SAVE_KEY = 'realm-wars-save-v1';
 
@@ -27,6 +27,8 @@ export function loadGame(storage: StorageLike, now: number): { state: GameState;
   const offlineMs = Math.max(0, now - s.lastTick);
   tick(s, now);
   // Older saves may have castles/nodes/monsters in the river or stacked together.
+  // Saves made before the tiered monster roster get the new monsters and Named Apex Bosses.
+  migrateMonsterRoster(s);
   sanitizeMapPlacement(s);
   return { state: s, offlineMs, fresh: false };
 }

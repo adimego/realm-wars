@@ -10,7 +10,7 @@ import type { GameState, Troops, MarchKind } from './game/sim/types';
 import { BUILDINGS, BUILDING_IDS, type BuildingId } from './game/config/buildings';
 import { UNITS, UNIT_IDS, type UnitId } from './game/config/units';
 import { HEROES, RESEARCH, RESEARCH_IDS, GEAR_SLOTS, GEAR_NAMES, GEAR_ART, GEAR_MATERIAL_COST, GEAR_GOLD_COST, GEAR_MAX_TIER, heroXpForLevel, type HeroId, type GearSlot, type ResearchId } from './game/config/heroes';
-import { NODE_NAMES, SIEGE, MARCH, MAP_W, MAP_H } from './game/config/world';
+import { NODE_NAMES, SIEGE, MARCH, MAP_W, MAP_H, MONSTER_BY_KIND, MONSTER_TIER_NAMES, tierForLevel } from './game/config/world';
 import { asset, RES_ICON, CREDITS, NODE_ART, PLAYER_CASTLE_ART, RIVAL_CASTLE_ART, monsterArt } from './ui/assets';
 import { fmt, dur, clock } from './ui/format';
 
@@ -215,7 +215,7 @@ function CityView({ s, now, open }: { s: GameState; now: number; open: (id: Buil
   const order = [...BUILDING_IDS].sort((a, b) => CITY_POS[a].y - CITY_POS[b].y);
   return (
     <div className="city" ref={ref}>
-      <div className="city-scene" style={{ backgroundImage: `url(${asset('city/ground.webp')})` }}>
+      <div className="city-scene" style={{ backgroundImage: `url(${asset('city/ground_v2.webp')})` }}>
         {order.map((id, i) => {
           const def = BUILDINGS[id];
           const lvl = p.buildings[id];
@@ -523,7 +523,7 @@ function MapView({ s, now, openTarget, act }: { s: GameState; now: number; openT
         })}
         {s.monsters.filter((m) => m.alive).map((m) => (
           <button key={m.id} className={'map-obj monster' + (m.boss ? ' boss' : '')} style={{ left: m.x, top: m.y, zIndex: 100 + Math.round(m.y) }} onClick={() => { if (!drag.current?.moved) openTarget(m.id, 'monster'); }} aria-label={`${m.name} level ${m.level}`}>
-            <img src={asset(monsterArt(m))} alt="" style={{ width: m.boss ? 120 : 46 + m.level * 7 }} draggable={false} />
+            <img src={asset(monsterArt(m))} alt="" style={{ width: m.boss ? 124 : Math.round(44 + m.level * 4.2) }} draggable={false} />
             <span className={'tag' + (m.boss ? ' boss' : ' mon')}>{m.boss ? '👑 ' : ''}{m.level}</span>
           </button>
         ))}
@@ -593,7 +593,19 @@ function TargetPanel({ s, now, targetId, targetType, close, act }: { s: GameStat
   return (
     <Modal title={title} close={close} icon={icon}>
       {node && <p>Resources left: <b>{fmt(node.amount)}</b> / {fmt(node.maxAmount)}. {node.gathererMarchId ? 'Someone is gathering here.' : 'Unoccupied.'}</p>}
-      {mon && <p>Power: <b>{fmt(mon.power)}</b>. {mon.boss ? 'Boss: bigger rewards, costs ' + MARCH.bossEnergy + ' hero energy.' : 'Hunts cost ' + MARCH.huntEnergy + ' hero energy.'} Rewards: hero XP, resources, gear materials, medals and speedups.</p>}
+      {mon && (() => {
+        const tier = mon.tier ?? tierForLevel(mon.level);
+        const unlocks = mon.boss ? MONSTER_BY_KIND[mon.kind]?.unlocksHero : undefined;
+        const lockedHero = unlocks && !s.heroes.find((h) => h.id === unlocks)?.unlocked ? HEROES[unlocks].name : null;
+        return (
+          <div className="mon-meta row">
+            <span className={'pill tier-' + tier}>Tier {tier} · {MONSTER_TIER_NAMES[tier]}</span>
+            {mon.boss && <span className="pill apex">👑 Apex Boss</span>}
+            {lockedHero && <span className="pill unlock">Unlocks {lockedHero}</span>}
+          </div>
+        );
+      })()}
+      {mon && <p>Power: <b>{fmt(mon.power)}</b>. {mon.boss ? 'Named Apex Boss: rich rewards (extra on the first victory), costs ' + MARCH.bossEnergy + ' hero energy.' : 'Hunts cost ' + MARCH.huntEnergy + ' hero energy.'} Rewards: hero XP, resources, gear materials, medals and speedups.</p>}
       {town && !mine && <p>Castle level {town.buildings.castle}, walls level {town.buildings.walls}.{townSiege ? ' Currently under siege.' : ''}</p>}
       {town && mine && townSiege && (
         <div className="card"><b>Under siege · falls in {dur(townSiege.endsAt - now)}</b>
@@ -687,7 +699,10 @@ function HeroesScreen({ s, act }: { s: GameState; act: Act }) {
                   </div>
                 </>
               ) : (
-                <button className="btn small" style={{ marginTop: 6 }} onClick={() => act((st) => unlockHero(st, h.id), 'Hero unlocked!')}>Unlock ({d.medalsToUnlock} medals)</button>
+                <>
+                  {d.unlockBossName && <div className="unlock-hint">🔒 Defeat {d.unlockBossName} (Lv {d.unlockBossLevel} Apex Boss) to unlock</div>}
+                  <button className="btn small" style={{ marginTop: 6 }} onClick={() => act((st) => unlockHero(st, h.id), 'Hero unlocked!')}>{d.unlockBossName ? 'Or unlock' : 'Unlock'} ({d.medalsToUnlock} medals)</button>
+                </>
               )}
             </div>
           </div>

@@ -75,6 +75,10 @@ export interface Monster {
   art: string;
   level: number;
   boss: boolean;
+  /** Monster tier 1-3 (absent in saves made before the tiered roster). */
+  tier?: 1 | 2 | 3;
+  /** Times this monster has been defeated (used for Named Apex Boss first-kill rewards). */
+  kills?: number;
   x: number;
   y: number;
   power: number;
