@@ -342,8 +342,9 @@ function CityView({ s, now, open, highlight, threat }: { s: GameState; now: numb
     const el = ref.current; if (!el) return;
     const layout = () => {
       const W = el.clientWidth, H = el.clientHeight;
-      // Desktop: fit the whole 16:9 backdrop inside the stage. Phones: keep it large and swipe sideways.
-      const sceneW = W < 700 ? Math.max(W, H * 16 / 9) : Math.min(W, H * 16 / 9);
+      // Cover the stage with the aspect-locked 16:9 backdrop so there are never side/letterbox bars;
+      // whatever overflows (sides on tall screens, top/bottom on wide landscape screens) can be swiped.
+      const sceneW = Math.max(W, H * 16 / 9);
       el.style.setProperty('--scene-w', sceneW + 'px');
       el.scrollLeft = (el.scrollWidth - W) / 2;
       el.scrollTop = (el.scrollHeight - H) / 2;
@@ -1121,9 +1122,9 @@ function TargetPanel({ s, now, targetId, targetType, close, act }: { s: GameStat
           <div className="card">
             <b>Hero</b>
             <div className="row" style={{ marginTop: 4 }}>
-              <button className={'btn small' + (hero === null ? '' : ' gold')} onClick={() => setHero(null)}>No hero</button>
+              <button aria-pressed={hero === null} className={'btn small' + (hero === null ? '' : ' gold')} onClick={() => setHero(null)}>No hero</button>
               {unlocked.map((h) => (
-                <button key={h.id} className={'btn small' + (hero === h.id ? '' : ' gold')} disabled={heroBusy(s, 'player', h.id)} onClick={() => setHero(h.id)}>
+                <button key={h.id} aria-pressed={hero === h.id} className={'btn small' + (hero === h.id ? '' : ' gold')} disabled={heroBusy(s, 'player', h.id)} onClick={() => setHero(h.id)}>
                   {HEROES[h.id].name} Lv{h.level}{heroBusy(s, 'player', h.id) ? ' (busy)' : ''}
                 </button>
               ))}
@@ -1202,7 +1203,7 @@ function QuestsScreen({ s, act }: { s: GameState; act: Act }) {
   return (
     <div className="list-screen">
       <h2>Quests</h2>
-      <p className="muted" style={{ color: '#fff8e0' }}>Quests reward speedups and resources. Nothing in Realm Wars can be bought.</p>
+      <p className="muted">Quests reward speedups and resources. Nothing in Realm Wars can be bought.</p>
       {s.quests.map((q) => (
         <div className="card" key={q.id}>
           <div className="row between"><b>{q.title}</b><span className="muted">{Math.min(q.progress, q.goal)}/{q.goal}</span></div>
