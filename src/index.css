@@ -182,16 +182,18 @@ html, body, #root { background: #7cc24a; }
 }
 .bldg img.sprite {
   width: 100%; height: auto; display: block;
-  filter: drop-shadow(0 5px 3px rgba(40, 60, 10, .28));
+  position: relative; z-index: 1;
+  filter: none;
   transition: transform .15s ease, filter .15s ease;
   transform-origin: 50% 100%;
 }
 .bldg .shadow {
-  position: absolute; left: 12%; right: 12%; bottom: 4%; height: 16%;
-  background: radial-gradient(ellipse at center, rgba(40, 70, 10, .32), rgba(40, 70, 10, 0) 70%);
-  border-radius: 50%; pointer-events: none; z-index: -1;
+  /* warm dark-olive contact shadow tucked under the footprint, plus a faint sunlit grass collar */
+  position: absolute; left: -6%; right: -6%; bottom: 4%; height: 34%;
+  background: radial-gradient(ellipse at 50% 50%, rgba(40, 48, 6, .58) 0%, rgba(46, 54, 8, .36) 42%, rgba(52, 60, 10, 0) 72%);
+  border-radius: 50%; pointer-events: none; z-index: 0;
 }
-.bldg:hover img.sprite, .bldg:focus-visible img.sprite { transform: scale(1.06); filter: drop-shadow(0 6px 4px rgba(40,60,10,.3)) drop-shadow(0 0 10px rgba(255, 225, 120, .85)); }
+.bldg:hover img.sprite, .bldg:focus-visible img.sprite { transform: scale(1.06); filter: drop-shadow(0 0 8px rgba(255, 225, 120, .9)); }
 .bldg:active img.sprite { transform: scale(.97); }
 .bldg .label {
   position: absolute; left: 50%; bottom: 0;
@@ -236,7 +238,25 @@ html, body, #root { background: #7cc24a; }
 .map { background: #7cc24a; }
 .map-world { background-size: 100% 100%; background-repeat: no-repeat; background-position: center; }
 .map-obj { transform: translate(-50%, -78%); }
-.map-obj img { filter: drop-shadow(0 5px 3px rgba(30, 55, 10, .32)); transition: transform .12s; }
+.map-obj img { position: relative; z-index: 1; filter: none; transition: transform .12s; }
+/* grounded contact shadow + soft sunlit clearing under map art (no sticker outline) */
+.map-obj::before {
+  content: ""; position: absolute; left: 50%; z-index: 0; pointer-events: none;
+  transform: translate(-50%, 50%);
+  border-radius: 50%;
+}
+.map-obj.node::before, .map-obj.mine::before, .map-obj.rival::before {
+  bottom: 24%; width: 118%; height: 46%;
+  background:
+    radial-gradient(ellipse at 50% 55%, rgba(50, 62, 8, .42) 0%, rgba(56, 66, 10, .24) 45%, rgba(56, 66, 10, 0) 72%),
+    radial-gradient(ellipse at 50% 50%, rgba(176, 196, 52, .55) 0%, rgba(170, 192, 48, .32) 55%, rgba(170, 192, 48, 0) 78%);
+}
+.map-obj.monster::before {
+  /* centre the ellipse on the feet (the level tag hangs below the sprite) */
+  bottom: 21%; width: 112%; height: 30%;
+  background: radial-gradient(ellipse at center, rgba(34, 42, 4, .72) 0%, rgba(40, 48, 6, .46) 46%, rgba(48, 56, 8, 0) 74%);
+}
+.map-obj.marcher::before { display: none; }
 .map-obj:active img { transform: scale(.95); }
 .map-obj .tag {
   margin-top: -6px;
@@ -252,9 +272,9 @@ html, body, #root { background: #7cc24a; }
 .map-obj.rival .tag { background: linear-gradient(#ff9a84, #d8432c); color: #fff; border-color: #7a1f10; }
 .map-obj .tag.mon { background: linear-gradient(#e6f5c8, #b9dc7a); border-color: #5f8a24; color: #2f4a10; }
 .map-obj .tag.boss { background: linear-gradient(#d9b3ff, #8e4fd0); color: #fff; border-color: #4e2280; }
-.map-obj.monster img { filter: drop-shadow(0 4px 2px rgba(30,55,10,.32)); }
-.map-obj.boss img { filter: drop-shadow(0 0 8px rgba(255, 120, 40, .75)) drop-shadow(0 5px 3px rgba(30,55,10,.32)); }
-.map-obj.besieged img { filter: drop-shadow(0 0 10px #ff5020) drop-shadow(0 5px 3px rgba(30,55,10,.32)); }
+.map-obj.monster img { filter: none; }
+.map-obj.boss img { filter: drop-shadow(0 0 8px rgba(255, 120, 40, .75)); }
+.map-obj.besieged img { filter: drop-shadow(0 0 10px #ff5020); }
 .march-line { stroke-dasharray: 0.1 22; animation: marchDots 1.1s linear infinite; }
 @keyframes marchDots { to { stroke-dashoffset: -44.1; } }
 .march-icon {
@@ -284,3 +304,6 @@ html, body, #root { background: #7cc24a; }
 
 /* list screens: readable secondary text on parchment */
 .list-screen .muted { color: #6b4416; opacity: .85; }
+
+.bldg.label-anchor { pointer-events: none; }
+.bldg.label-anchor img.sprite { visibility: hidden; }

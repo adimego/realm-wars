@@ -166,6 +166,11 @@ const CITY_POS: Record<BuildingId, { x: number; y: number }> = {
   farm: { x: 20.5, y: 55 }, lumber: { x: 78.5, y: 57.5 },
   barracks: { x: 30.5, y: 69.5 }, hospital: { x: 69, y: 75.5 }, walls: { x: 52, y: 81.5 },
 };
+// Labels that would otherwise sit on top of a neighbouring building.
+const LABEL_NUDGE: Partial<Record<BuildingId, React.CSSProperties>> = {
+  academy: { transform: 'translate(-150%, 72%)' },
+  herohall: { transform: 'translate(62%, 78%)' },
+};
 const CITY_BASE_W: Record<BuildingId, number> = {
   castle: 19, farm: 16, lumber: 16, quarry: 15.5, goldmine: 15, barracks: 16, hospital: 16, academy: 13.5, herohall: 16, walls: 15.5,
 };
@@ -213,8 +218,21 @@ function CityView({ s, now, open }: { s: GameState; now: number; open: (id: Buil
               <span className="shadow" />
               <img className="sprite" src={asset(def.art)} alt="" draggable={false} />
               {working && <span className="working">🔨</span>}
-              <span className="label"><span className="nm">{def.name}</span><span className="lvl">{lvl}</span></span>
             </button>
+          );
+        })}
+        {/* Labels live in their own top layer so a nearer building never covers a neighbour's label. */}
+        {order.map((id) => {
+          const def = BUILDINGS[id];
+          const lvl = p.buildings[id];
+          const pos = CITY_POS[id];
+          const scale = 1 + Math.min(0.18, lvl * 0.012);
+          const w = CITY_BASE_W[id] * scale;
+          return (
+            <div key={'lbl-' + id} className="bldg label-anchor" aria-hidden="true" style={{ left: pos.x + '%', top: pos.y + '%', width: w + '%', zIndex: 2000 }}>
+              <img className="sprite" src={asset(def.art)} alt="" draggable={false} />
+              <span className="label" style={LABEL_NUDGE[id]}><span className="nm">{def.name}</span><span className="lvl">{lvl}</span></span>
+            </div>
           );
         })}
       </div>

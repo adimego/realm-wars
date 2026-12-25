@@ -8,7 +8,7 @@ export const NODE_ART: Record<'food' | 'wood' | 'stone' | 'gold', string> = {
   food: 'nodes/food.webp', wood: 'nodes/wood.webp', stone: 'nodes/stone.webp', gold: 'nodes/gold.webp',
 };
 
-export const PLAYER_CASTLE_ART = 'city/castle.webp';
+export const PLAYER_CASTLE_ART = 'map/castle.webp';
 export const RIVAL_CASTLE_ART = 'map/rival.webp';
 
 /** Map monster kinds onto the four painted monster sprites (by saved kind, so older saves update too). */
