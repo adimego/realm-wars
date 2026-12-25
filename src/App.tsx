@@ -5,7 +5,7 @@ import {
   tick, playerTown, upgradeBuilding, trainTroops, healWounded, startResearch, startMarch, recallMarch, sally, callForAid,
   unlockHero, craftGear, useSpeedup, claimQuest, buildingCost, buildingTimeMs, researchCost, healCost, storageCap, hospitalCap,
   marchSlots, energyMax, productionPerHour, travelMs, heroBusy, siegeWeight, MIN, type SpeedupTarget, type MarchRequest,
-  constructLockReason, constructCastleReq, researchLockReason,
+  constructLockReason, researchLockReason,
 } from './game/sim/engine';
 import {
   getBuildingUpgradeEffects, tradeResources, marketRate, marketReceive, MARKET_TRADE_AMOUNT, warehouseProtection,
@@ -366,7 +366,7 @@ function CityView({ s, now, open, highlight, threat }: { s: GameState; now: numb
           const scale = 1 + Math.min(0.18, lvl * 0.012);
           const w = CITY_BASE_W[id] * scale;
           return (
-            <button key={id} data-bldg={id} className={'bldg' + (working ? ' busy' : '') + (id === 'walls' ? ' gate' : '') + (lvl === 0 ? ' unbuilt' : '') + (highlight === id ? ' tutorial-target' : '')} style={{ left: pos.x + '%', top: pos.y + '%', width: w + '%', zIndex: 10 + i }} onClick={() => open(id)} aria-label={lvl === 0 ? `${def.name}, not built` : `${def.name}, level ${lvl}`}>
+            <button key={id} data-bldg={id} className={'bldg' + (working ? ' busy' : '') + (id === 'walls' ? ' gate' : '') + (lvl === 0 ? ' unbuilt' : '') + (highlight === id ? ' tutorial-target' : '')} style={{ left: pos.x + '%', top: pos.y + '%', width: w + '%', zIndex: 10 + i }} onClick={() => open(id)} aria-label={lvl === 0 ? (constructLockReason(p, id) ? `${def.name} — ${constructLockReason(p, id)}` : `${def.name} — Tap to construct`) : `${def.name}, level ${lvl}`} title={lvl === 0 ? (constructLockReason(p, id) ? `${def.name} — ${constructLockReason(p, id)}` : `${def.name} — Tap to construct`) : `${def.name} · Lv ${lvl}`}>
               {highlight === id && <span className="tut-ring" />}
               {lvl === 0 ? (
                 // Unbuilt plots stay open grass: an invisible spacer keeps the plot's size and tap area, no ghost silhouette.
@@ -390,16 +390,12 @@ function CityView({ s, now, open, highlight, threat }: { s: GameState; now: numb
           const pos = CITY_POS[id];
           const scale = 1 + Math.min(0.18, lvl * 0.012);
           const w = CITY_BASE_W[id] * scale;
+          // Unbuilt plots stay clean empty grass: no text label, only the hammer/lock badge on the plot itself.
+          if (lvl === 0) return null;
           return (
             <div key={'lbl-' + id} className={'bldg label-anchor' + (id === 'walls' ? ' gate' : '') + (lvl === 0 ? ' unbuilt' : '')} aria-hidden="true" style={{ left: pos.x + '%', top: pos.y + '%', width: w + '%', zIndex: 2000 }}>
               <img className="sprite" src={asset(CITY_ART[id] ?? def.art)} alt="" draggable={false} />
-              {lvl === 0 ? (
-                <span className={'label unbuilt-label' + (constructLockReason(p, id) ? ' locked' : '')} style={LABEL_NUDGE[id]}>
-                  {constructLockReason(p, id) ? <><span className="nm">{def.name}</span><span className="req">🔒{constructCastleReq(id)}</span></> : <><span className="nm">{def.name}</span><span className="build">Build</span></>}
-                </span>
-              ) : (
-                <span className="label" style={LABEL_NUDGE[id]}><span className="nm">{def.name}</span><span className="lvl">{lvl}</span></span>
-              )}
+              <span className="label" style={LABEL_NUDGE[id]}><span className="nm">{def.name}</span><span className="lvl">{lvl}</span></span>
             </div>
           );
         })}
