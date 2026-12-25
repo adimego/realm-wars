@@ -1,6 +1,6 @@
 // Pure TypeScript simulation for Realm Wars. No React imports allowed here.
 import { BUILDINGS, BUILDING_IDS, NEW_CITY_BUILDINGS, PRODUCTION_BASE_PER_HOUR, PRODUCTION_GROWTH, STORAGE_BASE, STORAGE_GROWTH, HOSPITAL_BASE_CAP, HOSPITAL_CAP_PER_LEVEL, type BuildingId } from '../config/buildings';
-import { UNITS, UNIT_IDS, type UnitId } from '../config/units';
+import { UNITS, UNIT_IDS, UNIT_CLASS_NAMES, COUNTERS, COUNTER_BONUS, type UnitId, type UnitClass } from '../config/units';
 import { HEROES, HERO_IDS, GEAR_MAX_TIER, GEAR_BONUS, RESEARCH, RESEARCH_IDS, heroXpForLevel, type HeroId, type GearSlot, type ResearchId } from '../config/heroes';
 import {
   researchProductionMult, researchGatherSpeedMult, researchCarryMult, researchBuildSpeedMult, researchTrainSpeedMult,
@@ -847,14 +847,72 @@ function beginReturn(s: GameState, m: March, x: number, y: number, now: number) 
 }
 
 // ---------- combat ----------
-interface FightResult { win: boolean; atkLoss: Troops; defLoss: Troops; atkPower: number; defPower: number }
-function armyPower(t: Troops, side: 'attack' | 'defense', bonus: number, siegeBonus = 0, research?: ResearchLevels): number {
+interface FightResult { win: boolean; atkLoss: Troops; defLoss: Troops; atkPower: number; defPower: number; counterLines: string[] }
+
+// ---------- tactical counters (Infantry > Cavalry > Archers > Infantry) ----------
+const CLASS_LIST: UnitClass[] = ['infantry', 'archer', 'cavalry', 'siege'];
+/** Share (0..1) of an army, by troop count, belonging to each class. */
+function classShares(t: Troops): Record<UnitClass, number> {
+  const n: Record<UnitClass, number> = { infantry: 0, archer: 0, cavalry: 0, siege: 0 };
+  let total = 0;
+  for (const u of UNIT_IDS) { const c = t[u] ?? 0; if (c > 0) { n[UNITS[u].unitClass] += c; total += c; } }
+  if (total > 0) for (const k of CLASS_LIST) n[k] /= total;
+  return n;
+}
+/** Counter multiplier for one unit fighting `enemy` (1 = no counter advantage). */
+export function unitCounterMult(u: UnitId, enemy: Troops): number {
+  const target = COUNTERS[UNITS[u].unitClass];
+  if (!target) return 1;
+  return 1 + COUNTER_BONUS * classShares(enemy)[target];
+}
+function armyPower(t: Troops, side: 'attack' | 'defense', bonus: number, siegeBonus = 0, research?: ResearchLevels, enemy?: Troops): number {
   let p = 0;
   for (const u of UNIT_IDS) {
     const rm = side === 'attack' ? researchUnitAttackMult(research, u) : researchUnitDefenseMult(research, u);
-    p += (t[u] ?? 0) * (side === 'attack' ? UNITS[u].attack : UNITS[u].defense) * rm * (side === 'attack' && isSiegeUnit(u) ? 1 + siegeBonus : 1);
+    const cm = enemy ? unitCounterMult(u, enemy) : 1;
+    p += (t[u] ?? 0) * (side === 'attack' ? UNITS[u].attack : UNITS[u].defense) * rm * cm * (side === 'attack' && isSiegeUnit(u) ? 1 + siegeBonus : 1);
   }
   return p * (1 + bonus);
+}
+
+/** Overall counter advantage (fraction, e.g. 0.14 = +14%) of `own` against `enemy`, weighted by each unit's power. */
+export function armyCounterAdvantage(own: Troops, enemy: Troops): number {
+  let base = 0, boosted = 0;
+  for (const u of UNIT_IDS) {
+    const b = (own[u] ?? 0) * UNITS[u].attack;
+    base += b; boosted += b * unitCounterMult(u, enemy);
+  }
+  return base > 0 ? boosted / base - 1 : 0;
+}
+/** Per-class counter gains of `own` vs `enemy`, e.g. [{ cls: 'cavalry', pct: 14 }]. */
+function classCounterGains(own: Troops, enemy: Troops): { cls: UnitClass; pct: number }[] {
+  const shares = classShares(enemy);
+  const out: { cls: UnitClass; pct: number }[] = [];
+  for (const cls of CLASS_LIST) {
+    const target = COUNTERS[cls];
+    if (!target || !UNIT_IDS.some((u) => UNITS[u].unitClass === cls && (own[u] ?? 0) > 0)) continue;
+    const pct = Math.round(COUNTER_BONUS * shares[target] * 100);
+    if (pct >= 5) out.push({ cls, pct });
+  }
+  return out.sort((a, b) => b.pct - a.pct);
+}
+/**
+ * Battle-report lines about tactical counters, from the player's point of view.
+ * `atkIsPlayer` says whether the attacking side belongs to the player.
+ */
+export function tacticalCounterLines(atk: Troops, def: Troops, atkIsPlayer: boolean): string[] {
+  const lines: string[] = [];
+  const side = (own: Troops, enemy: Troops, mine: boolean) => {
+    for (const g of classCounterGains(own, enemy)) {
+      const vs = UNIT_CLASS_NAMES[COUNTERS[g.cls]!];
+      lines.push(mine
+        ? `Tactical counter: your ${UNIT_CLASS_NAMES[g.cls]} gained +${g.pct}% vs enemy ${vs}.`
+        : `Tactical counter: enemy ${UNIT_CLASS_NAMES[g.cls]} gained +${g.pct}% vs your ${vs}.`);
+    }
+  };
+  side(atk, def, atkIsPlayer);
+  side(def, atk, !atkIsPlayer);
+  return lines;
 }
 
 /** Deterministic army power (no battle randomness) for previews and tests. */
@@ -868,13 +926,13 @@ function splitLosses(t: Troops, frac: number): Troops {
   return out;
 }
 function fight(s: GameState, atk: Troops, def: Troops, atkBonus: number, defBonus: number, siegeBonus = 0, atkResearch?: ResearchLevels, defResearch?: ResearchLevels): FightResult {
-  const ap = armyPower(atk, 'attack', atkBonus, siegeBonus, atkResearch) * (0.92 + rand(s) * 0.16);
-  const dp = Math.max(1, armyPower(def, 'defense', defBonus, 0, defResearch) * (0.92 + rand(s) * 0.16));
+  const ap = armyPower(atk, 'attack', atkBonus, siegeBonus, atkResearch, def) * (0.92 + rand(s) * 0.16);
+  const dp = Math.max(1, armyPower(def, 'defense', defBonus, 0, defResearch, atk) * (0.92 + rand(s) * 0.16));
   const win = ap > dp;
   const ratio = ap / dp;
   const atkFrac = win ? clamp(0.35 / Math.max(0.2, ratio), 0.03, 0.6) : clamp(0.45 + 0.2 / Math.max(0.2, ratio), 0.45, 0.9);
   const defFrac = win ? clamp(0.5 * ratio, 0.3, 1) : clamp(0.3 * ratio, 0.05, 0.5);
-  return { win, atkLoss: splitLosses(atk, atkFrac), defLoss: splitLosses(def, defFrac), atkPower: Math.round(ap), defPower: Math.round(dp) };
+  return { win, atkLoss: splitLosses(atk, atkFrac), defLoss: splitLosses(def, defFrac), atkPower: Math.round(ap), defPower: Math.round(dp), counterLines: tacticalCounterLines(atk, def, true) };
 }
 
 function applyLosses(s: GameState, town: Town, troops: Troops, losses: Troops, woundedShare: number): { wounded: number; dead: number } {
@@ -945,6 +1003,7 @@ function arriveGather(s: GameState, m: March, now: number) {
         report(s, 'battle', `Node contested at ${NODE_NAMES[n.kind]} Lv ${n.tier}`, [
           `${townName(s, m.owner)} attacked gatherers from ${townName(s, other.owner)}.`,
           res.win ? 'The attackers drove off the gatherers.' : 'The gatherers held the node.',
+          ...tacticalCounterLines(m.troops, other.troops, isPlayer(m.owner)),
           isPlayer(m.owner) ? `Your losses: ${troopList(res.atkLoss)} (${la.wounded} wounded)` : `Your losses: ${troopList(res.defLoss)} (${lo.wounded} wounded)`,
         ], now, won);
       }
@@ -1071,6 +1130,7 @@ function arriveAttack(s: GameState, m: March, now: number) {
   const dl = applyLosses(s, town, town.troops, garrisonLoss, DEFENDER_WOUNDED_SHARE);
   const al = applyLosses(s, home, m.troops, res.atkLoss, WOUNDED_SHARE);
   const lines = [`${townName(s, m.owner)} attacked ${town.name}.`, `Attack power ${res.atkPower} vs defense ${res.defPower}.`];
+  lines.push(...tacticalCounterLines(m.troops, def, isPlayer(m.owner)));
   if (res.win) {
     const plunder: Res = zeroRes();
     const cap = carryCapacity(m.troops);
@@ -1123,7 +1183,7 @@ function arriveSiege(s: GameState, m: March, now: number) {
   const enginesRemain = siegeWeight(m.troops, m.heroId) >= SIEGE.minWeight;
   void enginesRemain;
   if (!canHold) {
-    if (isPlayer(m.owner) || isPlayer(town.owner)) report(s, 'siege', `Siege of ${town.name} failed`, ['The assault was repelled before the siege could begin.', `Attack power ${res.atkPower} vs defense ${res.defPower}.`, isPlayer(m.owner) ? `Your losses: ${troopList(res.atkLoss)} (${al.wounded} wounded).` : `Your losses: ${troopList(res.defLoss)} (${dl.wounded} wounded).`], now, isPlayer(town.owner));
+    if (isPlayer(m.owner) || isPlayer(town.owner)) report(s, 'siege', `Siege of ${town.name} failed`, ['The assault was repelled before the siege could begin.', `Attack power ${res.atkPower} vs defense ${res.defPower}.`, ...tacticalCounterLines(m.troops, town.troops, isPlayer(m.owner)), isPlayer(m.owner) ? `Your losses: ${troopList(res.atkLoss)} (${al.wounded} wounded).` : `Your losses: ${troopList(res.defLoss)} (${dl.wounded} wounded).`], now, isPlayer(town.owner));
     beginReturn(s, m, town.x, town.y, now); return;
   }
   const dur = siegeDurationMs(s, town, home);
@@ -1219,6 +1279,7 @@ export function sally(s: GameState, owner: string, now: number): string | null {
   const broken = res.win || troopCount(siege.troops) === 0;
   if (isPlayer(owner) || isPlayer(siege.attacker)) {
     report(s, 'siege', `Sally at ${town.name}`, [broken ? 'The sally broke the siege!' : 'The sally failed; the siege continues.',
+      ...tacticalCounterLines(def, siege.troops, isPlayer(owner)),
       isPlayer(owner) ? `Defender losses: ${troopList(garrisonLoss)} (${dl.wounded} wounded).` : `Besieger losses: ${troopList(res.defLoss)} (${al.wounded} wounded).`], now, isPlayer(owner) ? broken : !broken);
   }
   if (broken) endSiege(s, siege, now, 'broken');
@@ -1277,7 +1338,7 @@ export function trainTroops(s: GameState, owner: string, u: UnitId, count: numbe
   if (t.trainQueue.length > 0) return 'The Barracks is busy.';
   const siegeHall = isSiegeUnit(u) && (t.buildings.siegeWorkshop ?? 0) > 0;
   if (t.buildings.barracks <= 0 && !siegeHall) return 'Build the Barracks first.';
-  if (!unitUnlocked(t, u)) return unitLockText(u) + '.';
+  if (!unitUnlocked(t, u)) return unitLockText(u, t) + '.';
   if (!canAfford(t.resources, UNITS[u].cost, count)) return 'Not enough resources.';
   pay(t.resources, UNITS[u].cost, count);
   let ms = ((UNITS[u].minutes * count) / s.speed) * MIN;
@@ -1467,7 +1528,7 @@ function botAct(s: GameState, b: BotMind, now: number) {
   }
   // train
   if (t.trainQueue.length === 0 && rand(s) < 0.6) {
-    const opts = UNIT_IDS.filter((u) => t.buildings.barracks >= UNITS[u].barracksLevel);
+    const opts = UNIT_IDS.filter((u) => unitUnlocked(t, u));
     const u = opts.length ? pick(s, opts) : null;
     let n = 1;
     if (u) {

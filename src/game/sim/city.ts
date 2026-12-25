@@ -2,7 +2,7 @@
 // Tavern, Embassy, Siege Workshop, Hero Monument) and the upgrade-effect previews for all 18 buildings.
 // Pure TypeScript, no React.
 import { BUILDINGS, BUILDING_IDS, NEW_CITY_BUILDINGS, PRODUCTION_BASE_PER_HOUR, PRODUCTION_GROWTH, STORAGE_BASE, STORAGE_GROWTH, HOSPITAL_BASE_CAP, HOSPITAL_CAP_PER_LEVEL, type BuildingId } from '../config/buildings';
-import { UNITS, UNIT_IDS, type UnitId } from '../config/units';
+import { UNITS, UNIT_IDS, LEGACY_BARRACKS_SIEGE_LEVEL, type UnitId } from '../config/units';
 import { HEROES, GEAR_MATERIAL_COST, GEAR_GOLD_COST, RESEARCH, RESEARCH_IDS, heroXpForLevel, type HeroId } from '../config/heroes';
 import { MARCH, SIEGE } from '../config/world';
 import { researchProductionMult, researchMarchSlotBonus, researchHospitalCapMult, researchEnergyBonus } from '../config/research';
@@ -225,16 +225,53 @@ export function isSiegeUnit(u: UnitId): boolean { return UNITS[u].siege > 0; }
 export function siegeAttackBonus(t: Town | undefined): number { return 0.04 * lvlOf(t, 'siegeWorkshop'); }
 export function siegeTrainSpeedBonus(level: number): number { return 0.05 * Math.max(0, level); }
 /** Siege Workshop level that unlocks a siege unit (0 for non-siege units). */
-export function siegeWorkshopReq(u: UnitId): number { return u === 'ram' ? 1 : u === 'catapult' ? 3 : 0; }
-/** A unit can be trained if the Barracks meets its level, or (siege units) the Siege Workshop unlocks it. */
-export function unitUnlocked(t: Town, u: UnitId): boolean {
-  if (lvlOf(t, 'barracks') >= UNITS[u].barracksLevel) return true;
-  const req = siegeWorkshopReq(u);
-  return req > 0 && lvlOf(t, 'siegeWorkshop') >= req;
+export function siegeWorkshopReq(u: UnitId): number { return UNITS[u].trainedIn === 'siegeWorkshop' ? UNITS[u].barracksLevel : 0; }
+/** Building-level part of the unlock: Barracks level for barracks troops; Siege Workshop level (or legacy Barracks level) for siege. */
+export function unitBuildingMet(t: Town, u: UnitId): boolean {
+  const d = UNITS[u];
+  if (d.trainedIn === 'barracks') return lvlOf(t, 'barracks') >= d.barracksLevel;
+  if (lvlOf(t, 'siegeWorkshop') >= d.barracksLevel) return true;
+  const legacy = LEGACY_BARRACKS_SIEGE_LEVEL[u] ?? 0;
+  return legacy > 0 && lvlOf(t, 'barracks') >= legacy;
 }
-export function unitLockText(u: UnitId): string {
-  const req = siegeWorkshopReq(u);
-  return req > 0 ? `Requires Barracks Lv ${UNITS[u].barracksLevel} or Siege Workshop Lv ${req}` : `Requires Barracks level ${UNITS[u].barracksLevel}`;
+export function unitResearchMet(t: Town, u: UnitId): boolean {
+  const p = UNITS[u].prereqResearch;
+  return !p || (t.research?.[p.id] ?? 0) >= p.level;
+}
+/** A unit can be trained if its training building meets its level and its Academy prerequisite (if any) is researched. */
+export function unitUnlocked(t: Town, u: UnitId): boolean {
+  return unitBuildingMet(t, u) && unitResearchMet(t, u);
+}
+function buildingReqText(u: UnitId): string {
+  const d = UNITS[u];
+  if (d.trainedIn === 'barracks') return `Barracks Lv ${d.barracksLevel}`;
+  const legacy = LEGACY_BARRACKS_SIEGE_LEVEL[u] ?? 0;
+  return legacy > 0 ? `Siege Workshop Lv ${d.barracksLevel} or Barracks Lv ${legacy}` : `Siege Workshop Lv ${d.barracksLevel}`;
+}
+export function unitResearchText(u: UnitId): string | null {
+  const p = UNITS[u].prereqResearch;
+  return p ? `${RESEARCH[p.id].name} Lv ${p.level}` : null;
+}
+/**
+ * Why a unit is locked for this town ('' when unlocked), e.g. "Requires Barracks Lv 6 · Infantry Tactics Lv 3".
+ * Called without a town it lists every requirement.
+ */
+export function unitLockText(u: UnitId, t?: Town): string {
+  const parts: string[] = [];
+  if (!t || !unitBuildingMet(t, u)) parts.push(buildingReqText(u));
+  const rt = unitResearchText(u);
+  if (rt && (!t || !unitResearchMet(t, u))) parts.push(rt);
+  return parts.length ? 'Requires ' + parts.join(' · ') : '';
+}
+/** Troops whose building requirement is met at `level` of `hall` (research prerequisites ignored). */
+export function unitsUnlockedByHall(hall: 'barracks' | 'siegeWorkshop', level: number): UnitId[] {
+  return UNIT_IDS.filter((u) => {
+    const d = UNITS[u];
+    if (hall === 'siegeWorkshop') return d.trainedIn === 'siegeWorkshop' && level >= d.barracksLevel;
+    if (d.trainedIn === 'barracks') return level >= d.barracksLevel;
+    const legacy = LEGACY_BARRACKS_SIEGE_LEVEL[u] ?? 0;
+    return legacy > 0 && level >= legacy;
+  });
 }
 
 // ======================= Hero Monument =======================
@@ -359,11 +396,12 @@ export function getBuildingUpgradeEffects(s: GameState, town: Town, buildingId: 
       break;
     }
     case 'barracks': {
-      const unitsAt = (l: number) => UNIT_IDS.filter((u) => l >= UNITS[u].barracksLevel).map((u) => UNITS[u].name);
+      const label = (u: UnitId) => { const rt = unitResearchText(u); return UNITS[u].name + (rt && !unitResearchMet(town, u) ? ` (needs ${rt})` : ''); };
+      const unitsAt = (l: number) => unitsUnlockedByHall('barracks', l);
       const before = unitsAt(a), after = unitsAt(b);
-      out.push(text('Trainable troops', before.length ? before.join(', ') : 'None', after.join(', ') || 'None'));
+      out.push(text('Trainable troops', before.length ? before.map((u) => UNITS[u].name).join(', ') : 'None', after.map((u) => UNITS[u].name).join(', ') || 'None'));
       const fresh = after.filter((u) => !before.includes(u));
-      if (fresh.length) out.push(text('New troops unlocked', '—', fresh.join(', ')));
+      if (fresh.length) out.push(text('New troops unlocked', '—', fresh.map(label).join(', ')));
       break;
     }
     case 'walls':
@@ -413,10 +451,9 @@ export function getBuildingUpgradeEffects(s: GameState, town: Town, buildingId: 
     case 'siegeWorkshop': {
       out.push(percent('Siege attack', 0.04 * a, 0.04 * b));
       out.push(percent('Siege train speed', siegeTrainSpeedBonus(a), siegeTrainSpeedBonus(b)));
-      const unlocks: string[] = [];
-      if (a < 1 && b >= 1) unlocks.push('Battering Ram');
-      if (a < 3 && b >= 3) unlocks.push('Catapult');
-      if (unlocks.length) out.push(text('Unlocks', '—', unlocks.join(', ')));
+      const before = unitsUnlockedByHall('siegeWorkshop', a), after = unitsUnlockedByHall('siegeWorkshop', b);
+      const fresh = after.filter((u) => !before.includes(u));
+      if (fresh.length) out.push(text('New siege unlocked', '—', fresh.map((u) => { const rt = unitResearchText(u); return UNITS[u].name + (rt && !unitResearchMet(town, u) ? ` (needs ${rt})` : ''); }).join(', ')));
       break;
     }
     case 'heroMonument':

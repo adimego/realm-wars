@@ -1,6 +1,6 @@
 // Academy research tree: 4 branches, prerequisites and per-level bonuses. Pure data + tiny helpers.
 import type { Res } from '../sim/types';
-import type { UnitId } from './units';
+import { UNITS, type UnitId } from './units';
 
 export type ResearchId =
   // Legacy IDs kept exactly as saved by earlier versions (names/effects updated to the new tree).
@@ -63,10 +63,11 @@ export const researchInBranch = (b: ResearchBranch): ResearchId[] => RESEARCH_ID
 export type ResearchLevels = Partial<Record<ResearchId, number>> | undefined;
 export const rlvl = (r: ResearchLevels, id: ResearchId): number => (r ? r[id] ?? 0 : 0);
 
-export const isInfantry = (u: UnitId) => u === 'militia' || u === 'spearman';
-export const isArcher = (u: UnitId) => u === 'archer';
-export const isCavalry = (u: UnitId) => u === 'cavalry';
-export const isSiege = (u: UnitId) => u === 'ram' || u === 'catapult';
+// Class checks use each unit's unitClass so every tier of the T1–T4 ladder gets its class bonus.
+export const isInfantry = (u: UnitId) => UNITS[u].unitClass === 'infantry';
+export const isArcher = (u: UnitId) => UNITS[u].unitClass === 'archer';
+export const isCavalry = (u: UnitId) => UNITS[u].unitClass === 'cavalry';
+export const isSiege = (u: UnitId) => UNITS[u].unitClass === 'siege';
 
 /** Production multiplier from research for one resource. */
 export function researchProductionMult(r: ResearchLevels, res: keyof Res): number {

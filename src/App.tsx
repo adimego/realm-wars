@@ -19,7 +19,7 @@ import {
 } from './game/sim/tutorial';
 import type { GameState, Troops, MarchKind } from './game/sim/types';
 import { BUILDINGS, BUILDING_IDS, type BuildingId } from './game/config/buildings';
-import { UNITS, UNIT_IDS, type UnitId } from './game/config/units';
+import { UNITS, UNIT_IDS, UNIT_CLASS_NAMES, unitsOfClass, type UnitId, type UnitClass } from './game/config/units';
 import { HEROES, RESEARCH, RESEARCH_BRANCHES, researchInBranch, GEAR_SLOTS, GEAR_NAMES, GEAR_ART, GEAR_MAX_TIER, heroXpForLevel, type HeroId, type GearSlot, type ResearchId, type ResearchBranch } from './game/config/heroes';
 import { NODE_NAMES, SIEGE, MARCH, MAP_W, MAP_H, MONSTER_BY_KIND, MONSTER_TIER_NAMES, tierForLevel } from './game/config/world';
 import { asset, RES_ICON, CREDITS, NODE_ART, PLAYER_CASTLE_ART, RIVAL_CASTLE_ART, monsterArt } from './ui/assets';
@@ -368,9 +368,15 @@ function CityView({ s, now, open, highlight, threat }: { s: GameState; now: numb
           return (
             <button key={id} data-bldg={id} className={'bldg' + (working ? ' busy' : '') + (id === 'walls' ? ' gate' : '') + (lvl === 0 ? ' unbuilt' : '') + (highlight === id ? ' tutorial-target' : '')} style={{ left: pos.x + '%', top: pos.y + '%', width: w + '%', zIndex: 10 + i }} onClick={() => open(id)} aria-label={lvl === 0 ? `${def.name}, not built` : `${def.name}, level ${lvl}`}>
               {highlight === id && <span className="tut-ring" />}
-              {lvl === 0 && <span className="plot" />}
-              <span className="shadow" />
-              <img className="sprite" src={asset(CITY_ART[id] ?? def.art)} alt="" draggable={false} />
+              {lvl === 0 ? (
+                // Unbuilt plots stay open grass: an invisible spacer keeps the plot's size and tap area, no ghost silhouette.
+                <img className="sprite plot-spacer" src={asset(CITY_ART[id] ?? def.art)} alt="" draggable={false} aria-hidden="true" />
+              ) : (
+                <>
+                  <span className="shadow" />
+                  <img className="sprite" src={asset(CITY_ART[id] ?? def.art)} alt="" draggable={false} />
+                </>
+              )}
               {lvl === 0 && !working && <span className="plot-badge">{constructLockReason(p, id) ? '🔒' : '🔨'}</span>}
               {working && <span className="working">🔨</span>}
               {id === 'watchtower' && threat && <span className="threat-flag">⚠️</span>}
@@ -693,35 +699,71 @@ function MonumentPanel({ s, now, act }: { s: GameState; now: number; act: Act })
   );
 }
 
+const CLASS_TAG: Record<UnitClass, string> = { infantry: 'Strong vs Cavalry', archer: 'Strong vs Infantry', cavalry: 'Strong vs Archers', siege: 'Breaks walls' };
+
 function TrainPanel({ s, now, act, siegeOnly }: { s: GameState; now: number; act: Act; siegeOnly?: boolean }) {
   const p = playerTown(s);
   const [qty, setQty] = useState<Partial<Record<UnitId, number>>>({});
+  const [tab, setTab] = useState<'all' | UnitClass>('all');
   const job = p.trainQueue[0];
+  const classes: UnitClass[] = siegeOnly ? ['siege'] : ['infantry', 'archer', 'cavalry'];
+  const shown = classes.filter((c) => tab === 'all' || tab === c);
+  const speedMult = (u: UnitId) => (isSiegeUnit(u) ? 1 + siegeTrainSpeedBonus(p.buildings.siegeWorkshop ?? 0) : 1);
   return (
     <>
       {job && <div className="card"><div className="muted">Training {job.count} {UNITS[job.unit].name} · {dur(job.endsAt - now)}</div><Progress from={job.startedAt} to={job.endsAt} now={now} cls="green" /></div>}
-      {siegeOnly && <p>Siege Workshop Lv {p.buildings.siegeWorkshop ?? 0}: siege attack <b>+{4 * (p.buildings.siegeWorkshop ?? 0)}%</b>, siege training speed <b>+{5 * (p.buildings.siegeWorkshop ?? 0)}%</b>. Rams unlock at Lv 1, Catapults at Lv 3.</p>}
-      {UNIT_IDS.filter((u) => !siegeOnly || isSiegeUnit(u)).map((u) => {
-        const d = UNITS[u];
-        const locked = !unitUnlocked(p, u);
-        const q = qty[u] ?? 10;
-        return (
-          <div className="card" key={u}>
-            <div className="row between"><b>{d.name}</b><span className="muted">Owned: {p.troops[u] ?? 0} · T{d.tier}</span></div>
-            <div className="muted">Atk {d.attack} · Def {d.defense} · Carry {d.carry} · Speed {d.speed}{d.siege ? ` · Siege weight ${d.siege}` : ''}</div>
-            {locked ? <div className="muted">{unitLockText(u)}</div> : (
-              <>
-                <div style={{ margin: '4px 0' }}><Cost s={s} cost={{ food: d.cost.food * q, wood: d.cost.wood * q, stone: d.cost.stone * q, gold: d.cost.gold * q }} /></div>
-                <div className="row">
-                  <input type="number" min={1} value={q} onChange={(e) => setQty({ ...qty, [u]: Math.max(1, Math.floor(+e.target.value || 1)) })} />
-                  <span className="muted">⏱ {dur(((d.minutes * q) / s.speed) * MIN / (isSiegeUnit(u) ? 1 + siegeTrainSpeedBonus(p.buildings.siegeWorkshop ?? 0) : 1))}</span>
-                  <button className="btn small" disabled={!!job} onClick={() => act((st, t) => trainTroops(st, 'player', u, q, t), 'Training started')}>Train</button>
-                </div>
-              </>
-            )}
+      {siegeOnly ? (
+        <p className="train-intro">Siege Workshop Lv {p.buildings.siegeWorkshop ?? 0}: siege attack <b>+{4 * (p.buildings.siegeWorkshop ?? 0)}%</b>, siege training speed <b>+{5 * (p.buildings.siegeWorkshop ?? 0)}%</b>. Siege engines ignore troop counters and add <b>Siege Weight</b> for sieges.</p>
+      ) : (
+        <>
+          <div className="train-tabs" role="tablist">
+            {(['all', 'infantry', 'archer', 'cavalry'] as const).map((c) => (
+              <button key={c} role="tab" aria-selected={tab === c} className={'btn small' + (tab === c ? '' : ' gold')} onClick={() => setTab(c)}>{c === 'all' ? 'All' : UNIT_CLASS_NAMES[c]}</button>
+            ))}
           </div>
-        );
-      })}
+          <div className="counter-hint" title="Each class deals +20% damage against the class it counters, scaled by the enemy army's mix.">⚔️ <b>Infantry</b> › <b>Cavalry</b> › <b>Archers</b> › <b>Infantry</b> <span className="muted">(+20% vs countered)</span></div>
+        </>
+      )}
+      {shown.map((cls) => (
+        <div className="train-class" key={cls}>
+          {!siegeOnly && tab === 'all' && <div className="train-class-head"><b>{UNIT_CLASS_NAMES[cls]}</b> <span className="muted">· {CLASS_TAG[cls]}</span></div>}
+          <div className="unit-grid">
+            {unitsOfClass(cls).map((u) => {
+              const d = UNITS[u];
+              const locked = !unitUnlocked(p, u);
+              const q = qty[u] ?? 10;
+              const owned = p.troops[u] ?? 0;
+              return (
+                <div className={'card unit-card' + (locked ? ' locked' : '')} key={u} data-unit={u}>
+                  <div className="row unit-head">
+                    <span className={'tier-pill t' + d.tier}>T{d.tier}</span>
+                    <b className="unit-name">{d.name}</b>
+                    <span className="muted owned">Owned: {owned}</span>
+                  </div>
+                  <div className="unit-class"><span className={'cls cls-' + cls}>{UNIT_CLASS_NAMES[cls]}</span> <span className="counter-tag">{CLASS_TAG[cls]}</span></div>
+                  <div className="stat-strip">
+                    <span><i>ATK</i>{d.attack}</span><span><i>DEF</i>{d.defense}</span><span><i>SPD</i>{d.speed}</span><span><i>Carry</i>{d.carry}</span>
+                    {d.siege > 0 && <span className="siege-weight"><i>Siege Wt</i>{d.siege}</span>}
+                  </div>
+                  {locked ? <div className="lock-reason">🔒 {unitLockText(u, p)}</div> : (
+                    <>
+                      <div className="unit-cost"><Cost s={s} cost={{ food: d.cost.food * q, wood: d.cost.wood * q, stone: d.cost.stone * q, gold: d.cost.gold * q }} /></div>
+                      <div className="row train-controls">
+                        <input type="number" min={1} value={q} aria-label={`${d.name} quantity`} onChange={(e) => setQty({ ...qty, [u]: Math.max(1, Math.floor(+e.target.value || 1)) })} />
+                        {[1, 5, 10].map((n) => <button key={n} className="btn small gold qty-btn" onClick={() => setQty({ ...qty, [u]: q + n })}>+{n}</button>)}
+                      </div>
+                      <div className="row train-controls">
+                        <span className="muted">⏱ {dur(((d.minutes * q) / s.speed) * MIN / speedMult(u))}</span>
+                        <button className="btn small train-btn" disabled={!!job} onClick={() => act((st, t) => trainTroops(st, 'player', u, q, t), 'Training started')}>Train</button>
+                      </div>
+                    </>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      ))}
     </>
   );
 }
@@ -1066,6 +1108,7 @@ function TargetPanel({ s, now, targetId, targetType, close, act }: { s: GameStat
         <>
           <div className="card">
             <b>Troops</b>
+            {!UNIT_IDS.some((u) => (p.troops[u] ?? 0) > 0) && <div className="muted" style={{ marginTop: 4 }}>You have no troops yet. Train some in the Barracks first.</div>}
             {UNIT_IDS.filter((u) => (p.troops[u] ?? 0) > 0).map((u) => (
               <div className="row" key={u} style={{ marginTop: 4 }}>
                 <span style={{ width: 110 }}>{UNITS[u].name} <span className="muted">/{p.troops[u]}</span></span>
