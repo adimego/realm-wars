@@ -797,3 +797,56 @@ html, body, #root { background: var(--oak-deep); }
 
 /* ---------- World map: edge-to-edge, dark oak behind the canvas edges ---------- */
 .map { background: radial-gradient(ellipse at 50% 50%, #2a2015 0%, #1d140c 70%, #150e08 100%); }
+
+/* Target sheets (Hunt / Gather / Attack / Siege): keep the action row pinned and visible on short landscape phones. */
+.panel.target-sheet .target-actions {
+  position: sticky; bottom: 0; z-index: 3;
+  margin: 6px -12px -12px; padding: 8px 12px 10px;
+  background: linear-gradient(rgba(247, 238, 216, .92), var(--parch-lo, #efe2c4) 35%);
+  border-top: 1px solid var(--parch-line, #c9ae78);
+  border-radius: 0 0 12px 12px;
+}
+@media (max-height: 520px) and (orientation: landscape) {
+  .panel.target-sheet { width: min(780px, 100%); }
+  .panel.target-sheet .panel-body { padding: 6px 10px 0; }
+  .panel.target-sheet .panel-body > p { margin: 4px 0; font-size: 13px; line-height: 1.25; }
+  .panel.target-sheet .mon-meta { margin: 0; }
+  .panel.target-sheet .card { padding: 5px 8px; margin: 5px 0; }
+  .panel.target-sheet .troop-card { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 14px; }
+  .panel.target-sheet .troop-card > b,
+  .panel.target-sheet .troop-card > .row:not(.troop-row),
+  .panel.target-sheet .troop-card > .muted { grid-column: 1 / -1; }
+  .panel.target-sheet .troop-row { display: flex; margin-top: 3px !important; flex-wrap: nowrap; gap: 6px; align-items: center; }
+  .panel.target-sheet .troop-row > span { width: auto !important; min-width: 84px; white-space: nowrap; font-size: 13px; }
+  .panel.target-sheet .troop-row input[type=range] { flex: 1; min-width: 40px; }
+  .panel.target-sheet .troop-row input[type=number] { width: 58px; padding: 1px 4px; }
+  .panel.target-sheet .troop-card > b { display: inline; }
+  .panel.target-sheet .panel-head { padding-top: 4px; padding-bottom: 4px; }
+  .panel.target-sheet .troop-card .row:not(.troop-row) { margin-top: 3px !important; }
+  .panel.target-sheet .troop-card .row:not(.troop-row) .btn { padding-top: 2px; padding-bottom: 2px; }
+  .panel.target-sheet .target-actions { margin: 5px -10px 0; padding: 6px 10px 7px; }
+  .panel.target-sheet .target-actions .btn { padding-top: 5px; padding-bottom: 5px; }
+}
+
+
+/* ---------- Top bar: never shrink or clip on narrow portrait phones ---------- */
+.app { height: 100%; height: 100dvh; min-height: 0; overflow: hidden; }
+.topbar {
+  flex: 0 0 auto;
+  flex-shrink: 0;
+  height: auto;
+  min-height: min-content;
+  max-height: none;
+  align-content: flex-start;
+  overflow: visible;
+  padding-top: max(6px, env(safe-area-inset-top));
+  padding-left: max(8px, env(safe-area-inset-left));
+  padding-right: max(8px, env(safe-area-inset-right));
+}
+.stage { min-height: 0; }
+@media (max-width: 640px) and (orientation: portrait) {
+  /* Keep the natural 2-row wrap (resources, then energy / alert / speedup / menu) compact. */
+  .topbar { gap: 5px; row-gap: 5px; padding-bottom: 6px; }
+  .topbar .res { flex: 0 1 auto; }
+  .topbar .iconbtn { flex: 0 0 auto; white-space: nowrap; }
+}

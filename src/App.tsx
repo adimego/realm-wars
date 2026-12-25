@@ -248,10 +248,10 @@ function TutorialBanner({ s, screen, onNext, onSkip, onFocus, canFocus, onFinish
 
 type Act = (fn: (s: GameState, now: number) => string | null, okMsg?: string) => string | null;
 
-function Modal({ title, close, children, icon }: { title: string; close: () => void; children: React.ReactNode; icon?: string }) {
+function Modal({ title, close, children, icon, className }: { title: string; close: () => void; children: React.ReactNode; icon?: string; className?: string }) {
   return (
-    <div className="panel-back" onClick={close}>
-      <div className="panel" onClick={(e) => e.stopPropagation()}>
+    <div className={'panel-back' + (className ? ' ' + className + '-back' : '')} onClick={close}>
+      <div className={'panel' + (className ? ' ' + className : '')} onClick={(e) => e.stopPropagation()}>
         <div className="panel-head">
           {icon && <img src={asset(icon)} alt="" />}
           <h2>{title}</h2>
@@ -1077,7 +1077,7 @@ function TargetPanel({ s, now, targetId, targetType, close, act }: { s: GameStat
   const mine = town?.owner === 'player';
   const townSiege = town?.siegeId ? s.sieges.find((g) => g.id === town.siegeId) : undefined;
   return (
-    <Modal title={title} close={close} icon={icon}>
+    <Modal title={title} close={close} icon={icon} className="target-sheet">
       {node && <p>Resources left: <b>{fmt(node.amount)}</b> / {fmt(node.maxAmount)}. {node.gathererMarchId ? 'Someone is gathering here.' : 'Unoccupied.'}</p>}
       {mon && (() => {
         const tier = mon.tier ?? tierForLevel(mon.level);
@@ -1103,11 +1103,11 @@ function TargetPanel({ s, now, targetId, targetType, close, act }: { s: GameStat
       )}
       {town && mine && !townSiege ? <p>This is your castle.</p> : (
         <>
-          <div className="card">
+          <div className="card troop-card">
             <b>Troops</b>
             {!UNIT_IDS.some((u) => (p.troops[u] ?? 0) > 0) && <div className="muted" style={{ marginTop: 4 }}>You have no troops yet. Train some in the Barracks first.</div>}
             {UNIT_IDS.filter((u) => (p.troops[u] ?? 0) > 0).map((u) => (
-              <div className="row" key={u} style={{ marginTop: 4 }}>
+              <div className="row troop-row" key={u} style={{ marginTop: 4 }}>
                 <span style={{ width: 110 }}>{UNITS[u].name} <span className="muted">/{p.troops[u]}</span></span>
                 <input type="range" min={0} max={p.troops[u]} value={troops[u] ?? 0} onChange={(e) => setTroops({ ...troops, [u]: +e.target.value })} />
                 <input type="number" min={0} max={p.troops[u]} value={troops[u] ?? 0} onChange={(e) => setTroops({ ...troops, [u]: Math.max(0, Math.min(p.troops[u] ?? 0, Math.floor(+e.target.value || 0))) })} />
@@ -1119,7 +1119,7 @@ function TargetPanel({ s, now, targetId, targetType, close, act }: { s: GameStat
               {(targetType === 'town') && <span className="muted">Siege weight: {siegeWeight(chosen, hero)} (need {SIEGE.minWeight})</span>}
             </div>
           </div>
-          <div className="card">
+          <div className="card hero-pick">
             <b>Hero</b>
             <div className="row" style={{ marginTop: 4 }}>
               <button aria-pressed={hero === null} className={'btn small' + (hero === null ? '' : ' gold')} onClick={() => setHero(null)}>No hero</button>
@@ -1131,7 +1131,7 @@ function TargetPanel({ s, now, targetId, targetType, close, act }: { s: GameStat
             </div>
           </div>
           <p className="muted">Travel time: about {dur(travel)} · March slots {s.marches.filter((m) => m.owner === 'player' && m.phase !== 'returning').length + s.sieges.filter((g) => g.attacker === 'player').length}/{marchSlots(s, 'player')}</p>
-          <div className="row">
+          <div className="row target-actions">
             {node && <button className="btn" onClick={() => send('gather')}>Gather</button>}
             {mon && <button className="btn" onClick={() => send('hunt')}>Hunt</button>}
             {town && !mine && <button className="btn red" onClick={() => send('attack')}>Attack</button>}
