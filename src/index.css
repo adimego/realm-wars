@@ -1072,3 +1072,47 @@ button.res:active { transform: translateY(1px); }
   .activity-panel { width: min(240px, calc(100% - 16px)); }
   .detail-pop { top: 4px; }
 }
+
+/* ===== Hero skills + 6-slot gear (rarity tiers) ===== */
+.section-label { margin: 8px 0 4px; font-weight: 800; color: #5a3a18; font-size: 13px; letter-spacing: .02em; }
+.skill-list { display: flex; flex-direction: column; gap: 5px; }
+.skill-row { display: flex; gap: 8px; align-items: center; justify-content: space-between; background: var(--cream, #fff8e6); border: 2px solid var(--cream-line, #d8bd86); border-left: 5px solid #3f5f8f; border-radius: 10px; padding: 5px 8px; }
+.skill-row.economy { border-left-color: #b8862f; }
+.skill-main { flex: 1; min-width: 0; font-size: 13px; }
+.skill-lv { display: inline-block; background: #3d5a80; color: #fff4d0; border-radius: 8px; padding: 0 6px; font-size: 11px; font-weight: 800; }
+.skill-desc { font-size: 12px; }
+.skill-preview { font-size: 12px; font-weight: 700; color: #2f5d3a; }
+.skill-up { text-align: center; flex: 0 0 auto; }
+.skill-req { font-size: 11px; }
+.hero-power { font-size: 12px; margin-top: 3px; }
+.gear-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin-top: 4px; }
+.gear-grid.compact { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.gear-slot { background: #fffaf0; border: 2px solid #b9ad97; border-radius: 10px; padding: 5px 6px; font-size: 12px; min-width: 0; }
+.gear-slot.r-common { border-color: #7d8590; }
+.gear-slot.r-uncommon { border-color: #2e7d4f; }
+.gear-slot.r-rare { border-color: #2f5fa8; }
+.gear-slot.r-epic { border-color: #6d3fa8; }
+.gear-slot.r-legendary { border-color: #c8962e; box-shadow: inset 0 0 0 1px #f1d27a; }
+.gear-slot-head { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.slot-icon { font-size: 15px; }
+.gear-stats { font-size: 11px; line-height: 1.25; margin: 2px 0 4px; }
+.gear-actions { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 3px; }
+.gear-actions .btn.small { font-size: 11px; padding: 2px 6px; }
+.gear-select { max-width: 100%; font-size: 11px; border: 2px solid #8a6a3a; border-radius: 8px; background: #fff8e6; color: #4a2f12; }
+.rarity-badge { font-size: 10px; font-weight: 800; border-radius: 7px; padding: 0 5px; color: #fff; letter-spacing: .02em; }
+.rarity-badge.empty { background: #d9cfbb; color: #6b5a40; }
+.rarity-badge.common { background: #6f7782; }
+.rarity-badge.uncommon { background: #2e7d4f; }
+.rarity-badge.rare { background: #2f5fa8; }
+.rarity-badge.epic { background: #6d3fa8; }
+.rarity-badge.legendary { background: linear-gradient(#d9a441, #b8862f); color: #3a2408; }
+.rival-hero { font-size: 13px; background: #fff3d0; border: 2px solid #c9a45a; border-radius: 10px; padding: 4px 8px; }
+@media (max-width: 640px) {
+  .gear-grid, .gear-grid.compact { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-height: 480px) and (orientation: landscape) {
+  .gear-grid, .gear-grid.compact { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
+  .gear-slot { padding: 3px 5px; }
+  .skill-row { padding: 3px 6px; }
+  .skill-desc { display: none; }
+}

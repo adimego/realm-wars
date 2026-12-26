@@ -12,7 +12,10 @@ import { PERSONALITIES, WAKE_SPREAD, GROGGY_MIN_REAL_MIN, GROGGY_MAX_REAL_MIN, t
 import { STANDARD_SPEED, MAP_W, MAP_H, SIEGE, NODE_KINDS, NODE_NAMES, NODE_TIER_RATE, NODE_BASE_AMOUNT, NODE_GATHER_PER_MIN, NODE_RESPAWN_REAL_MIN, MONSTERS, MONSTER_POWER, BOSS_POWER_MULT, APEX_BOSSES, MONSTER_BY_KIND, monsterPool, regularLevels, tierForLevel, type MonsterTier, MONSTER_RESPAWN_REAL_MIN, BOSS_RESPAWN_REAL_MIN, MARCH, ENERGY, WOUNDED_SHARE, DEFENDER_WOUNDED_SHARE, footprintOnBlocked, minSpacing, MAP_EDGE_MARGIN, type MapPlaceKind } from '../config/world';
 import { freshTutorial } from './tutorial';
 import { freshCityFeatures, warehouseProtection, watchtowerDefenseBonus, gearCosts, siegeAttackBonus, siegeTrainSpeedBonus, unitUnlocked, unitLockText, isSiegeUnit, monumentXpBonus, monumentPowerBonus, embassyGarrisonCap } from './city';
-import type { GameState, Town, Res, Troops, March, MarchKind, Hero, Report, BotMind, Siege, Quest, Monster, HuntProgress } from './types';
+import type { GameState, Town, Res, Troops, March, MarchKind, Hero, Report, BotMind, Siege, Quest, Monster, HuntProgress, BotHero } from './types';
+import { migrateHeroesGear, heroStatBonuses, classBonusOf, cityHeroBonus, homeGarrisonBonus, botHeroOf, progressBotHero, botHeroSummary, emptyGear, type BonusMap } from './heroesGear';
+import { HERO_SKILLS } from '../config/heroSkills';
+export * from './heroesGear';
 
 export const MIN = 60_000;
 const RES_KEYS: (keyof Res)[] = ['food', 'wood', 'stone', 'gold'];
@@ -84,7 +87,7 @@ export function selectTroopsForCarry(available: Troops, targetAmount: number, ca
  */
 export function gatherDurationMs(s: GameState, owner: string, node: { tier: number; amount: number }, troops: Troops, heroId: HeroId | null): number {
   const t = townOf(s, owner);
-  const hero = owner === 'player' ? heroById(s, heroId) : undefined;
+  const hero = marchHero(s, owner, heroId);
   const want = Math.min(computeGatherCarryCapacity(t?.research, troops), node.amount);
   const rate = NODE_GATHER_PER_MIN * NODE_TIER_RATE[node.tier - 1] * (1 + heroBonus(hero, s).gather) * researchGatherSpeedMult(t?.research) * (s.speed / STANDARD_SPEED);
   return Math.max(MIN * 0.25, (want / rate) * MIN);
@@ -162,6 +165,7 @@ export function buildingTimeMs(s: GameState, t: Town, b: BuildingId, toLevel: nu
   const gameMin = d.baseMinutes * Math.pow(d.timeGrowth, Math.max(0, toLevel - 2)) * (toLevel === 1 ? 0.5 : 1);
   let ms = (gameMin / s.speed) * MIN;
   ms /= researchBuildSpeedMult(t.research);
+  ms /= 1 + cityHeroBonus(s, t.owner).build;
   if (t.siegeId) ms *= SIEGE.besiegedSlowdown;
   return ms;
 }
@@ -389,7 +393,7 @@ export function newGame(now: number, seed = Math.floor(Math.random() * 1e9)): Ga
       nextLoginAt: now + rint(s, 2, 20) * MIN, groggyWakeAt: null, pendingAlerts: [], lastActionAt: now });
   }
 
-  s.heroes = HERO_IDS.map((id) => ({ id, unlocked: HEROES[id].medalsToUnlock === 0, level: 1, xp: 0, gear: { weapon: 0, armor: 0, boots: 0 }, medals: 0 }));
+  s.heroes = HERO_IDS.map((id) => ({ id, unlocked: HEROES[id].medalsToUnlock === 0, level: 1, xp: 0, gear: emptyGear(), medals: 0, skills: Object.fromEntries(HERO_SKILLS[id].map((k) => [k.id, 1])) }));
   s.energy = energyMax(s);
 
   // nodes: spread across the map, tiers rise toward the center
@@ -421,6 +425,7 @@ export function newGame(now: number, seed = Math.floor(Math.random() * 1e9)): Ga
   s.quests = makeQuests();
   report(s, 'info', 'Welcome to Realm Wars', ['Build up your castle, gather from resource nodes, hunt monsters with your hero, and lay siege to rival castles.', 'Speedups are earned only through play: hunts, quests and victories.'], now);
   s.reportsSeenIds = s.reports.map((r) => r.id);
+  migrateHeroesGear(s);
   return s;
 }
 
@@ -763,20 +768,57 @@ export function botIsAsleep(b: BotMind, ms: number): boolean {
 }
 
 // ---------- heroes ----------
-export interface HeroBonus { attack: number; defense: number; march: number; gather: number; hunt: number; woundReduce: number }
+export interface HeroBonus {
+  attack: number; defense: number; march: number; gather: number; hunt: number; woundReduce: number;
+  /** Extra attack/defense for one troop class (hero skills + gear). */
+  classAttack: Partial<Record<UnitClass, number>>;
+  classDefense: Partial<Record<UnitClass, number>>;
+  /** Siege engine attack bonus (Siege Breaker, shields). */
+  siege: number;
+  /** Troop carry bonus (accessories). */
+  carry: number;
+  stats: BonusMap;
+}
+/** A hero that can lead a march: a player hero, or a rival bot hero viewed as a hero. */
+export type MarchHero = Hero | (Hero & { botName: string });
+function botHeroAsHero(b: BotHero): MarchHero {
+  return { id: b.archetype, unlocked: true, level: b.level, xp: 0, gear: b.gear, medals: 0, skills: b.skills, botName: b.name };
+}
+export function heroDisplayName(h: Hero | undefined): string {
+  if (!h) return '';
+  return (h as { botName?: string }).botName ?? HEROES[h.id].name;
+}
+/** The hero leading `owner`'s march (player hero or rival bot hero), if any. */
+export function marchHero(s: GameState, owner: string, heroId: HeroId | null | undefined): Hero | undefined {
+  if (!heroId) return undefined;
+  if (owner === 'player') return heroById(s, heroId);
+  const bh = botHeroOf(s, owner);
+  return bh && bh.archetype === heroId ? botHeroAsHero(bh) : undefined;
+}
 export function heroBonus(h: Hero | undefined, s?: GameState): HeroBonus {
-  if (!h || !h.unlocked) return { attack: 0, defense: 0, march: 0, gather: 0, hunt: 0, woundReduce: 0 };
+  if (!h || !h.unlocked) return { attack: 0, defense: 0, march: 0, gather: 0, hunt: 0, woundReduce: 0, classAttack: {}, classDefense: {}, siege: 0, carry: 0, stats: {} };
   const d = HEROES[h.id];
   const lv = h.level - 1;
   // Hero Monument power aura applies to the player's own heroes.
   const aura = s && s.heroes.includes(h) ? monumentPowerBonus(playerTown(s)) : 0;
+  const st = heroStatBonuses(h);
+  const cls = (side: 'attack' | 'defense') => {
+    const out: Partial<Record<UnitClass, number>> = {};
+    for (const c of ['infantry', 'archer', 'cavalry', 'siege'] as UnitClass[]) out[c] = classBonusOf(st, c, side);
+    return out;
+  };
   return {
-    attack: (d.attackBonus * (1 + 0.12 * lv) + GEAR_BONUS.weapon * h.gear.weapon) * (1 + aura),
-    defense: (d.defenseBonus * (1 + 0.12 * lv) + GEAR_BONUS.armor * h.gear.armor) * (1 + aura),
-    march: d.marchBonus + 0.005 * lv * (d.marchBonus > 0 ? 3 : 1) + GEAR_BONUS.boots * h.gear.boots,
-    gather: d.gatherBonus * (1 + 0.1 * lv),
-    hunt: d.huntBonus * (1 + 0.1 * lv),
-    woundReduce: h.id === 'paladin' ? 0.01 * h.level : 0,
+    attack: (d.attackBonus * (1 + 0.12 * lv) + GEAR_BONUS.weapon * (h.gear.weapon ?? 0) + (st.armyAttack ?? 0)) * (1 + aura),
+    defense: (d.defenseBonus * (1 + 0.12 * lv) + GEAR_BONUS.armor * (h.gear.armor ?? 0) + (st.armyDefense ?? 0)) * (1 + aura),
+    march: d.marchBonus + 0.005 * lv * (d.marchBonus > 0 ? 3 : 1) + GEAR_BONUS.boots * (h.gear.boots ?? 0) + (st.march ?? 0),
+    gather: d.gatherBonus * (1 + 0.1 * lv) + (st.gather ?? 0),
+    hunt: d.huntBonus * (1 + 0.1 * lv) + (st.hunt ?? 0),
+    woundReduce: (h.id === 'paladin' ? 0.01 * h.level : 0) + (st.woundReduce ?? 0),
+    classAttack: cls('attack'),
+    classDefense: cls('defense'),
+    siege: st.siege ?? 0,
+    carry: st.carry ?? 0,
+    stats: st,
   };
 }
 export function heroBusy(s: GameState, owner: string, heroId: HeroId): boolean {
@@ -860,7 +902,7 @@ export function startMarch(s: GameState, owner: string, req: MarchRequest, now: 
   const troops: Troops = {};
   for (const u of UNIT_IDS) if ((req.troops[u] ?? 0) > 0) troops[u] = Math.floor(req.troops[u]!);
   addTroops(town.troops, troops, -1);
-  const hero = owner === 'player' ? heroById(s, req.heroId) : undefined;
+  const hero = marchHero(s, owner, req.heroId);
   if (req.kind === 'hunt' && owner === 'player') {
     const m = s.monsters.find((m) => m.id === req.targetId)!;
     s.energy -= m.boss ? MARCH.bossEnergy : MARCH.huntEnergy;
@@ -897,7 +939,7 @@ export function marchPosition(m: March, now: number): { x: number; y: number } {
 
 function beginReturn(s: GameState, m: March, x: number, y: number, now: number) {
   const home = townById(s, m.fromTownId)!;
-  const hero = m.owner === 'player' ? heroById(s, m.heroId) : undefined;
+  const hero = marchHero(s, m.owner, m.heroId);
   m.phase = 'returning';
   m.sx = x; m.sy = y; m.tx = home.x; m.ty = home.y;
   m.departAt = now;
@@ -923,12 +965,13 @@ export function unitCounterMult(u: UnitId, enemy: Troops): number {
   if (!target) return 1;
   return 1 + COUNTER_BONUS * classShares(enemy)[target];
 }
-function armyPower(t: Troops, side: 'attack' | 'defense', bonus: number, siegeBonus = 0, research?: ResearchLevels, enemy?: Troops): number {
+function armyPower(t: Troops, side: 'attack' | 'defense', bonus: number, siegeBonus = 0, research?: ResearchLevels, enemy?: Troops, classBonus?: Partial<Record<UnitClass, number>>): number {
   let p = 0;
   for (const u of UNIT_IDS) {
     const rm = side === 'attack' ? researchUnitAttackMult(research, u) : researchUnitDefenseMult(research, u);
     const cm = enemy ? unitCounterMult(u, enemy) : 1;
-    p += (t[u] ?? 0) * (side === 'attack' ? UNITS[u].attack : UNITS[u].defense) * rm * cm * (side === 'attack' && isSiegeUnit(u) ? 1 + siegeBonus : 1);
+    const km = 1 + (classBonus?.[UNITS[u].unitClass] ?? 0);
+    p += (t[u] ?? 0) * (side === 'attack' ? UNITS[u].attack : UNITS[u].defense) * rm * cm * km * (side === 'attack' && isSiegeUnit(u) ? 1 + siegeBonus : 1);
   }
   return p * (1 + bonus);
 }
@@ -983,9 +1026,10 @@ function splitLosses(t: Troops, frac: number): Troops {
   for (const u of UNIT_IDS) { const l = Math.min(t[u] ?? 0, Math.round((t[u] ?? 0) * frac)); if (l > 0) out[u] = l; }
   return out;
 }
-function fight(s: GameState, atk: Troops, def: Troops, atkBonus: number, defBonus: number, siegeBonus = 0, atkResearch?: ResearchLevels, defResearch?: ResearchLevels): FightResult {
-  const ap = armyPower(atk, 'attack', atkBonus, siegeBonus, atkResearch, def) * (0.92 + rand(s) * 0.16);
-  const dp = Math.max(1, armyPower(def, 'defense', defBonus, 0, defResearch, atk) * (0.92 + rand(s) * 0.16));
+interface FightHeroes { atk?: HeroBonus; def?: HeroBonus }
+function fight(s: GameState, atk: Troops, def: Troops, atkBonus: number, defBonus: number, siegeBonus = 0, atkResearch?: ResearchLevels, defResearch?: ResearchLevels, heroes?: FightHeroes): FightResult {
+  const ap = armyPower(atk, 'attack', atkBonus, siegeBonus + (heroes?.atk?.siege ?? 0), atkResearch, def, heroes?.atk?.classAttack) * (0.92 + rand(s) * 0.16);
+  const dp = Math.max(1, armyPower(def, 'defense', defBonus, 0, defResearch, atk, heroes?.def?.classDefense) * (0.92 + rand(s) * 0.16));
   const win = ap > dp;
   const ratio = ap / dp;
   const atkFrac = win ? clamp(0.35 / Math.max(0.2, ratio), 0.03, 0.6) : clamp(0.45 + 0.2 / Math.max(0.2, ratio), 0.45, 0.9);
@@ -1050,10 +1094,10 @@ function arriveGather(s: GameState, m: March, now: number) {
     const other = s.marches.find((x) => x.id === n.gathererMarchId);
     if (other && other.owner !== m.owner) {
       // contest: field battle against the gatherer
-      const hero = m.owner === 'player' ? heroById(s, m.heroId) : undefined;
-      const oh = other.owner === 'player' ? heroById(s, other.heroId) : undefined;
+      const hero = marchHero(s, m.owner, m.heroId);
+      const oh = marchHero(s, other.owner, other.heroId);
       const at = townById(s, m.fromTownId)!; const ot = townById(s, other.fromTownId)!;
-      const res = fight(s, m.troops, other.troops, heroBonus(hero, s).attack, heroBonus(oh, s).defense, 0, at.research, ot.research);
+      const res = fight(s, m.troops, other.troops, heroBonus(hero, s).attack, heroBonus(oh, s).defense, 0, at.research, ot.research, { atk: heroBonus(hero, s), def: heroBonus(oh, s) });
       const la = applyLosses(s, at, m.troops, res.atkLoss, WOUNDED_SHARE);
       const lo = applyLosses(s, ot, other.troops, res.defLoss, DEFENDER_WOUNDED_SHARE);
       if (isPlayer(m.owner) || isPlayer(other.owner)) {
@@ -1083,7 +1127,7 @@ function arriveGather(s: GameState, m: March, now: number) {
 
 function finishGathering(s: GameState, m: March, n: GameState['nodes'][number], now: number, interrupted: boolean) {
   const t = townOf(s, m.owner);
-  const cap = computeGatherCarryCapacity(t?.research, m.troops);
+  const cap = computeGatherCarryCapacity(t?.research, m.troops) * (1 + heroBonus(marchHero(s, m.owner, m.heroId), s).carry);
   const start = m.gatherStartAt ?? now, done = m.gatherDoneAt ?? now;
   const frac = interrupted ? clamp((now - start) / Math.max(1, done - start), 0, 1) : 1;
   const want = Math.min(cap, n.amount) * frac;
@@ -1107,10 +1151,10 @@ export const HUNT_ROLL_SPAN = 0.16;
  * Only the player brings a hero to a hunt, matching arriveHunt.
  */
 export function huntBasePower(s: GameState, owner: string, troops: Troops, heroId: HeroId | null | undefined): number {
-  const hero = owner === 'player' ? heroById(s, heroId ?? null) : undefined;
+  const hero = marchHero(s, owner, heroId ?? null);
   const hb = heroBonus(hero, s);
   const t = townOf(s, owner);
-  return armyPower(troops, 'attack', hb.attack + hb.hunt, 0, t?.research) * researchHuntDamageMult(t?.research);
+  return armyPower(troops, 'attack', hb.attack + hb.hunt, 0, t?.research, undefined, hb.classAttack) * researchHuntDamageMult(t?.research);
 }
 
 /** Exact probability (0..1) that a hunt with expected power `base` beats `monsterPower` (win when rolled power > monster power). */
@@ -1182,7 +1226,7 @@ function arriveHunt(s: GameState, m: March, now: number) {
     if (isPlayer(m.owner)) { report(s, 'hunt', 'Monster gone', ['The monster had already been slain. Your hero energy was refunded.'], now); s.energy = Math.min(energyMax(s), s.energy + MARCH.huntEnergy); }
     beginReturn(s, m, m.tx, m.ty, now); return;
   }
-  const hero = m.owner === 'player' ? heroById(s, m.heroId) : undefined;
+  const hero = marchHero(s, m.owner, m.heroId);
   const hb = heroBonus(hero, s);
   const t = townOf(s, m.owner);
   const base = huntBasePower(s, m.owner, m.troops, m.heroId);
@@ -1242,6 +1286,14 @@ function arriveHunt(s: GameState, m: March, now: number) {
   beginReturn(s, m, mon.x, mon.y, now);
 }
 
+/** Battle-report lines naming rival bot heroes (public name, level, skills, gear and bonuses only). */
+function rivalHeroLines(s: GameState, attacker: string, attackerHero: HeroId | null, defender: string, defenderHero: Hero | BotHero | null): string[] {
+  const out: string[] = [];
+  if (attacker !== 'player' && attackerHero) { const bh = botHeroOf(s, attacker); if (bh) out.push(`Attacking hero: ${botHeroSummary(bh)}.`); }
+  if (defender !== 'player' && defenderHero && 'owner' in defenderHero) out.push(`Defending hero: ${botHeroSummary(defenderHero as BotHero)}.`);
+  return out;
+}
+
 function defenderTroops(s: GameState, town: Town): Troops {
   const d: Troops = { ...town.troops };
   const siege = town.siegeId ? s.sieges.find((g) => g.id === town.siegeId) : undefined;
@@ -1253,16 +1305,18 @@ function arriveAttack(s: GameState, m: March, now: number) {
   const town = townById(s, m.targetId);
   const home = townById(s, m.fromTownId)!;
   if (!town || town.owner === m.owner) { beginReturn(s, m, m.tx, m.ty, now); return; }
-  const hero = m.owner === 'player' ? heroById(s, m.heroId) : undefined;
+  const hero = marchHero(s, m.owner, m.heroId);
   const def = defenderTroops(s, town);
   const wallBonus = 0.04 * town.buildings.walls + researchCityDefenseBonus(town.research) + watchtowerDefenseBonus(town);
-  const res = fight(s, m.troops, def, heroBonus(hero, s).attack, wallBonus, siegeAttackBonus(home), home.research, town.research);
+  const garrison = homeGarrisonBonus(s, town.owner);
+  const res = fight(s, m.troops, def, heroBonus(hero, s).attack, wallBonus + garrison.bonus, siegeAttackBonus(home), home.research, town.research, { atk: heroBonus(hero, s), def: garrison.hero ? heroBonus(garrison.hero as Hero, s) : undefined });
   // remove defender losses proportionally from garrison (relief ignored for simplicity)
   const garrisonLoss: Troops = {};
   for (const u of UNIT_IDS) garrisonLoss[u] = Math.min(town.troops[u] ?? 0, res.defLoss[u] ?? 0);
   const dl = applyLosses(s, town, town.troops, garrisonLoss, DEFENDER_WOUNDED_SHARE);
   const al = applyLosses(s, home, m.troops, res.atkLoss, WOUNDED_SHARE);
   const lines = [`${townName(s, m.owner)} attacked ${town.name}.`, `Attack power ${res.atkPower} vs defense ${res.defPower}.`];
+  lines.push(...rivalHeroLines(s, m.owner, m.heroId, town.owner, garrison.hero));
   lines.push(...tacticalCounterLines(m.troops, def, isPlayer(m.owner)));
   if (res.win) {
     const plunder: Res = zeroRes();
@@ -1305,10 +1359,11 @@ function arriveSiege(s: GameState, m: March, now: number) {
   const home = townById(s, m.fromTownId)!;
   if (!town || town.owner === m.owner || town.siegeId) { beginReturn(s, m, m.tx, m.ty, now); return; }
   // initial assault against the garrison
-  const hero = m.owner === 'player' ? heroById(s, m.heroId) : undefined;
+  const hero = marchHero(s, m.owner, m.heroId);
   const weightOnArrival = siegeWeight(m.troops, m.heroId);
   const popOnArrival = troopPop(m.troops);
-  const res = fight(s, m.troops, town.troops, heroBonus(hero, s).attack, 0.04 * town.buildings.walls + researchCityDefenseBonus(town.research) + watchtowerDefenseBonus(town), siegeAttackBonus(home), home.research, town.research);
+  const garrison = homeGarrisonBonus(s, town.owner);
+  const res = fight(s, m.troops, town.troops, heroBonus(hero, s).attack, 0.04 * town.buildings.walls + researchCityDefenseBonus(town.research) + watchtowerDefenseBonus(town) + garrison.bonus, siegeAttackBonus(home), home.research, town.research, { atk: heroBonus(hero, s), def: garrison.hero ? heroBonus(garrison.hero as Hero, s) : undefined });
   const dl = applyLosses(s, town, town.troops, res.defLoss, DEFENDER_WOUNDED_SHARE);
   const al = applyLosses(s, home, m.troops, res.atkLoss, WOUNDED_SHARE);
   // The assault only has to avoid being routed: a besieging army can settle in even if the garrison holds the walls.
@@ -1316,7 +1371,7 @@ function arriveSiege(s: GameState, m: March, now: number) {
   const enginesRemain = siegeWeight(m.troops, m.heroId) >= SIEGE.minWeight;
   void enginesRemain;
   if (!canHold) {
-    if (isPlayer(m.owner) || isPlayer(town.owner)) report(s, 'siege', `Siege of ${town.name} failed`, ['The assault was repelled before the siege could begin.', `Attack power ${res.atkPower} vs defense ${res.defPower}.`, ...tacticalCounterLines(m.troops, town.troops, isPlayer(m.owner)), isPlayer(m.owner) ? `Your losses: ${troopList(res.atkLoss)} (${al.wounded} wounded).` : `Your losses: ${troopList(res.defLoss)} (${dl.wounded} wounded).`], now, isPlayer(town.owner));
+    if (isPlayer(m.owner) || isPlayer(town.owner)) report(s, 'siege', `Siege of ${town.name} failed`, ['The assault was repelled before the siege could begin.', `Attack power ${res.atkPower} vs defense ${res.defPower}.`, ...rivalHeroLines(s, m.owner, m.heroId, town.owner, garrison.hero), ...tacticalCounterLines(m.troops, town.troops, isPlayer(m.owner)), isPlayer(m.owner) ? `Your losses: ${troopList(res.atkLoss)} (${al.wounded} wounded).` : `Your losses: ${troopList(res.defLoss)} (${dl.wounded} wounded).`], now, isPlayer(town.owner));
     beginReturn(s, m, town.x, town.y, now); return;
   }
   const dur = siegeDurationMs(s, town, home);
@@ -1326,7 +1381,7 @@ function arriveSiege(s: GameState, m: March, now: number) {
   m.phase = 'besieging';
   m.troops = {};
   alertDefender(s, town, siege, now);
-  if (isPlayer(m.owner) || isPlayer(town.owner)) report(s, 'siege', `Siege begun: ${town.name}`, [`${townName(s, m.owner)} is besieging ${town.name}.`, `The siege will complete in about ${Math.round(dur / MIN)} minutes unless broken.`, isPlayer(town.owner) ? 'Your town produces less and builds slower while besieged. Sally out or call for aid!' : ''], now);
+  if (isPlayer(m.owner) || isPlayer(town.owner)) report(s, 'siege', `Siege begun: ${town.name}`, [`${townName(s, m.owner)} is besieging ${town.name}.`, ...rivalHeroLines(s, m.owner, m.heroId, town.owner, garrison.hero), `The siege will complete in about ${Math.round(dur / MIN)} minutes unless broken.`, isPlayer(town.owner) ? 'Your town produces less and builds slower while besieged. Sally out or call for aid!' : ''], now);
 }
 
 function arriveReinforce(s: GameState, m: March, now: number) {
@@ -1403,7 +1458,9 @@ export function sally(s: GameState, owner: string, now: number): string | null {
   const siege = s.sieges.find((g) => g.id === town.siegeId)!;
   const def = defenderTroops(s, town);
   if (troopCount(def) === 0) return 'No troops to sally with.';
-  const res = fight(s, def, siege.troops, 0.1, 0, 0, town.research, townOf(s, siege.attacker)?.research);
+  const sallyHero = homeGarrisonBonus(s, owner);
+  const besiegerHero = marchHero(s, siege.attacker, siege.heroId);
+  const res = fight(s, def, siege.troops, 0.1 + sallyHero.bonus, 0, 0, town.research, townOf(s, siege.attacker)?.research, { atk: sallyHero.hero ? heroBonus(sallyHero.hero as Hero, s) : undefined, def: besiegerHero ? heroBonus(besiegerHero, s) : undefined });
   const garrisonLoss: Troops = {};
   for (const u of UNIT_IDS) garrisonLoss[u] = Math.min(town.troops[u] ?? 0, res.atkLoss[u] ?? 0);
   const dl = applyLosses(s, town, town.troops, garrisonLoss, DEFENDER_WOUNDED_SHARE);
@@ -1562,6 +1619,7 @@ export function startResearch(s: GameState, owner: string, r: ResearchId, now: n
   if (!canAfford(t.resources, cost)) return 'Not enough resources.';
   pay(t.resources, cost);
   let ms = ((RESEARCH[r].baseMinutes * Math.pow(1.4, to - 1)) / s.speed) * MIN;
+  ms /= 1 + cityHeroBonus(s, t.owner).research;
   if (t.siegeId) ms *= SIEGE.besiegedSlowdown;
   t.researchQueue.push({ research: r, toLevel: to, startedAt: now, endsAt: now + ms });
   return null;
@@ -1625,11 +1683,19 @@ function botLoginInterval(s: GameState, b: BotMind, now: number): number {
   return base * MIN;
 }
 
+/** The rival lord's hero, if it is at home and free to march. */
+function botMarchHeroId(s: GameState, owner: string): HeroId | null {
+  const bh = botHeroOf(s, owner);
+  if (!bh || heroBusy(s, owner, bh.archetype)) return null;
+  return bh.archetype;
+}
+
 function botAct(s: GameState, b: BotMind, now: number) {
   const t = townOf(s, b.id);
   if (!t || t.owner !== b.id) return;
   const p = PERSONALITIES[b.personality];
   b.lastActionAt = now;
+  progressBotHero(s, b.id);
 
   // respond to alerts: own siege -> sally if strong enough
   const ownSiege = t.siegeId ? s.sieges.find((g) => g.id === t.siegeId) : undefined;
@@ -1697,7 +1763,7 @@ function botAct(s: GameState, b: BotMind, now: number) {
         const m = pick(s, mons);
         const send: Troops = {};
         for (const u of UNIT_IDS) { const c = Math.floor((t.troops[u] ?? 0) * 0.5); if (c > 0) send[u] = c; }
-        if (troopCount(send) > 0) startMarch(s, b.id, { kind: 'hunt', targetId: m.id, troops: send, heroId: null }, now);
+        if (troopCount(send) > 0) startMarch(s, b.id, { kind: 'hunt', targetId: m.id, troops: send, heroId: botMarchHeroId(s, b.id) }, now);
       }
     } else {
       // raid or siege a rival (player or other bot); only once the world is older than 2 hours to give the player time
@@ -1708,8 +1774,8 @@ function botAct(s: GameState, b: BotMind, now: number) {
       const send: Troops = {};
       for (const u of UNIT_IDS) { const c = Math.floor((t.troops[u] ?? 0) * 0.6); if (c > 0) send[u] = c; }
       if (troopCount(send) < 10) return;
-      if (action === 'siege' && siegeWeight(send, null) >= SIEGE.minWeight && troopPop(send) >= SIEGE.minPopulation) startMarch(s, b.id, { kind: 'siege', targetId: target.id, troops: send, heroId: null }, now);
-      else startMarch(s, b.id, { kind: 'attack', targetId: target.id, troops: send, heroId: null }, now);
+      if (action === 'siege' && siegeWeight(send, null) >= SIEGE.minWeight && troopPop(send) >= SIEGE.minPopulation) startMarch(s, b.id, { kind: 'siege', targetId: target.id, troops: send, heroId: botMarchHeroId(s, b.id) }, now);
+      else startMarch(s, b.id, { kind: 'attack', targetId: target.id, troops: send, heroId: botMarchHeroId(s, b.id) }, now);
     }
   }
 }
@@ -1758,8 +1824,9 @@ function completeQueues(s: GameState, t: Town, now: number) {
 function produce(s: GameState, t: Town, dtMs: number) {
   const hours = (dtMs / 3_600_000) * s.speed; // game hours
   const cap = storageCap(t);
+  const heroProd = 1 + cityHeroBonus(s, t.owner).production;
   for (const k of RES_KEYS) {
-    const add = productionPerHour(t, k) * hours;
+    const add = productionPerHour(t, k) * heroProd * hours;
     if (t.resources[k] < cap) t.resources[k] = Math.min(cap, t.resources[k] + add);
   }
   // upkeep

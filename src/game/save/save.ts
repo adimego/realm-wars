@@ -1,5 +1,5 @@
 import type { GameState } from '../sim/types';
-import { newGame, tick, sanitizeMapPlacement, migrateMonsterRoster, migrateResearchTree, migrateHuntProgress, ensureProgressiveApexBosses, migrateMonsterRoam } from '../sim/engine';
+import { newGame, tick, sanitizeMapPlacement, migrateMonsterRoster, migrateResearchTree, migrateHuntProgress, ensureProgressiveApexBosses, migrateMonsterRoam, migrateHeroesGear } from '../sim/engine';
 import { migrateTutorial } from '../sim/tutorial';
 import { migrateCityBuildings } from '../sim/city';
 import { migrateReportsSeen } from '../sim/reports';
@@ -47,6 +47,8 @@ export function loadGame(storage: StorageLike, now: number): { state: GameState;
   sanitizeMapPlacement(s);
   // Saves made before monster roaming: stagger first wanders 10-30 minutes from now.
   migrateMonsterRoam(s, now);
+  // Saves made before hero skills, 6-slot gear and rival bot heroes.
+  migrateHeroesGear(s);
   return { state: s, offlineMs, fresh: false };
 }
 

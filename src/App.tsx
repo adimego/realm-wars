@@ -3,7 +3,7 @@ import './index.css';
 import { loadGame, saveGame, clearSave } from './game/save/save';
 import {
   tick, playerTown, upgradeBuilding, trainTroops, healWounded, startResearch, startMarch, recallMarch, sally, callForAid,
-  unlockHero, craftGear, useSpeedup, claimQuest, buildingCost, buildingTimeMs, researchCost, healCost, storageCap, hospitalCap,
+  unlockHero, useSpeedup, claimQuest, buildingCost, buildingTimeMs, researchCost, healCost, storageCap, hospitalCap,
   marchSlots, energyMax, productionPerHour, travelMs, heroBusy, siegeWeight, MIN,
   computeGatherCarryCapacity, gatherYield, unitCarry, selectTroopsForCarry, gatherDurationMs, troopCount, estimateHuntOutcome, type SpeedupTarget, type MarchRequest,
   constructLockReason, researchLockReason,
@@ -12,7 +12,7 @@ import { unreadReports, markReportsSeen } from './game/sim/reports';
 import { claimableQuestCount, bestHuntSquad, bestAttackSquad, findNearestNode, findNearestMonster, energyTiming } from './game/sim/qol';
 import {
   getBuildingUpgradeEffects, tradeResources, marketRate, marketReceive, MARKET_TRADE_AMOUNT, warehouseProtection,
-  incomingThreats, watchtowerIntelLabel, BOUNTIES, bountyRewards, claimBounty, gearCosts, smithyDiscount,
+  incomingThreats, watchtowerIntelLabel, BOUNTIES, bountyRewards, claimBounty, smithyDiscount,
   getResearchUpgradeEffects, embassyAid, embassyAidUsed, embassyAidMinutes, embassyGarrisonCap, stationedReliefPop,
   TRIALS, runHeroTrial, heroTrialPower, TRIAL_DAILY_MS, unitUnlocked, unitLockText, isSiegeUnit, siegeTrainSpeedBonus,
 } from './game/sim/city';
@@ -23,9 +23,11 @@ import {
 import type { GameState, Troops, MarchKind, Node } from './game/sim/types';
 import { BUILDINGS, BUILDING_IDS, type BuildingId } from './game/config/buildings';
 import { UNITS, UNIT_IDS, UNIT_CLASS_NAMES, unitsOfClass, type UnitId, type UnitClass } from './game/config/units';
-import { HEROES, RESEARCH, RESEARCH_BRANCHES, researchInBranch, GEAR_SLOTS, GEAR_NAMES, GEAR_ART, GEAR_MAX_TIER, heroXpForLevel, type HeroId, type GearSlot, type ResearchId, type ResearchBranch } from './game/config/heroes';
+import { HEROES, RESEARCH, RESEARCH_BRANCHES, researchInBranch, heroXpForLevel, type HeroId, type ResearchId, type ResearchBranch } from './game/config/heroes';
 import { researchCarryMult, rlvl } from './game/config/research';
 import { NODE_NAMES, SIEGE, MARCH, MAP_W, MAP_H, MONSTER_BY_KIND, MONSTER_TIER_NAMES, tierForLevel } from './game/config/world';
+import { HeroSkills, HeroGearSlots, GearBag, HeroPowerLine } from './ui/HeroGear';
+import { botHeroOf, botHeroSummary, cityHeroBonus } from './game/sim/engine';
 import { asset, RES_ICON, CREDITS, NODE_ART, PLAYER_CASTLE_ART, RIVAL_CASTLE_ART, monsterArt } from './ui/assets';
 import { fmt, dur, clock } from './ui/format';
 
@@ -132,7 +134,7 @@ export default function App() {
         {RES.map((k) => (
           <button type="button" className="res" key={k} onClick={() => setDetail(k)} aria-label={k + ' details'} title={`${k}: ${Math.floor(p.resources[k])} / ${storageCap(p)} (+${Math.round(productionPerHour(p, k) * state.speed)}/h)`.replace('\u007f', '')}>
             <img src={asset(RES_ICON[k])} alt={k} />
-            <span>{fmt(p.resources[k])}<small>+{fmt(productionPerHour(p, k) * state.speed)}/h</small></span>
+            <span>{fmt(p.resources[k])}<small>+{fmt(productionPerHour(p, k) * state.speed * (1 + cityHeroBonus(state, 'player').production))}/h</small></span>
           </button>
         ))}
         <button type="button" className="res" onClick={() => setDetail('energy')} aria-label="Energy details" title="Hero energy (used for hunts)">
@@ -576,7 +578,7 @@ function WatchtowerPanel({ s, now }: { s: GameState; now: number }) {
         <div className="card" key={t.id} style={{ borderColor: '#e2503b' }}>
           <div className="row between"><b>⚠️ {t.kind === 'besieging' ? 'Siege underway' : 'Incoming ' + (lvl >= 2 ? t.kind : 'enemy march')}</b><span>{t.kind === 'besieging' ? 'falls in ' : 'arrives in '}{dur(t.arriveAt - now)}</span></div>
           {lvl >= 2 && <div className="muted">From {t.attackerName}{lvl < 3 ? ` · ${t.kind === 'besieging' ? 'siege' : t.kind}` : ''}</div>}
-          {lvl >= 3 && <div className="muted">{t.kind === 'besieging' ? 'Siege' : t.kind[0].toUpperCase() + t.kind.slice(1)} · {fmt(t.troopCount)} troops ({UNIT_IDS.filter((u) => (t.troops[u] ?? 0) > 0).map((u) => `${t.troops[u]} ${UNITS[u].name}`).join(', ') || 'none'}) · Hero: {t.heroName ?? 'none'}</div>}
+          {lvl >= 3 && <div className="muted">{t.kind === 'besieging' ? 'Siege' : t.kind[0].toUpperCase() + t.kind.slice(1)} · {fmt(t.troopCount)} troops ({UNIT_IDS.filter((u) => (t.troops[u] ?? 0) > 0).map((u) => `${t.troops[u]} ${UNITS[u].name}`).join(', ') || 'none'}) · Hero: {(() => { const m = s.marches.find((x) => x.id === t.id) ?? s.sieges.find((x) => x.id === t.id); const owner = m ? ('owner' in m ? m.owner : m.attacker) : null; const bh = owner && owner !== 'player' ? botHeroOf(s, owner) : undefined; return bh && t.heroName ? `${bh.name} (Lv ${bh.level})` : (t.heroName ?? 'none'); })()}</div>}
           {lvl < 2 && <div className="muted">Upgrade the Watchtower to Lv 2 to learn who is attacking.</div>}
         </div>
       ))}
@@ -617,21 +619,10 @@ function GearForge({ s, act }: { s: GameState; act: Act }) {
       {s.heroes.filter((h) => h.unlocked).map((h) => (
         <div className="card" key={h.id}>
           <b>{HEROES[h.id].name}</b> <span className="muted">Lv {h.level}</span>
-          <div className="gear">
-            {GEAR_SLOTS.map((slot: GearSlot) => {
-              const tier = h.gear[slot];
-              const to = tier + 1;
-              const c = gearCosts(s, to);
-              return (
-                <span className="slot" key={slot}>
-                  <img src={asset(GEAR_ART[slot])} alt="" /> {GEAR_NAMES[slot]} T{tier}
-                  {tier < GEAR_MAX_TIER && <button className="btn small" onClick={() => act((st) => craftGear(st, h.id, slot), 'Gear forged')}>{tier === 0 ? 'Craft' : 'Upgrade'} ({c.materials} mat, {c.gold} gold)</button>}
-                </span>
-              );
-            })}
-          </div>
+          <HeroGearSlots s={s} h={h} act={act} compact />
         </div>
       ))}
+      <div className="card"><GearBag s={s} act={act} /></div>
     </>
   );
 }
@@ -641,7 +632,8 @@ function SmithyPanel({ s, act }: { s: GameState; act: Act }) {
   return (
     <>
       <p>Forge discount: <b>{Math.round(smithyDiscount(p) * 100)}%</b> off gear materials and gold. <img src={asset('icons/material.png')} alt="" style={{ width: 18, verticalAlign: 'middle' }} /> Materials: <b>{s.materials}</b> · Gold: <b>{fmt(p.resources.gold)}</b></p>
-      <h3 style={{ margin: '6px 0' }}>Forge Hero Gear</h3>
+      <h3 style={{ margin: '6px 0' }}>Forge &amp; Upgrade Hero Gear · 6 slots</h3>
+      <p className="muted" style={{ fontSize: 12 }}>Forge a Common piece, then Upgrade Rarity: Common → Uncommon → Rare → Epic → Legendary. Unequip pieces into the Gear Bag to swap them between heroes.</p>
       <GearForge s={s} act={act} />
     </>
   );
@@ -1241,6 +1233,7 @@ function TargetPanel({ s, now, targetId, targetType, close, act }: { s: GameStat
       })()}
       {mon && <p>Power: <b>{fmt(mon.power)}</b>. {mon.boss ? 'Named Apex Boss: rich rewards (extra on the first victory), costs ' + MARCH.bossEnergy + ' hero energy.' : 'Hunts cost ' + MARCH.huntEnergy + ' hero energy.'} Rewards: hero XP, resources, gear materials, medals and speedups.</p>}
       {town && !mine && <p>Castle level {town.buildings.castle}, walls level {town.buildings.walls}.{townSiege ? ' Currently under siege.' : ''}</p>}
+      {town && !mine && (() => { const bh = botHeroOf(s, town.owner); return bh ? <p className="rival-hero">🔭 Scout report · Rival hero: <b>{botHeroSummary(bh)}</b>{heroBusy(s, town.owner, bh.archetype) ? ' · away marching' : ' · defending the castle'}</p> : null; })()}
       {town && mine && townSiege && (
         <div className="card"><b>Under siege · falls in {dur(townSiege.endsAt - now)}</b>
           <div className="row" style={{ marginTop: 6 }}>
@@ -1354,25 +1347,15 @@ function HeroesScreen({ s, act }: { s: GameState; act: Act }) {
             <div style={{ flex: 1 }}>
               <div className="row between"><b>{d.name}</b><span className="muted">{d.role}</span></div>
               <div className="muted">{d.title}</div>
-              <div style={{ fontSize: 13 }}>✦ {d.active.name}: <span className="muted">{d.active.desc}</span></div>
-              <div style={{ fontSize: 13 }}>✧ {d.passive.name}: <span className="muted">{d.passive.desc}</span></div>
               {h.unlocked ? (
                 <>
                   <div className="muted">Level {h.level}{heroBusy(s, 'player', h.id) ? ' · marching' : ''}</div>
                   <Progress from={0} to={heroXpForLevel(h.level)} now={h.xp} />
                   <div className="muted">XP {Math.floor(h.xp)} / {heroXpForLevel(h.level)}</div>
-                  <div className="gear">
-                    {GEAR_SLOTS.map((slot: GearSlot) => {
-                      const tier = h.gear[slot];
-                      const to = tier + 1;
-                      return (
-                        <span className="slot" key={slot}>
-                          <img src={asset(GEAR_ART[slot])} alt="" /> {GEAR_NAMES[slot]} T{tier}
-                          {tier < GEAR_MAX_TIER && <button className="btn small" onClick={() => act((st) => craftGear(st, h.id, slot), 'Gear crafted')}>{tier === 0 ? 'Craft' : 'Upgrade'} ({gearCosts(s, to).materials} mat, {gearCosts(s, to).gold} gold)</button>}
-                        </span>
-                      );
-                    })}
-                  </div>
+                  <HeroPowerLine s={s} h={h} />
+                  <HeroSkills s={s} h={h} act={act} />
+                  <div className="section-label">Gear · 6 slots</div>
+                  <HeroGearSlots s={s} h={h} act={act} />
                 </>
               ) : (
                 <>
@@ -1563,7 +1546,8 @@ function ResourceDetail({ s, now, which, close }: { s: GameState; now: number; w
   } else {
     const b = BUILDING_IDS.find((id) => BUILDINGS[id].produces === which)!;
     const lvl = p.buildings[b];
-    const total = productionPerHour(p, which) * s.speed;
+    const heroProd = cityHeroBonus(s, 'player').production;
+    const total = productionPerHour(p, which) * s.speed * (1 + heroProd);
     const tech = which === 'food' ? 'farming' : which === 'wood' ? 'forestry' : 'masonry';
     const techLvl = rlvl(p.research, tech);
     const base = lvl > 0 ? total / ((1 + 0.10 * techLvl) * (p.siegeId ? SIEGE.besiegedProduction : 1)) : 0;
@@ -1580,6 +1564,7 @@ function ResourceDetail({ s, now, which, close }: { s: GameState; now: number; w
         <div className="detail-row"><span>{RESEARCH[tech as ResearchId]?.name ?? tech} Lv {techLvl}</span><b>+{techLvl * 10}%</b></div>
         {p.siegeId && <div className="detail-row"><span>Under siege</span><b>×{SIEGE.besiegedProduction}</b></div>}
         {s.speed !== 1 && <div className="detail-row"><span>World speed</span><b>×{s.speed}</b></div>}
+        {heroProd > 0 && <div className="detail-row"><span>Hero skills (at home)</span><b>+{+(heroProd * 100).toFixed(1)}%</b></div>}
         <div className="detail-row total"><span>Total production</span><b>+{fmt(total)}/h</b></div>
         {p.resources[which] >= cap && <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>Storage is full — upgrade the Castle to store more.</div>}
       </>

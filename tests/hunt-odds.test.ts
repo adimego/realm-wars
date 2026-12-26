@@ -5,6 +5,7 @@ import {
 } from '../src/game/sim/engine';
 import type { GameState, Monster, Troops } from '../src/game/sim/types';
 import type { HeroId } from '../src/game/config/heroes';
+import { UNITS } from '../src/game/config/units';
 
 const T0 = new Date(2026, 5, 1, 12, 0, 0).getTime();
 
@@ -85,7 +86,12 @@ describe('estimateHuntOutcome', () => {
     const none = estimateHuntOutcome(s, mon, troops, null);
     const bram = estimateHuntOutcome(s, mon, troops, 'warrior');
     const hb = heroBonus(s.heroes.find((h) => h.id === 'warrior'), s);
-    expect(bram.playerPower / none.playerPower).toBeCloseTo(1 + hb.attack + hb.hunt, 9);
+    // Sir Bram's Vanguard skill also boosts infantry attack, so compare against the class-weighted expectation.
+    const inf = 40 * UNITS.militia.attack * (1 + (hb.classAttack.infantry ?? 0));
+    const arc = 20 * UNITS.archer.attack * (1 + (hb.classAttack.archer ?? 0));
+    const basePow = 40 * UNITS.militia.attack + 20 * UNITS.archer.attack;
+    expect(hb.classAttack.infantry ?? 0).toBeGreaterThan(0);
+    expect(bram.playerPower / none.playerPower).toBeCloseTo(((inf + arc) / basePow) * (1 + hb.attack + hb.hunt), 9);
     expect(bram.heroPowerAdded).toBeCloseTo(bram.playerPower - none.playerPower, 9);
     expect(bram.heroName).toBe('Sir Bram');
     expect(none.heroName).toBeNull();
@@ -95,7 +101,9 @@ describe('estimateHuntOutcome', () => {
     const n2 = estimateHuntOutcome(s2, monster(s2), troops, null);
     expect(n2.playerPower / none.playerPower).toBeCloseTo(1.3, 9);
     const hb2 = heroBonus(s2.heroes.find((h) => h.id === 'warrior'), s2);
-    expect(b2.playerPower / n2.playerPower).toBeCloseTo(1 + hb2.attack + hb2.hunt, 9);
+    const inf2 = 40 * UNITS.militia.attack * (1 + (hb2.classAttack.infantry ?? 0));
+    const arc2 = 20 * UNITS.archer.attack * (1 + (hb2.classAttack.archer ?? 0));
+    expect(b2.playerPower / n2.playerPower).toBeCloseTo(((inf2 + arc2) / basePow) * (1 + hb2.attack + hb2.hunt), 9);
     expect(b2.playerPower).toBeGreaterThan(bram.playerPower);
   });
 

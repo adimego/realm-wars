@@ -52,8 +52,29 @@ export interface Hero {
   unlocked: boolean;
   level: number;
   xp: number;
+  /** Equipped rarity tier per slot: 0 = empty, 1 = Common ... 5 = Legendary. Older saves only had weapon/armor/boots. */
   gear: Record<GearSlot, number>;
   medals: number;
+  /** Skill levels by skill id (1-5). Absent in saves made before hero skills. */
+  skills?: Record<string, number>;
+}
+
+/** An unequipped gear piece in the player's gear bag. */
+export interface GearItem { id: string; slot: GearSlot; tier: number }
+
+/**
+ * A rival bot lord's hero. Public progression only (name, level, skills, gear) — never any part of the secret BotMind.
+ */
+export interface BotHero {
+  owner: string;
+  name: string;
+  /** Which hero archetype's skills this rival hero uses. */
+  archetype: HeroId;
+  level: number;
+  skills: Record<string, number>;
+  gear: Record<GearSlot, number>;
+  /** Bot actions counted toward the next organic hero improvement. */
+  progress: number;
 }
 
 export interface Node {
@@ -213,6 +234,10 @@ export interface GameState {
   speedups: number; // total speedup minutes in inventory
   materials: number;
   medals: number;
+  /** Unequipped gear pieces (absent in older saves). */
+  gearBag?: GearItem[];
+  /** Rival bot lords' heroes (absent in older saves). */
+  botHeroes?: BotHero[];
   quests: Quest[];
   stats: { hunts: number; gathers: number; upgrades: number; trained: number; researched: number };
 }

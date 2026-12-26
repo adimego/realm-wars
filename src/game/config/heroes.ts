@@ -1,6 +1,6 @@
 
 export type HeroId = 'warrior' | 'ranger' | 'wizard' | 'paladin';
-export type GearSlot = 'weapon' | 'armor' | 'boots';
+export type GearSlot = 'weapon' | 'helm' | 'armor' | 'boots' | 'shield' | 'accessory';
 
 export interface HeroDef {
   id: HeroId;
@@ -44,15 +44,15 @@ export const HEROES: Record<HeroId, HeroDef> = {
 };
 export const HERO_IDS = Object.keys(HEROES) as HeroId[];
 
-export const GEAR_SLOTS: GearSlot[] = ['weapon', 'armor', 'boots'];
-export const GEAR_NAMES: Record<GearSlot, string> = { weapon: 'Weapon', armor: 'Armor', boots: 'Boots' };
-export const GEAR_ART: Record<GearSlot, string> = { weapon: 'icons/weapon.png', armor: 'icons/armor.png', boots: 'icons/boots.png' };
+export const GEAR_SLOTS: GearSlot[] = ['weapon', 'helm', 'armor', 'boots', 'shield', 'accessory'];
+export const GEAR_NAMES: Record<GearSlot, string> = { weapon: 'Weapon', helm: 'Helm', armor: 'Armor', boots: 'Boots', shield: 'Shield', accessory: 'Accessory' };
+export const GEAR_ART: Partial<Record<GearSlot, string>> = { weapon: 'icons/weapon.png', armor: 'icons/armor.png', boots: 'icons/boots.png' };
 export const GEAR_MAX_TIER = 5;
 /** Materials needed to craft/upgrade to tier t (index t). */
 export const GEAR_MATERIAL_COST = [0, 4, 10, 20, 36, 60];
 export const GEAR_GOLD_COST = [0, 50, 150, 350, 700, 1200];
 /** Bonus per gear tier. */
-export const GEAR_BONUS: Record<GearSlot, number> = { weapon: 0.04, armor: 0.04, boots: 0.05 };
+export const GEAR_BONUS: Record<GearSlot, number> = { weapon: 0.04, helm: 0.03, armor: 0.04, boots: 0.05, shield: 0.03, accessory: 0.03 };
 
 export function heroXpForLevel(level: number): number {
   return Math.round(60 * Math.pow(level, 1.45));
