@@ -9,6 +9,7 @@ import {
   constructLockReason, researchLockReason,
 } from './game/sim/engine';
 import { unreadReports, markReportsSeen } from './game/sim/reports';
+import { claimableQuestCount, bestHuntSquad, bestAttackSquad, findNearestNode, findNearestMonster, energyTiming } from './game/sim/qol';
 import {
   getBuildingUpgradeEffects, tradeResources, marketRate, marketReceive, MARKET_TRADE_AMOUNT, warehouseProtection,
   incomingThreats, watchtowerIntelLabel, BOUNTIES, bountyRewards, claimBounty, gearCosts, smithyDiscount,
@@ -19,7 +20,7 @@ import {
   syncTutorialProgress, advanceTutorial, skipTutorial, restartTutorial, finishTutorial, tutorialNextAvailable, stepOneIsBarracks,
   nearestResourceNode, nearestTier1Monster, TUTORIAL_STEPS, TUTORIAL_REWARD,
 } from './game/sim/tutorial';
-import type { GameState, Troops, MarchKind } from './game/sim/types';
+import type { GameState, Troops, MarchKind, Node } from './game/sim/types';
 import { BUILDINGS, BUILDING_IDS, type BuildingId } from './game/config/buildings';
 import { UNITS, UNIT_IDS, UNIT_CLASS_NAMES, unitsOfClass, type UnitId, type UnitClass } from './game/config/units';
 import { HEROES, RESEARCH, RESEARCH_BRANCHES, researchInBranch, GEAR_SLOTS, GEAR_NAMES, GEAR_ART, GEAR_MAX_TIER, heroXpForLevel, type HeroId, type GearSlot, type ResearchId, type ResearchBranch } from './game/config/heroes';
@@ -51,6 +52,9 @@ export default function App() {
   // Reports that were unread when the Reports screen was opened (highlighted on that visit).
   const [freshReportIds, setFreshReportIds] = useState<Set<string>>(() => new Set());
   const [focusReq, setFocusReq] = useState<{ x: number; y: number; n: number } | null>(null);
+  const [detail, setDetail] = useState<(typeof RES)[number] | 'energy' | null>(null);
+  const [mapHighlight, setMapHighlight] = useState<{ id: string; n: number } | null>(null);
+  const [activityOpen, setActivityOpen] = useState<boolean>(() => typeof window !== 'undefined' && window.innerWidth > 900 && window.innerHeight > 520);
   const screenRef = useRef<Screen>('city');
   screenRef.current = screen;
 
@@ -90,7 +94,7 @@ export default function App() {
   const p = playerTown(state);
   const unreadList = unreadReports(state);
   const unreadCount = unreadList.length;
-  const unclaimed = state.quests.filter((q) => !q.claimed && q.progress >= q.goal).length;
+  const unclaimed = claimableQuestCount(state.quests);
   const incoming = state.sieges.filter((g) => p.siegeId === g.id).length;
   const threats = incomingThreats(state);
 
@@ -126,15 +130,15 @@ export default function App() {
       <div className="topbar">
         <span className="brand">Realm Wars</span>
         {RES.map((k) => (
-          <div className="res" key={k} title={`${k}: ${Math.floor(p.resources[k])} / ${storageCap(p)} (+${Math.round(productionPerHour(p, k) * state.speed)}/h)`.replace('\u007f', '')}>
+          <button type="button" className="res" key={k} onClick={() => setDetail(k)} aria-label={k + ' details'} title={`${k}: ${Math.floor(p.resources[k])} / ${storageCap(p)} (+${Math.round(productionPerHour(p, k) * state.speed)}/h)`.replace('\u007f', '')}>
             <img src={asset(RES_ICON[k])} alt={k} />
             <span>{fmt(p.resources[k])}<small>+{fmt(productionPerHour(p, k) * state.speed)}/h</small></span>
-          </div>
+          </button>
         ))}
-        <div className="res" title="Hero energy (used for hunts)">
+        <button type="button" className="res" onClick={() => setDetail('energy')} aria-label="Energy details" title="Hero energy (used for hunts)">
           <span style={{ fontSize: 18 }}>⚡</span>
           <span>{Math.floor(state.energy)}/{energyMax(state)}<small>energy</small></span>
-        </div>
+        </button>
         <div className="spacer" />
         {threats.length > 0 && (
           <button className="iconbtn threat-badge" title="Enemy march inbound" onClick={() => { setScreen('city'); setPanel({ kind: 'building', id: 'watchtower' }); }}>
@@ -146,7 +150,7 @@ export default function App() {
       </div>
       <div className="stage">
         {screen === 'city' && <CityView s={state} now={now} open={(id) => setPanel({ kind: 'building', id })} highlight={cityHighlight} threat={threats.length > 0} />}
-        {screen === 'map' && <MapView s={state} now={now} openTarget={(targetId, targetType) => setPanel({ kind: 'march', targetId, targetType })} act={act} highlightId={mapHighlightId} focusReq={focusReq} />}
+        {screen === 'map' && <MapView s={state} now={now} openTarget={(targetId, targetType) => setPanel({ kind: 'march', targetId, targetType })} act={act} highlightId={mapHighlight?.id ?? mapHighlightId} focusReq={focusReq} />}
         {screen === 'heroes' && <HeroesScreen s={state} act={act} />}
         {screen === 'quests' && <QuestsScreen s={state} act={act} />}
         {screen === 'reports' && <ReportsScreen s={state} unreadIds={freshReportIds} />}
@@ -164,6 +168,23 @@ export default function App() {
             }}
           />
         )}
+        {(screen === 'city' || screen === 'map') && (
+          <ActivityHud
+            s={state} now={now} open={activityOpen} setOpen={setActivityOpen}
+            openBuilding={(id) => { setScreen('city'); screenRef.current = 'city'; setPanel({ kind: 'building', id }); }}
+            speedup={(target) => {
+              const mins = Math.min(5, Math.floor(stateRef.current.speedups));
+              if (mins <= 0) { notify('No speedups available.'); return; }
+              act((st, t) => useSpeedup(st, target, mins, t), '⏩ Used ' + mins + 'm speedup');
+            }}
+            focusMarch={(x, y, id) => {
+              setScreen('map'); screenRef.current = 'map';
+              setFocusReq((f) => ({ x, y, n: (f?.n ?? 0) + 1 }));
+              if (id) setMapHighlight((h) => ({ id, n: (h?.n ?? 0) + 1 }));
+            }}
+          />
+        )}
+        {detail && <ResourceDetail s={state} now={now} which={detail} close={() => setDetail(null)} />}
         {toast && <div className="toast">{toast}</div>}
         {incoming > 0 && screen !== 'city' && <div className="toast" style={{ top: 44, background: 'rgba(150,30,20,.92)' }}>Your castle is under siege!</div>}
 
@@ -192,9 +213,9 @@ export default function App() {
               if (markReportsSeen(stateRef.current)) saveGame(localStorage, stateRef.current);
             } else if (freshReportIds.size) setFreshReportIds(new Set());
             syncTutorialProgress(stateRef.current, id); force((x) => x + 1);
-          }} aria-label={id === 'reports' && unreadCount > 0 ? 'Reports, ' + unreadCount + ' new' : undefined}>
+          }} aria-label={id === 'reports' && unreadCount > 0 ? 'Reports, ' + unreadCount + ' new' : id === 'quests' && unclaimed > 0 ? 'Quests, ' + unclaimed + ' ready to claim' : undefined}>
             {label}
-            {id === 'quests' && unclaimed > 0 && <span className="badge">{unclaimed}</span>}
+            {id === 'quests' && unclaimed > 0 && <span className="badge report-badge" aria-hidden="true">{unclaimed > 9 ? '9+' : unclaimed}</span>}
             {id === 'city' && incoming > 0 && <span className="badge">!</span>}
             {id === 'reports' && unreadCount > 0 && <span className="badge report-badge" aria-hidden="true">{unreadCount > 9 ? '9+' : unreadCount}</span>}
           </button>
@@ -326,7 +347,7 @@ const CITY_POS: Record<BuildingId, { x: number; y: number }> = {
   farm: { x: 19, y: 85 }, lumber: { x: 75, y: 84 },
   barracks: { x: 15, y: 56 }, hospital: { x: 83, y: 56.5 }, walls: { x: 50, y: 79.5 },
   heroMonument: { x: 50, y: 52 },
-  warehouse: { x: 35, y: 47 }, embassy: { x: 58.5, y: 31.5 }, tavern: { x: 73, y: 47 },
+  warehouse: { x: 35, y: 47 }, embassy: { x: 59.2, y: 35.2 }, tavern: { x: 73, y: 47 },
   siegeWorkshop: { x: 38.5, y: 58.5 }, smithy: { x: 25.5, y: 64 }, marketplace: { x: 64, y: 61.5 },
   watchtower: { x: 35, y: 77 },
 };
@@ -349,12 +370,10 @@ const CITY_ART: Partial<Record<BuildingId, string>> = {
 function CityView({ s, now, open, highlight, threat }: { s: GameState; now: number; open: (id: BuildingId) => void; highlight?: BuildingId | null; threat?: boolean }) {
   const p = playerTown(s);
   const ref = useRef<HTMLDivElement>(null);
-  const queues: string[] = [];
-  for (const j of p.buildQueue) queues.push(`🔨 ${BUILDINGS[j.building].name} → Lv ${j.toLevel} · ${dur(j.endsAt - now)}`);
-  for (const j of p.trainQueue) queues.push(`⚔️ Training ${j.count} ${UNITS[j.unit].name} · ${dur(j.endsAt - now)}`);
-  for (const j of p.healQueue) queues.push(`✚ Healing · ${dur(j.endsAt - now)}`);
-  for (const j of p.researchQueue) queues.push(`📚 ${RESEARCH[j.research].name} → Lv ${j.toLevel} · ${dur(j.endsAt - now)}`);
-  const siege = p.siegeId ? s.sieges.find((g) => g.id === p.siegeId) : undefined;
+  const nudge: Partial<Record<BuildingId, string>> = {};
+  if (p.buildings.hospital > 0 && UNIT_IDS.some((u) => (p.wounded[u] ?? 0) > 0)) nudge.hospital = 'Wounded troops waiting';
+  const bountyReady = s.city?.bountyReadyAt ?? [0, 0, 0];
+  if (p.buildings.tavern > 0 && BOUNTIES.some((b) => (bountyReady[b.id] ?? 0) <= now) && s.heroes.some((h) => h.unlocked)) nudge.tavern = 'Bounty ready';
 
   // Size the painted plateau so the town fills the screen; on narrow phones it is wider than the
   // screen and can be swiped sideways.
@@ -416,14 +435,10 @@ function CityView({ s, now, open, highlight, threat }: { s: GameState; now: numb
           return (
             <div key={'lbl-' + id} className={'bldg label-anchor' + (id === 'walls' ? ' gate' : '') + (lvl === 0 ? ' unbuilt' : '')} aria-hidden="true" style={{ left: pos.x + '%', top: pos.y + '%', width: w + '%', zIndex: 2000 }}>
               <img className="sprite" src={asset(CITY_ART[id] ?? def.art)} alt="" draggable={false} />
-              <span className="label" style={LABEL_NUDGE[id]}><span className="nm">{def.name}</span><span className="lvl">{lvl}</span></span>
+              <span className="label" style={LABEL_NUDGE[id]}><span className="nm">{def.name}</span><span className="lvl">{lvl}</span>{nudge[id] && <span className="label-dot" title={nudge[id]} />}</span>
             </div>
           );
         })}
-      </div>
-      <div className="city-queues">
-        {siege && <div className="queue-chip danger">🔥 Under siege · falls in {dur(siege.endsAt - now)}</div>}
-        {queues.map((q, i) => <div className="queue-chip" key={i}>{q}</div>)}
       </div>
     </div>
   );
@@ -1123,14 +1138,17 @@ function MapView({ s, now, openTarget, act, highlightId, focusReq }: { s: GameSt
   const open = useCallback<OpenTarget>((id, type) => { if (!moved.current) openRef.current(id, type); }, []);
 
   const myMarches = s.marches.filter((m) => m.owner === 'player');
+  const [finderOpen, setFinderOpen] = useState(false);
+  const [found, setFound] = useState<{ id: string; label: string } | null>(null);
+  const [finderMsg, setFinderMsg] = useState<string | null>(null);
 
   return (
     <div className="map" ref={ref} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp} onWheel={onWheel}>
       <div className="map-cam" ref={camRef}>
         <div className="map-world" style={{ width: MAP_W, height: MAP_H, backgroundImage: 'url(' + asset('map/ground.webp') + ')' }}>
           <MapRoutes s={s} />
-          <MapNodes s={s} highlightId={highlightId} open={open} />
-          <MapMonsters s={s} highlightId={highlightId} open={open} />
+          <MapNodes s={s} highlightId={found?.id ?? highlightId} open={open} />
+          <MapMonsters s={s} highlightId={found?.id ?? highlightId} open={open} />
           <MapTowns s={s} open={open} />
           {s.marches.map((m) => {
             const f = m.phase === 'gathering' || m.phase === 'besieging' ? 1 : Math.max(0, Math.min(1, (now - m.departAt) / Math.max(1, m.arriveAt - m.departAt)));
@@ -1156,7 +1174,20 @@ function MapView({ s, now, openTarget, act, highlightId, focusReq }: { s: GameSt
         ))}
         {s.sieges.filter((g) => g.attacker === 'player').map((g) => <div className="queue-chip" key={g.id}>🔥 Sieging · {dur(g.endsAt - now)}</div>)}
       </div>
+      {found && <div className="finder-found" key={found.id + found.label}>🔍 {found.label}</div>}
+      {finderOpen && (
+        <MapFinder s={s} close={() => setFinderOpen(false)} onFind={(hit, what) => {
+          if (!hit) { setFinderMsg('No matching ' + what + ' found.'); setFound(null); return; }
+          setFinderMsg(null);
+          const v = view.current;
+          setView({ ...v, x: hit.x, y: hit.y, z: Math.max(v.z, 0.9) });
+          setFound({ id: hit.id, label: hit.label });
+          setFinderOpen(false);
+        }} />
+      )}
+      {finderOpen && finderMsg && <div className="finder-found finder-miss">{finderMsg}</div>}
       <div className="map-controls" onPointerDown={(e) => e.stopPropagation()}>
+        <button className={'iconbtn finder-btn' + (finderOpen ? ' on' : '')} aria-label="Find nearest node or monster" aria-expanded={finderOpen} title="Find nearest node or monster" onClick={() => { setFinderOpen((o) => !o); setFinderMsg(null); }}>🔍</button>
         <button className="iconbtn" onClick={() => { const v = view.current; setView({ ...v, z: v.z * 1.2 }); }}>＋</button>
         <button className="iconbtn" onClick={() => { const v = view.current; setView({ ...v, z: v.z / 1.2 }); }}>－</button>
         <button className="iconbtn" onClick={() => { const v = view.current; const t = playerTown(s); setView({ ...v, x: t.x, y: t.y }); }}>🏰</button>
@@ -1259,7 +1290,6 @@ function TargetPanel({ s, now, targetId, targetType, close, act }: { s: GameStat
               `Your hunt power: ${pw(est.playerPower)} vs Monster: ${pw(est.monsterPower)}`,
               est.heroName ? `${est.heroName} adds +${pw(est.heroPowerAdded)}` : '',
               !est.heroName && !est.noTroops ? 'No hero selected — hunts need a hero to lead' : '',
-              !est.noTroops ? 'luck can swing power ±8%' : '',
             ].filter(Boolean).join(' · ');
             return (
               <div className={'hunt-odds tone-' + est.tone} aria-live="polite">
@@ -1271,6 +1301,8 @@ function TargetPanel({ s, now, targetId, targetType, close, act }: { s: GameStat
             <div className="row" style={{ marginTop: 6 }}>
               <button className="btn small gold" onClick={() => { const all: Troops = {}; for (const u of UNIT_IDS) if (p.troops[u]) all[u] = p.troops[u]; setTroops(all); }}>All</button>
               <button className="btn small gold" onClick={() => setTroops({})}>None</button>
+              {mon && <button className="btn small best-squad" title="Pick your best free hero and just enough troops for a high-confidence win" onClick={() => { const b = bestHuntSquad(s, mon); setHero(b.heroId); setTroops(b.troops); }}>⭐ Best Squad</button>}
+              {town && !mine && <button className="btn small best-squad" title="Pick your strongest free hero and all available troops" onClick={() => { const b = bestAttackSquad(s); setHero(b.heroId); setTroops(b.troops); }}>⭐ Best Squad</button>}
               {node && <button className="btn small" title="Send just enough of your best haulers to carry everything left in this node" onClick={() => setTroops(selectTroopsForCarry(p.troops, node.amount, researchCarryMult(p.research)))}>Fill Node</button>}
               {(targetType === 'town') && <span className="muted">Siege weight: {siegeWeight(chosen, hero)} (need {SIEGE.minWeight})</span>}
             </div>
@@ -1423,5 +1455,183 @@ function CreditsModal({ close }: { close: () => void }) {
       ))}
       <p className="muted">CC-BY and CC-BY-SA art is used under its license with attribution. Modified versions of CC-BY-SA art, if any, remain under the same license.</p>
     </Modal>
+  );
+}
+
+
+// ---------------- QoL: activity HUD, resource details, map finder ----------------
+function marchTargetName(s: GameState, m: GameState['marches'][number]): string {
+  if (m.targetType === 'node') { const n = s.nodes.find((x) => x.id === m.targetId); return n ? NODE_NAMES[n.kind] + ' Lv ' + n.tier : 'Resource node'; }
+  if (m.targetType === 'monster') { const n = s.monsters.find((x) => x.id === m.targetId); return n ? n.name + ' Lv ' + n.level : 'Monster'; }
+  const t = s.towns.find((x) => x.id === m.targetId);
+  return t ? t.name : 'Castle';
+}
+
+function ActivityHud({ s, now, open, setOpen, openBuilding, speedup, focusMarch }: {
+  s: GameState; now: number; open: boolean; setOpen: (v: boolean) => void;
+  openBuilding: (id: BuildingId) => void; speedup: (t: SpeedupTarget) => void; focusMarch: (x: number, y: number, targetId: string | null) => void;
+}) {
+  const p = playerTown(s);
+  const marches = s.marches.filter((m) => m.owner === 'player');
+  const sieges = s.sieges.filter((g) => g.attacker === 'player');
+  const underSiege = p.siegeId ? s.sieges.find((g) => g.id === p.siegeId) : undefined;
+  const active = p.buildQueue.length + p.researchQueue.length + p.trainQueue.length + p.healQueue.length + marches.length + sieges.length;
+  const canSpeed = s.speedups >= 1;
+  const idle: { id: BuildingId; label: string }[] = [];
+  if (p.buildQueue.length === 0) idle.push({ id: 'castle', label: 'Builder idle' });
+  if (p.buildings.academy > 0 && p.researchQueue.length === 0) idle.push({ id: 'academy', label: 'Academy idle' });
+  if (p.buildings.barracks > 0 && p.trainQueue.length === 0) idle.push({ id: 'barracks', label: 'Barracks idle' });
+
+  if (!open) {
+    return (
+      <button type="button" className={'activity-pill' + (underSiege ? ' danger' : '')} onClick={() => setOpen(true)} aria-expanded={false} aria-label={'Activity: ' + active + ' active'}>
+        {underSiege ? '🔥' : '⏱'} {active > 0 ? active + ' active' : 'Activity'}{idle.length > 0 && !underSiege && <span className="activity-idle-dot" aria-hidden="true" />}
+      </button>
+    );
+  }
+  const jobRow = (key: string, icon: string, text: string, left: number, target: SpeedupTarget, bldg: BuildingId) => (
+    <div className="activity-row" key={key}>
+      <button type="button" className="activity-main" onClick={() => openBuilding(bldg)} title="Open building">
+        <span className="activity-ico">{icon}</span><span className="activity-text">{text}</span><b className="activity-time">{dur(left)}</b>
+      </button>
+      <button type="button" className="activity-speed" disabled={!canSpeed} onClick={() => speedup(target)} title={'Use ' + Math.min(5, Math.floor(s.speedups)) + 'm speedup'} aria-label="Speed up">⏩</button>
+    </div>
+  );
+  return (
+    <div className="activity-panel" role="region" aria-label="Activity">
+      <div className="activity-head">
+        <b>⏱ Activity</b>
+        <button type="button" className="activity-collapse" onClick={() => setOpen(false)} aria-label="Collapse activity" aria-expanded={true}>▾</button>
+      </div>
+      {underSiege && <div className="activity-row danger"><button type="button" className="activity-main" onClick={() => openBuilding('castle')}><span className="activity-ico">🔥</span><span className="activity-text">Under siege</span><b className="activity-time">{dur(underSiege.endsAt - now)}</b></button></div>}
+      {p.buildQueue.map((j) => jobRow('b' + j.building, '🔨', BUILDINGS[j.building].name + ' → Lv ' + j.toLevel, j.endsAt - now, 'build', j.building))}
+      {p.researchQueue.map((j, i) => jobRow('r' + i, '📚', RESEARCH[j.research].name + ' → Lv ' + j.toLevel, j.endsAt - now, 'research', 'academy'))}
+      {p.trainQueue.map((j, i) => jobRow('t' + i, '⚔️', 'Training ' + j.count + ' ' + UNITS[j.unit].name, j.endsAt - now, 'train', UNITS[j.unit].trainedIn === 'siegeWorkshop' ? 'siegeWorkshop' : 'barracks'))}
+      {p.healQueue.map((j, i) => jobRow('h' + i, '✚', 'Healing wounded', j.endsAt - now, 'heal', 'hospital'))}
+      {marches.map((m) => {
+        const f = m.phase === 'gathering' || m.phase === 'besieging' ? 1 : Math.max(0, Math.min(1, (now - m.departAt) / Math.max(1, m.arriveAt - m.departAt)));
+        const x = m.sx + (m.tx - m.sx) * f, y = m.sy + (m.ty - m.sy) * f;
+        const verb = m.phase === 'returning' ? 'Returning' : m.phase === 'gathering' ? 'Gathering' : m.phase === 'besieging' ? 'Besieging' : m.kind === 'hunt' ? 'Hunting' : m.kind === 'gather' ? 'Marching to' : 'Marching to';
+        const left = m.phase === 'gathering' && m.gatherDoneAt ? m.gatherDoneAt - now : m.phase === 'besieging' ? null : m.arriveAt - now;
+        return (
+          <div className="activity-row" key={m.id}>
+            <button type="button" className="activity-main" onClick={() => focusMarch(x, y, m.phase === 'returning' ? null : m.targetId)} title="Show on World Map">
+              <span className="activity-ico">🚩</span><span className="activity-text">{verb} {m.phase === 'returning' ? 'home' : marchTargetName(s, m)}</span><b className="activity-time">{left === null ? '' : dur(left)}</b>
+            </button>
+          </div>
+        );
+      })}
+      {sieges.map((g) => {
+        const t = s.towns.find((x) => x.id === g.targetTownId);
+        return (
+          <div className="activity-row" key={g.id}>
+            <button type="button" className="activity-main" onClick={() => t && focusMarch(t.x, t.y, t.id)} title="Show on World Map">
+              <span className="activity-ico">🔥</span><span className="activity-text">Sieging {t?.name ?? 'castle'}</span><b className="activity-time">{dur(g.endsAt - now)}</b>
+            </button>
+          </div>
+        );
+      })}
+      {active === 0 && !underSiege && <div className="activity-empty muted">Nothing in progress.</div>}
+      {idle.length > 0 && (
+        <div className="activity-idle">
+          {idle.map((it) => <button type="button" key={it.label} className="activity-idle-chip" onClick={() => openBuilding(it.id)}><span className="activity-idle-dot" aria-hidden="true" />{it.label}</button>)}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ResourceDetail({ s, now, which, close }: { s: GameState; now: number; which: (typeof RES)[number] | 'energy'; close: () => void }) {
+  const p = playerTown(s);
+  let body: React.ReactNode;
+  let title: string;
+  let icon: React.ReactNode;
+  if (which === 'energy') {
+    const e = energyTiming(s, energyMax(s));
+    title = 'Hero Energy';
+    icon = <span style={{ fontSize: 22 }}>⚡</span>;
+    body = (
+      <>
+        <div className="detail-big">{Math.floor(e.current)} / {e.max}</div>
+        <div className="detail-row"><span>Regeneration</span><b>+1 every {e.regenMinutes} min</b></div>
+        <div className="detail-row"><span>Next energy point</span><b>{e.msToNext <= 0 ? 'Full' : dur(e.msToNext)}</b></div>
+        <div className="detail-row"><span>Full energy in</span><b>{e.msToFull <= 0 ? 'Full' : dur(e.msToFull)}</b></div>
+        <div className="muted" style={{ fontSize: 12, marginTop: 6 }}>Hunts cost {MARCH.huntEnergy} energy ({MARCH.bossEnergy} for Apex Bosses). Hero Hall levels raise your maximum.</div>
+      </>
+    );
+  } else {
+    const b = BUILDING_IDS.find((id) => BUILDINGS[id].produces === which)!;
+    const lvl = p.buildings[b];
+    const total = productionPerHour(p, which) * s.speed;
+    const tech = which === 'food' ? 'farming' : which === 'wood' ? 'forestry' : 'masonry';
+    const techLvl = rlvl(p.research, tech);
+    const base = lvl > 0 ? total / ((1 + 0.10 * techLvl) * (p.siegeId ? SIEGE.besiegedProduction : 1)) : 0;
+    const cap = storageCap(p);
+    const prot = warehouseProtection(p);
+    const name = which[0].toUpperCase() + which.slice(1);
+    title = name;
+    icon = <img src={asset(RES_ICON[which])} alt="" />;
+    body = (
+      <>
+        <div className="detail-big">{fmt(p.resources[which])} <small className="muted">/ {fmt(cap)} storage</small></div>
+        <div className="detail-row"><span>Warehouse protection</span><b>{fmt(prot)} safe from raids</b></div>
+        <div className="detail-row"><span>{BUILDINGS[b].name} Lv {lvl} (base)</span><b>+{fmt(base)}/h</b></div>
+        <div className="detail-row"><span>{RESEARCH[tech as ResearchId]?.name ?? tech} Lv {techLvl}</span><b>+{techLvl * 10}%</b></div>
+        {p.siegeId && <div className="detail-row"><span>Under siege</span><b>×{SIEGE.besiegedProduction}</b></div>}
+        {s.speed !== 1 && <div className="detail-row"><span>World speed</span><b>×{s.speed}</b></div>}
+        <div className="detail-row total"><span>Total production</span><b>+{fmt(total)}/h</b></div>
+        {p.resources[which] >= cap && <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>Storage is full — upgrade the Castle to store more.</div>}
+      </>
+    );
+  }
+  void now;
+  return (
+    <div className="detail-back" onClick={close}>
+      <div className="detail-pop" role="dialog" aria-label={title + ' details'} onClick={(e) => e.stopPropagation()}>
+        <div className="detail-title">{icon}<b>{title}</b><button type="button" className="detail-close" onClick={close} aria-label="Close">✕</button></div>
+        {body}
+      </div>
+    </div>
+  );
+}
+
+function MapFinder({ s, onFind, close }: { s: GameState; onFind: (hit: { id: string; x: number; y: number; label: string } | null, what: string) => void; close: () => void }) {
+  const [kind, setKind] = useState<Node['kind'] | 'any'>('any');
+  const [nodeTier, setNodeTier] = useState<number | 'any'>('any');
+  const [monLevel, setMonLevel] = useState<number | 'any'>('any');
+  const nodeTiers = [...new Set(s.nodes.map((n) => n.tier))].sort((a, b) => a - b);
+  const monLevels = [...new Set(s.monsters.filter((m) => m.alive).map((m) => m.level))].sort((a, b) => a - b);
+  return (
+    <div className="finder-pop" role="dialog" aria-label="Find on map" onPointerDown={(e) => e.stopPropagation()}>
+      <div className="detail-title"><span>🔍</span><b>Find nearest</b><button type="button" className="detail-close" onClick={close} aria-label="Close finder">✕</button></div>
+      <div className="finder-sec">
+        <div className="finder-label">Resource nodes</div>
+        <div className="row finder-kinds">
+          {(['any', ...RES] as (Node['kind'] | 'any')[]).map((k) => (
+            <button type="button" key={k} className={'finder-chip' + (kind === k ? ' on' : '')} aria-pressed={kind === k} onClick={() => setKind(k)}>
+              {k === 'any' ? 'Any' : <img src={asset(RES_ICON[k])} alt={k} />}
+            </button>
+          ))}
+        </div>
+        <div className="row">
+          <select aria-label="Node level" value={String(nodeTier)} onChange={(e) => setNodeTier(e.target.value === 'any' ? 'any' : +e.target.value)}>
+            <option value="any">Any level</option>
+            {nodeTiers.map((t) => <option key={t} value={t}>Level {t}</option>)}
+          </select>
+          <button type="button" className="btn small" onClick={() => { const n = findNearestNode(s, { kind, tier: nodeTier }); onFind(n ? { id: n.id, x: n.x, y: n.y, label: NODE_NAMES[n.kind] + ' Lv ' + n.tier } : null, 'unoccupied resource node'); }}>Find node</button>
+        </div>
+      </div>
+      <div className="finder-sec">
+        <div className="finder-label">Monsters</div>
+        <div className="row">
+          <select aria-label="Monster level" value={String(monLevel)} onChange={(e) => setMonLevel(e.target.value === 'any' ? 'any' : +e.target.value)}>
+            <option value="any">Any level</option>
+            {monLevels.map((t) => <option key={t} value={t}>Level {t}</option>)}
+          </select>
+          <button type="button" className="btn small" onClick={() => { const m = findNearestMonster(s, { level: monLevel }); onFind(m ? { id: m.id, x: m.x, y: m.y, label: m.name + ' Lv ' + m.level } : null, 'monster'); }}>Find monster</button>
+        </div>
+      </div>
+      <div className="muted" style={{ fontSize: 11 }}>Nearest to your castle.</div>
+    </div>
   );
 }

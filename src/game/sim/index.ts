@@ -4,3 +4,4 @@ export * from './view';
 export * from './tutorial';
 export * from './city';
 export * from './reports';
+export * from './qol';

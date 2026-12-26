@@ -923,6 +923,7 @@ html, body, #root { background: var(--oak-deep); }
 .card.report.unread { box-shadow: inset 3px 0 0 #c8322a, 0 2px 6px rgba(60, 30, 8, .18); }
 @media (max-height: 430px) and (orientation: landscape) {
   .report-badge { top: -6px; right: 4px; min-width: 16px; height: 16px; font-size: 10px; }
+}
 /* ---------- Hunt panel: live success-likelihood readout ---------- */
 .hunt-odds {
   margin: 6px 0;
@@ -969,4 +970,105 @@ html, body, #root { background: var(--oak-deep); }
   .panel.target-sheet .troop-card { margin-top: 3px; margin-bottom: 3px; }
   .panel.target-sheet .troop-card > .hunt-odds { margin-top: 3px; padding: 2px 8px; }
   .panel.target-sheet .troop-card .row:not(.troop-row) { margin-top: 2px !important; }
+}
+
+/* ---------- QoL pack ---------- */
+button.res { font: inherit; font-weight: 700; cursor: pointer; text-align: left; }
+button.res:active { transform: translateY(1px); }
+
+.activity-pill {
+  position: absolute; left: 8px; top: 8px; z-index: 3500;
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 3px 10px; border-radius: 999px;
+  font-size: 12px; font-weight: 800;
+  color: #4a2c12;
+  background: linear-gradient(180deg, #fff6df, #f6e1b0);
+  border: 2px solid #d9a441;
+  box-shadow: 0 2px 4px rgba(80,45,5,.3);
+}
+.activity-pill.danger { background: linear-gradient(#ffd2c4, #f39a80); border-color: #b3351f; color: #5a1208; }
+.activity-panel {
+  position: absolute; left: 8px; top: 8px; z-index: 3500;
+  width: min(270px, calc(100% - 16px));
+  max-height: calc(100% - 16px); overflow-y: auto;
+  padding: 6px; border-radius: 12px;
+  color: #4a2c12;
+  background: linear-gradient(180deg, #fff7e2, #f6e2b2);
+  border: 2px solid #d9a441; outline: 1.5px solid #8a5414;
+  box-shadow: 0 4px 14px rgba(40,22,6,.35);
+  font-size: 12px;
+}
+.activity-head { display: flex; align-items: center; justify-content: space-between; padding: 0 2px 4px; }
+.activity-collapse { background: none; border: none; font-size: 14px; color: #6b4416; padding: 0 4px; }
+.activity-row { display: flex; align-items: stretch; gap: 4px; margin-top: 3px; }
+.activity-row.danger .activity-main { background: linear-gradient(#ffd2c4, #f39a80); border-color: #b3351f; color: #5a1208; }
+.activity-main {
+  flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 5px;
+  padding: 4px 6px; border-radius: 8px; text-align: left;
+  background: rgba(255,252,240,.8); border: 1.5px solid #e0bd72; color: inherit; font-size: 12px; font-weight: 700;
+}
+.activity-text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.activity-time { flex: none; font-variant-numeric: tabular-nums; color: #6e3a0c; }
+.activity-speed { flex: none; width: 30px; border-radius: 8px; border: 1.5px solid #7a4a12; background: linear-gradient(#ffe27a, #f2b42a); font-size: 13px; }
+.activity-speed:disabled { opacity: .45; }
+.activity-empty { padding: 4px 4px 2px; }
+.activity-idle { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; padding-top: 4px; border-top: 1px dashed #d9b46a; }
+.activity-idle-chip { display: inline-flex; align-items: center; gap: 4px; padding: 1px 7px; border-radius: 999px; font-size: 11px; font-weight: 700; color: #5d4322; background: rgba(255,252,240,.7); border: 1px solid #d9b46a; }
+.activity-idle-dot, .label-dot {
+  display: inline-block; width: 8px; height: 8px; border-radius: 50%;
+  background: #e0a020; border: 1.5px solid #fff4cf; box-shadow: 0 0 0 1px #8a5414;
+}
+.activity-pill .activity-idle-dot { width: 7px; height: 7px; }
+.label-dot { margin-left: 1px; margin-right: 2px; }
+
+.detail-back { position: absolute; inset: 0; z-index: 4500; background: rgba(40, 24, 8, .25); }
+.detail-pop {
+  position: absolute; left: 50%; top: 8px; transform: translateX(-50%);
+  width: min(320px, calc(100% - 16px));
+  padding: 8px 12px 10px; border-radius: 14px;
+  color: #3b2712;
+  background: linear-gradient(180deg, #fff7e2, #f6e2b2);
+  border: 3px solid #d9a441; outline: 2px solid #8a5414;
+  box-shadow: 0 8px 22px rgba(40,22,6,.4);
+  font-size: 13px;
+}
+.detail-title { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; }
+.detail-title img { width: 24px; height: 24px; object-fit: contain; }
+.detail-title b { flex: 1; font-size: 15px; }
+.detail-close { border: 1.5px solid #fff1c0; border-radius: 8px; background: linear-gradient(#d8554a, #9e1f1a); color: #fff6df; font-weight: 900; padding: 1px 7px; }
+.detail-big { font-size: 20px; font-weight: 900; color: #5a3410; margin: 2px 0 6px; }
+.detail-big small { font-size: 12px; font-weight: 600; }
+.detail-row { display: flex; justify-content: space-between; gap: 8px; padding: 3px 0; border-top: 1px solid rgba(160,110,30,.25); }
+.detail-row.total { border-top: 2px solid #d9a441; font-size: 14px; }
+
+.finder-btn.on { outline: 2px solid #fff1bf; }
+.finder-pop {
+  position: absolute; right: 56px; bottom: 8px; z-index: 3600;
+  width: min(270px, calc(100% - 70px));
+  padding: 8px 10px; border-radius: 14px;
+  color: #3b2712;
+  background: linear-gradient(180deg, #fff7e2, #f6e2b2);
+  border: 3px solid #d9a441; outline: 2px solid #8a5414;
+  box-shadow: 0 6px 18px rgba(40,22,6,.4);
+  font-size: 12.5px;
+}
+.finder-sec { margin-top: 4px; padding-top: 4px; border-top: 1px solid rgba(160,110,30,.3); }
+.finder-label { font-weight: 800; margin-bottom: 3px; }
+.finder-pop .row { gap: 5px; align-items: center; flex-wrap: wrap; }
+.finder-kinds { margin-bottom: 4px; }
+.finder-chip { min-width: 34px; height: 30px; padding: 2px 7px; border-radius: 8px; border: 1.5px solid #c9a25a; background: rgba(255,252,240,.8); font-weight: 800; color: #5a3410; }
+.finder-chip img { width: 20px; height: 20px; object-fit: contain; vertical-align: middle; }
+.finder-chip.on { background: linear-gradient(#ffe58a, #f2b42a); border-color: #8a5414; }
+.finder-pop select { font: inherit; font-size: 12px; padding: 3px 4px; border-radius: 8px; border: 1.5px solid #c9a25a; background: #fffaf0; color: #3b2712; }
+.finder-found {
+  position: absolute; left: 50%; top: 8px; transform: translateX(-50%); z-index: 3400;
+  padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 800;
+  color: #4a2c12; background: linear-gradient(#fff6df, #f6e1b0); border: 2px solid #d9a441;
+  pointer-events: none;
+}
+@media (max-height: 460px) {
+  .finder-pop { padding: 5px 8px; bottom: 6px; }
+  .finder-pop .detail-title { margin-bottom: 2px; }
+  .activity-panel { width: min(240px, calc(100% - 16px)); }
+  .detail-pop { top: 4px; }
 }
