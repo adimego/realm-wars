@@ -206,6 +206,8 @@ export interface GameState {
   marches: March[];
   sieges: Siege[];
   reports: Report[];
+  /** Ids of reports the player has already viewed on the Reports screen (unread badge tracking). */
+  reportsSeenIds?: string[];
   speedups: number; // total speedup minutes in inventory
   materials: number;
   medals: number;

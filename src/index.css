@@ -895,3 +895,31 @@ html, body, #root { background: var(--oak-deep); }
 .panel.target-sheet .troop-row > span { width: auto !important; white-space: nowrap; flex: 0 0 auto; }
 .panel.target-sheet .troop-row input[type=range] { flex: 1 1 auto; min-width: 60px; }
 .panel.target-sheet .troop-row input[type=number] { flex: 0 0 auto; }
+
+/* ---------- Reports: unread badge on the nav button + NEW tag on freshly viewed reports ---------- */
+.report-badge {
+  top: -7px; right: 6px;
+  min-width: 18px; height: 18px; padding: 0 4px;
+  display: inline-flex; align-items: center; justify-content: center;
+  box-sizing: border-box;
+  border-radius: 9px;
+  font-size: 11px; font-weight: 900; line-height: 1;
+  color: #fff6df;
+  background: linear-gradient(180deg, #d8453a, #9e1f1a);
+  border: 1.5px solid #f0c451;
+  box-shadow: 0 1px 3px rgba(20, 8, 2, .6), inset 0 1px 0 rgba(255, 220, 180, .35);
+  pointer-events: none;
+  z-index: 3;
+}
+.report-new {
+  display: inline-block; margin-right: 6px; padding: 0 6px;
+  border-radius: 8px; font-size: 10px; font-weight: 900; letter-spacing: .04em;
+  vertical-align: 1px;
+  color: #fff6df;
+  background: linear-gradient(180deg, #d8453a, #9e1f1a);
+  border: 1px solid #c99a3a;
+}
+.card.report.unread { box-shadow: inset 3px 0 0 #c8322a, 0 2px 6px rgba(60, 30, 8, .18); }
+@media (max-height: 430px) and (orientation: landscape) {
+  .report-badge { top: -6px; right: 4px; min-width: 16px; height: 16px; font-size: 10px; }
+}

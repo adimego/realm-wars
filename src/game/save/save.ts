@@ -2,6 +2,7 @@ import type { GameState } from '../sim/types';
 import { newGame, tick, sanitizeMapPlacement, migrateMonsterRoster, migrateResearchTree, migrateHuntProgress, ensureProgressiveApexBosses } from '../sim/engine';
 import { migrateTutorial } from '../sim/tutorial';
 import { migrateCityBuildings } from '../sim/city';
+import { migrateReportsSeen } from '../sim/reports';
 
 export const SAVE_KEY = 'realm-wars-save-v1';
 
@@ -26,6 +27,9 @@ export function loadGame(storage: StorageLike, now: number): { state: GameState;
   const raw = storage.getItem(SAVE_KEY);
   const s = raw ? deserialize(raw) : null;
   if (!s) return { state: newGame(now), offlineMs: 0, fresh: true };
+  // Saves made before the unread-report badge: existing reports count as already read.
+  // Must run before the offline catch-up so reports that arrived while away show as new.
+  migrateReportsSeen(s);
   const offlineMs = Math.max(0, now - s.lastTick);
   tick(s, now);
   // Older saves may have castles/nodes/monsters in the river or stacked together.

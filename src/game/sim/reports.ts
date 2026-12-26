@@ -1,0 +1,30 @@
+import type { GameState, Report } from './types';
+
+/**
+ * Unread-report tracking for the Reports nav badge.
+ * `reportsSeenIds` holds the ids of reports the player has viewed. Saves made before this field
+ * existed are migrated by treating every report already present as seen, so old reports are not
+ * suddenly flagged unread (reports that arrive during the offline catch-up afterwards are new).
+ */
+export function migrateReportsSeen(s: GameState): void {
+  if (!Array.isArray(s.reportsSeenIds)) s.reportsSeenIds = s.reports.map((r) => r.id);
+}
+
+export function unreadReports(s: GameState): Report[] {
+  if (!Array.isArray(s.reportsSeenIds)) return [];
+  const seen = new Set(s.reportsSeenIds);
+  return s.reports.filter((r) => !seen.has(r.id));
+}
+
+export function unreadReportCount(s: GameState): number {
+  return unreadReports(s).length;
+}
+
+/** Mark every current report as read. Returns true if anything changed. */
+export function markReportsSeen(s: GameState): boolean {
+  const ids = s.reports.map((r) => r.id);
+  const prev = s.reportsSeenIds;
+  if (Array.isArray(prev) && prev.length === ids.length && prev.every((id, i) => id === ids[i])) return false;
+  s.reportsSeenIds = ids;
+  return true;
+}

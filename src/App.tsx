@@ -8,6 +8,7 @@ import {
   computeGatherCarryCapacity, gatherYield, unitCarry, selectTroopsForCarry, gatherDurationMs, troopCount, type SpeedupTarget, type MarchRequest,
   constructLockReason, researchLockReason,
 } from './game/sim/engine';
+import { unreadReports, markReportsSeen } from './game/sim/reports';
 import {
   getBuildingUpgradeEffects, tradeResources, marketRate, marketReceive, MARKET_TRADE_AMOUNT, warehouseProtection,
   incomingThreats, watchtowerIntelLabel, BOUNTIES, bountyRewards, claimBounty, gearCosts, smithyDiscount,
@@ -47,6 +48,8 @@ export default function App() {
   const [panel, setPanel] = useState<Panel>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [now, setNow] = useState(Date.now());
+  // Reports that were unread when the Reports screen was opened (highlighted on that visit).
+  const [freshReportIds, setFreshReportIds] = useState<Set<string>>(() => new Set());
   const [focusReq, setFocusReq] = useState<{ x: number; y: number; n: number } | null>(null);
   const screenRef = useRef<Screen>('city');
   screenRef.current = screen;
@@ -85,9 +88,16 @@ export default function App() {
   }, [notify]);
 
   const p = playerTown(state);
+  const unreadList = unreadReports(state);
+  const unreadCount = unreadList.length;
   const unclaimed = state.quests.filter((q) => !q.claimed && q.progress >= q.goal).length;
   const incoming = state.sieges.filter((g) => p.siegeId === g.id).length;
   const threats = incomingThreats(state);
+
+  // Reports that arrive while the player is viewing the Reports screen count as read (and stay read after reload).
+  useEffect(() => {
+    if (screen === 'reports' && markReportsSeen(stateRef.current)) saveGame(localStorage, stateRef.current);
+  });
 
   const tut = state.tutorial;
   const tutOn = !!tut?.active;
@@ -139,7 +149,7 @@ export default function App() {
         {screen === 'map' && <MapView s={state} now={now} openTarget={(targetId, targetType) => setPanel({ kind: 'march', targetId, targetType })} act={act} highlightId={mapHighlightId} focusReq={focusReq} />}
         {screen === 'heroes' && <HeroesScreen s={state} act={act} />}
         {screen === 'quests' && <QuestsScreen s={state} act={act} />}
-        {screen === 'reports' && <ReportsScreen s={state} />}
+        {screen === 'reports' && <ReportsScreen s={state} unreadIds={freshReportIds} />}
         {tutOn && !panel && (
           <TutorialBanner
             s={state} screen={screen}
@@ -175,10 +185,18 @@ export default function App() {
       </div>
       <div className="navbar">
         {([['city', '🏰 City'], ['map', '🗺️ World Map'], ['heroes', '🦸 Heroes'], ['quests', '📜 Quests'], ['reports', '📋 Reports']] as [Screen, string][]).map(([id, label]) => (
-          <button key={id} data-nav={id} className={'navbtn' + (screen === id ? ' active' : '') + (navHighlight.includes(id) ? ' tutorial-pulse' : '')} onClick={() => { setScreen(id); screenRef.current = id; syncTutorialProgress(stateRef.current, id); force((x) => x + 1); }}>
+          <button key={id} data-nav={id} className={'navbtn' + (screen === id ? ' active' : '') + (navHighlight.includes(id) ? ' tutorial-pulse' : '')} onClick={() => {
+            setScreen(id); screenRef.current = id;
+            if (id === 'reports') {
+              setFreshReportIds(new Set(unreadReports(stateRef.current).map((r) => r.id)));
+              if (markReportsSeen(stateRef.current)) saveGame(localStorage, stateRef.current);
+            } else if (freshReportIds.size) setFreshReportIds(new Set());
+            syncTutorialProgress(stateRef.current, id); force((x) => x + 1);
+          }} aria-label={id === 'reports' && unreadCount > 0 ? 'Reports, ' + unreadCount + ' new' : undefined}>
             {label}
             {id === 'quests' && unclaimed > 0 && <span className="badge">{unclaimed}</span>}
             {id === 'city' && incoming > 0 && <span className="badge">!</span>}
+            {id === 'reports' && unreadCount > 0 && <span className="badge report-badge" aria-hidden="true">{unreadCount > 9 ? '9+' : unreadCount}</span>}
           </button>
         ))}
       </div>
@@ -1341,13 +1359,13 @@ function QuestsScreen({ s, act }: { s: GameState; act: Act }) {
   );
 }
 
-function ReportsScreen({ s }: { s: GameState }) {
+function ReportsScreen({ s, unreadIds }: { s: GameState; unreadIds: Set<string> }) {
   return (
     <div className="list-screen">
       <h2>Battle & Hunt Reports</h2>
       {s.reports.map((r) => (
-        <div className={'card report' + (r.win === true ? ' win' : r.win === false ? ' loss' : '')} key={r.id}>
-          <div className="row between"><b>{r.title}</b><span className="muted">{new Date(r.at).toLocaleDateString()} {clock(r.at)}</span></div>
+        <div className={'card report' + (r.win === true ? ' win' : r.win === false ? ' loss' : '') + (unreadIds.has(r.id) ? ' unread' : '')} key={r.id}>
+          <div className="row between"><b>{unreadIds.has(r.id) && <span className="report-new">NEW</span>}{r.title}</b><span className="muted">{new Date(r.at).toLocaleDateString()} {clock(r.at)}</span></div>
           {r.lines.filter(Boolean).map((l, i) => <div key={i} style={{ fontSize: 13 }}>{l}</div>)}
         </div>
       ))}

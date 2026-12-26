@@ -415,6 +415,7 @@ export function newGame(now: number, seed = Math.floor(Math.random() * 1e9)): Ga
   ensureTierSpread(s);
   s.quests = makeQuests();
   report(s, 'info', 'Welcome to Realm Wars', ['Build up your castle, gather from resource nodes, hunt monsters with your hero, and lay siege to rival castles.', 'Speedups are earned only through play: hunts, quests and victories.'], now);
+  s.reportsSeenIds = s.reports.map((r) => r.id);
   return s;
 }
 
