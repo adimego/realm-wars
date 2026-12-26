@@ -279,3 +279,36 @@ export function minSpacing(a: MapPlaceKind, b: MapPlaceKind): number {
 
 /** Distance kept from the map edge so sprites stay fully on the map. */
 export const MAP_EDGE_MARGIN: Record<MapPlaceKind, number> = { castle: 120, other: 70 };
+
+// ---------- Kingdom zones (outer Frontier Rim -> Heartland -> inner Royal Core) ----------
+export type ZoneId = 1 | 2 | 3;
+export const ZONE_NAMES: Record<ZoneId, string> = { 1: 'Frontier Rim', 2: 'Heartland', 3: 'Royal Core' };
+/** Elliptical distance from the map centre, normalised so the edge midpoints are 1. */
+export function zoneDistance(x: number, y: number): number {
+  return Math.hypot((x - MAP_W / 2) / (MAP_W / 2), (y - MAP_H / 2) / (MAP_H / 2));
+}
+/** Royal Core: inside this elliptical distance. */
+export const ZONE_CORE_EDGE = 0.34;
+/** Heartland: between ZONE_CORE_EDGE and this distance; beyond it is the Frontier Rim. */
+export const ZONE_HEARTLAND_EDGE = 0.66;
+export function zoneAt(x: number, y: number): ZoneId {
+  const d = zoneDistance(x, y);
+  return d < ZONE_CORE_EDGE ? 3 : d < ZONE_HEARTLAND_EDGE ? 2 : 1;
+}
+/** Resource node tiers that appear in each zone. */
+export const ZONE_NODE_TIERS: Record<ZoneId, [number, number]> = { 1: [1, 2], 2: [2, 4], 3: [4, 5] };
+/** Regular monster levels that live in each zone. */
+export const ZONE_MONSTER_LEVELS: Record<ZoneId, [number, number]> = { 1: [1, 3], 2: [3, 7], 3: [6, 15] };
+
+export function zoneNodeTierRange(z: ZoneId): [number, number] { return ZONE_NODE_TIERS[z]; }
+
+/** Zones where a monster of this level (apex bosses included) belongs. */
+export function zonesForMonsterLevel(level: number, boss = false): ZoneId[] {
+  if (boss) return level <= 5 ? [2] : [3];
+  const out: ZoneId[] = [];
+  for (const z of [1, 2, 3] as ZoneId[]) {
+    const [lo, hi] = ZONE_MONSTER_LEVELS[z];
+    if (level >= lo && level <= hi) out.push(z);
+  }
+  return out.length ? out : [level < 3 ? 1 : 3];
+}

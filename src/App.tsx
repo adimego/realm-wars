@@ -7,7 +7,10 @@ import {
   marchSlots, energyMax, productionPerHour, travelMs, heroBusy, siegeWeight, MIN,
   computeGatherCarryCapacity, gatherYield, unitCarry, selectTroopsForCarry, gatherDurationMs, troopCount, estimateHuntOutcome, type SpeedupTarget, type MarchRequest,
   constructLockReason, researchLockReason,
+  landmarkBuffs, landmarkDef, landmarkDefenders, estimateLandmarkCapture, recallLandmarkGarrison, scoutLandmark,
+  troopCountOf, LANDMARK_TIER_NAMES,
 } from './game/sim/engine';
+import { zoneAt, ZONE_NAMES, ZONE_CORE_EDGE, ZONE_HEARTLAND_EDGE } from './game/config/world';
 import { unreadReports, markReportsSeen } from './game/sim/reports';
 import { claimableQuestCount, bestHuntSquad, bestAttackSquad, findNearestNode, findNearestMonster, energyTiming } from './game/sim/qol';
 import {
@@ -20,7 +23,7 @@ import {
   syncTutorialProgress, advanceTutorial, skipTutorial, restartTutorial, finishTutorial, tutorialNextAvailable, stepOneIsBarracks,
   nearestResourceNode, nearestTier1Monster, TUTORIAL_STEPS, TUTORIAL_REWARD,
 } from './game/sim/tutorial';
-import type { GameState, Troops, MarchKind, Node } from './game/sim/types';
+import type { GameState, Troops, MarchKind, Node, Landmark } from './game/sim/types';
 import { BUILDINGS, BUILDING_IDS, type BuildingId } from './game/config/buildings';
 import { UNITS, UNIT_IDS, UNIT_CLASS_NAMES, unitsOfClass, type UnitId, type UnitClass } from './game/config/units';
 import { HEROES, RESEARCH, RESEARCH_BRANCHES, researchInBranch, heroXpForLevel, type HeroId, type ResearchId, type ResearchBranch } from './game/config/heroes';
@@ -37,6 +40,7 @@ type Panel =
   | { kind: 'credits' }
   | { kind: 'settings' }
   | { kind: 'march'; targetId: string; targetType: 'node' | 'monster' | 'town' }
+  | { kind: 'landmark'; id: string }
   | { kind: 'speedups' }
   | null;
 
@@ -134,7 +138,7 @@ export default function App() {
         {RES.map((k) => (
           <button type="button" className="res" key={k} onClick={() => setDetail(k)} aria-label={k + ' details'} title={`${k}: ${Math.floor(p.resources[k])} / ${storageCap(p)} (+${Math.round(productionPerHour(p, k) * state.speed)}/h)`.replace('\u007f', '')}>
             <img src={asset(RES_ICON[k])} alt={k} />
-            <span>{fmt(p.resources[k])}<small>+{fmt(productionPerHour(p, k) * state.speed * (1 + cityHeroBonus(state, 'player').production))}/h</small></span>
+            <span>{fmt(p.resources[k])}<small>+{fmt(productionPerHour(p, k) * state.speed * (1 + cityHeroBonus(state, 'player').production) * (1 + landmarkBuffs(state, 'player').production))}/h</small></span>
           </button>
         ))}
         <button type="button" className="res" onClick={() => setDetail('energy')} aria-label="Energy details" title="Hero energy (used for hunts)">
@@ -152,7 +156,7 @@ export default function App() {
       </div>
       <div className="stage">
         {screen === 'city' && <CityView s={state} now={now} open={(id) => setPanel({ kind: 'building', id })} highlight={cityHighlight} threat={threats.length > 0} />}
-        {screen === 'map' && <MapView s={state} now={now} openTarget={(targetId, targetType) => setPanel({ kind: 'march', targetId, targetType })} act={act} highlightId={mapHighlight?.id ?? mapHighlightId} focusReq={focusReq} />}
+        {screen === 'map' && <MapView s={state} now={now} openTarget={(targetId, targetType) => setPanel(targetType === 'landmark' ? { kind: 'landmark', id: targetId } : { kind: 'march', targetId, targetType })} act={act} highlightId={mapHighlight?.id ?? mapHighlightId} focusReq={focusReq} />}
         {screen === 'heroes' && <HeroesScreen s={state} act={act} />}
         {screen === 'quests' && <QuestsScreen s={state} act={act} />}
         {screen === 'reports' && <ReportsScreen s={state} unreadIds={freshReportIds} />}
@@ -191,6 +195,7 @@ export default function App() {
         {incoming > 0 && screen !== 'city' && <div className="toast" style={{ top: 44, background: 'rgba(150,30,20,.92)' }}>Your castle is under siege!</div>}
 
         {panel?.kind === 'building' && <BuildingPanel s={state} now={now} id={panel.id} close={() => setPanel(null)} act={act} />}
+        {panel?.kind === 'landmark' && <LandmarkPanel s={state} now={now} id={panel.id} close={() => setPanel(null)} act={act} />}
         {panel?.kind === 'march' && <TargetPanel s={state} now={now} targetId={panel.targetId} targetType={panel.targetType} close={() => setPanel(null)} act={act} />}
         {panel?.kind === 'credits' && <CreditsModal close={() => setPanel(null)} />}
         {panel?.kind === 'speedups' && <SpeedupsModal s={state} now={now} close={() => setPanel(null)} act={act} />}
@@ -945,7 +950,7 @@ function RealmPanel({ s, now, act }: { s: GameState; now: number; act: Act }) {
 }
 
 // ---------------- World map ----------------
-type MapTargetType = 'node' | 'monster' | 'town';
+type MapTargetType = 'node' | 'monster' | 'town' | 'landmark';
 type OpenTarget = (id: string, type: MapTargetType) => void;
 
 /**
@@ -1016,10 +1021,100 @@ function townsSig(s: GameState) {
   return out;
 }
 
+/** Subtle painted parchment-gold dashed zone rings and labels (static, no filters). */
+const ZoneRings = memo(function ZoneRings() {
+  const cx = MAP_W / 2, cy = MAP_H / 2;
+  const ring = (edge: number) => ({ rx: (MAP_W / 2) * edge, ry: (MAP_H / 2) * edge });
+  const core = ring(ZONE_CORE_EDGE), heart = ring(ZONE_HEARTLAND_EDGE);
+  const label = (x: number, y: number, text: string) => (
+    <g>
+      <text x={x} y={y} textAnchor="middle" className="zone-label-halo">{text}</text>
+      <text x={x} y={y} textAnchor="middle" className="zone-label">{text}</text>
+    </g>
+  );
+  return (
+    <g className="zone-rings" pointerEvents="none">
+      <ellipse cx={cx} cy={cy} rx={heart.rx} ry={heart.ry} className="zone-ring" />
+      <ellipse cx={cx} cy={cy} rx={core.rx} ry={core.ry} className="zone-ring core" />
+      {label(cx, cy - core.ry + 46, 'ROYAL CORE')}
+      {label(cx, cy - heart.ry + 44, 'HEARTLAND')}
+      {label(cx, 64, 'FRONTIER RIM')}
+    </g>
+  );
+});
+
+function LandmarkEmblem({ lm }: { lm: Landmark }) {
+  const def = landmarkDef(lm);
+  const own = lm.owner === null ? 'neutral' : lm.owner === 'player' ? 'mine' : 'rival';
+  const banner = own === 'mine' ? '#2f6fc0' : own === 'rival' ? '#c8392a' : '#b9ad96';
+  const bannerEdge = own === 'mine' ? '#1b4f80' : own === 'rival' ? '#7a1f10' : '#6e6048';
+  const size = def.tier === 'citadel' ? 104 : def.tier === 'sanctum' ? 90 : 78;
+  return (
+    <svg width={size} height={size} viewBox="0 0 100 100" className="landmark-emblem" aria-hidden="true">
+      {/* banner behind the monument */}
+      <path d="M50 4 L84 12 L84 44 L50 36 L16 44 L16 12 Z" fill={banner} stroke={bannerEdge} strokeWidth={3} strokeLinejoin="round" />
+      <path d="M50 4 L50 36" stroke={bannerEdge} strokeWidth={2} opacity={0.5} />
+      {/* stone plinth */}
+      <ellipse cx={50} cy={88} rx={36} ry={9} fill="#6f6454" stroke="#3e3428" strokeWidth={2.5} />
+      <rect x={22} y={76} width={56} height={12} rx={3} fill="#a89a82" stroke="#3e3428" strokeWidth={2.5} />
+      {def.tier === 'shrine' && (
+        <>
+          <rect x={40} y={40} width={20} height={38} fill="#d8cdb6" stroke="#4a3d2c" strokeWidth={2.5} />
+          <path d="M32 40 L50 22 L68 40 Z" fill="#e9c25a" stroke="#7a5410" strokeWidth={2.5} strokeLinejoin="round" />
+          <circle cx={50} cy={54} r={5} fill={banner} stroke="#4a3d2c" strokeWidth={1.5} />
+        </>
+      )}
+      {def.tier === 'sanctum' && (
+        <>
+          <rect x={30} y={38} width={40} height={40} fill="#cfc3ab" stroke="#4a3d2c" strokeWidth={2.5} />
+          <path d="M28 38 L28 28 L36 28 L36 33 L44 33 L44 28 L56 28 L56 33 L64 33 L64 28 L72 28 L72 38 Z" fill="#b8aa90" stroke="#4a3d2c" strokeWidth={2.5} strokeLinejoin="round" />
+          <path d="M44 78 L44 60 Q50 52 56 60 L56 78 Z" fill="#4a3420" stroke="#2c1d10" strokeWidth={2} />
+        </>
+      )}
+      {def.tier === 'citadel' && (
+        <>
+          <rect x={26} y={36} width={48} height={42} fill="#d6c7a6" stroke="#4a3d2c" strokeWidth={2.5} />
+          <rect x={18} y={30} width={14} height={48} fill="#c4b492" stroke="#4a3d2c" strokeWidth={2.5} />
+          <rect x={68} y={30} width={14} height={48} fill="#c4b492" stroke="#4a3d2c" strokeWidth={2.5} />
+          <path d="M16 30 L25 18 L34 30 Z M66 30 L75 18 L84 30 Z" fill="#b8412f" stroke="#5e1c12" strokeWidth={2} strokeLinejoin="round" />
+          <path d="M40 78 L40 58 Q50 48 60 58 L60 78 Z" fill="#4a3420" stroke="#2c1d10" strokeWidth={2} />
+          <path d="M42 30 L46 22 L50 28 L54 22 L58 30 Z" fill="#f2c43a" stroke="#7a5410" strokeWidth={1.8} strokeLinejoin="round" />
+        </>
+      )}
+      <text x={50} y={30} textAnchor="middle" fontSize={def.tier === 'citadel' ? 0 : 0}>{''}</text>
+    </svg>
+  );
+}
+
+const MapLandmarks = memo(function MapLandmarks({ s, highlightId, open }: { s: GameState; highlightId?: string | null; open: OpenTarget }) {
+  return (
+    <>
+      {(s.landmarks ?? []).map((lm) => {
+        const def = landmarkDef(lm);
+        const own = lm.owner === null ? 'neutral' : lm.owner === 'player' ? 'mine' : 'rival';
+        const holder = own === 'mine' ? 'You' : own === 'rival' ? 'Rival' : 'Neutral';
+        return (
+          <button key={lm.id} className={'map-obj landmark lm-' + own + (highlightId === lm.id ? ' tutorial-target' : '')} style={{ left: lm.x, top: lm.y, zIndex: 100 + Math.round(lm.y) }} onClick={() => open(lm.id, 'landmark')} aria-label={def.name + ', held by ' + holder}>
+            <LandmarkEmblem lm={lm} />
+            <span className="tag landmark-tag"><b>{def.icon} {def.name}</b><small>{holder} · {def.buffText}</small></span>
+          </button>
+        );
+      })}
+    </>
+  );
+}, (a, b) => a.open === b.open && landmarksSig(a.s, a.highlightId) === landmarksSig(b.s, b.highlightId));
+
+function landmarksSig(s: GameState, highlightId?: string | null) {
+  let out = highlightId ?? '';
+  for (const lm of s.landmarks ?? []) out += '+' + lm.id + ',' + lm.x + ',' + lm.y + ',' + (lm.owner ?? 'n');
+  return out;
+}
+
 /** March routes and siege rings. Only re-rendered when a route, owner or phase changes. */
 const MapRoutes = memo(function MapRoutes({ s }: { s: GameState }) {
   return (
     <svg className="map-svg" width={MAP_W} height={MAP_H}>
+      <ZoneRings />
       {s.marches.map((m) => {
         if (m.phase === 'gathering' || m.phase === 'besieging') return null;
         const mine = m.owner === 'player';
@@ -1143,6 +1238,7 @@ function MapView({ s, now, openTarget, act, highlightId, focusReq }: { s: GameSt
           <MapNodes s={s} highlightId={found?.id ?? highlightId} open={open} />
           <MapMonsters s={s} highlightId={found?.id ?? highlightId} open={open} />
           <MapTowns s={s} open={open} />
+          <MapLandmarks s={s} highlightId={found?.id ?? highlightId} open={open} />
           {s.marches.map((m) => {
             const f = m.phase === 'gathering' || m.phase === 'besieging' ? 1 : Math.max(0, Math.min(1, (now - m.departAt) / Math.max(1, m.arriveAt - m.departAt)));
             const x = m.sx + (m.tx - m.sx) * f, y = m.sy + (m.ty - m.sy) * f;
@@ -1167,6 +1263,7 @@ function MapView({ s, now, openTarget, act, highlightId, focusReq }: { s: GameSt
         ))}
         {s.sieges.filter((g) => g.attacker === 'player').map((g) => <div className="queue-chip" key={g.id}>🔥 Sieging · {dur(g.endsAt - now)}</div>)}
       </div>
+      <LandmarkBuffPill s={s} />
       {found && <div className="finder-found" key={found.id + found.label}>🔍 {found.label}</div>}
       {finderOpen && (
         <MapFinder s={s} close={() => setFinderOpen(false)} onFind={(hit, what) => {
@@ -1218,6 +1315,7 @@ function TargetPanel({ s, now, targetId, targetType, close, act }: { s: GameStat
   const townSiege = town?.siegeId ? s.sieges.find((g) => g.id === town.siegeId) : undefined;
   return (
     <Modal title={title} close={close} icon={icon} className="target-sheet">
+      <div className="mon-meta row"><span className={'pill zone-pill zone-' + zoneAt(pos.x, pos.y)}>🗺️ {ZONE_NAMES[zoneAt(pos.x, pos.y)]}</span></div>
       {node && <p>Resources left: <b>{fmt(node.amount)}</b> / {fmt(node.maxAmount)}. {node.gathererMarchId ? 'Someone is gathering here.' : 'Unoccupied.'}</p>}
       {mon && (() => {
         const tier = mon.tier ?? tierForLevel(mon.level);
@@ -1324,6 +1422,109 @@ function TargetPanel({ s, now, targetId, targetType, close, act }: { s: GameStat
           {town && !mine && <p className="muted">A siege needs siege engines or a commander hero and takes at least 20 minutes. The defender can sally or call for aid.</p>}
         </>
       )}
+      <span style={{ display: 'none' }}>{now}</span>
+    </Modal>
+  );
+}
+
+
+function holderLabel(lm: Landmark): string {
+  return lm.owner === null ? 'Neutral' : lm.owner === 'player' ? 'You' : 'Rival Lord';
+}
+
+function LandmarkPanel({ s, now, id, close, act }: { s: GameState; now: number; id: string; close: () => void; act: Act }) {
+  const p = playerTown(s);
+  const lm = (s.landmarks ?? []).find((l) => l.id === id);
+  const unlocked = s.heroes.filter((h) => h.unlocked);
+  const mine = lm?.owner === 'player';
+  const [troops, setTroops] = useState<Troops>(() => ({}));
+  const [hero, setHero] = useState<HeroId | null>(unlocked.find((h) => !heroBusy(s, 'player', h.id))?.id ?? null);
+  if (!lm) return null;
+  const def = landmarkDef(lm);
+  const own = lm.owner === null ? 'neutral' : mine ? 'mine' : 'rival';
+  const d = landmarkDefenders(lm);
+  const chosen: Troops = {};
+  for (const u of UNIT_IDS) if ((troops[u] ?? 0) > 0) chosen[u] = troops[u];
+  const dist = Math.hypot(lm.x - p.x, lm.y - p.y);
+  const travel = travelMs(s, 'player', dist, chosen, hero ? s.heroes.find((h) => h.id === hero) : undefined);
+  const z = zoneAt(lm.x, lm.y);
+  const hidden = own === 'rival' && !lm.scouted;
+  const action: 'capture' | 'reinforce' = mine ? 'reinforce' : 'capture';
+  const send = () => {
+    const err = act((st, t) => startMarch(st, 'player', { kind: action, targetId: lm.id, troops: chosen, heroId: hero }, t), action === 'capture' ? 'Capture march departed' : 'Reinforcements departed');
+    if (!err) close();
+  };
+  const inbound = s.marches.filter((m) => m.targetId === lm.id && m.phase === 'outbound' && m.owner !== 'player');
+  const myInbound = s.marches.filter((m) => m.targetId === lm.id && m.phase === 'outbound' && m.owner === 'player');
+  const stationed = troopCountOf(lm.garrison);
+  return (
+    <Modal title={def.name} close={close} className="target-sheet landmark-sheet">
+      <div className="mon-meta row">
+        <span className={'pill zone-pill zone-' + z}>🗺️ {ZONE_NAMES[z]}</span>
+        <span className="pill lm-tier">{LANDMARK_TIER_NAMES[def.tier]}</span>
+        <span className={'pill holder-' + own}>Holder: {holderLabel(lm)}</span>
+      </div>
+      <div className="card lm-buff"><b>Realm-wide buff while held:</b> {def.buffText}{mine ? <span className="lm-active"> · Active for your realm</span> : null}</div>
+      <div className="card">
+        {hidden ? (
+          <div className="row between"><span>Garrison: <b>unknown</b> <span className="muted">(held by a rival lord)</span></span>
+            <button className="btn small blue" onClick={() => act((st) => scoutLandmark(st, lm.id), '🔭 Garrison scouted')}>🔭 Scout</button></div>
+        ) : (
+          <>
+            <div>Garrison power: <b>{fmt(d.troops ? Object.entries(d.troops).reduce((a, [u, n]) => a + (n ?? 0) * UNITS[u as UnitId].defense, 0) : 0)}</b> · {troopCountOf(d.troops)} troops{d.watch ? ' (small local watch)' : ''}</div>
+            <div className="muted">{UNIT_IDS.filter((u) => (d.troops[u] ?? 0) > 0).map((u) => `${d.troops[u]} ${UNITS[u].name}`).join(', ') || 'No defenders'}</div>
+            {mine && <div className="muted">{stationed > 0 ? `Your stationed garrison: ${stationed} troops.` : 'No troops stationed — a small local watch holds it for you until defeated.'}</div>}
+            {lm.owner === null && <div className="muted lm-regen-note">Neutral garrison slowly recovers.</div>}
+          </>
+        )}
+        {inbound.length > 0 && <div className="lm-inbound">⚠️ {inbound.length} rival march{inbound.length > 1 ? 'es' : ''} heading here</div>}
+        {myInbound.length > 0 && <div className="muted">Your march is on the way ({dur(myInbound[0].arriveAt - now)}).</div>}
+      </div>
+      <div className="card troop-card">
+        <b>{mine ? 'Troops to reinforce' : 'Troops'}</b>
+        {!UNIT_IDS.some((u) => (p.troops[u] ?? 0) > 0) && <div className="muted" style={{ marginTop: 4 }}>You have no troops at home. Train some in the Barracks first.</div>}
+        {UNIT_IDS.filter((u) => (p.troops[u] ?? 0) > 0).map((u) => (
+          <div className="row troop-row" key={u} style={{ marginTop: 4 }}>
+            <span style={{ width: 110 }}>{UNITS[u].name} <span className="muted">/{p.troops[u]}</span></span>
+            <input type="range" min={0} max={p.troops[u]} value={Math.min(troops[u] ?? 0, p.troops[u] ?? 0)} onChange={(e) => setTroops({ ...troops, [u]: +e.target.value })} />
+            <input type="number" min={0} max={p.troops[u]} value={Math.min(troops[u] ?? 0, p.troops[u] ?? 0)} onChange={(e) => setTroops({ ...troops, [u]: Math.max(0, Math.min(p.troops[u] ?? 0, Math.floor(+e.target.value || 0))) })} />
+          </div>
+        ))}
+        {!mine && (() => {
+          const est = estimateLandmarkCapture(s, lm, chosen, hero);
+          const pw = (v: number) => Math.round(v).toLocaleString('en-US');
+          return (
+            <div className={'hunt-odds tone-' + est.tone} aria-live="polite">
+              <div className="hunt-odds-head"><b>{est.label}</b></div>
+              <div className="hunt-odds-sub">{[`Your attack power: ${pw(est.playerPower)} vs Garrison: ${hidden ? '?' : pw(est.defenderPower)}`, est.heroName ? `Hero: ${est.heroName}` : 'No hero selected', est.tip].join(' · ')}</div>
+            </div>
+          );
+        })()}
+        <div className="row" style={{ marginTop: 6 }}>
+          <button className="btn small gold" onClick={() => { const all: Troops = {}; for (const u of UNIT_IDS) if (p.troops[u]) all[u] = p.troops[u]; setTroops(all); }}>All</button>
+          <button className="btn small gold" onClick={() => setTroops({})}>None</button>
+          {!mine && <button className="btn small best-squad" title="Pick your strongest free hero and all available troops" onClick={() => { const b = bestAttackSquad(s); setHero(b.heroId); setTroops(b.troops); }}>⭐ Best Squad</button>}
+        </div>
+      </div>
+      <div className="card hero-pick">
+        <b>Hero</b>
+        <div className="row" style={{ marginTop: 4 }}>
+          <button aria-pressed={hero === null} className={'btn small' + (hero === null ? '' : ' gold')} onClick={() => setHero(null)}>No hero</button>
+          {unlocked.map((h) => (
+            <button key={h.id} aria-pressed={hero === h.id} className={'btn small' + (hero === h.id ? '' : ' gold')} disabled={heroBusy(s, 'player', h.id)} onClick={() => setHero(h.id)}>
+              {HEROES[h.id].name} Lv{h.level}{heroBusy(s, 'player', h.id) ? ' (busy)' : ''}
+            </button>
+          ))}
+        </div>
+        <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>Your hero returns home after the march; surviving troops stay as the garrison.</div>
+      </div>
+      <p className="muted">Travel time: about {dur(travel)} · March slots {s.marches.filter((m) => m.owner === 'player' && m.phase !== 'returning').length + s.sieges.filter((g) => g.attacker === 'player').length}/{marchSlots(s, 'player')}</p>
+      {mine && <p className="muted lm-recall-note">Recall Garrison sends your stationed troops home. You keep the landmark: a small local watch holds it until an enemy defeats it.</p>}
+      <div className="row target-actions">
+        {!mine && <button className="btn red" onClick={send}>⚔️ {lm.owner === null ? 'Capture' : 'Attack'}</button>}
+        {mine && <button className="btn blue" onClick={send}>Reinforce</button>}
+        {mine && <button className="btn gold" disabled={stationed === 0} onClick={() => act((st, t) => recallLandmarkGarrison(st, 'player', lm.id, t), 'Garrison recalled — heading home')}>Recall Garrison</button>}
+      </div>
       <span style={{ display: 'none' }}>{now}</span>
     </Modal>
   );
@@ -1447,6 +1648,7 @@ function CreditsModal({ close }: { close: () => void }) {
 function marchTargetName(s: GameState, m: GameState['marches'][number]): string {
   if (m.targetType === 'node') { const n = s.nodes.find((x) => x.id === m.targetId); return n ? NODE_NAMES[n.kind] + ' Lv ' + n.tier : 'Resource node'; }
   if (m.targetType === 'monster') { const n = s.monsters.find((x) => x.id === m.targetId); return n ? n.name + ' Lv ' + n.level : 'Monster'; }
+  if (m.targetType === 'landmark') { const l = (s.landmarks ?? []).find((x) => x.id === m.targetId); return l ? landmarkDef(l).name : 'Landmark'; }
   const t = s.towns.find((x) => x.id === m.targetId);
   return t ? t.name : 'Castle';
 }
@@ -1550,7 +1752,8 @@ function ResourceDetail({ s, now, which, close }: { s: GameState; now: number; w
     const total = productionPerHour(p, which) * s.speed * (1 + heroProd);
     const tech = which === 'food' ? 'farming' : which === 'wood' ? 'forestry' : 'masonry';
     const techLvl = rlvl(p.research, tech);
-    const base = lvl > 0 ? total / ((1 + 0.10 * techLvl) * (p.siegeId ? SIEGE.besiegedProduction : 1)) : 0;
+    const lmProd = landmarkBuffs(s, 'player').production;
+    const base = lvl > 0 ? total / ((1 + 0.10 * techLvl) * (1 + lmProd) * (p.siegeId ? SIEGE.besiegedProduction : 1)) : 0;
     const cap = storageCap(p);
     const prot = warehouseProtection(p);
     const name = which[0].toUpperCase() + which.slice(1);
@@ -1565,6 +1768,7 @@ function ResourceDetail({ s, now, which, close }: { s: GameState; now: number; w
         {p.siegeId && <div className="detail-row"><span>Under siege</span><b>×{SIEGE.besiegedProduction}</b></div>}
         {s.speed !== 1 && <div className="detail-row"><span>World speed</span><b>×{s.speed}</b></div>}
         {heroProd > 0 && <div className="detail-row"><span>Hero skills (at home)</span><b>+{+(heroProd * 100).toFixed(1)}%</b></div>}
+        {landmarkBuffs(s, 'player').production > 0 && <div className="detail-row"><span>Landmarks held</span><b>+{Math.round(landmarkBuffs(s, 'player').production * 100)}%</b></div>}
         <div className="detail-row total"><span>Total production</span><b>+{fmt(total)}/h</b></div>
         {p.resources[which] >= cap && <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>Storage is full — upgrade the Castle to store more.</div>}
       </>
@@ -1577,6 +1781,29 @@ function ResourceDetail({ s, now, which, close }: { s: GameState; now: number; w
         <div className="detail-title">{icon}<b>{title}</b><button type="button" className="detail-close" onClick={close} aria-label="Close">✕</button></div>
         {body}
       </div>
+    </div>
+  );
+}
+
+function LandmarkBuffPill({ s }: { s: GameState }) {
+  const [open, setOpen] = useState(false);
+  const held = (s.landmarks ?? []).filter((l) => l.owner === 'player');
+  return (
+    <div className="lm-buffs" onPointerDown={(e) => e.stopPropagation()}>
+      <button type="button" className={'lm-buff-pill' + (open ? ' on' : '')} aria-expanded={open} onClick={() => setOpen((o) => !o)} title="Landmark buffs">
+        ⚑ {held.length}/{(s.landmarks ?? []).length} landmarks
+      </button>
+      {open && (
+        <div className="lm-buff-pop" role="dialog" aria-label="Landmark buffs">
+          <div className="detail-title"><span>⚑</span><b>Landmark buffs</b><button type="button" className="detail-close" onClick={() => setOpen(false)} aria-label="Close">✕</button></div>
+          {(s.landmarks ?? []).map((lm) => {
+            const def = landmarkDef(lm);
+            const holder = lm.owner === null ? 'Neutral' : lm.owner === 'player' ? 'You' : 'Rival Lord';
+            return <div key={lm.id} className={'detail-row' + (lm.owner === 'player' ? ' lm-held' : '')}><span>{def.icon} {def.name}<br /><small className="muted">{def.buffText}</small></span><b>{holder}</b></div>;
+          })}
+          {held.length === 0 && <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>Capture Shrines, Sanctums or the Sovereign Citadel to gain realm-wide buffs.</div>}
+        </div>
+      )}
     </div>
   );
 }
@@ -1617,7 +1844,21 @@ function MapFinder({ s, onFind, close }: { s: GameState; onFind: (hit: { id: str
           <button type="button" className="btn small" onClick={() => { const m = findNearestMonster(s, { level: monLevel }); onFind(m ? { id: m.id, x: m.x, y: m.y, label: m.name + ' Lv ' + m.level } : null, 'monster'); }}>Find monster</button>
         </div>
       </div>
-      <div className="muted" style={{ fontSize: 11 }}>Nearest to your castle.</div>
+      <div className="finder-sec">
+        <div className="finder-label">Landmarks</div>
+        <div className="row finder-landmarks">
+          {(s.landmarks ?? []).map((lm) => {
+            const def = landmarkDef(lm);
+            const holder = lm.owner === null ? 'Neutral' : lm.owner === 'player' ? 'You' : 'Rival';
+            return (
+              <button type="button" key={lm.id} className={'finder-chip lm-chip lm-' + (lm.owner === null ? 'neutral' : lm.owner === 'player' ? 'mine' : 'rival')} title={def.buffText} onClick={() => onFind({ id: lm.id, x: lm.x, y: lm.y, label: def.name + ' · ' + holder }, 'landmark')}>
+                {def.icon} {def.name.replace('Shrine of ', '').replace('The ', '')}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+      <div className="muted" style={{ fontSize: 11 }}>Nearest to your castle. Landmark chips jump straight to that landmark.</div>
     </div>
   );
 }

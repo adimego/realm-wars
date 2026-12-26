@@ -1,5 +1,5 @@
 import type { GameState } from '../sim/types';
-import { newGame, tick, sanitizeMapPlacement, migrateMonsterRoster, migrateResearchTree, migrateHuntProgress, ensureProgressiveApexBosses, migrateMonsterRoam, migrateHeroesGear } from '../sim/engine';
+import { newGame, tick, sanitizeMapPlacement, migrateMonsterRoster, migrateResearchTree, migrateHuntProgress, ensureProgressiveApexBosses, migrateMonsterRoam, migrateHeroesGear, migrateLandmarks } from '../sim/engine';
 import { migrateTutorial } from '../sim/tutorial';
 import { migrateCityBuildings } from '../sim/city';
 import { migrateReportsSeen } from '../sim/reports';
@@ -49,6 +49,8 @@ export function loadGame(storage: StorageLike, now: number): { state: GameState;
   migrateMonsterRoam(s, now);
   // Saves made before hero skills, 6-slot gear and rival bot heroes.
   migrateHeroesGear(s);
+  // Saves made before kingdom landmarks: place the 7 landmarks on open ground (after placement fixes).
+  migrateLandmarks(s);
   return { state: s, offlineMs, fresh: false };
 }
 

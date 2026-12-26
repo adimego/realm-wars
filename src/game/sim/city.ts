@@ -7,6 +7,7 @@ import { HEROES, GEAR_MATERIAL_COST, GEAR_GOLD_COST, RESEARCH, RESEARCH_IDS, her
 import { MARCH, SIEGE } from '../config/world';
 import { researchProductionMult, researchMarchSlotBonus, researchHospitalCapMult, researchEnergyBonus } from '../config/research';
 import type { GameState, Town, Res, Troops, CityFeatures, Hero } from './types';
+import { landmarkBuffs, landmarksOf } from './landmarks';
 
 const MIN = 60_000;
 const RES_KEYS: (keyof Res)[] = ['food', 'wood', 'stone', 'gold'];
@@ -71,6 +72,8 @@ export interface IncomingThreat {
   troops: Troops;
   troopCount: number;
   heroName: string | null;
+  /** Set when the march targets a landmark the player holds instead of the castle. */
+  landmarkId?: string;
 }
 
 /** Enemy marches heading for the player's castle, plus sieges already underway. */
@@ -83,6 +86,12 @@ export function incomingThreats(s: GameState): IncomingThreat[] {
     if (m.owner === 'player' || m.phase !== 'outbound' || m.targetType !== 'town' || m.targetId !== p.id) continue;
     if (m.kind !== 'attack' && m.kind !== 'siege' && m.kind !== 'scout') continue;
     out.push({ id: m.id, kind: m.kind, arriveAt: m.arriveAt, attackerName: nameOf(m.owner), troops: m.troops, troopCount: count(m.troops), heroName: m.heroId ? HEROES[m.heroId].name : null });
+  }
+  // Rival marches on landmarks the player holds.
+  const held = new Set(landmarksOf(s).filter((l) => l.owner === 'player').map((l) => l.id));
+  for (const m of s.marches) {
+    if (m.owner === 'player' || m.phase !== 'outbound' || m.targetType !== 'landmark' || !held.has(m.targetId)) continue;
+    out.push({ id: m.id, kind: 'attack', arriveAt: m.arriveAt, attackerName: nameOf(m.owner), troops: m.troops, troopCount: count(m.troops), heroName: m.heroId ? HEROES[m.heroId].name : null, landmarkId: m.targetId });
   }
   for (const g of s.sieges) {
     if (g.targetTownId !== p.id || g.attacker === 'player') continue;
@@ -121,7 +130,7 @@ export function tradeResources(s: GameState, give: keyof Res, get: keyof Res, am
 // ======================= Smithy =======================
 export function smithyDiscount(t: Town): number { return Math.min(0.4, 0.05 * lvlOf(t, 'smithy')); }
 export function gearCosts(s: GameState, toTier: number): { materials: number; gold: number } {
-  const d = smithyDiscount(playerTown(s));
+  const d = Math.min(0.6, smithyDiscount(playerTown(s)) + landmarkBuffs(s, 'player').forgeDiscount);
   const baseM = GEAR_MATERIAL_COST[toTier] ?? 0;
   const baseG = GEAR_GOLD_COST[toTier] ?? 0;
   return {

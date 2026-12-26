@@ -109,7 +109,7 @@ export interface Monster {
   roamAt?: number;
 }
 
-export type MarchKind = 'gather' | 'hunt' | 'attack' | 'siege' | 'reinforce' | 'scout';
+export type MarchKind = 'gather' | 'hunt' | 'attack' | 'siege' | 'reinforce' | 'scout' | 'capture';
 export type MarchPhase = 'outbound' | 'gathering' | 'returning' | 'besieging';
 
 export interface March {
@@ -119,7 +119,7 @@ export interface March {
   phase: MarchPhase;
   fromTownId: string;
   targetId: string;
-  targetType: 'node' | 'monster' | 'town';
+  targetType: 'node' | 'monster' | 'town' | 'landmark';
   sx: number; sy: number; // start
   tx: number; ty: number; // end
   departAt: number;
@@ -204,7 +204,31 @@ export interface CityFeatures {
   trialDailyAt: number[];
 }
 
+export type LandmarkKey = 'harvest' | 'forge' | 'valor' | 'wisdom' | 'iron' | 'fury' | 'citadel';
+export type LandmarkTier = 'shrine' | 'sanctum' | 'citadel';
+
+/** A capturable neutral landmark (Shrine, Sanctum or the Sovereign Citadel). */
+export interface Landmark {
+  id: string;
+  key: LandmarkKey;
+  x: number;
+  y: number;
+  /** null = Neutral; otherwise 'player' or a bot id. */
+  owner: string | null;
+  /** Troops stationed by the holder (or the Neutral Garrison while neutral). */
+  garrison: Troops;
+  /** Neutral garrison at full strength (regen target while neutral). */
+  neutralMax: Troops;
+  /** When a weakened neutral garrison next recovers some troops. */
+  regenAt: number | null;
+  capturedAt: number | null;
+  /** Rival-held garrisons stay hidden until the player scouts them. */
+  scouted?: boolean;
+}
+
 export interface GameState {
+  /** Capturable landmarks (absent in saves made before kingdom landmarks). */
+  landmarks?: Landmark[];
   /** Set once the research tree migration ran (older saves are migrated on load). */
   researchTreeV2?: boolean;
   /** City building features (absent in saves made before the 8 extra buildings). */
