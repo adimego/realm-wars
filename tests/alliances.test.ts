@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { inPlayerZone } from './homezone';
 import {
   newGame, tick, startMarch, playerTown, townOf, botIsAsleep, MIN,
 } from '../src/game/sim/engine';
@@ -298,7 +299,7 @@ describe('rallies', () => {
     const s = setup();
     foundWithAllies(s, ['bot1']);
     // a landmark the player's troops can reach without crossing an alliance-held gate
-    const lm = s.landmarks!.find((l) => l.owner === null && l.x >= 2400 && l.x < 4800 && l.y >= 3600)!;
+    const lm = s.landmarks!.find((l) => l.owner === null && inPlayerZone(s)(l))!;
     expect(launchRally(s, lm.id, { militia: 500, spearman: 200 }, 'warrior', 2, T0)).toBeNull();
     advance(s, 120 * MIN);
     expect(s.reports.some((r) => /Rally/.test(r.title))).toBe(true);

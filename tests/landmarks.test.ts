@@ -1,5 +1,6 @@
 let quadHits = 0;
 import { describe, it, expect } from 'vitest';
+import { inPlayerZone } from './homezone';
 import {
   newGame, tick, startMarch, playerTown, recallLandmarkGarrison, scoutLandmark, landmarkBuffs, landmarkDefenders, landmarkDef,
   buildingTimeMs, gatherDurationMs, marchSpeed, estimateLandmarkCapture, MIN,
@@ -52,7 +53,7 @@ describe('open-map spawning (kingdom zones removed)', () => {
     expect(outer / total).toBeGreaterThan(0.2);
   });
 
-  const homeZ = (e: { x: number; y: number }) => e.x >= 2400 && e.x < 4800 && e.y >= 3600;
+
   it('starts early monsters across the map with mostly Lv 1', () => {
     let lv1 = 0, regulars = 0, outer = 0;
     for (const seed of SEEDS) {
@@ -61,7 +62,7 @@ describe('open-map spawning (kingdom zones removed)', () => {
         expect(onMap(m)).toBe(true);
         expect(footprintOnBlocked(m.x, m.y, 'other')).toBe(false);
         if (Math.hypot((m.x - 1200) / 1200, (m.y - 900) / 900) > 0.34) outer++;
-        if (!m.boss && homeZ(m)) { regulars++; if (m.level === 1) lv1++; if (homeZ(m)) expect(m.level).toBeLessThanOrEqual(2); }
+        if (!m.boss && inPlayerZone(s)(m)) { regulars++; if (m.level === 1) lv1++; expect(m.level).toBeLessThanOrEqual(2); }
       }
     }
     expect(lv1 / regulars).toBeGreaterThan(0.5);
@@ -177,7 +178,7 @@ describe('capture, garrison and ownership', () => {
   it('a losing attack reduces the neutral garrison, which then slowly regenerates', () => {
     const s = newGame(T0, 3);
     strongPlayer(s);
-    const lm = s.landmarks!.find((l) => l.key !== 'citadel')!;
+    const lm = s.landmarks!.find((l) => l.key !== 'citadel' && inPlayerZone(s)(l))!;
     const pt = playerTown(s);
     lm.x = pt.x + 260; lm.y = pt.y + 40;
     const before = Object.values(lm.garrison).reduce((a, b) => a + (b ?? 0), 0);

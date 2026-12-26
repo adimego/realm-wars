@@ -7,7 +7,7 @@ import {
   palaceStatus, crownLeaderboard, claimMonarchChest, startPalacePreview, advancePalacePreview,
   strongholdById, strongholdDefenders, estimateStrongholdCapture, recallStronghold, scoutStronghold,
   palaceLockReason, towersHeldByAlliance, PHASE_NAMES, PALACE_BUFF_TEXT, GRAND_PALACE_ID,
-  landmarkDef, barrierTypeOf, BARRIER_GATE_LABEL,
+  landmarkDef, barrierTypeOf, BARRIER_GATE_LABEL, ZONE_RING_LABEL,
 } from '../game/sim/engine';
 import { ZONE_W, ZONE_H } from '../game/config/world';
 import { UNITS, UNIT_IDS, type UnitId } from '../game/config/units';
@@ -95,6 +95,7 @@ export function KingdomOverview({ s, onGo, close }: { s: GameState; onGo: (x: nu
           return (
             <button type="button" key={z.id} className={'ko-zone biome-' + z.key + (z.center ? ' center' : '') + (home === z.id ? ' home' : '')} onClick={() => { onGo(c.x, c.y); close(); }} aria-label={'Go to ' + z.name}>
               <b>{z.name}</b>
+              <small className={'ko-tier tier-' + z.ring}>{z.ring === 'corner' ? '① ' : z.ring === 'middle' ? '② ' : '③ '}{ZONE_RING_LABEL[z.ring]}</small>
               <small>{z.center ? '👑 ' : '⚑ '}{lm ? landmarkDef(lm).name : '—'}</small>
               <small className="ko-holder">{lm ? holderLabelOf(s, lm.owner) : ''}</small>
               {home === z.id && <span className="ko-you">🏰 You</span>}
@@ -108,6 +109,7 @@ export function KingdomOverview({ s, onGo, close }: { s: GameState; onGo: (x: nu
           return <span key={g.id} className={'ko-gate' + (g.kind === 'promised' ? ' promised' : '')} title={g.name + ': ' + holderLabelOf(s, g.owner)} style={{ left: mx + '%', top: my + '%', background: toneColor(ownerTone(s, g.owner)) }} />;
         })}
       </div>
+      <div className="ko-path" aria-label="Kingdom progression">① Corner Start → ② Middle Zone → ③ Promised Land</div>
       <div className="ko-legend"><span><i style={{ background: '#3f6fa8' }} />Your alliance</span><span><i style={{ background: '#2f8f8a' }} />Ally</span><span><i style={{ background: '#a8432f' }} />Rival</span><span><i style={{ background: '#b89a62' }} />Neutral</span></div>
       <div className="muted ko-palace">👑 Grand Palace: <b>{palace ? holderLabelOf(s, palace.owner) : 'Neutral'}</b> · dots are gates, colored by holder. Tap a zone to travel there.</div>
     </div>

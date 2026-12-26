@@ -487,7 +487,7 @@ export function newGame(now: number, seed = Math.floor(Math.random() * 1e9)): Ga
   // Landmarks are placed by the kingdom layout below (1 per outer zone + the Grand Palace).
   legacyZoneOnly = false;
   // Lay out the 9-zone kingdom: the starting realm moves into Southreach, gates, landmarks and rival zones are added.
-  ensureKingdom(s, now);
+  ensureKingdom(s, now, { newGame: true });
   s.quests = makeQuests();
   report(s, 'info', 'Welcome to Realm Wars', ['Build up your castle, gather from resource nodes, hunt monsters with your hero, and lay siege to rival castles.', 'Speedups are earned only through play: hunts, quests and victories.'], now);
   s.reportsSeenIds = s.reports.map((r) => r.id);

@@ -6,9 +6,12 @@ import {
   allianceKeyOf, MAP_W as _unused,
 } from '../src/game/sim/engine';
 import { MAP_W, MAP_H, ZONE_W, ZONE_H } from '../src/game/config/world';
+import { footprintOnBlocked, inStreamWater } from '../src/game/config/world';
 import { loadGame, saveGame, type StorageLike } from '../src/game/save/save';
 import { launchRally, allianceOf } from '../src/game/sim/alliances';
 import { toPreKingdom } from './prekingdom';
+import { playerZone } from './homezone';
+import { CORNER_START_ZONES, MIDDLE_ZONES } from '../src/game/sim/kingdom';
 
 const MIN = 60_000, HOUR = 60 * MIN;
 // Friday Dec 25, 2026 12:00 local
@@ -30,7 +33,7 @@ describe('9-zone kingdom grid', () => {
     expect(zoneAt(3600, 2700)).toBe(8);
     const s = newGame(FRI, 5);
     const p = playerTown(s);
-    expect(zoneAt(p.x, p.y)).toBe(5);
+    expect(CORNER_START_ZONES).toContain(zoneAt(p.x, p.y));
     for (const t of s.towns) expect(t.x >= 0 && t.x <= MAP_W && t.y >= 0 && t.y <= MAP_H).toBe(true);
   });
 
@@ -62,25 +65,57 @@ describe('9-zone kingdom grid', () => {
   });
 });
 
-describe('16 alliance-controlled gates', () => {
-  it('has exactly 16 gates, 3 per outer zone (2 outer-border + 1 Promised Land)', () => {
+describe('12 alliance-controlled gates (3-tier progression)', () => {
+  it('has exactly 12 gates: 8 outer-border gates between corners and middle zones + 4 centered Promised Land gates', () => {
     const s = newGame(FRI, 9);
     const gates = gatesOf(s);
-    expect(gates).toHaveLength(16);
+    expect(gates).toHaveLength(12);
     expect(gates.filter((g) => g.kind === 'border')).toHaveLength(8);
-    expect(gates.filter((g) => g.kind === 'promised')).toHaveLength(8);
-    for (let z = 0; z < 8; z++) {
+    const pl = gates.filter((g) => g.kind === 'promised');
+    expect(pl).toHaveLength(4);
+    // corner zones: exactly 2 outer-border gates, no direct Promised Land gate
+    for (const z of CORNER_START_ZONES) {
       const mine = gates.filter((g) => g.a === z || g.b === z);
-      expect(mine).toHaveLength(3);
-      expect(mine.filter((g) => g.kind === 'border')).toHaveLength(2);
-      expect(mine.filter((g) => g.kind === 'promised' && (g.a === 8 || g.b === 8))).toHaveLength(1);
+      expect(mine).toHaveLength(2);
+      expect(mine.every((g) => g.kind === 'border')).toBe(true);
+      for (const g of mine) expect(MIDDLE_ZONES).toContain(g.a === z ? g.b : g.a);
     }
+    // middle zones: 2 outer-border gates + 1 centered Promised Land gate
+    for (const z of MIDDLE_ZONES) {
+      const mine = gates.filter((g) => g.a === z || g.b === z);
+      expect(mine.filter((g) => g.kind === 'border')).toHaveLength(2);
+      expect(mine.filter((g) => g.kind === 'promised')).toHaveLength(1);
+    }
+    const spots = Object.fromEntries(pl.map((g) => [g.id, [g.x, g.y]]));
+    expect(spots).toEqual({ gate_p1: [3600, 1800], gate_p3: [4800, 2700], gate_p5: [3600, 3600], gate_p7: [2400, 2700] });
+    for (const g of pl) expect(g.barrierType).toBe('wall');
+    for (const id of ['gate_p0', 'gate_p2', 'gate_p4', 'gate_p6']) expect(gates.some((g) => g.id === id)).toBe(false);
     for (const g of gates) {
       expect(g.owner).toBeNull();
       expect(Object.values(g.garrison).reduce((a, b) => a + (b ?? 0), 0)).toBeGreaterThan(0);
     }
     const sum = (t: Record<string, number | undefined>) => Object.values(t).reduce((a, b) => a + (b ?? 0), 0);
-    expect(Math.min(...gates.filter((g) => g.kind === 'promised').map((g) => sum(g.garrison)))).toBeGreaterThan(Math.max(...gates.filter((g) => g.kind === 'border').map((g) => sum(g.garrison))));
+    expect(Math.min(...pl.map((g) => sum(g.garrison)))).toBeGreaterThan(Math.max(...gates.filter((g) => g.kind === 'border').map((g) => sum(g.garrison))));
+  });
+
+  it('starts new games at random in one of the 4 corner zones, never in a middle zone or the Promised Land', () => {
+    const seen = new Set<number>();
+    for (let seed = 1; seed <= 60; seed++) {
+      const s = newGame(FRI, seed);
+      const z = playerZone(s);
+      expect(CORNER_START_ZONES).toContain(z);
+      expect(s.kingdom!.homeZone).toBe(z);
+      seen.add(z);
+      // deterministic per seed
+      expect(playerZone(newGame(FRI, seed))).toBe(z);
+      // starting town, rival bots, starter monsters and nodes all sit inside the chosen corner
+      const inZ = (e: { x: number; y: number }) => zoneAt(e.x, e.y) === z;
+      expect(s.towns.filter(inZ).length).toBe(8);
+      expect(s.nodes.filter(inZ).length).toBeGreaterThanOrEqual(10);
+      expect(s.monsters.filter((m) => inZ(m) && !m.boss && m.level === 1).length).toBeGreaterThan(0);
+      for (const e of [...s.towns, ...s.nodes, ...s.monsters]) expect(footprintOnBlocked(e.x, e.y, 'other')).toBe(false);
+    }
+    expect([...seen].sort((a, b) => a - b)).toEqual([0, 2, 4, 6]);
   });
 
   it('blocks cross-zone marches until the alliance controls a connecting gate', () => {
@@ -88,38 +123,58 @@ describe('16 alliance-controlled gates', () => {
     const p = playerTown(s);
     p.troops = { militia: 500, spearman: 200 };
     s.heroes.forEach((h) => { h.unlocked = true; });
-    // a target in the Promised Land
+    const hz = playerZone(s);
+    expect(CORNER_START_ZONES).toContain(hz);
+    // a target in the Promised Land: a corner start must first break into a neighbouring Middle Zone
     const target = s.nodes.find((n) => n.respawnAt === null && zoneAt(n.x, n.y) === 8)!;
     expect(target).toBeTruthy();
     const block = crossZoneBlock(s, 'player', target.x, target.y, target.id);
     expect(block).not.toBeNull();
-    expect(block!.gateId).toBe('gate_p5');
+    const border = gatesOf(s).filter((g) => g.kind === 'border' && (g.a === hz || g.b === hz));
+    expect(border.map((g) => g.id)).toContain(block!.gateId);
     const err = startMarch(s, 'player', { kind: 'gather', targetId: target.id, troops: { militia: 20 }, heroId: null }, s.lastTick);
-    expect(err).toContain('Southreach Gate of the Promised Land');
-    // a neighbouring outer zone needs its border gate
-    const west = s.nodes.find((n) => n.respawnAt === null && zoneAt(n.x, n.y) === 6)!;
-    expect(crossZoneBlock(s, 'player', west.x, west.y, west.id)!.gateId).toBe('gate_b5_6');
+    expect(err).toContain(block!.gateName);
+    // even holding every Promised Land gate does not open a path from a corner
+    for (const g of gatesOf(s)) if (g.kind === 'promised') g.owner = 'player';
+    expect(reachableZones(s, 'player', hz).has(8)).toBe(false);
+    expect(crossZoneBlock(s, 'player', target.x, target.y, target.id)).not.toBeNull();
+    for (const g of gatesOf(s)) if (g.kind === 'promised') g.owner = null;
+    // neighbouring middle zones need their border gate
+    const nb = border[0];
+    const mz = nb.a === hz ? nb.b : nb.a;
+    const west = s.nodes.find((n) => n.respawnAt === null && zoneAt(n.x, n.y) === mz)!;
+    expect(crossZoneBlock(s, 'player', west.x, west.y, west.id)!.gateId).toBe(nb.id);
     // neutral gates bordering the home zone can always be attacked
-    expect(crossZoneBlock(s, 'player', 0, 0, 'gate_p5')).toBeNull();
-    expect(crossZoneBlock(s, 'player', 0, 0, 'gate_b5_6')).toBeNull();
+    expect(crossZoneBlock(s, 'player', 0, 0, nb.id)).toBeNull();
     // same-zone targets are never blocked
-    const home = s.nodes.find((n) => n.respawnAt === null && zoneAt(n.x, n.y) === 5)!;
+    const home = s.nodes.find((n) => n.respawnAt === null && zoneAt(n.x, n.y) === hz)!;
     expect(crossZoneBlock(s, 'player', home.x, home.y, home.id)).toBeNull();
 
-    // capture the Promised Land gate for the player's alliance
-    const pg = gatesOf(s).find((g) => g.id === 'gate_p5')!;
+    // capture the border gate: the Middle Zone opens, but the Promised Land still needs its centered gate
+    nb.owner = 'player';
+    expect(reachableZones(s, 'player', hz).has(mz)).toBe(true);
+    expect(crossZoneBlock(s, 'player', west.x, west.y, west.id)).toBeNull();
+    const pg = gatesOf(s).find((g) => g.kind === 'promised' && (g.a === mz || g.b === mz))!;
+    expect(crossZoneBlock(s, 'player', target.x, target.y, target.id)!.gateId).toBe(pg.id);
+    expect(crossZoneBlock(s, 'player', pg.x, pg.y, pg.id)).toBeNull();
     pg.owner = 'player';
-    expect(reachableZones(s, 'player', 5).has(8)).toBe(true);
+    expect(reachableZones(s, 'player', hz).has(8)).toBe(true);
     expect(crossZoneBlock(s, 'player', target.x, target.y, target.id)).toBeNull();
     expect(startMarch(s, 'player', { kind: 'gather', targetId: target.id, troops: { militia: 20 }, heroId: null }, s.lastTick)).toBeNull();
-    // a rival lord does not benefit from the player's gate
-    const rival = s.towns.find((t) => t.owner !== 'player' && zoneAt(t.x, t.y) === 5)!;
+    // a rival lord in the home zone does not benefit from the player's gates
+    const rival = s.towns.find((t) => t.owner !== 'player' && zoneAt(t.x, t.y) === hz)!;
     expect(crossZoneBlock(s, rival.owner, target.x, target.y, target.id)).not.toBeNull();
-    // chain: Dawnwood -> Southreach (border) -> Promised Land
-    const bg = gatesOf(s).find((g) => g.id === 'gate_b5_6')!;
-    bg.owner = 'player';
-    const dw = s.towns.find((t) => zoneAt(t.x, t.y) === 6)!;
-    expect(crossZoneBlock(s, dw.owner, target.x, target.y, target.id)).not.toBeNull(); // dw is a rival
+  });
+
+  it('lets a Middle Zone player reach the Promised Land through its own centered gate', () => {
+    const s = newGame(FRI, 11);
+    const p = playerTown(s);
+    // move the player into Southreach (Middle Zone)
+    p.x = 3600; p.y = 4500;
+    const target = s.nodes.find((n) => n.respawnAt === null && zoneAt(n.x, n.y) === 8)!;
+    expect(crossZoneBlock(s, 'player', target.x, target.y, target.id)!.gateId).toBe('gate_p5');
+    gatesOf(s).find((g) => g.id === 'gate_p5')!.owner = 'player';
+    expect(crossZoneBlock(s, 'player', target.x, target.y, target.id)).toBeNull();
   });
 });
 
@@ -200,7 +255,10 @@ describe('Sunday 3-phase Grand Palace Siege Day', () => {
     const al = allianceOf(s);
     al.founded = true;
     if (!al.members.length) al.members.push(s.bots[0].id);
-    expect(launchRally(s, 'gate_p5', { militia: 50 }, 'warrior', 2, FRI)).toBeNull();
+    // rally a border gate of the player's corner (always reachable from home)
+    const hz = playerZone(s);
+    const bgate = gatesOf(s).find((g) => g.kind === 'border' && (g.a === hz || g.b === hz))!.id;
+    expect(launchRally(s, bgate, { militia: 50 }, 'warrior', 2, FRI)).toBeNull();
     const r = allianceOf(s).rallies[0];
     expect(r.targetType).toBe('gate');
     expect(r.departsAt - r.startedAt).toBe(2 * MIN);
@@ -209,7 +267,7 @@ describe('Sunday 3-phase Grand Palace Siege Day', () => {
     advancePalacePreview(s, FRI + MIN);
     advancePalacePreview(s, FRI + 2 * MIN);
     expect(palaceStatus(s, FRI + 2 * MIN).phase).toBe('final');
-    expect(launchRally(s, 'gate_p5', { militia: 50 }, 'warrior', 2, FRI + 2 * MIN)).toBeNull();
+    expect(launchRally(s, bgate, { militia: 50 }, 'warrior', 2, FRI + 2 * MIN)).toBeNull();
     const r2 = allianceOf(s).rallies[0];
     expect(r2.departsAt - r2.startedAt).toBe(MIN);
   });
@@ -228,11 +286,11 @@ describe('save migration and secrecy', () => {
     saveGame(st, old);
     const loaded = loadGame(st, FRI + MIN).state;
     expect(loaded.kingdom?.version).toBe(1);
-    expect(gatesOf(loaded)).toHaveLength(16);
+    expect(gatesOf(loaded)).toHaveLength(12);
     expect(loaded.landmarks).toHaveLength(9);
     expect(towersOf(loaded)).toHaveLength(4);
     const p = playerTown(loaded);
-    expect(zoneAt(p.x, p.y)).toBe(5);
+    expect(zoneAt(p.x, p.y)).toBe(5); // pre-9-zone saves keep their realm in Southreach
     expect(p.resources.gold).toBeGreaterThanOrEqual(4321);
     expect(p.buildings.castle).toBe(7);
     expect(p.troops.militia).toBe(77);
@@ -242,7 +300,7 @@ describe('save migration and secrecy', () => {
     const st2 = mem();
     saveGame(st2, loaded);
     const again = loadGame(st2, FRI + 2 * MIN).state;
-    expect(gatesOf(again)).toHaveLength(16);
+    expect(gatesOf(again)).toHaveLength(12);
     expect(again.towns.length).toBe(loaded.towns.length);
   });
 
@@ -250,5 +308,85 @@ describe('save migration and secrecy', () => {
     const s = newGame(FRI, 12);
     const json = JSON.stringify({ k: s.kingdom, l: s.landmarks });
     for (const word of ['sleepStart', 'sleepEnd', 'personality', 'wakeOnAlert', 'nextLoginAt', 'groggyWakeAt']) expect(json).not.toContain(word);
+  });
+});
+
+describe('legacy 16-gate save migration', () => {
+  /** Rebuild the old 16-gate layout on top of a current save. */
+  function to16GateSave(s: ReturnType<typeof newGame>) {
+    const old: Record<string, [number, number, number]> = { gate_p0: [2400, 2080, 0], gate_p2: [4520, 1800, 2], gate_p4: [4800, 3320, 4], gate_p6: [2680, 3600, 6] };
+    const template = s.kingdom!.gates.find((g) => g.kind === 'promised')!;
+    for (const [id, [x, y, z]] of Object.entries(old)) {
+      s.kingdom!.gates.push({ ...structuredClone(template), id, name: 'Corner Gate of the Promised Land', a: z, b: 8, x, y, owner: null });
+    }
+    // older saves had gates off their seams and no barrierType
+    for (const g of s.kingdom!.gates) { delete g.barrierType; if (g.id === 'gate_b0_1') g.x += 40; }
+    return s;
+  }
+
+  it('drops the 4 corner Promised Land gates, keeps ownership and progress, and returns marches aimed at removed gates', () => {
+    const fresh = newGame(FRI, 8);
+    const p0 = playerTown(fresh);
+    p0.resources.gold = 9876;
+    p0.buildings.castle = 9;
+    p0.troops = { militia: 321, spearman: 40 };
+    const old = to16GateSave(structuredClone(fresh));
+    expect(gatesOf(old)).toHaveLength(16);
+    // surviving gates held by the player / a rival keep their holders
+    gatesOf(old).find((g) => g.id === 'gate_p5')!.owner = 'player';
+    gatesOf(old).find((g) => g.id === 'gate_b0_1')!.owner = 'bot1';
+    // the player had troops stationed on a removed gate, and a march + rally heading for removed gates
+    const gone = gatesOf(old).find((g) => g.id === 'gate_p2')!;
+    gone.owner = 'player'; gone.garrison = { militia: 25 };
+    const p = playerTown(old);
+    old.marches.push({ id: 'xgone', owner: 'player', kind: 'attack', phase: 'outbound', fromTownId: p.id, targetId: 'gate_p6', targetType: 'gate',
+      sx: p.x, sy: p.y, tx: 2680, ty: 3600, departAt: FRI, arriveAt: FRI + 10 * MIN, troops: { militia: 30 }, heroId: null,
+      cargo: { food: 0, wood: 0, stone: 0, gold: 0 }, gatherStartAt: null, gatherDoneAt: null, label: '' });
+    const townsBefore = old.towns.length, lmBefore = JSON.stringify((old.landmarks ?? []).map((l) => [l.id, l.owner]));
+    const st = mem();
+    saveGame(st, old);
+    const loaded = loadGame(st, FRI + 2 * MIN).state;
+    const gates = gatesOf(loaded);
+    expect(gates).toHaveLength(12);
+    for (const id of ['gate_p0', 'gate_p2', 'gate_p4', 'gate_p6']) expect(gates.some((g) => g.id === id)).toBe(false);
+    expect(gates.find((g) => g.id === 'gate_p5')!.owner).toBe('player');
+    expect(gates.find((g) => g.id === 'gate_b0_1')!.owner).toBe('bot1');
+    expect(gates.find((g) => g.id === 'gate_b0_1')!.x).toBe(2400);
+    for (const g of gates) expect(g.barrierType).toBe(g.kind === 'promised' ? 'wall' : g.barrierType ?? 'missing');
+    expect(Object.fromEntries(gates.filter((g) => g.kind === 'promised').map((g) => [g.id, [g.x, g.y]]))).toEqual({ gate_p1: [3600, 1800], gate_p3: [4800, 2700], gate_p5: [3600, 3600], gate_p7: [2400, 2700] });
+    const lp = playerTown(loaded);
+    expect(lp.x).toBe(p0.x); expect(lp.y).toBe(p0.y);
+    expect(lp.resources.gold).toBeGreaterThanOrEqual(9876);
+    expect(lp.buildings.castle).toBe(9);
+    expect(lp.troops.militia).toBe(321 + 25); // stationed garrison returned home
+    expect(loaded.towns.length).toBe(townsBefore);
+    expect(JSON.stringify((loaded.landmarks ?? []).map((l) => [l.id, l.owner]))).toBe(lmBefore);
+    expect(loaded.alliance).toBeTruthy();
+    const m = loaded.marches.find((x) => x.id === 'xgone')!;
+    expect(m.phase).toBe('returning');
+    expect([m.tx, m.ty]).toEqual([lp.x, lp.y]);
+    // reload is stable and does not repeat the migration report
+    const st2 = mem();
+    saveGame(st2, loaded);
+    const again = loadGame(st2, FRI + 3 * MIN).state;
+    expect(gatesOf(again)).toHaveLength(12);
+    expect(again.reports.filter((r) => r.title === 'Kingdom gates reorganized')).toHaveLength(1);
+    let t = FRI + 3 * MIN;
+    for (let i = 0; i < 400 && again.marches.some((x) => x.id === 'xgone'); i++) { t += 30_000; tick(again, t); }
+    expect(again.marches.some((x) => x.id === 'xgone')).toBe(false);
+    expect(playerTown(again).troops.militia).toBe(321 + 25 + 30);
+  });
+});
+
+describe('v2 terrain spawn exclusions', () => {
+  it('keeps towns, nodes, monsters and landmarks out of decorative streams, springs and tarns', () => {
+    for (const seed of [1, 2, 3, 5, 8, 13]) {
+      const s = newGame(FRI, seed);
+      for (const e of [...s.towns, ...s.nodes, ...s.monsters, ...(s.landmarks ?? []).filter((l) => l.id !== 'lm_citadel')]) {
+        expect(inStreamWater(e.x, e.y), 'seed ' + seed + ' at ' + Math.round(e.x) + ',' + Math.round(e.y)).toBe(false);
+      }
+    }
+    expect(inStreamWater(1560, 2620)).toBe(true); // Westmere spring
+    expect(inStreamWater(1875, 430)).toBe(true); // Frostmarch tarn
   });
 });

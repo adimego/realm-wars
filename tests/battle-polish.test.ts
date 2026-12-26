@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest';
+import { inPlayerZone } from './homezone';
 import {
   newGame, tick, startMarch, playerTown, townOf, sally, MIN, launchRally, createAlliance, inviteToAlliance, diploOf,
 } from '../src/game/sim/engine';
@@ -118,9 +119,10 @@ describe('structured battle details', () => {
   it('records siege assaults and sallies', () => {
     const s = newGame(T0, 11);
     strongPlayer(s);
-    const bot = s.towns.find((t) => t.owner !== 'player' && t.buildings.castle <= 2)!;
+    const bot = s.towns.find((t) => t.owner !== 'player' && t.buildings.castle <= 2 && inPlayerZone(s)(t))!;
     bot.troops = { militia: 5 };
     bot.buildings.walls = 2;
+    bot.x = playerTown(s).x + 300; bot.y = playerTown(s).y + 40; // close by, so the siege lands before the rival upgrades its walls
     expect(startMarch(s, 'player', { kind: 'siege', targetId: bot.id, troops: { militia: 300, ram: 4 }, heroId: 'warrior' }, T0)).toBeNull();
     advanceUntil(s, () => s.reports.some((r) => r.kind === 'siege' && /Siege (begun|of)/.test(r.title)));
     const r = detailed(s, (x) => x.kind === 'siege');

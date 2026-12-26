@@ -10,22 +10,29 @@ const MIN = 60_000;
 const HOUR = 60 * MIN;
 
 // ---------- zones ----------
-export interface ZoneDef { id: number; key: string; name: string; compass: string; gx: number; gy: number; center: boolean }
+export type ZoneRing = 'corner' | 'middle' | 'center';
+export interface ZoneDef { id: number; key: string; name: string; compass: string; gx: number; gy: number; center: boolean; ring: ZoneRing }
 
 /** Ring order around the Promised Land, starting north-west. */
 export const ZONES: ZoneDef[] = [
-  { id: 0, key: 'frostmarch', name: 'Frostmarch', compass: 'NW', gx: 0, gy: 0, center: false },
-  { id: 1, key: 'northvale', name: 'Northvale', compass: 'N', gx: 1, gy: 0, center: false },
-  { id: 2, key: 'suncrest', name: 'Suncrest', compass: 'NE', gx: 2, gy: 0, center: false },
-  { id: 3, key: 'eastwatch', name: 'Eastwatch', compass: 'E', gx: 2, gy: 1, center: false },
-  { id: 4, key: 'emberfall', name: 'Emberfall', compass: 'SE', gx: 2, gy: 2, center: false },
-  { id: 5, key: 'southreach', name: 'Southreach', compass: 'S', gx: 1, gy: 2, center: false },
-  { id: 6, key: 'dawnwood', name: 'Dawnwood', compass: 'SW', gx: 0, gy: 2, center: false },
-  { id: 7, key: 'westmere', name: 'Westmere', compass: 'W', gx: 0, gy: 1, center: false },
-  { id: 8, key: 'promised', name: 'The Promised Land', compass: 'Center', gx: 1, gy: 1, center: true },
+  { id: 0, key: 'frostmarch', name: 'Frostmarch', compass: 'NW', gx: 0, gy: 0, center: false, ring: 'corner' },
+  { id: 1, key: 'northvale', name: 'Northvale', compass: 'N', gx: 1, gy: 0, center: false, ring: 'middle' },
+  { id: 2, key: 'suncrest', name: 'Suncrest', compass: 'NE', gx: 2, gy: 0, center: false, ring: 'corner' },
+  { id: 3, key: 'eastwatch', name: 'Eastwatch', compass: 'E', gx: 2, gy: 1, center: false, ring: 'middle' },
+  { id: 4, key: 'emberfall', name: 'Emberfall', compass: 'SE', gx: 2, gy: 2, center: false, ring: 'corner' },
+  { id: 5, key: 'southreach', name: 'Southreach', compass: 'S', gx: 1, gy: 2, center: false, ring: 'middle' },
+  { id: 6, key: 'dawnwood', name: 'Dawnwood', compass: 'SW', gx: 0, gy: 2, center: false, ring: 'corner' },
+  { id: 7, key: 'westmere', name: 'Westmere', compass: 'W', gx: 0, gy: 1, center: false, ring: 'middle' },
+  { id: 8, key: 'promised', name: 'The Promised Land', compass: 'Center', gx: 1, gy: 1, center: true, ring: 'center' },
 ];
 export const PROMISED_LAND = 8;
+/** Legacy home zone: pre-9-zone saves migrate into Southreach (a Middle Zone). */
 export const PLAYER_HOME_ZONE = 5;
+/** Ring 1: the 4 Corner Starting Zones. New games start in one of these, picked from the seeded RNG. */
+export const CORNER_START_ZONES = [0, 2, 6, 4];
+/** Ring 2: the 4 Cardinal Middle Zones, each guarding one centered Promised Land gate. */
+export const MIDDLE_ZONES = [1, 3, 5, 7];
+export const ZONE_RING_LABEL: Record<ZoneRing, string> = { corner: 'Corner Start', middle: 'Middle Zone', center: 'Promised Land' };
 export const OUTER_ZONE_IDS = [0, 1, 2, 3, 4, 5, 6, 7];
 
 export function zoneById(id: number): ZoneDef { return ZONES[id] ?? ZONES[8]; }
@@ -610,7 +617,7 @@ export const BARRIER_GATE_LABEL: Record<BarrierType, string> = {
 
 /**
  * Canonical gate spots, sitting exactly on their seam so the painted barrier or wall meets the gate sprite.
- * Corner zones meet the Promised Land at a corner; those gates stand just along the wall so the corner bastion stays visible.
+ * The Promised Land has exactly 4 gates, one centered on each regal wall (guarded by the 4 Middle Zones).
  */
 const CANONICAL_GATES: Record<string, { x: number; y: number }> = {
   gate_b0_1: { x: 2400, y: 900 },
@@ -621,15 +628,79 @@ const CANONICAL_GATES: Record<string, { x: number; y: number }> = {
   gate_b5_6: { x: 2400, y: 4500 },
   gate_b6_7: { x: 1200, y: 3600 },
   gate_b7_0: { x: 1200, y: 1800 },
-  gate_p0: { x: 2400, y: 2080 },
   gate_p1: { x: 3600, y: 1800 },
-  gate_p2: { x: 4520, y: 1800 },
   gate_p3: { x: 4800, y: 2700 },
-  gate_p4: { x: 4800, y: 3320 },
   gate_p5: { x: 3600, y: 3600 },
-  gate_p6: { x: 2680, y: 3600 },
   gate_p7: { x: 2400, y: 2700 },
 };
+
+/** Promised Land gates of the old 16-gate layout that stood beside the corner zones (removed in the 12-gate layout). */
+export const REMOVED_GATE_IDS = ['gate_p0', 'gate_p2', 'gate_p4', 'gate_p6'];
+
+function addTroops(dst: Troops, src: Troops | undefined) {
+  if (!src) return;
+  for (const u of UNIT_IDS) if ((src[u] ?? 0) > 0) dst[u] = (dst[u] ?? 0) + (src[u] ?? 0);
+}
+
+/** Turn an in-flight march around from its current position and send it back to its home town. */
+function sendMarchHome(s: GameState, m: NonNullable<GameState['marches']>[number], now: number) {
+  const home = s.towns.find((t) => t.id === m.fromTownId) ?? s.towns.find((t) => t.owner === m.owner);
+  if (!home) return;
+  let x = m.tx, y = m.ty;
+  if (m.phase !== 'gathering' && m.phase !== 'besieging') {
+    const f = Math.max(0, Math.min(1, (now - m.departAt) / Math.max(1, m.arriveAt - m.departAt)));
+    x = m.sx + (m.tx - m.sx) * f; y = m.sy + (m.ty - m.sy) * f;
+  }
+  const legDist = Math.hypot(m.tx - m.sx, m.ty - m.sy);
+  const speed = legDist > 1 && m.arriveAt > m.departAt ? legDist / (m.arriveAt - m.departAt) : 0.05;
+  m.phase = 'returning';
+  m.sx = x; m.sy = y; m.tx = home.x; m.ty = home.y;
+  m.departAt = now;
+  m.arriveAt = now + Math.max(1000, Math.round(Math.hypot(home.x - x, home.y - y) / Math.max(1e-6, speed)));
+}
+
+/**
+ * 16-gate -> 12-gate layout: drop the 4 corner-adjacent Promised Land gates.
+ * Troops stationed on a removed gate go home to their lord, marches heading to one turn back,
+ * and rallies preparing against one are cancelled with every contingent returned. Idempotent.
+ */
+export function migrateGateLayout(s: GameState, now: number): void {
+  const k = s.kingdom;
+  if (!k || !Array.isArray(k.gates)) return;
+  const removed = new Set(REMOVED_GATE_IDS);
+  const gone = k.gates.filter((g) => removed.has(g.id));
+  // Also drop any stray Promised Land gate that touches a corner zone.
+  for (const g of k.gates) if (g.kind === 'promised' && !gone.includes(g) && (CORNER_START_ZONES.includes(g.a) || CORNER_START_ZONES.includes(g.b))) { gone.push(g); removed.add(g.id); }
+  if (!gone.length) return;
+  k.gates = k.gates.filter((g) => !removed.has(g.id));
+  const at = Math.max(now, s.lastTick ?? now);
+  for (const g of gone) {
+    if (g.owner && countT(g.garrison) > 0) {
+      const town = s.towns.find((t) => t.owner === g.owner);
+      if (town) addTroops(town.troops, g.garrison);
+    }
+  }
+  for (const m of s.marches ?? []) {
+    if (removed.has(m.targetId) && m.phase !== 'returning') sendMarchHome(s, m, at);
+  }
+  const a = s.alliance;
+  if (a && Array.isArray(a.rallies)) {
+    for (const r of [...a.rallies]) {
+      if (!removed.has(r.targetId) || r.phase !== 'prep') continue;
+      const p = s.towns.find((t) => t.owner === 'player');
+      if (p) addTroops(p.troops, r.troops);
+      for (const j of r.joined ?? []) {
+        const t = s.towns.find((x) => x.owner === j.owner);
+        if (t) addTroops(t.troops, j.troops);
+      }
+      for (const m of s.marches ?? []) if (m.rallyId === r.id && m.phase !== 'returning') sendMarchHome(s, m, at);
+      a.rallies = a.rallies.filter((x) => x.id !== r.id);
+    }
+  }
+  const rep: Report = { id: 'r' + (s.nextId++).toString(36), at, kind: 'info', title: 'Kingdom gates reorganized',
+    lines: ['The Promised Land now has 4 gates, one centered on each regal wall and guarded by a Middle Zone. The 4 corner gates into the Promised Land were removed; any troops stationed at or marching to them have returned home.', 'Corner Starting Zones reach the Promised Land by first breaking into a neighboring Middle Zone.'] };
+  if (Array.isArray(s.reports)) { s.reports.push(rep); if (s.reports.length > 200) s.reports.splice(0, s.reports.length - 200); }
+}
 
 /** Snap every gate onto its seam and fill in a missing barrierType (older saves). */
 export function alignGates(s: GameState): void {
@@ -678,16 +749,22 @@ export const OUTER_LANDMARK_KEYS: LandmarkKey[] = ['harvest', 'forge', 'valor', 
 
 /**
  * Build the 9-zone kingdom for a new game or migrate a pre-kingdom save.
- * Existing map content (player castle, bots, nodes, monsters, marches) moves intact into Southreach.
+ * Existing map content (player castle, bots, nodes, monsters, marches) moves intact into Southreach for legacy saves;
+ * new games ({ newGame: true }) move it into a random Corner Starting Zone instead.
  */
-export function ensureKingdom(s: GameState, now: number): boolean {
-  if (s.kingdom && s.kingdom.version === 1) { repairKingdom(s); alignGates(s); clearBarrierOccupants(s); return false; }
+export function ensureKingdom(s: GameState, now: number, opts: { newGame?: boolean } = {}): boolean {
+  if (s.kingdom && s.kingdom.version === 1) { repairKingdom(s); migrateGateLayout(s, now); alignGates(s); clearBarrierOccupants(s); return false; }
   if (!Array.isArray(s.towns) || !Array.isArray(s.nodes) || !Array.isArray(s.monsters)) return false;
   const rng = rngOf(s);
-  const home = zoneBounds(PLAYER_HOME_ZONE);
+  // New games start at random in one of the 4 Corner Starting Zones; pre-9-zone saves keep their realm in Southreach.
+  const homeZone = opts.newGame ? CORNER_START_ZONES[Math.min(3, Math.floor(rng() * 4))] : PLAYER_HOME_ZONE;
+  const home = zoneBounds(homeZone);
   // Old maps were ZONE_W x ZONE_H at the origin. Southreach is the middle column (gx 1), mirrored in x.
   const mv = (o: { x: number; y: number }) => {
-    if (o.x <= ZONE_W + 1 && o.y <= ZONE_H + 1) { o.x = home.x0 + (ZONE_W - Math.max(0, o.x)); o.y = home.y0 + Math.max(0, o.y); }
+    if (o.x <= ZONE_W + 1 && o.y <= ZONE_H + 1) {
+      o.x = homeZone === PLAYER_HOME_ZONE ? home.x0 + (ZONE_W - Math.max(0, o.x)) : home.x0 + Math.max(0, o.x);
+      o.y = home.y0 + Math.max(0, o.y);
+    }
   };
   for (const t of s.towns) mv(t);
   for (const n of s.nodes) mv(n);
@@ -698,7 +775,7 @@ export function ensureKingdom(s: GameState, now: number): boolean {
   }
   for (const al of s.alliance?.alerts ?? []) mv(al);
 
-  s.kingdom = { version: 1, homeZone: PLAYER_HOME_ZONE, gates: [], towers: [], aiAlliances: [], event: freshEvent(now) };
+  s.kingdom = { version: 1, homeZone, gates: [], towers: [], aiAlliances: [], event: freshEvent(now) };
   const k = s.kingdom;
 
   for (const z of OUTER_ZONE_IDS) {
@@ -706,7 +783,8 @@ export function ensureKingdom(s: GameState, now: number): boolean {
     const p = borderPoint(z, n);
     k.gates.push(freshGate('gate_b' + z + '_' + n, zoneById(z).name + '–' + zoneById(n).name + ' Pass', 'border', z, n, p.x, p.y));
   }
-  for (const z of OUTER_ZONE_IDS) {
+  // Only the 4 Cardinal Middle Zones have a Promised Land gate (centered on their regal wall).
+  for (const z of MIDDLE_ZONES) {
     const p = borderPoint(z, PROMISED_LAND);
     k.gates.push(freshGate('gate_p' + z, zoneById(z).name + ' Gate of the Promised Land', 'promised', z, PROMISED_LAND, p.x, p.y));
   }
@@ -750,7 +828,7 @@ export function ensureKingdom(s: GameState, now: number): boolean {
   const newBotsByZone: Record<number, string[]> = {};
   for (const z of [...OUTER_ZONE_IDS, PROMISED_LAND]) {
     const center = z === PROMISED_LAND;
-    if (!(center || z === PLAYER_HOME_ZONE)) {
+    if (!(center || z === homeZone)) {
     newBotsByZone[z] = [];
     for (let i = 0; i < 3; i++) {
       const spot = randomOpenInZone(s, z, 'castle', rng);
@@ -773,14 +851,14 @@ export function ensureKingdom(s: GameState, now: number): boolean {
       newBotsByZone[z].push(id);
     }
     }
-    const nodeCount = z === PLAYER_HOME_ZONE ? 0 : center ? 12 : 11;
+    const nodeCount = z === homeZone ? 0 : center ? 12 : 11;
     for (let i = 0; i < nodeCount; i++) {
       const spot = randomOpenInZone(s, z, 'other', rng);
       const tier = center ? 3 + Math.floor(rng() * 3) : 1 + Math.floor(rng() * 4);
       const amt = NODE_BASE_AMOUNT[tier - 1];
       s.nodes.push({ id: 'n' + (s.nextId++).toString(36), kind: NODE_KINDS[i % 4], tier, x: spot.x, y: spot.y, amount: amt, maxAmount: amt, gathererMarchId: null, respawnAt: null });
     }
-    const monCount = z === PLAYER_HOME_ZONE ? 0 : center ? 6 : 5;
+    const monCount = z === homeZone ? 0 : center ? 6 : 5;
     for (let i = 0; i < monCount; i++) {
       const spot = randomOpenInZone(s, z, 'other', rng);
       let level = center ? 8 + Math.floor(rng() * 7) : 1 + Math.floor(rng() * 9);

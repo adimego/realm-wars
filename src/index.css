@@ -1435,3 +1435,8 @@ button.res:active { transform: translateY(1px); }
   .panel-back.target-sheet-back:has(> .panel.stronghold-sheet) { justify-content: flex-end; padding-right: 10px; background: rgba(18, 11, 5, .22); }
   .panel.stronghold-sheet { width: min(540px, 64%); }
 }
+
+/* Kingdom Overview: 3-tier progression (Corner Start -> Middle Zone -> Promised Land). */
+.ko-tier { font-size: 9px; font-weight: 800; letter-spacing: .02em; opacity: .85; text-transform: uppercase; }
+.ko-tier.tier-corner { text-shadow: 0 0 2px rgba(255,255,255,.6); }
+.ko-path { margin-top: 6px; text-align: center; font-size: 11px; font-weight: 800; color: #6b3f12; background: rgba(255, 246, 214, .7); border: 1px solid #d9a441; border-radius: 8px; padding: 2px 4px; }

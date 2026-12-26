@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { inPlayerZone } from './homezone';
 import { newGame, tick, sanitizeMapPlacement, MIN } from '../src/game/sim/engine';
 import { loadGame, saveGame, serialize, SAVE_KEY, type StorageLike } from '../src/game/save/save';
 import { isWaterAt, footprintInWater, footprintOnBlocked, terrainAt, TERRAIN_ROCK, TERRAIN_TREE, minSpacing, MAP_SPACING, type MapPlaceKind } from '../src/game/config/world';
@@ -55,7 +56,7 @@ describe('world map placement', () => {
       expect(s.monsters.length).toBe(48);
       expect(new Set(s.nodes.map((n) => n.kind)).size).toBe(4);
       expect(new Set(s.nodes.map((n) => n.tier)).size).toBe(5);
-      expect(new Set(s.monsters.filter((m) => m.x >= 2400 && m.x < 4800 && m.y >= 3600).map((m) => m.tier)).size).toBe(1);
+      expect(new Set(s.monsters.filter((m) => inPlayerZone(s)(m)).map((m) => m.tier)).size).toBe(1);
       expect(s.monsters.some((m) => m.boss)).toBe(true);
       expect(s.towns.length).toBe(29);
       expect(problems(s), 'seed ' + seed).toEqual([]);

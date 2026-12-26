@@ -1,4 +1,5 @@
 import { toPreKingdom } from './prekingdom';
+import { inPlayerZone } from './homezone';
 import { describe, it, expect } from 'vitest';
 import { newGame, tick, startMarch, playerTown, pickNextMonsterLevel, monsterLevelWeights, ensureProgressiveApexBosses, MIN } from '../src/game/sim/engine';
 import { loadGame, saveGame, type StorageLike } from '../src/game/save/save';
@@ -39,7 +40,7 @@ function distribution(p: HuntProgress, existing: Monster[] = easyMap(), n = 4000
 
 const mean = (d: Record<number, number>) => Object.entries(d).reduce((a, [k, v]) => a + Number(k) * v, 0);
 
-const homeZone = (e: { x: number; y: number }) => e.x >= 2400 && e.x < 4800 && e.y >= 3600;
+const homeZoneOf = (s: GameState) => inPlayerZone(s);
 
 function hunt(s: GameState, mon: Monster) {
   const pt = playerTown(s);
@@ -58,11 +59,11 @@ describe('monster levels scale with hunting progress', () => {
   it('fresh map is mostly Lv 1 with some Lv 2 and only the Tier 1 Apex Boss', () => {
     for (const seed of [1, 5, 42, 777]) {
       const s = newGame(T0, seed);
-      const levels = s.monsters.filter((m) => !m.boss && homeZone(m)).map((m) => m.level);
+      const levels = s.monsters.filter((m) => !m.boss && homeZoneOf(s)(m)).map((m) => m.level);
       expect(levels.filter((l) => l === 1).length).toBeGreaterThan(levels.length / 2);
       expect(Math.max(...levels)).toBeLessThanOrEqual(2);
-      expect(s.monsters.some((m) => m.level >= 6 && homeZone(m))).toBe(false);
-      expect(s.monsters.filter((m) => m.boss && homeZone(m)).map((m) => m.name)).toEqual(['Skarr the Skyfang']);
+      expect(s.monsters.some((m) => m.level >= 6 && homeZoneOf(s)(m))).toBe(false);
+      expect(s.monsters.filter((m) => m.boss && homeZoneOf(s)(m)).map((m) => m.name)).toEqual(['Skarr the Skyfang']);
     }
     const d = distribution(progressOf([]));
     expect(d[1]).toBeCloseTo(0.7, 1);
@@ -240,7 +241,7 @@ describe('monster levels scale with hunting progress', () => {
     saveGame(st, s);
     const loaded = loadGame(st, T0 + MIN).state;
     expect(loaded.monsters.length).toBe(48);
-    expect(loaded.monsters.filter(homeZone).every((m) => m.tier === 1)).toBe(true);
+    expect(loaded.monsters.filter(homeZoneOf(loaded)).every((m) => m.tier === 1)).toBe(true);
     expect(loaded.huntProgress).toEqual({ totalKills: 0, killsByLevel: {}, highestDefeatedLevel: 0 });
   });
 });

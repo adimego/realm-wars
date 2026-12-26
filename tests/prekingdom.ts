@@ -1,9 +1,14 @@
 import type { GameState } from '../src/game/sim/types';
+import { zoneAt, zoneBounds } from '../src/game/sim/kingdom';
 
 /** Turn a fresh kingdom save back into a pre-9-zone save: original 2400x1800 map, no kingdom, 7 landmarks. */
 export function toPreKingdom(s: GameState): GameState {
-  const inHome = (e: { x: number; y: number }) => e.x >= 2400 && e.x < 4800 && e.y >= 3600;
-  const back = (o: { x: number; y: number }) => { o.x = 4800 - o.x; o.y = o.y - 3600; };
+  const player = s.towns.find((t) => t.owner === 'player')!;
+  const hz = zoneAt(player.x, player.y);
+  const hb = zoneBounds(hz);
+  const inHome = (e: { x: number; y: number }) => zoneAt(e.x, e.y) === hz;
+  // Inverse of the kingdom layout: Southreach was mirrored in x, corner starts were translated.
+  const back = (o: { x: number; y: number }) => { o.x = hz === 5 ? 4800 - o.x : o.x - hb.x0; o.y = o.y - hb.y0; };
   const homeOwners = new Set(s.towns.filter(inHome).map((t) => t.owner));
   s.towns = s.towns.filter(inHome);
   s.bots = s.bots.filter((b) => homeOwners.has(b.id));
