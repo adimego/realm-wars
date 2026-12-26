@@ -7,6 +7,7 @@ import {
   craftGear, upgradeHeroSkill, skillUpgradeInfo, forgeGearToBag, upgradeBagGear, equipGear, unequipGear, swapGearBetweenHeroes,
   gearStatText, heroBonus,
 } from '../game/sim/engine';
+import { playForge } from './sfx';
 
 type Act = (fn: (s: GameState, now: number) => string | null, okMsg?: string) => string | null;
 
@@ -66,7 +67,7 @@ export function HeroGearSlots({ s, h, act, compact }: { s: GameState; h: Hero; a
             <div className="muted gear-stats">{gearStatText(slot, tier)}</div>
             <div className="gear-actions">
               {tier < GEAR_MAX_TIER && (
-                <button className="btn small" onClick={() => act((st) => craftGear(st, h.id, slot), tier === 0 ? 'Gear forged' : 'Rarity upgraded')}>
+                <button className="btn small" onClick={() => { if (!act((st) => craftGear(st, h.id, slot), tier === 0 ? 'Gear forged' : 'Rarity upgraded')) playForge(); }}>
                   {tier === 0 ? 'Forge' : 'Upgrade Rarity'} ({c.materials} mat, {c.gold} gold)
                 </button>
               )}
@@ -104,7 +105,7 @@ export function GearBag({ s, act }: { s: GameState; act: Act }) {
       <div className="gear-actions">
         {GEAR_SLOTS.map((slot) => {
           const c = gearCosts(s, 1);
-          return <button key={slot} className="btn small" onClick={() => act((st) => forgeGearToBag(st, slot), 'Common gear forged')}>{SLOT_ICONS[slot]} {SLOT_NAMES[slot]} ({c.materials} mat, {c.gold} gold)</button>;
+          return <button key={slot} className="btn small" onClick={() => { if (!act((st) => forgeGearToBag(st, slot), 'Common gear forged')) playForge(); }}>{SLOT_ICONS[slot]} {SLOT_NAMES[slot]} ({c.materials} mat, {c.gold} gold)</button>;
         })}
       </div>
       <div className="section-label">Gear Bag ({bag.length})</div>
@@ -117,7 +118,7 @@ export function GearBag({ s, act }: { s: GameState; act: Act }) {
                 <div className="gear-slot-head"><SlotIcon slot={g.slot} /> <b>{SLOT_NAMES[g.slot]}</b> <RarityBadge tier={g.tier} /></div>
                 <div className="muted gear-stats">{gearStatText(g.slot, g.tier)}</div>
                 <div className="gear-actions">
-                  {g.tier < GEAR_MAX_TIER && <button className="btn small" onClick={() => act((st) => upgradeBagGear(st, g.id), 'Rarity upgraded')}>Upgrade Rarity ({c.materials} mat, {c.gold} gold)</button>}
+                  {g.tier < GEAR_MAX_TIER && <button className="btn small" onClick={() => { if (!act((st) => upgradeBagGear(st, g.id), 'Rarity upgraded')) playForge(); }}>Upgrade Rarity ({c.materials} mat, {c.gold} gold)</button>}
                   {unlocked.map((h) => <button key={h.id} className="btn small blue" onClick={() => act((st) => equipGear(st, h.id, g.id), 'Gear equipped')}>Equip {HEROES[h.id].name}</button>)}
                 </div>
               </div>

@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { playHorn } from './sfx';
 import type { GameState, Troops } from '../game/sim/types';
 import type { HeroId } from '../game/config/heroes';
 import { HEROES } from '../game/config/heroes';
@@ -246,7 +247,7 @@ export function RallyLauncher({ s, targetId, troops, heroId, act, onLaunched }: 
         <span className="row">Prep {[2, 5].map((m) => <button key={m} className={'btn small' + (prep === m ? '' : ' gold')} onClick={() => setPrep(m)}>{m}m</button>)}</span>
       </div>
       <div className="muted" style={{ fontSize: 12 }}>Your chosen squad{heroId ? ' led by ' + HEROES[heroId].name : ''} gathers at your castle while allies march to join. The combined rally departs when the timer ends.</div>
-      <button className="btn blue small" style={{ marginTop: 4 }} disabled={!!why} onClick={() => { const err = act((st, t) => launchRally(st, targetId, troops, heroId, prep, t), '⚔️ Rally launched'); if (!err) onLaunched?.(); }}>⚔️ Launch Rally ({prep}m)</button>
+      <button className="btn blue small" style={{ marginTop: 4 }} disabled={!!why} onClick={() => { const err = act((st, t) => launchRally(st, targetId, troops, heroId, prep, t), '⚔️ Rally launched'); if (!err) { playHorn(); onLaunched?.(); } }}>⚔️ Launch Rally ({prep}m)</button>
       {why && <div className="muted" style={{ fontSize: 12 }}>{why}</div>}
     </div>
   );

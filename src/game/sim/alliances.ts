@@ -1,17 +1,18 @@
 // AI Alliances, Embassy diplomacy, reinforcements and coordinated rallies.
 // Pure TypeScript. Bot sleep schedules, active hours and personalities are read here only to decide
 // WHEN an allied lord answers; nothing in this module ever writes them into reports, alerts or UI text.
-import type { GameState, March, Troops, Res, Town, Landmark, Report } from './types';
+import type { GameState, March, Troops, Res, Town, Landmark, Report, BattleDetail } from './types';
 import type {
   AllianceState, DiploRecord, Standing, Rally, RallyTargetType, EmbassyGarrison, PlayerAid, AllianceAlert,
 } from './allianceTypes';
 import { UNIT_IDS, UNITS } from '../config/units';
 import { MARCH } from '../config/world';
 import type { HeroId } from '../config/heroes';
-import { embassyGarrisonCap } from './city';
+import { embassyGarrisonCap, watchtowerDefenseBonus } from './city';
+import { researchCityDefenseBonus } from '../config/research';
 import { landmarksOf, landmarkDef, landmarkDefenders } from './landmarks';
 import {
-  rand, playerTown, townOf, townById, troopCount, troopPop, startMarch, travelMs, marchHero, heroBonus, heroBusy,
+  rand, playerTown, townOf, townById, troopCount, troopPop, startMarch, travelMs, marchHero, heroBonus, heroBusy, makeBattleDetail, heroBattleImpact,
   armyAttackPower, armyDefensePower, cityDefenseBonus, huntBasePower, HUNT_ROLL_MIN, HUNT_ROLL_SPAN,
   botIsAsleep, isSleepHour, zeroRes, landmarkBuffs,
   allianceHooks, type AllianceHooks,
@@ -50,9 +51,11 @@ function resList(r: Partial<Res>): string {
   const parts = RES_KEYS.filter((k) => (r[k] ?? 0) > 0).map((k) => String(Math.floor(r[k]!)) + ' ' + k);
   return parts.length ? parts.join(', ') : 'nothing';
 }
-function report(s: GameState, kind: Report['kind'], title: string, lines: string[], at: number, win?: boolean) {
-  s.reports.unshift({ id: uid(s, 'r'), at, kind, title, lines: lines.filter((l) => l !== ''), win });
+function report(s: GameState, kind: Report['kind'], title: string, lines: string[], at: number, win?: boolean): Report {
+  const r: Report = { id: uid(s, 'r'), at, kind, title, lines: lines.filter((l) => l !== ''), win };
+  s.reports.unshift(r);
   if (s.reports.length > 80) s.reports.length = 80;
+  return r;
 }
 const lordName = (s: GameState, owner: string) => (owner === 'player' ? 'You' : townOf(s, owner)?.name ?? 'A lord');
 const dist = (ax: number, ay: number, bx: number, by: number) => Math.hypot(ax - bx, ay - by);
@@ -688,6 +691,8 @@ function splitLosses(t: Troops, frac: number): Troops {
   return out;
 }
 
+const ownerNameForLandmark = (s: GameState, owner: string | null) => (owner === null ? 'Neutral Garrison' : townOf(s, owner)?.name ?? 'A lord');
+
 function resolveRally(s: GameState, m: March, now: number) {
   const a = allianceOf(s);
   const r = a.rallies.find((x) => x.id === m.rallyId);
@@ -702,9 +707,13 @@ function resolveRally(s: GameState, m: March, now: number) {
   let win = false;
   let lossFrac = 0;
   let leaderStationed = false;
+  let rallyDefLossTown: Troops = {};
+  void rallyDefLossTown;
   const loot: Res = zeroRes();
   let title = 'Rally';
   let kind: Report['kind'] = 'battle';
+  // Structured breakdown facts, filled by whichever target branch fought.
+  let rd: { battle: BattleDetail['battle']; defName: string; ap: number; dp: number; defTroops: Troops; defLoss: Troops; vsMonster: boolean; defense: Partial<BattleDetail['defense']>; notes: string[] } | null = null;
 
   const mon = s.monsters.find((x) => x.id === m.targetId);
   if (!info || (info.type === 'monster' && !mon?.alive)) {
@@ -722,6 +731,7 @@ function resolveRally(s: GameState, m: March, now: number) {
       const ratio = ap / Math.max(1, mon!.power);
       lossFrac = win ? clamp(0.3 / Math.max(0.3, ratio), 0.02, 0.45) : clamp(0.4 + 0.15 / Math.max(0.2, ratio), 0.4, 0.8);
       lines.push('Combined rally power ' + Math.round(ap) + ' vs monster power ' + mon!.power + '.');
+      rd = { battle: 'rally', defName: mon!.name + ' Lv ' + mon!.level, ap, dp: mon!.power, defTroops: {}, defLoss: {}, vsMonster: true, defense: { landmarkAttackPct: Math.round(landmarkBuffs(s, 'player').hunt * 1000) / 10 }, notes: [] };
       title = (win ? 'Rally Victory: ' : 'Rally Defeat: ') + mon!.name + ' Lv ' + mon!.level;
       if (win) {
         mon!.alive = false;
@@ -753,6 +763,13 @@ function resolveRally(s: GameState, m: March, now: number) {
         const victim = town.owner;
         for (const u of UNIT_IDS) { const l = Math.min(town.troops[u] ?? 0, defLoss[u] ?? 0); if (l) { town.troops[u] = (town.troops[u] ?? 0) - l; if (!town.troops[u]) delete town.troops[u]; } }
         lines.push('Combined attack power ' + Math.round(ap) + ' vs defense ' + Math.round(dpr) + '.');
+        rallyDefLossTown = defLoss;
+        rd = { battle: 'rally', defName: town.name, ap, dp: dpr, defTroops: { ...def }, defLoss, vsMonster: false, defense: {
+          wallsLevel: town.buildings.walls ?? 0, wallsPct: 4 * (town.buildings.walls ?? 0),
+          watchtowerLevel: town.buildings.watchtower ?? 0, watchtowerPct: Math.round(watchtowerDefenseBonus(town) * 1000) / 10,
+          researchPct: Math.round(researchCityDefenseBonus(town.research) * 1000) / 10,
+          landmarkAttackPct: Math.round(landmarkBuffs(s, 'player').armyAttack * 1000) / 10,
+        }, notes: ['Rally power is resolved without class-counter multipliers; the matchup below shows the troop compositions.'] };
         title = 'Rally Battle at ' + town.name;
         if (win) {
           let cap = 0;
@@ -778,6 +795,9 @@ function resolveRally(s: GameState, m: March, now: number) {
         const ratio = ap / dpr;
         lossFrac = win ? clamp(0.35 / Math.max(0.2, ratio), 0.03, 0.6) : clamp(0.45 + 0.2 / Math.max(0.2, ratio), 0.45, 0.9);
         lines.push('Combined attack power ' + Math.round(ap) + ' vs garrison ' + Math.round(dpr) + '.');
+        rd = { battle: 'rally', defName: ownerNameForLandmark(s, prevOwner) + ' at ' + landmarkDef(lm).name, ap, dp: dpr, defTroops: { ...d.troops }, defLoss: splitLosses(d.troops, win ? clamp(0.5 * ratio, 0.3, 1) : clamp(0.3 * ratio, 0.05, 0.5)), vsMonster: false, defense: {
+          landmarkAttackPct: Math.round(landmarkBuffs(s, 'player').armyAttack * 1000) / 10, landmarkFortPct: 5,
+        }, notes: ['Landmark garrison (+5% fortification). Rally power is resolved without class-counter multipliers; the matchup below shows the troop compositions.'] };
         const lname = landmarkDef(lm).name;
         title = win ? 'Rally Captured: ' + lname : 'Rally Battle at ' + lname;
         if (win) {
@@ -833,7 +853,20 @@ function resolveRally(s: GameState, m: March, now: number) {
   }
   for (const j of allies) lines.push(lordName(s, j.owner) + ' lost: ' + troopList(share(j.troops)) + '.');
   lines.push(...contributorLines(s, leader, allies));
-  report(s, kind, title, lines, now, win);
+  const rallyReport = report(s, kind, title, lines, now, win);
+  if (rd) {
+    const losses = splitLosses(combined, lossFrac);
+    rallyReport.battleDetail = makeBattleDetail({
+      battle: rd.battle,
+      attacker: { name: 'Your rally' + (allies.length ? ' + ' + allies.length + (allies.length === 1 ? ' allied contingent' : ' allied contingents') : ''), power: rd.ap, troops: combined, losses, wounded: {} },
+      defender: { name: rd.defName, power: rd.dp, troops: rd.defTroops, losses: rd.defLoss, wounded: {} },
+      playerSide: 'attacker',
+      vsMonster: rd.vsMonster,
+      heroes: [heroBattleImpact(s, hero, { side: 'attacker', mode: rd.vsMonster ? 'hunt' : 'attack', troops: leader, enemy: rd.vsMonster ? undefined : rd.defTroops, research: p.research, mine: true })],
+      defense: rd.defense,
+      notes: [...rd.notes, 'Rally casualties are not sent to the Hospital.'],
+    });
+  }
 
   m.troops = leaderStationed ? {} : leaderBack;
   m.cargo = myLoot;

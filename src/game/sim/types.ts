@@ -153,6 +153,64 @@ export interface Siege {
   alertedAt: number;
 }
 
+/** Per-unit casualty row of a battle report breakdown. */
+export interface BattleCasualtyRow { unit: UnitId; sent: number; survived: number; wounded: number; lost: number }
+
+/** A hero's public contribution to a battle (name, level, skill and gear bonus %). */
+export interface BattleHeroImpact {
+  side: 'attacker' | 'defender';
+  name: string;
+  level: number;
+  /** Combat skill bonus contributed, in percent (e.g. 9 = +9%). */
+  skillPct: number;
+  /** Gear bonus contributed, in percent. */
+  gearPct: number;
+  /** Hero level / base hero bonus, in percent. */
+  basePct: number;
+  /** True for the player's own hero. */
+  mine: boolean;
+}
+
+/** Structured breakdown of a battle, hunt, siege, landmark fight or rally (absent in older reports). */
+export interface BattleDetail {
+  version: 1;
+  battle: 'hunt' | 'attack' | 'siege' | 'sally' | 'landmark' | 'rally';
+  attackerName: string;
+  defenderName: string;
+  attackerPower: number;
+  defenderPower: number;
+  /** Which side the player fought on. */
+  playerSide: 'attacker' | 'defender';
+  attackerTroops: Troops;
+  defenderTroops: Troops;
+  counters: {
+    /** Army counter advantage of each side, in percent. */
+    attackerPct: number;
+    defenderPct: number;
+    text: string;
+    tone: 'good' | 'bad' | 'neutral';
+  };
+  heroes: BattleHeroImpact[];
+  defense: {
+    wallsLevel: number;
+    wallsPct: number;
+    watchtowerLevel: number;
+    watchtowerPct: number;
+    researchPct: number;
+    /** Allied / stationed reinforcement troops defending (Embassy garrison or relief). */
+    alliedTroops: number;
+    /** Home garrison hero defense bonus, in percent. */
+    garrisonHeroPct: number;
+    landmarkAttackPct: number;
+    landmarkDefensePct: number;
+    /** Landmark fortification bonus for the defenders, in percent. */
+    landmarkFortPct: number;
+  };
+  attackerCasualties: BattleCasualtyRow[];
+  defenderCasualties: BattleCasualtyRow[];
+  notes: string[];
+}
+
 export interface Report {
   id: string;
   at: number;
@@ -160,6 +218,8 @@ export interface Report {
   title: string;
   lines: string[];
   win?: boolean;
+  /** Detailed battle breakdown (absent in reports saved before battle polish). */
+  battleDetail?: BattleDetail;
 }
 
 export interface Speedup { minutes: number; count: number }

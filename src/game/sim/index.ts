@@ -6,3 +6,5 @@ export * from './city';
 export * from './heroesGear';
 export * from './reports';
 export * from './qol';
+export * from './battleDetail';
+export * from './castleTier';

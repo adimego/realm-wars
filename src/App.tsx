@@ -32,6 +32,9 @@ import { HeroSkills, HeroGearSlots, GearBag, HeroPowerLine } from './ui/HeroGear
 import { botHeroOf, botHeroSummary, cityHeroBonus } from './game/sim/engine';
 import { asset, RES_ICON, CREDITS, NODE_ART, PLAYER_CASTLE_ART, RIVAL_CASTLE_ART, LANDMARK_ART, monsterArt } from './ui/assets';
 import { fmt, dur, clock } from './ui/format';
+import { BattleBreakdown, reportHasDetail } from './ui/BattleReport';
+import { castleVisualTier, nextCastleTier } from './game/sim/castleTier';
+import { installAudioUnlock, isSfxEnabled, toggleSfx, onSfxChange, playClick, playCoin, playBuild, playHorn, playVictory, playDefeat } from './ui/sfx';
 import { AllianceEmbassy, CastleDiplomacy, RallyLauncher, AllyAidStatus, RequestReinforcementsButton, RallyCards, AllianceAlertsList, type FocusMap } from './ui/Alliance';
 import { isAlly, landmarkHeldByAlly, allianceTag, noteTrade } from './game/sim/alliances';
 
@@ -70,6 +73,40 @@ export default function App() {
   const [activityOpen, setActivityOpen] = useState<boolean>(() => typeof window !== 'undefined' && window.innerWidth > 900 && window.innerHeight > 520);
   const screenRef = useRef<Screen>('city');
   screenRef.current = screen;
+  const [sfxOn, setSfxOn] = useState<boolean>(() => isSfxEnabled());
+  useEffect(() => {
+    const off = installAudioUnlock();
+    const unsub = onSfxChange(setSfxOn);
+    const onClick = (e: Event) => {
+      const t = e.target as HTMLElement | null;
+      if (t && t.closest && t.closest('button, .tab, [role=button]')) playClick();
+    };
+    document.addEventListener('click', onClick, true);
+    return () => { off(); unsub(); document.removeEventListener('click', onClick, true); };
+  }, []);
+  // Victory / defeat cue when a new battle outcome report arrives.
+  const lastReportId = useRef<string | null>(state.reports[0]?.id ?? null);
+  useEffect(() => {
+    const newest = state.reports[0];
+    if (!newest || newest.id === lastReportId.current) return;
+    const fresh = [];
+    for (const r of state.reports) { if (r.id === lastReportId.current) break; fresh.push(r); }
+    lastReportId.current = newest.id;
+    const outcome = fresh.find((r) => r.win !== undefined && (r.kind === 'battle' || r.kind === 'hunt' || r.kind === 'siege'));
+    if (outcome) { if (outcome.win) playVictory(); else playDefeat(); }
+  }, [state.reports]);
+  // Build / research completion cue.
+  const prevJobs = useRef<string>('');
+  useEffect(() => {
+    const pt = playerTown(state);
+    const sig = pt.buildQueue.map((j) => j.building + j.toLevel).join(',') + '|' + pt.researchQueue.map((j) => j.research + j.toLevel).join(',');
+    if (prevJobs.current && prevJobs.current !== sig) {
+      const before = prevJobs.current.split('|').flatMap((x) => x.split(',')).filter(Boolean);
+      const after = new Set(sig.split('|').flatMap((x) => x.split(',')).filter(Boolean));
+      if (before.some((j) => !after.has(j))) playBuild();
+    }
+    prevJobs.current = sig;
+  });
 
   const notify = useCallback((msg: string | null) => {
     if (!msg) return;
@@ -159,6 +196,7 @@ export default function App() {
           </button>
         )}
         <button className="iconbtn" onClick={() => setPanel({ kind: 'speedups' })} title="Speedups (earned in play)">⏩ {state.speedups}m</button>
+        <button className="iconbtn sfx-toggle" onClick={() => toggleSfx()} title={sfxOn ? 'Sound: On (tap to mute)' : 'Sound: Off (tap to unmute)'} aria-label={sfxOn ? 'Sound: On' : 'Sound: Off'} aria-pressed={sfxOn}>{sfxOn ? '🔊' : '🔇'}</button>
         <button className="iconbtn" onClick={() => setPanel({ kind: 'settings' })} title="Settings">☰</button>
       </div>
       <div className="stage">
@@ -212,6 +250,7 @@ export default function App() {
             <p>Realm Wars is a single-player strategy game. Rival castles are run by computer players. There are no purchases: every speedup and boost is earned by hunting monsters, completing quests and winning battles.</p>
             <p className="muted">World speed: Standard (1 real minute = {state.speed} game minutes). Progress continues while you are away.</p>
             <div className="row">
+              <button className="btn sfx-menu-toggle" onClick={() => toggleSfx()} aria-pressed={sfxOn}>{sfxOn ? '🔊 Sound: On' : '🔇 Sound: Off'}</button>
               <button className="btn gold" onClick={() => setPanel({ kind: 'credits' })}>Art Credits</button>
               <button className="btn" onClick={() => { tutorialAction(restartTutorial); setScreen('city'); setPanel(null); }}>🎓 Replay Tutorial</button>
               <button className="btn red" onClick={() => { if (confirm('Start a new realm? Your current progress will be lost.')) { clearSave(localStorage); setState(loadGame(localStorage, Date.now()).state); setScreen('city'); setPanel(null); } }}>New Game</button>
@@ -382,6 +421,20 @@ const CITY_ART: Partial<Record<BuildingId, string>> = {
   goldmine: 'city/goldmine_blend.webp',
 };
 
+/** Tiered castle crest badge: Iron → Silver → Royal Gold → Crowned Imperial Gold. Pure CSS/SVG, no filters. */
+function CrestBadge({ level }: { level: number }) {
+  const t = castleVisualTier(level);
+  return (
+    <span className={'crest crest-' + t.crest} title={t.title + ' · ' + t.crestName} aria-label={t.title}>
+      <svg viewBox="0 0 20 24" width="11" height="13" aria-hidden="true">
+        {t.tier === 4 && <path d="M3 6 L5.5 2.5 L8 5 L10 1.5 L12 5 L14.5 2.5 L17 6 Z" fill="#fff1b0" stroke="#7a4a08" strokeWidth="0.8" />}
+        <path d="M2 5 H18 V13 C18 18 14 21.5 10 23 C6 21.5 2 18 2 13 Z" fill="currentColor" stroke="rgba(40,20,5,.75)" strokeWidth="1.2" />
+        <path d="M10 8 L11.4 11.2 L14.8 11.4 L12.2 13.6 L13.1 17 L10 15.1 L6.9 17 L7.8 13.6 L5.2 11.4 L8.6 11.2 Z" fill="rgba(255,250,230,.9)" />
+      </svg>
+    </span>
+  );
+}
+
 function CityView({ s, now, open, highlight, threat }: { s: GameState; now: number; open: (id: BuildingId) => void; highlight?: BuildingId | null; threat?: boolean }) {
   const p = playerTown(s);
   const ref = useRef<HTMLDivElement>(null);
@@ -418,10 +471,11 @@ function CityView({ s, now, open, highlight, threat }: { s: GameState; now: numb
           const lvl = p.buildings[id];
           const pos = CITY_POS[id];
           const working = p.buildQueue.some((j) => j.building === id);
+          const tierCls = id === 'castle' && lvl > 0 ? ' castle-tier-' + castleVisualTier(lvl).tier : '';
           const scale = 1 + Math.min(0.18, lvl * 0.012);
           const w = CITY_BASE_W[id] * scale;
           return (
-            <button key={id} data-bldg={id} className={'bldg' + (working ? ' busy' : '') + (id === 'walls' ? ' gate' : '') + (lvl === 0 ? ' unbuilt' : '') + (highlight === id ? ' tutorial-target' : '')} style={{ left: pos.x + '%', top: pos.y + '%', width: w + '%', zIndex: 10 + i }} onClick={() => open(id)} aria-label={lvl === 0 ? (constructLockReason(p, id) ? `${def.name} — ${constructLockReason(p, id)}` : `${def.name} — Tap to construct`) : `${def.name}, level ${lvl}`} title={lvl === 0 ? (constructLockReason(p, id) ? `${def.name} — ${constructLockReason(p, id)}` : `${def.name} — Tap to construct`) : `${def.name} · Lv ${lvl}`}>
+            <button key={id} data-bldg={id} className={'bldg' + (working ? ' busy' : '') + tierCls + (id === 'walls' ? ' gate' : '') + (lvl === 0 ? ' unbuilt' : '') + (highlight === id ? ' tutorial-target' : '')} style={{ left: pos.x + '%', top: pos.y + '%', width: w + '%', zIndex: 10 + i }} onClick={() => open(id)} aria-label={lvl === 0 ? (constructLockReason(p, id) ? `${def.name} — ${constructLockReason(p, id)}` : `${def.name} — Tap to construct`) : `${def.name}, level ${lvl}`} title={lvl === 0 ? (constructLockReason(p, id) ? `${def.name} — ${constructLockReason(p, id)}` : `${def.name} — Tap to construct`) : `${def.name} · Lv ${lvl}`}>
               {highlight === id && <span className="tut-ring" />}
               {lvl === 0 ? (
                 // Unbuilt plots stay open grass: an invisible spacer keeps the plot's size and tap area, no ghost silhouette.
@@ -434,6 +488,9 @@ function CityView({ s, now, open, highlight, threat }: { s: GameState; now: numb
               )}
               {lvl === 0 && !working && <span className="plot-badge">{constructLockReason(p, id) ? '🔒' : '🔨'}</span>}
               {working && <span className="working">🔨</span>}
+              {working && <span className="build-glow" aria-hidden="true" />}
+              {id === 'castle' && lvl > 0 && castleVisualTier(lvl).tier >= 2 && <span className={'castle-halo castle-tier-' + castleVisualTier(lvl).tier} aria-hidden="true" />}
+              {id === 'castle' && lvl > 0 && castleVisualTier(lvl).tier >= 2 && <span className={'pennant pennant-' + castleVisualTier(lvl).tier} aria-hidden="true"><i className="pennant-flag" /></span>}
               {id === 'watchtower' && threat && <span className="threat-flag">⚠️</span>}
             </button>
           );
@@ -450,7 +507,7 @@ function CityView({ s, now, open, highlight, threat }: { s: GameState; now: numb
           return (
             <div key={'lbl-' + id} className={'bldg label-anchor' + (id === 'walls' ? ' gate' : '') + (lvl === 0 ? ' unbuilt' : '')} aria-hidden="true" style={{ left: pos.x + '%', top: pos.y + '%', width: w + '%', zIndex: 2000 }}>
               <img className="sprite" src={asset(CITY_ART[id] ?? def.art)} alt="" draggable={false} />
-              <span className="label" style={LABEL_NUDGE[id]}><span className="nm">{def.name}</span><span className="lvl">{lvl}</span>{nudge[id] && <span className="label-dot" title={nudge[id]} />}</span>
+              <span className="label" style={LABEL_NUDGE[id]}><span className="nm">{def.name}</span><span className="lvl">{lvl}</span>{id === 'castle' && <CrestBadge level={lvl} />}{nudge[id] && <span className="label-dot" title={nudge[id]} />}</span>
             </div>
           );
         })}
@@ -509,7 +566,7 @@ function BuildingPanel({ s, now, id, close, act, focusMap }: { s: GameState; now
       <div className="panel" onClick={(e) => e.stopPropagation()}>
         <div className="panel-head">
           <img src={asset(def.art)} alt="" />
-          <div><h2>{def.name}</h2><div className="muted" style={{ color: '#ffe9b8' }}>{lvl === 0 ? 'Not built yet' : `Level ${lvl}`}</div></div>
+          <div><h2>{id === 'castle' && lvl > 0 ? <>Castle · Lv {lvl} · {castleVisualTier(lvl).title} <CrestBadge level={lvl} /></> : def.name}</h2>{!(id === 'castle' && lvl > 0) && <div className="muted" style={{ color: '#ffe9b8' }}>{lvl === 0 ? 'Not built yet' : `Level ${lvl}`}</div>}</div>
           <button className="close" onClick={close}>✕</button>
         </div>
         {hasAction && lvl > 0 && (
@@ -522,6 +579,16 @@ function BuildingPanel({ s, now, id, close, act, focusMap }: { s: GameState; now
           {tab === 'upgrade' || !hasAction || lvl === 0 ? (
             <>
               <p>{def.desc}</p>
+              {id === 'castle' && lvl > 0 && (() => {
+                const tier = castleVisualTier(lvl);
+                const next = nextCastleTier(lvl);
+                return (
+                  <div className={'card castle-tier-card tier-' + tier.tier}>
+                    <div className="row between"><b><CrestBadge level={lvl} /> {tier.title}</b><span className="muted">{tier.range} · {tier.crestName}</span></div>
+                    <div style={{ fontSize: 12, marginTop: 3 }}>{next ? <>Next look: <b>{next.title}</b> ({next.crestName}) unlocks at <b>Castle Lv {next.minLevel}</b>{to === next.minLevel ? ' — with this upgrade!' : '.'}</> : 'Highest prestige tier reached.'}</div>
+                  </div>
+                );
+              })()}
               {def.produces && <p>Production: <b>{fmt(productionPerHour(p, def.produces) * s.speed)}</b> {def.produces} per hour{p.siegeId ? ' (reduced while besieged)' : ''}.</p>}
               {id === 'hospital' && <p>Beds: <b>{hospitalCap(p)}</b></p>}
               {id === 'warehouse' && lvl > 0 && <p>Protected from raids: <b>{fmt(warehouseProtection(p))}</b> of each resource.</p>}
@@ -538,7 +605,7 @@ function BuildingPanel({ s, now, id, close, act, focusMap }: { s: GameState; now
                       <Progress from={job.startedAt} to={job.endsAt} now={now} />
                     </div>
                   ) : (
-                    <button className="btn" disabled={lvl === 0 && !!constructLockReason(p, id)} onClick={() => act((st, t) => upgradeBuilding(st, 'player', id, t), 'Construction started')}>{lvl === 0 ? (constructLockReason(p, id) ?? 'Construct') : 'Upgrade'}</button>
+                    <button className="btn" disabled={lvl === 0 && !!constructLockReason(p, id)} onClick={() => { if (!act((st, t) => upgradeBuilding(st, 'player', id, t), 'Construction started')) playBuild(); }}>{lvl === 0 ? (constructLockReason(p, id) ?? 'Construct') : 'Upgrade'}</button>
                   )}
                 </div>
               )}
@@ -626,7 +693,7 @@ function MarketplacePanel({ s, act }: { s: GameState; act: Act }) {
           <b>→</b>
           <span><img src={asset(RES_ICON[get])} alt={get} style={{ width: 18, verticalAlign: 'middle' }} /> {fmt(receive)} {get}</span>
         </div>
-        <button className="btn" disabled={p.resources[give] < amount} onClick={() => act((st) => { const err = tradeResources(st, give, get, amount); if (!err) noteTrade(st); return err; }, `Traded ${fmt(amount)} ${give} for ${fmt(receive)} ${get}`)}>Trade</button>
+        <button className="btn" disabled={p.resources[give] < amount} onClick={() => act((st) => { const err = tradeResources(st, give, get, amount); if (!err) { noteTrade(st); playCoin(); } return err; }, `Traded ${fmt(amount)} ${give} for ${fmt(receive)} ${get}`)}>Trade</button>
       </div>
     </>
   );
@@ -734,7 +801,7 @@ function MonumentPanel({ s, now, act }: { s: GameState; now: number; act: Act })
             <div style={{ fontSize: 13 }}>First clear: +{t.medals} medals, +{t.materials} materials, +{t.xp} XP · Daily repeat: half rewards</div>
             <button className="btn small" disabled={locked || dailyWait > 0} onClick={() => {
               let text: string | null = null;
-              act((st, n) => { const r = runHeroTrial(st, t.stage, n); if (r.result) text = (r.result.win ? '🏆 ' : '💥 ') + r.result.lines.join(' '); return r.error; });
+              act((st, n) => { const r = runHeroTrial(st, t.stage, n); if (r.result) { text = (r.result.win ? '🏆 ' : '💥 ') + r.result.lines.join(' '); if (r.result.win) playVictory(); else playDefeat(); } return r.error; });
               if (text) setMsg(text);
             }}>{locked ? `Clear Stage ${t.stage - 1} first` : dailyWait > 0 ? `Daily reward in ${dur(dailyWait)}` : done ? 'Repeat (daily)' : 'Challenge'}</button>
           </div>
@@ -907,7 +974,7 @@ function ResearchPanel({ s, now, act }: { s: GameState; now: number; act: Act })
                 <div className="row between" style={{ marginTop: 4 }}>
                   <Cost s={s} cost={researchCost(r, to)} />
                   <span className="row"><span className="muted">⏱ {dur(time)}</span>
-                    <button className="btn small" disabled={!!job} onClick={() => act((st, t) => startResearch(st, 'player', r, t), 'Research started')}>Research</button></span>
+                    <button className="btn small" disabled={!!job} onClick={() => { if (!act((st, t) => startResearch(st, 'player', r, t), 'Research started')) playBuild(); }}>Research</button></span>
                 </div>
               )}
             </div>
@@ -1023,9 +1090,10 @@ const MapTowns = memo(function MapTowns({ s, open }: { s: GameState; open: OpenT
         const ally = !mine && isAlly(s, t.owner);
         const tag = allianceTag(s);
         return (
-          <button key={t.id} className={'map-obj ' + (mine ? 'mine' : ally ? 'ally' : 'rival') + (t.siegeId ? ' besieged' : '')} style={{ left: t.x, top: t.y, zIndex: 100 + Math.round(t.y) }} onClick={() => open(t.id, 'town')} aria-label={t.name + ', castle level ' + t.buildings.castle + (ally ? ', ally' : '')}>
+          <button key={t.id} className={'map-obj ' + (mine ? 'mine' : ally ? 'ally' : 'rival') + (t.siegeId ? ' besieged' : '') + ' castle-tier-' + castleVisualTier(t.buildings.castle).tier} style={{ left: t.x, top: t.y, zIndex: 100 + Math.round(t.y) }} onClick={() => open(t.id, 'town')} aria-label={t.name + ', castle level ' + t.buildings.castle + (ally ? ', ally' : '')}>
+            {castleVisualTier(t.buildings.castle).tier >= 2 && <span className={'castle-halo castle-tier-' + castleVisualTier(t.buildings.castle).tier} aria-hidden="true" />}
             <img src={asset(mine ? PLAYER_CASTLE_ART : RIVAL_CASTLE_ART)} alt="" style={{ width: 96 + t.buildings.castle * 4 }} draggable={false} decoding="async" />
-            <span className="tag">{mine ? (tag ? '[' + tag + '] ★ ' : '★ ') : ally && tag ? '[' + tag + '] 🤝 ' : ''}{t.buildings.castle}{t.siegeId ? ' 🔥' : ''}</span>
+            <span className="tag">{mine ? (tag ? '[' + tag + '] ★ ' : '★ ') : ally && tag ? '[' + tag + '] 🤝 ' : ''}{t.buildings.castle}{t.siegeId ? ' 🔥' : ''}<CrestBadge level={t.buildings.castle} /></span>
           </button>
         );
       })}
@@ -1266,6 +1334,7 @@ function TargetPanel({ s, now, targetId, targetType, close, act }: { s: GameStat
   const travel = travelMs(s, 'player', dist, chosen, hero ? s.heroes.find((h) => h.id === hero) : undefined);
   const send = (kind: MarchKind) => {
     const err = act((st, t) => startMarch(st, 'player', { kind, targetId, troops: chosen, heroId: hero } as MarchRequest, t), 'March departed');
+    if (!err && kind !== 'scout' && kind !== 'gather') playHorn();
     if (!err) close();
   };
   const title = node ? `${NODE_NAMES[node.kind]} · Level ${node.tier}` : mon ? `${mon.name} · Level ${mon.level}` : town!.name;
@@ -1416,6 +1485,7 @@ function LandmarkPanel({ s, now, id, close, act }: { s: GameState; now: number; 
   const action: 'capture' | 'reinforce' = mine || allyHeld ? 'reinforce' : 'capture';
   const send = () => {
     const err = act((st, t) => startMarch(st, 'player', { kind: action, targetId: lm.id, troops: chosen, heroId: hero }, t), action === 'capture' ? 'Capture march departed' : 'Reinforcements departed');
+    if (!err) playHorn();
     if (!err) close();
   };
   const inbound = s.marches.filter((m) => m.targetId === lm.id && m.phase === 'outbound' && m.owner !== 'player');
@@ -1550,7 +1620,7 @@ function QuestsScreen({ s, act }: { s: GameState; act: Act }) {
           <Progress from={0} to={q.goal} now={q.progress} cls="green" />
           <div className="row between" style={{ marginTop: 6 }}>
             <span className="muted">Reward: ⏩ {q.rewardSpeedupMin}m {RES.filter((k) => q.reward[k]).map((k) => `· ${q.reward[k]} ${k}`).join(' ')}</span>
-            {q.claimed ? <span className="muted">Claimed</span> : <button className="btn small" disabled={q.progress < q.goal} onClick={() => act((st) => claimQuest(st, q.id), 'Reward claimed')}>Claim</button>}
+            {q.claimed ? <span className="muted">Claimed</span> : <button className="btn small" disabled={q.progress < q.goal} onClick={() => { if (!act((st) => claimQuest(st, q.id), 'Reward claimed')) playCoin(); }}>Claim</button>}
           </div>
         </div>
       ))}
@@ -1559,15 +1629,29 @@ function QuestsScreen({ s, act }: { s: GameState; act: Act }) {
 }
 
 function ReportsScreen({ s, unreadIds }: { s: GameState; unreadIds: Set<string> }) {
+  // Detailed battle reports start expanded; older reports (no breakdown) simply show their lines.
+  const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
+  const toggle = (id: string) => setCollapsed((c) => { const n = new Set(c); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   return (
     <div className="list-screen">
       <h2>Battle & Hunt Reports</h2>
-      {s.reports.map((r) => (
-        <div className={'card report' + (r.win === true ? ' win' : r.win === false ? ' loss' : '') + (unreadIds.has(r.id) ? ' unread' : '')} key={r.id}>
-          <div className="row between"><b>{unreadIds.has(r.id) && <span className="report-new">NEW</span>}{r.title}</b><span className="muted">{new Date(r.at).toLocaleDateString()} {clock(r.at)}</span></div>
-          {r.lines.filter(Boolean).map((l, i) => <div key={i} style={{ fontSize: 13 }}>{l}</div>)}
-        </div>
-      ))}
+      {s.reports.map((r) => {
+        const detailed = reportHasDetail(r);
+        const open = detailed && !collapsed.has(r.id);
+        return (
+          <div className={'card report' + (r.win === true ? ' win' : r.win === false ? ' loss' : '') + (unreadIds.has(r.id) ? ' unread' : '') + (detailed ? ' detailed' : '')} key={r.id}>
+            <div className="row between">
+              <b>{unreadIds.has(r.id) && <span className="report-new">NEW</span>}{r.title}</b>
+              <span className="row" style={{ gap: 6 }}>
+                <span className="muted">{new Date(r.at).toLocaleDateString()} {clock(r.at)}</span>
+                {detailed && <button type="button" className="btn small report-toggle" aria-expanded={open} onClick={() => toggle(r.id)}>{open ? 'Hide details ▴' : 'Details ▾'}</button>}
+              </span>
+            </div>
+            {open && r.battleDetail && <BattleBreakdown d={r.battleDetail} />}
+            {r.lines.filter(Boolean).map((l, i) => <div key={i} style={{ fontSize: 13 }}>{l}</div>)}
+          </div>
+        );
+      })}
     </div>
   );
 }
