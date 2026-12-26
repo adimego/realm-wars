@@ -31,7 +31,7 @@ import { researchCarryMult, rlvl } from './game/config/research';
 import { NODE_NAMES, SIEGE, MARCH, MAP_W, MAP_H, MONSTER_BY_KIND, MONSTER_TIER_NAMES, tierForLevel } from './game/config/world';
 import { HeroSkills, HeroGearSlots, GearBag, HeroPowerLine } from './ui/HeroGear';
 import { botHeroOf, botHeroSummary, cityHeroBonus } from './game/sim/engine';
-import { asset, RES_ICON, CREDITS, NODE_ART, PLAYER_CASTLE_ART, RIVAL_CASTLE_ART, monsterArt } from './ui/assets';
+import { asset, RES_ICON, CREDITS, NODE_ART, PLAYER_CASTLE_ART, RIVAL_CASTLE_ART, LANDMARK_ART, monsterArt } from './ui/assets';
 import { fmt, dur, clock } from './ui/format';
 import { AllianceEmbassy, CastleDiplomacy, RallyLauncher, AllyAidStatus, RequestReinforcementsButton, RallyCards, AllianceAlertsList, type FocusMap } from './ui/Alliance';
 import { isAlly, landmarkHeldByAlly, allianceTag, noteTrade } from './game/sim/alliances';
@@ -1063,48 +1063,8 @@ const ZoneRings = memo(function ZoneRings() {
   );
 });
 
-function LandmarkEmblem({ lm, ally }: { lm: Landmark; ally?: boolean }) {
-  const def = landmarkDef(lm);
-  const own = lm.owner === null ? 'neutral' : lm.owner === 'player' ? 'mine' : ally ? 'ally' : 'rival';
-  const banner = own === 'mine' ? '#2f6fc0' : own === 'ally' ? '#1f9a8a' : own === 'rival' ? '#c8392a' : '#b9ad96';
-  const bannerEdge = own === 'mine' ? '#1b4f80' : own === 'ally' ? '#b8862b' : own === 'rival' ? '#7a1f10' : '#6e6048';
-  const size = def.tier === 'citadel' ? 104 : def.tier === 'sanctum' ? 90 : 78;
-  return (
-    <svg width={size} height={size} viewBox="0 0 100 100" className="landmark-emblem" aria-hidden="true">
-      {/* banner behind the monument */}
-      <path d="M50 4 L84 12 L84 44 L50 36 L16 44 L16 12 Z" fill={banner} stroke={bannerEdge} strokeWidth={3} strokeLinejoin="round" />
-      <path d="M50 4 L50 36" stroke={bannerEdge} strokeWidth={2} opacity={0.5} />
-      {/* stone plinth */}
-      <ellipse cx={50} cy={88} rx={36} ry={9} fill="#6f6454" stroke="#3e3428" strokeWidth={2.5} />
-      <rect x={22} y={76} width={56} height={12} rx={3} fill="#a89a82" stroke="#3e3428" strokeWidth={2.5} />
-      {def.tier === 'shrine' && (
-        <>
-          <rect x={40} y={40} width={20} height={38} fill="#d8cdb6" stroke="#4a3d2c" strokeWidth={2.5} />
-          <path d="M32 40 L50 22 L68 40 Z" fill="#e9c25a" stroke="#7a5410" strokeWidth={2.5} strokeLinejoin="round" />
-          <circle cx={50} cy={54} r={5} fill={banner} stroke="#4a3d2c" strokeWidth={1.5} />
-        </>
-      )}
-      {def.tier === 'sanctum' && (
-        <>
-          <rect x={30} y={38} width={40} height={40} fill="#cfc3ab" stroke="#4a3d2c" strokeWidth={2.5} />
-          <path d="M28 38 L28 28 L36 28 L36 33 L44 33 L44 28 L56 28 L56 33 L64 33 L64 28 L72 28 L72 38 Z" fill="#b8aa90" stroke="#4a3d2c" strokeWidth={2.5} strokeLinejoin="round" />
-          <path d="M44 78 L44 60 Q50 52 56 60 L56 78 Z" fill="#4a3420" stroke="#2c1d10" strokeWidth={2} />
-        </>
-      )}
-      {def.tier === 'citadel' && (
-        <>
-          <rect x={26} y={36} width={48} height={42} fill="#d6c7a6" stroke="#4a3d2c" strokeWidth={2.5} />
-          <rect x={18} y={30} width={14} height={48} fill="#c4b492" stroke="#4a3d2c" strokeWidth={2.5} />
-          <rect x={68} y={30} width={14} height={48} fill="#c4b492" stroke="#4a3d2c" strokeWidth={2.5} />
-          <path d="M16 30 L25 18 L34 30 Z M66 30 L75 18 L84 30 Z" fill="#b8412f" stroke="#5e1c12" strokeWidth={2} strokeLinejoin="round" />
-          <path d="M40 78 L40 58 Q50 48 60 58 L60 78 Z" fill="#4a3420" stroke="#2c1d10" strokeWidth={2} />
-          <path d="M42 30 L46 22 L50 28 L54 22 L58 30 Z" fill="#f2c43a" stroke="#7a5410" strokeWidth={1.8} strokeLinejoin="round" />
-        </>
-      )}
-      <text x={50} y={30} textAnchor="middle" fontSize={def.tier === 'citadel' ? 0 : 0}>{''}</text>
-    </svg>
-  );
-}
+/** Painted landmark sprite on the World Map: shrines near castle scale, sanctums larger, the Citadel grandest. */
+const LANDMARK_MAP_W = { shrine: 88, sanctum: 108, citadel: 140 } as const;
 
 const MapLandmarks = memo(function MapLandmarks({ s, highlightId, open }: { s: GameState; highlightId?: string | null; open: OpenTarget }) {
   return (
@@ -1117,7 +1077,7 @@ const MapLandmarks = memo(function MapLandmarks({ s, highlightId, open }: { s: G
         const holder = own === 'mine' ? 'You' : own === 'ally' ? (tag ? '[' + tag + '] ' : '') + 'Ally' : own === 'rival' ? 'Rival' : 'Neutral';
         return (
           <button key={lm.id} className={'map-obj landmark lm-' + own + (highlightId === lm.id ? ' tutorial-target' : '')} style={{ left: lm.x, top: lm.y, zIndex: 100 + Math.round(lm.y) }} onClick={() => open(lm.id, 'landmark')} aria-label={def.name + ', held by ' + holder}>
-            <LandmarkEmblem lm={lm} ally={ally} />
+            <img className={'landmark-art lm-tier-' + def.tier} src={asset(LANDMARK_ART[lm.key])} alt="" style={{ width: LANDMARK_MAP_W[def.tier] }} draggable={false} decoding="async" />
             <span className="tag landmark-tag"><b>{own === 'ally' ? '🤝 ' : ''}{def.icon} {def.name}</b><small>{holder} · {def.buffText}</small></span>
           </button>
         );
@@ -1488,7 +1448,7 @@ function LandmarkPanel({ s, now, id, close, act }: { s: GameState; now: number; 
   const myInbound = s.marches.filter((m) => m.targetId === lm.id && m.phase === 'outbound' && m.owner === 'player');
   const stationed = troopCountOf(lm.garrison);
   return (
-    <Modal title={def.name} close={close} className="target-sheet landmark-sheet">
+    <Modal title={def.name} icon={LANDMARK_ART[lm.key]} close={close} className="target-sheet landmark-sheet">
       <div className="mon-meta row">
         <span className={'pill zone-pill zone-' + z}>🗺️ {ZONE_NAMES[z]}</span>
         <span className="pill lm-tier">{LANDMARK_TIER_NAMES[def.tier]}</span>

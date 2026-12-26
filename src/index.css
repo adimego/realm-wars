@@ -1123,11 +1123,33 @@ button.res:active { transform: translateY(1px); }
 .zone-label { font: 900 34px Georgia, 'Times New Roman', serif; letter-spacing: 6px; fill: rgba(255, 236, 184, .78); }
 .zone-label-halo { font: 900 34px Georgia, 'Times New Roman', serif; letter-spacing: 6px; fill: none; stroke: rgba(58, 34, 12, .55); stroke-width: 7; stroke-linejoin: round; }
 .map-obj.landmark { z-index: 90; }
-.map-obj.landmark .landmark-emblem { position: relative; z-index: 1; display: block; }
+.map-obj.landmark img.landmark-art { position: relative; z-index: 1; display: block; height: auto; }
+/* Ownership ground halo under the painted landmark: neutral warm gold, player royal blue, ally teal, rival crimson (radial gradient only, no filters). */
 .map-obj.landmark::before {
-  bottom: 22%; width: 110%; height: 30%;
-  background: radial-gradient(ellipse at center, rgba(34, 42, 4, .6) 0%, rgba(40, 48, 6, .36) 46%, rgba(48, 56, 8, 0) 74%);
+  /* sized in px: the button is as wide as its label pill, so % widths balloon past the sprite */
+  bottom: 40px; width: 128px; height: 46px;
+  background:
+    radial-gradient(ellipse at 50% 58%, rgba(34, 42, 4, .5) 0%, rgba(40, 48, 6, .28) 42%, rgba(48, 56, 8, 0) 70%),
+    radial-gradient(ellipse at center, rgba(250, 214, 112, .95) 0%, rgba(232, 188, 84, .7) 50%, rgba(226, 182, 80, 0) 78%);
 }
+.map-obj.landmark.lm-mine::before {
+  background:
+    radial-gradient(ellipse at 50% 58%, rgba(10, 30, 70, .45) 0%, rgba(10, 30, 70, .22) 42%, rgba(10, 30, 70, 0) 70%),
+    radial-gradient(ellipse at center, rgba(70, 140, 230, .85) 0%, rgba(47, 111, 192, .55) 48%, rgba(47, 111, 192, 0) 76%);
+}
+.map-obj.landmark.lm-ally::before {
+  background:
+    radial-gradient(ellipse at 50% 58%, rgba(4, 40, 36, .45) 0%, rgba(4, 40, 36, .22) 42%, rgba(4, 40, 36, 0) 70%),
+    radial-gradient(ellipse at center, rgba(60, 200, 180, .85) 0%, rgba(31, 154, 138, .55) 48%, rgba(31, 154, 138, 0) 76%);
+}
+.map-obj.landmark.lm-rival::before {
+  background:
+    radial-gradient(ellipse at 50% 58%, rgba(60, 10, 4, .45) 0%, rgba(60, 10, 4, .22) 42%, rgba(60, 10, 4, 0) 70%),
+    radial-gradient(ellipse at center, rgba(235, 90, 70, .85) 0%, rgba(200, 57, 42, .55) 48%, rgba(200, 57, 42, 0) 76%);
+}
+.map-obj.landmark:has(.lm-tier-sanctum)::before { bottom: 40px; width: 156px; height: 54px; }
+.map-obj.landmark:has(.lm-tier-citadel)::before { bottom: 42px; width: 204px; height: 66px; }
+.panel.landmark-sheet .panel-head img { width: 58px; height: 58px; }
 .map-obj .tag.landmark-tag { display: flex; flex-direction: column; align-items: center; margin-top: 2px; padding: 1px 8px 2px; line-height: 13px; background: #efe3c6; color: #3a2410; border: 1.5px solid #8a6a3a; }
 .map-obj .tag.landmark-tag b { font-size: 11px; white-space: nowrap; }
 .map-obj .tag.landmark-tag small { font-size: 9px; font-weight: 700; white-space: nowrap; opacity: .9; }
