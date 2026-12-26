@@ -34,7 +34,8 @@ describe('Academy research tree config', () => {
       expect(d.branch).toBeTruthy();
       if (d.prereq) expect(RESEARCH[d.prereq.id]).toBeTruthy();
     }
-    expect(RESEARCH.fieldCommand.maxLevel).toBe(6);
+    expect(RESEARCH.fieldCommand.maxLevel).toBe(25);
+    for (const r of RESEARCH_IDS) expect(RESEARCH[r].maxLevel, r).toBe(25);
   });
 
   it('returns non-empty before/after effects for 0→1 and 1→2 on every tech', () => {
@@ -73,9 +74,9 @@ describe('research prerequisites', () => {
 
   it('still enforces the Academy level for higher research levels', () => {
     const s = fresh(); const p = developed(s);
-    p.buildings.academy = 2; p.research.farming = 3;
-    expect(researchLockReason(p, 'farming')).toBe('Requires Academy Lv 3');
-    p.buildings.academy = 3;
+    p.buildings.academy = 3; p.research.farming = 3;
+    expect(researchLockReason(p, 'farming')).toBe('Requires Academy Lv 4');
+    p.buildings.academy = 4;
     expect(researchLockReason(p, 'farming')).toBeNull();
   });
 });
@@ -85,26 +86,26 @@ describe('live research effects', () => {
     const s = fresh(); const p = developed(s);
     const base = { food: productionPerHour(p, 'food'), wood: productionPerHour(p, 'wood'), stone: productionPerHour(p, 'stone'), gold: productionPerHour(p, 'gold') };
     p.research.farming = 2; p.research.forestry = 3; p.research.masonry = 1;
-    expect(productionPerHour(p, 'food')).toBeCloseTo(base.food * 1.2);
-    expect(productionPerHour(p, 'wood')).toBeCloseTo(base.wood * 1.3);
-    expect(productionPerHour(p, 'stone')).toBeCloseTo(base.stone * 1.1);
-    expect(productionPerHour(p, 'gold')).toBeCloseTo(base.gold * 1.1);
+    expect(productionPerHour(p, 'food')).toBeCloseTo(base.food * 1.06);
+    expect(productionPerHour(p, 'wood')).toBeCloseTo(base.wood * 1.09);
+    expect(productionPerHour(p, 'stone')).toBeCloseTo(base.stone * 1.03);
+    expect(productionPerHour(p, 'gold')).toBeCloseTo(base.gold * 1.03);
     const fx = getResearchUpgradeEffects(s, p, 'farming', 2, 3);
-    expect(fx[0].from).toContain('+20%');
-    expect(fx[0].to).toContain('+30%');
+    expect(fx[0].from).toContain('+6%');
+    expect(fx[0].to).toContain('+9%');
   });
 
   it('Architecture speeds construction and Conscription speeds training', () => {
     const s = fresh(); const p = developed(s);
     const bt = buildingTimeMs(s, p, 'farm', 5);
     p.research.architecture = 5;
-    expect(buildingTimeMs(s, p, 'farm', 5)).toBeCloseTo(bt / 1.4);
+    expect(buildingTimeMs(s, p, 'farm', 5)).toBeCloseTo(bt / 1.1);
     expect(trainTroops(s, 'player', 'militia', 10, T0)).toBeNull();
     const t0 = p.trainQueue[0].endsAt - p.trainQueue[0].startedAt;
     p.trainQueue = [];
     p.research.conscription = 5;
     expect(trainTroops(s, 'player', 'militia', 10, T0)).toBeNull();
-    expect(p.trainQueue[0].endsAt - p.trainQueue[0].startedAt).toBeCloseTo(t0 / 1.4);
+    expect(p.trainQueue[0].endsAt - p.trainQueue[0].startedAt).toBeCloseTo(t0 / 1.1);
   });
 
   it('Field Medicine raises hospital capacity and healing speed', () => {
@@ -115,9 +116,9 @@ describe('live research effects', () => {
     const h0 = p.healQueue[0].endsAt - p.healQueue[0].startedAt;
     p.healQueue = []; p.wounded = { militia: 20 };
     p.research.medicine = 2;
-    expect(hospitalCap(p)).toBe(Math.round(cap * 1.3));
+    expect(hospitalCap(p)).toBe(Math.round(cap * 1.08));
     expect(healWounded(s, 'player', T0)).toBeNull();
-    expect(p.healQueue[0].endsAt - p.healQueue[0].startedAt).toBeCloseTo(h0 / 1.2);
+    expect(p.healQueue[0].endsAt - p.healQueue[0].startedAt).toBeCloseTo(h0 / 1.06);
   });
 
   it('march speed, scout speed, cavalry speed and march slots', () => {
@@ -127,14 +128,14 @@ describe('live research effects', () => {
     const sc0 = marchSpeed(s, 'player', { militia: 10 }, undefined, 'scout');
     const slots0 = marchSlots(s, 'player');
     p.research.marching = 2; p.research.fieldCommand = 5; p.research.horsemanship = 5; p.research.signalScouts = 2;
-    expect(marchSpeed(s, 'player', { militia: 10 }, undefined)).toBeCloseTo(m0 * 1.1 * 1.3);
-    expect(marchSpeed(s, 'player', { cavalry: 10 }, undefined)).toBeCloseTo(c0 * 1.1 * 1.3 * 1.3);
-    expect(marchSpeed(s, 'player', { militia: 10 }, undefined, 'scout')).toBeCloseTo(sc0 * 1.1 * 1.3 * 1.3);
-    expect(marchSlots(s, 'player')).toBe(slots0 + 2);
-    p.research.fieldCommand = 2;
+    expect(marchSpeed(s, 'player', { militia: 10 }, undefined)).toBeCloseTo(m0 * 1.03 * 1.1);
+    expect(marchSpeed(s, 'player', { cavalry: 10 }, undefined)).toBeCloseTo(c0 * 1.03 * 1.1 * 1.1);
+    expect(marchSpeed(s, 'player', { militia: 10 }, undefined, 'scout')).toBeCloseTo(sc0 * 1.03 * 1.1 * 1.08);
     expect(marchSlots(s, 'player')).toBe(slots0 + 1);
-    p.research.logistics = 3;
-    expect(marchSlots(s, 'player')).toBe(slots0 + 2);
+    p.research.fieldCommand = 2;
+    expect(marchSlots(s, 'player')).toBe(slots0);
+    p.research.logistics = 10;
+    expect(marchSlots(s, 'player')).toBe(slots0 + 1);
   });
 
   it('Logistics speeds gathering and raises carry capacity', () => {
@@ -161,7 +162,7 @@ describe('live research effects', () => {
     const s = fresh(); const p = developed(s);
     const e0 = energyMax(s);
     p.research.trophyLooting = 3;
-    expect(energyMax(s)).toBe(e0 + 15);
+    expect(energyMax(s)).toBe(e0 + 6);
   });
 
   it('Monster Tracking and Trophy Looting raise hunt damage, XP and rewards', () => {
@@ -186,8 +187,8 @@ describe('live research effects', () => {
     const tracked = hunt({ tracking: 5 });
     const looter = hunt({ trophyLooting: 5 });
     expect(base.win).toBe(true);
-    expect(tracked.power).toBeGreaterThan(base.power * 1.3);
-    expect(tracked.xp).toBeGreaterThan(base.xp * 1.3);
+    expect(tracked.power).toBeGreaterThan(base.power * 1.1);
+    expect(tracked.xp).toBeGreaterThan(base.xp * 1.1);
     expect(looter.mats).toBeGreaterThanOrEqual(base.mats);
     expect(looter.power).toBe(base.power);
   });
@@ -197,12 +198,12 @@ describe('live research effects', () => {
     const inf = { militia: 100 }, arc = { archer: 100 }, cav = { cavalry: 100 }, ram = { ram: 10 };
     const a0 = { inf: armyAttackPower(inf, p), arc: armyAttackPower(arc, p), cav: armyAttackPower(cav, p), ram: armyAttackPower(ram, p), def: armyDefensePower(inf, p), city: cityDefenseBonus(p) };
     Object.assign(p.research, { drills: 5, fletching: 5, horsemanship: 5, siegeEngineering: 5, armor: 5, fortifiedRamparts: 5, signalScouts: 5 });
-    expect(armyAttackPower(inf, p)).toBeCloseTo(a0.inf * 1.4);
-    expect(armyAttackPower(arc, p)).toBeCloseTo(a0.arc * 1.2 * 1.45);
-    expect(armyAttackPower(cav, p)).toBeCloseTo(a0.cav * 1.2 * 1.45);
-    expect(armyAttackPower(ram, p)).toBeCloseTo(a0.ram * 1.2 * 1.5);
-    expect(armyDefensePower(inf, p)).toBeCloseTo(a0.def * 1.2 * 1.4);
-    expect(cityDefenseBonus(p)).toBeCloseTo(a0.city + 0.2 + 0.5 + 0.2);
+    expect(armyAttackPower(inf, p)).toBeCloseTo(a0.inf * 1.1);
+    expect(armyAttackPower(arc, p)).toBeCloseTo(a0.arc * 1.05 * 1.15);
+    expect(armyAttackPower(cav, p)).toBeCloseTo(a0.cav * 1.05 * 1.15);
+    expect(armyAttackPower(ram, p)).toBeCloseTo(a0.ram * 1.05 * 1.15);
+    expect(armyDefensePower(inf, p)).toBeCloseTo(a0.def * 1.05 * 1.10);
+    expect(cityDefenseBonus(p)).toBeCloseTo(a0.city + 0.05 + 0.15 + 0.05);
   });
 
   it('Siege Engineering shortens sieges and Fortified Ramparts lengthen them', () => {
@@ -211,10 +212,10 @@ describe('live research effects', () => {
     const d0 = siegeDurationMs(s, target);
     expect(siegeDurationMs(s, target, p)).toBeCloseTo(d0);
     p.research.siegeEngineering = 5;
-    expect(siegeDurationMs(s, target, p)).toBeCloseTo(d0 / 1.4);
+    expect(siegeDurationMs(s, target, p)).toBeCloseTo(d0 / 1.1);
     target.research.fortifiedRamparts = 5;
-    expect(siegeDurationMs(s, target, p)).toBeCloseTo((d0 / 1.4) * 1.4);
-    expect(siegeDurationMs(s, target)).toBeCloseTo(d0 * 1.4);
+    expect(siegeDurationMs(s, target, p)).toBeCloseTo((d0 / 1.1) * 1.1);
+    expect(siegeDurationMs(s, target)).toBeCloseTo(d0 * 1.1);
   });
 });
 
@@ -232,7 +233,7 @@ describe('save migration', () => {
     expect(lp.research.forestry).toBe(4);
     expect(lp.research.trophyLooting).toBe(5);
     expect(loaded.researchTreeV2).toBe(true);
-    expect(marchSlots(loaded, 'player')).toBeGreaterThanOrEqual(3); // legacy Logistics Lv 3 slot kept
+    expect(marchSlots(loaded, 'player')).toBeGreaterThanOrEqual(2); // march slots now come from Castle 5/10/... and Logistics Lv 10
   });
 
   it('does not grant Forestry to new games that research Crop Rotation later', () => {

@@ -32,9 +32,9 @@ export const NODE_KINDS: NodeKind[] = ['food', 'wood', 'stone', 'gold'];
 export const NODE_NAMES: Record<NodeKind, string> = { food: 'Farmland', wood: 'Lumber Camp', stone: 'Quarry', gold: 'Gold Mine' };
 /** Gather rate multiplier by tier (index = tier-1). */
 export const NODE_TIER_RATE = [1, 1.6, 2.5, 4, 6];
-export const NODE_BASE_AMOUNT = [3000, 5000, 8000, 13000, 20000];
+export const NODE_BASE_AMOUNT = [400, 650, 1000, 1600, 2500];
 /** Gathered per real minute per tier at Standard speed, before carry limits. */
-export const NODE_GATHER_PER_MIN = 90;
+export const NODE_GATHER_PER_MIN = 12;
 export const NODE_RESPAWN_REAL_MIN = 20;
 
 export type MonsterTier = 1 | 2 | 3;

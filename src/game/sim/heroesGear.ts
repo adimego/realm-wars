@@ -5,7 +5,7 @@ import {
   rarityOfTier, RARITY_NAMES, GEAR_STAT_LABEL, type SkillEffect,
 } from '../config/heroSkills';
 import type { UnitClass } from '../config/units';
-import { gearCosts } from './city';
+import { gearCosts, gearTierLockReason } from './city';
 import type { GameState, Hero, BotHero, GearItem } from './types';
 
 export function emptyGear(): Record<GearSlot, number> {
@@ -153,6 +153,8 @@ export function homeGarrisonBonus(s: GameState, owner: string): { bonus: number;
 function bag(s: GameState): GearItem[] { if (!s.gearBag) s.gearBag = []; return s.gearBag; }
 
 function payGear(s: GameState, toTier: number): string | null {
+  const lock = gearTierLockReason(s, toTier);
+  if (lock) return lock + ' to forge tier ' + toTier + ' gear.';
   const c = gearCosts(s, toTier);
   const t = s.towns.find((x) => x.owner === 'player')!;
   if (s.materials < c.materials) return 'Not enough gear materials.';

@@ -19,7 +19,7 @@ function memStorage(): StorageLike {
   return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => void m.set(k, v), removeItem: (k) => void m.delete(k) };
 }
 
-function setup(embassy = 4) {
+function setup(embassy = 15) {
   const s = newGame(T0, 42);
   const p = playerTown(s);
   p.buildings.embassy = embassy;
@@ -58,12 +58,13 @@ describe('alliance & diplomacy', () => {
   it('scales ally slots with Embassy level', () => {
     expect(embassyAllySlots(0)).toBe(0);
     expect(embassyAllySlots(1)).toBe(1);
-    expect(embassyAllySlots(2)).toBe(2);
-    expect(embassyAllySlots(3)).toBe(2);
-    expect(embassyAllySlots(4)).toBe(2);
-    expect(embassyAllySlots(7)).toBe(3);
-    expect(embassyAllySlots(12)).toBe(3);
-    expect(embassyAllySlots(13)).toBe(4);
+    expect(embassyAllySlots(2)).toBe(1);
+    expect(embassyAllySlots(5)).toBe(2);
+    expect(embassyAllySlots(9)).toBe(2);
+    expect(embassyAllySlots(10)).toBe(3);
+    expect(embassyAllySlots(15)).toBe(4);
+    expect(embassyAllySlots(20)).toBe(5);
+    expect(embassyAllySlots(24)).toBe(6);
   });
 
   it('requires Embassy Lv 1 and creates / renames the alliance', () => {
@@ -111,7 +112,7 @@ describe('alliance & diplomacy', () => {
     expect(inviteToAlliance(s, friendly[0], T0)).toBeNull();
     expect(isAlly(s, friendly[0])).toBe(true);
     expect(inviteBlockReason(s, friendly[1])).toMatch(/host 1 allied lord/);
-    playerTown(s).buildings.embassy = 2;
+    playerTown(s).buildings.embassy = 5;
     expect(inviteToAlliance(s, friendly[1], T0)).toBeNull();
     expect(s.alliance!.members.length).toBe(2);
     expect(dismissAlly(s, friendly[0], T0)).toBeNull();

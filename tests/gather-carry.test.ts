@@ -19,12 +19,12 @@ describe('gather carry capacity', () => {
     expect(computeGatherCarryCapacity({}, {})).toBe(0);
   });
 
-  it('applies +10% carry per Logistics level', () => {
+  it('applies the Logistics carry curve (smaller early, bigger later)', () => {
     const troops: Troops = { militia: 50, spearman: 20 };
     const base = carryCapacity(troops);
-    expect(computeGatherCarryCapacity({ logistics: 1 }, troops)).toBeCloseTo(base * 1.1, 9);
-    expect(computeGatherCarryCapacity({ logistics: 4 }, troops)).toBeCloseTo(base * 1.4, 9);
-    expect(unitCarry('cavalry', { logistics: 2 })).toBeCloseTo(UNITS.cavalry.carry * 1.2, 9);
+    expect(computeGatherCarryCapacity({ logistics: 1 }, troops)).toBeCloseTo(base * 1.03, 9);
+    expect(computeGatherCarryCapacity({ logistics: 4 }, troops)).toBeCloseTo(base * 1.12, 9);
+    expect(unitCarry('cavalry', { logistics: 2 })).toBeCloseTo(UNITS.cavalry.carry * 1.06, 9);
   });
 
   it('yield is floor(min(capacity, remaining))', () => {
@@ -77,7 +77,7 @@ describe('Fill Node troop selection', () => {
   const avail: Troops = { militia: 120, spearman: 40, archer: 60, cavalry: 25, ram: 3 };
 
   it('covers the node with the best haulers and no more than one extra troop of overshoot', () => {
-    const target = 1500;
+    const target = 200;
     const pick = selectTroopsForCarry(avail, target, 1);
     const cap = carryCapacity(pick);
     expect(cap).toBeGreaterThanOrEqual(target);
@@ -94,9 +94,9 @@ describe('Fill Node troop selection', () => {
 
   it('accounts for the Logistics carry bonus', () => {
     const mult = researchCarryMult({ logistics: 5 });
-    const pick = selectTroopsForCarry(avail, 1500, mult);
-    expect(carryCapacity(pick) * mult).toBeGreaterThanOrEqual(1500);
-    const plain = selectTroopsForCarry(avail, 1500, 1);
+    const pick = selectTroopsForCarry(avail, 200, mult);
+    expect(carryCapacity(pick) * mult).toBeGreaterThanOrEqual(200);
+    const plain = selectTroopsForCarry(avail, 200, 1);
     expect(UNIT_IDS.reduce((a, u) => a + (pick[u] ?? 0), 0)).toBeLessThan(UNIT_IDS.reduce((a, u) => a + (plain[u] ?? 0), 0));
   });
 
@@ -111,7 +111,7 @@ describe('Fill Node troop selection', () => {
   });
 
   it('covers exactly when possible', () => {
-    // 10 cavalry carry exactly 200
-    expect(selectTroopsForCarry({ cavalry: 30, militia: 50 }, 200, 1)).toEqual({ cavalry: 10 });
+    // 10 cavalry carry exactly 30
+    expect(selectTroopsForCarry({ cavalry: 30, militia: 50 }, 30, 1)).toEqual({ cavalry: 10 });
   });
 });

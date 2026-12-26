@@ -1,5 +1,5 @@
 // Pure TypeScript simulation for Realm Wars. No React imports allowed here.
-import { BUILDINGS, BUILDING_IDS, NEW_CITY_BUILDINGS, PRODUCTION_BASE_PER_HOUR, PRODUCTION_GROWTH, STORAGE_BASE, STORAGE_GROWTH, HOSPITAL_BASE_CAP, HOSPITAL_CAP_PER_LEVEL, type BuildingId } from '../config/buildings';
+import { BUILDINGS, BUILDING_IDS, type BuildingId } from '../config/buildings';
 import { UNITS, UNIT_IDS, UNIT_CLASS_NAMES, COUNTERS, COUNTER_BONUS, type UnitId, type UnitClass } from '../config/units';
 import { HEROES, HERO_IDS, GEAR_MAX_TIER, GEAR_BONUS, RESEARCH, RESEARCH_IDS, heroXpForLevel, type HeroId, type GearSlot, type ResearchId } from '../config/heroes';
 import {
@@ -11,7 +11,8 @@ import {
 import { PERSONALITIES, WAKE_SPREAD, GROGGY_MIN_REAL_MIN, GROGGY_MAX_REAL_MIN, type Personality } from '../config/ai';
 import { STANDARD_SPEED, MAP_W, MAP_H, SIEGE, NODE_KINDS, NODE_NAMES, NODE_TIER_RATE, NODE_BASE_AMOUNT, NODE_GATHER_PER_MIN, NODE_RESPAWN_REAL_MIN, MONSTERS, MONSTER_POWER, BOSS_POWER_MULT, APEX_BOSSES, MONSTER_BY_KIND, monsterPool, regularLevels, tierForLevel, type MonsterTier, MONSTER_RESPAWN_REAL_MIN, BOSS_RESPAWN_REAL_MIN, MARCH, ENERGY, WOUNDED_SHARE, DEFENDER_WOUNDED_SHARE, footprintOnBlocked, minSpacing, MAP_EDGE_MARGIN, ZONE_W, ZONE_H, type MapPlaceKind } from '../config/world';
 import { freshTutorial } from './tutorial';
-import { freshCityFeatures, warehouseProtection, barracksTrainSpeedBonus, academyResearchSpeedBonus, watchtowerDefenseBonus, gearCosts, siegeAttackBonus, siegeTrainSpeedBonus, unitUnlocked, unitLockText, isSiegeUnit, monumentXpBonus, monumentPowerBonus, embassyGarrisonCap } from './city';
+import { cleanRound, productionAtLevel, storageAtLevel, upgradeTotalCost, upgradeTimeMinutes, splitByMix, RESEARCH_COST_ANCHORS, RESEARCH_TIME_ANCHORS, interpGeo, hospitalBedsAt, heroHallEnergy, heroHallXpMult, UPKEEP_ECONOMY_SCALE } from '../config/progression';
+import { freshCityFeatures, warehouseProtection, barracksTrainSpeedBonus, academyResearchSpeedBonus, watchtowerDefenseBonus, gearCosts, gearTierLockReason, wallsDefenseAt, wallsSiegeDurationMult, wallsAttackerLossMult, siegeAttackBonus, siegeTrainSpeedBonus, unitUnlocked, unitLockText, isSiegeUnit, monumentXpBonus, monumentPowerBonus, embassyGarrisonCap } from './city';
 import type { GameState, Town, Res, Troops, March, MarchKind, Hero, Report, BotMind, Siege, Quest, Monster, HuntProgress, BotHero } from './types';
 import { migrateHeroesGear, heroStatBonuses, classBonusOf, skillLevel, cityHeroBonus, homeGarrisonBonus, botHeroOf, progressBotHero, botHeroSummary, emptyGear, type BonusMap } from './heroesGear';
 import { HERO_SKILLS, SLOT_STATS } from '../config/heroSkills';
@@ -142,18 +143,17 @@ export function playerTown(s: GameState): Town { return townOf(s, 'player')!; }
 export function townById(s: GameState, id: string): Town | undefined { return s.towns.find((t) => t.id === id); }
 export function heroById(s: GameState, id: HeroId | null): Hero | undefined { return id ? s.heroes.find((h) => h.id === id) : undefined; }
 
-export function storageCap(t: Town): number { return Math.round(STORAGE_BASE * Math.pow(STORAGE_GROWTH, t.buildings.castle - 1)); }
+export function storageCap(t: Town): number { return storageAtLevel(t.buildings.castle); }
 export function hospitalCap(t: Town): number { return Math.round(hospitalCapBase(t) * researchHospitalCapMult(t.research)); }
 export function marchSlots(s: GameState, owner: string): number {
   const t = townOf(s, owner); if (!t) return 0;
   let n = MARCH.baseSlots;
-  if (t.buildings.castle >= 5) n++;
-  if (t.buildings.castle >= 10) n++;
+  for (const l of [5, 10, 15, 20, 22, 24]) if (t.buildings.castle >= l) n++;
   n += researchMarchSlotBonus(t.research);
   return n;
 }
-export function energyMax(s: GameState): number { const p = playerTown(s); return ENERGY.baseMax + ENERGY.perHeroHallLevel * p.buildings.herohall + researchEnergyBonus(p.research); }
-export function hospitalCapBase(t: Town): number { return t.buildings.hospital <= 0 ? 0 : HOSPITAL_BASE_CAP + HOSPITAL_CAP_PER_LEVEL * t.buildings.hospital; }
+export function energyMax(s: GameState): number { const p = playerTown(s); return ENERGY.baseMax + heroHallEnergy(p.buildings.herohall) + researchEnergyBonus(p.research); }
+export function hospitalCapBase(t: Town): number { return hospitalBedsAt(t.buildings.hospital); }
 
 /**
  * Construction of buildings that start unbuilt (level 0) in a new game.
@@ -161,18 +161,19 @@ export function hospitalCapBase(t: Town): number { return t.buildings.hospital <
  */
 export const CONSTRUCT: Partial<Record<BuildingId, { castle: number; seconds: number; cost: Res }>> = {
   barracks: { castle: 1, seconds: 5, cost: { food: 60, wood: 80, stone: 30, gold: 0 } },
-  walls: { castle: 1, seconds: 10, cost: { food: 30, wood: 60, stone: 120, gold: 0 } },
-  hospital: { castle: 2, seconds: 30, cost: { food: 120, wood: 140, stone: 100, gold: 20 } },
-  herohall: { castle: 2, seconds: 30, cost: { food: 140, wood: 160, stone: 120, gold: 40 } },
+  walls: { castle: 2, seconds: 10, cost: { food: 30, wood: 60, stone: 120, gold: 0 } },
+  hospital: { castle: 3, seconds: 30, cost: { food: 120, wood: 140, stone: 100, gold: 20 } },
+  herohall: { castle: 4, seconds: 30, cost: { food: 140, wood: 160, stone: 120, gold: 40 } },
   academy: { castle: 3, seconds: 45, cost: { food: 160, wood: 160, stone: 140, gold: 60 } },
   warehouse: { castle: 1, seconds: 15, cost: { food: 80, wood: 120, stone: 80, gold: 0 } },
-  watchtower: { castle: 1, seconds: 15, cost: { food: 60, wood: 100, stone: 120, gold: 0 } },
-  marketplace: { castle: 2, seconds: 30, cost: { food: 120, wood: 140, stone: 80, gold: 20 } },
-  smithy: { castle: 2, seconds: 30, cost: { food: 100, wood: 140, stone: 120, gold: 20 } },
-  tavern: { castle: 2, seconds: 30, cost: { food: 140, wood: 140, stone: 80, gold: 30 } },
-  embassy: { castle: 3, seconds: 45, cost: { food: 150, wood: 160, stone: 160, gold: 60 } },
-  siegeWorkshop: { castle: 3, seconds: 45, cost: { food: 120, wood: 200, stone: 120, gold: 40 } },
-  heroMonument: { castle: 3, seconds: 45, cost: { food: 150, wood: 150, stone: 200, gold: 60 } },
+  watchtower: { castle: 2, seconds: 15, cost: { food: 60, wood: 100, stone: 120, gold: 0 } },
+  marketplace: { castle: 5, seconds: 30, cost: { food: 120, wood: 140, stone: 80, gold: 20 } },
+  smithy: { castle: 6, seconds: 30, cost: { food: 100, wood: 140, stone: 120, gold: 20 } },
+  tavern: { castle: 4, seconds: 30, cost: { food: 140, wood: 140, stone: 80, gold: 30 } },
+  embassy: { castle: 5, seconds: 45, cost: { food: 150, wood: 160, stone: 160, gold: 60 } },
+  siegeWorkshop: { castle: 8, seconds: 45, cost: { food: 120, wood: 200, stone: 120, gold: 40 } },
+  heroMonument: { castle: 10, seconds: 45, cost: { food: 150, wood: 150, stone: 200, gold: 60 } },
+  goldmine: { castle: 6, seconds: 30, cost: { food: 100, wood: 110, stone: 80, gold: 0 } },
 };
 
 /** Castle level needed to construct a level-0 building (1 when there is no special requirement). */
@@ -182,7 +183,7 @@ export function constructCastleReq(b: BuildingId): number { return CONSTRUCT[b]?
 export function constructLockReason(t: Town, b: BuildingId): string | null {
   if (t.buildings[b] > 0) return null;
   const req = constructCastleReq(b);
-  return t.buildings.castle < req ? `Requires Castle Lv ${req}` : null;
+  return t.buildings.castle < req ? `Unlocks at Castle Lv ${req}` : null;
 }
 
 export function buildingCost(b: BuildingId, toLevel: number): Res {
@@ -191,33 +192,39 @@ export function buildingCost(b: BuildingId, toLevel: number): Res {
     const c = CONSTRUCT[b]!;
     return { food: c.cost.food, wood: c.cost.wood, stone: c.cost.stone, gold: c.cost.gold };
   }
-  const m = Math.pow(d.costGrowth, toLevel - 2 + 1) * (toLevel === 1 ? 0.6 : 1);
-  return { food: Math.round(d.baseCost.food * m), wood: Math.round(d.baseCost.wood * m), stone: Math.round(d.baseCost.stone * m), gold: Math.round(d.baseCost.gold * m) };
+  return splitByMix(upgradeTotalCost(b, Math.max(2, toLevel)), d.baseCost);
 }
-/** Build duration in real ms. */
+/**
+ * Build duration in real ms. Upgrade times follow the rescaled curve (real minutes at Standard speed,
+ * scaled by the game speed); Academy / Barracks endgame perks and Castle endgame construction perks apply.
+ */
 export function buildingTimeMs(s: GameState, t: Town, b: BuildingId, toLevel: number): number {
-  const d = BUILDINGS[b];
   if (toLevel === 1 && CONSTRUCT[b]) {
     let cms = CONSTRUCT[b]!.seconds * 1000;
     if (t.siegeId) cms *= SIEGE.besiegedSlowdown;
     return cms;
   }
-  const gameMin = d.baseMinutes * Math.pow(d.timeGrowth, Math.max(0, toLevel - 2)) * (toLevel === 1 ? 0.5 : 1);
-  let ms = (gameMin / s.speed) * MIN;
+  const realMin = upgradeTimeMinutes(b, Math.max(2, toLevel)) * (STANDARD_SPEED / Math.max(1, s.speed));
+  let ms = realMin * MIN;
   ms /= researchBuildSpeedMult(t.research);
   ms /= 1 + cityHeroBonus(s, t.owner).build;
   ms /= 1 + landmarkBuffs(s, t.owner).build + royalBuffsFor(s, t.owner).build;
+  ms /= 1 + castleConstructionBonus(t.buildings.castle);
   if (t.siegeId) ms *= SIEGE.besiegedSlowdown;
   return ms;
 }
+/** Castle Lv 21 and 23 each speed up all city construction by 3%. */
+export function castleConstructionBonus(castle: number): number { return (castle >= 21 ? 0.03 : 0) + (castle >= 23 ? 0.03 : 0); }
 const PRODUCER_OF: Partial<Record<keyof Res, BuildingId>> = Object.fromEntries(BUILDING_IDS.filter((id) => BUILDINGS[id].produces).map((id) => [BUILDINGS[id].produces, id]));
 export function productionPerHour(t: Town, res: keyof Res): number {
   const b = PRODUCER_OF[res];
   if (!b) return 0;
   const lvl = t.buildings[b];
   if (lvl <= 0) return 0;
-  let rate = PRODUCTION_BASE_PER_HOUR * Math.pow(PRODUCTION_GROWTH, lvl - 1);
+  // Table is real-time per hour at Standard speed; the sim works in game hours.
+  let rate = productionAtLevel(lvl) / STANDARD_SPEED;
   rate *= researchProductionMult(t.research, res);
+  if (t.buildings.castle >= 25) rate *= 1.10; // Castle Lv 25 Endgame perk: all production +10%
   if (t.siegeId) rate *= SIEGE.besiegedProduction;
   return rate;
 }
@@ -411,19 +418,19 @@ export function newGame(now: number, seed = Math.floor(Math.random() * 1e9)): Ga
   const s: GameState = {
     version: 1, seed, rngState: seed >>> 0, createdAt: now, lastTick: now, speed: STANDARD_SPEED, nextId: 1,
     towns: [], bots: [], heroes: [], energy: 0, energyUpdatedAt: now, nodes: [], monsters: [], marches: [], sieges: [], reports: [],
-    researchTreeV2: true, speedups: 10, materials: 0, medals: 0, quests: [], stats: { hunts: 0, gathers: 0, upgrades: 0, trained: 0, researched: 0 },
+    researchTreeV2: true, overhaulV1: true, speedups: 10, materials: 0, medals: 0, quests: [], stats: { hunts: 0, gathers: 0, upgrades: 0, trained: 0, researched: 0 },
     tutorial: freshTutorial(),
     huntProgress: freshHuntProgress(),
     city: freshCityFeatures(),
   };
   // Bots keep fully built starting cities; the player starts with only the Castle and resource buildings.
-  const buildings = () => ({ castle: 1, farm: 1, lumber: 1, quarry: 1, goldmine: 1, barracks: 1, hospital: 1, academy: 1, herohall: 1, walls: 1, warehouse: 0, watchtower: 0, marketplace: 0, smithy: 0, tavern: 0, embassy: 0, siegeWorkshop: 0, heroMonument: 0 });
-  const playerBuildings = () => ({ castle: 1, farm: 1, lumber: 1, quarry: 1, goldmine: 1, barracks: 0, hospital: 0, academy: 0, herohall: 0, walls: 0, warehouse: 0, watchtower: 0, marketplace: 0, smithy: 0, tavern: 0, embassy: 0, siegeWorkshop: 0, heroMonument: 0 });
+  const buildings = () => ({ castle: 1, farm: 1, lumber: 1, quarry: 1, goldmine: 0, barracks: 0, hospital: 1, academy: 1, herohall: 1, walls: 1, warehouse: 0, watchtower: 0, marketplace: 0, smithy: 0, tavern: 0, embassy: 0, siegeWorkshop: 0, heroMonument: 0 });
+  const playerBuildings = () => ({ castle: 1, farm: 1, lumber: 1, quarry: 1, goldmine: 0, barracks: 0, hospital: 0, academy: 0, herohall: 0, walls: 0, warehouse: 0, watchtower: 0, marketplace: 0, smithy: 0, tavern: 0, embassy: 0, siegeWorkshop: 0, heroMonument: 0 });
   legacyZoneOnly = true;
   let px = ZONE_W * 0.5 + rint(s, -150, 150), py = ZONE_H * 0.52 + rint(s, -120, 120);
   if (!canPlaceAt(s, px, py, 'castle')) ({ x: px, y: py } = randomValidSpot(s, 'castle'));
   s.towns.push({ id: 'town_player', owner: 'player', name: 'My Castle', x: px, y: py, buildings: playerBuildings(),
-    resources: { food: 1500, wood: 1500, stone: 1200, gold: 600 }, troops: { militia: 40, archer: 10 }, wounded: {},
+    resources: { food: 400, wood: 400, stone: 320, gold: 160 }, troops: { militia: 40, archer: 10 }, wounded: {},
     buildQueue: [], trainQueue: [], healQueue: [], researchQueue: [], research: {}, siegeId: null });
 
   const botCount = 7;
@@ -443,10 +450,15 @@ export function newGame(now: number, seed = Math.floor(Math.random() * 1e9)): Ga
     const id = 'bot' + (i + 1);
     const lvl = 1 + (i % 4);
     const b = buildings();
-    for (const k of BUILDING_IDS) if (!NEW_CITY_BUILDINGS.includes(k)) b[k] = Math.max(1, lvl + rint(s, -1, 1));
     b.castle = lvl + 1;
+    // Bots follow the same staggered unlock schedule: start with whatever their Castle level has opened, at modest levels.
+    for (const k of BUILDING_IDS) {
+      if (k === 'castle' || b[k] > 0) continue;
+      const req = CONSTRUCT[k]?.castle ?? 1;
+      if (b.castle >= req) b[k] = Math.max(1, Math.min(b.castle, lvl + rint(s, -1, 0)));
+    }
     s.towns.push({ id: 'town_' + id, owner: id, name: BOT_NAMES[i], x, y, buildings: b,
-      resources: { food: 2000, wood: 2000, stone: 1600, gold: 800 },
+      resources: { food: 530, wood: 530, stone: 425, gold: 215 },
       troops: { militia: 30 + lvl * 15, archer: 10 + lvl * 8, spearman: lvl * 5, ram: lvl >= 3 ? 2 : 0 }, wounded: {},
       buildQueue: [], trainQueue: [], healQueue: [], researchQueue: [], research: {}, siegeId: null });
     const personality = PERSONALITY_ORDER[i % 4];
@@ -501,13 +513,13 @@ function makeQuests(): Quest[] {
   const q = (id: string, title: string, desc: string, track: Quest['track'], goal: number, rewardSpeedupMin: number, reward: Partial<Res>): Quest =>
     ({ id, title, desc, goal, progress: 0, claimed: false, rewardSpeedupMin, reward, track });
   return [
-    q('q1', 'First Foundations', 'Upgrade any building 3 times.', 'upgrade', 3, 5, { wood: 500 }),
-    q('q2', 'Raise an Army', 'Train 50 troops.', 'train', 50, 5, { food: 600 }),
-    q('q3', 'Foragers', 'Complete 3 gathering marches.', 'gather', 3, 10, { stone: 500 }),
-    q('q4', 'Monster Hunter', 'Defeat 3 monsters.', 'hunt', 3, 15, { gold: 300 }),
-    q('q5', 'Scholar', 'Complete 2 Academy researches.', 'research', 2, 10, { gold: 200 }),
-    q('q6', 'Beast Slayer', 'Defeat 10 monsters.', 'hunt', 10, 30, { gold: 800 }),
-    q('q7', 'Growing Realm', 'Upgrade buildings 15 times.', 'upgrade', 15, 30, { wood: 2000, stone: 2000 }),
+    q('q1', 'First Foundations', 'Upgrade any building 3 times.', 'upgrade', 3, 5, { wood: 100 }),
+    q('q2', 'Raise an Army', 'Train 50 troops.', 'train', 50, 5, { food: 120 }),
+    q('q3', 'Foragers', 'Complete 3 gathering marches.', 'gather', 3, 10, { stone: 100 }),
+    q('q4', 'Monster Hunter', 'Defeat 3 monsters.', 'hunt', 3, 15, { gold: 60 }),
+    q('q5', 'Scholar', 'Complete 2 Academy researches.', 'research', 2, 10, { gold: 40 }),
+    q('q6', 'Beast Slayer', 'Defeat 10 monsters.', 'hunt', 10, 30, { gold: 160 }),
+    q('q7', 'Growing Realm', 'Upgrade buildings 15 times.', 'upgrade', 15, 30, { wood: 400, stone: 400 }),
   ];
 }
 
@@ -869,6 +881,8 @@ export function heroBonus(h: Hero | undefined, s?: GameState): HeroBonus {
   const lv = h.level - 1;
   // Hero Monument power aura applies to the player's own heroes.
   const aura = s && s.heroes.includes(h) ? monumentPowerBonus(playerTown(s)) : 0;
+  // Smithy Lv 25 Endgame perk: hero gear bonus +5%.
+  const gearMult = s && s.heroes.includes(h) && (playerTown(s).buildings.smithy ?? 0) >= 25 ? 1.05 : 1;
   const st = heroStatBonuses(h);
   const cls = (side: 'attack' | 'defense') => {
     const out: Partial<Record<UnitClass, number>> = {};
@@ -876,9 +890,9 @@ export function heroBonus(h: Hero | undefined, s?: GameState): HeroBonus {
     return out;
   };
   return {
-    attack: (d.attackBonus * (1 + 0.12 * lv) + GEAR_BONUS.weapon * (h.gear.weapon ?? 0) + (st.armyAttack ?? 0)) * (1 + aura),
-    defense: (d.defenseBonus * (1 + 0.12 * lv) + GEAR_BONUS.armor * (h.gear.armor ?? 0) + (st.armyDefense ?? 0)) * (1 + aura),
-    march: d.marchBonus + 0.005 * lv * (d.marchBonus > 0 ? 3 : 1) + GEAR_BONUS.boots * (h.gear.boots ?? 0) + (st.march ?? 0),
+    attack: (d.attackBonus * (1 + 0.12 * lv) + GEAR_BONUS.weapon * (h.gear.weapon ?? 0) * gearMult + (st.armyAttack ?? 0)) * (1 + aura),
+    defense: (d.defenseBonus * (1 + 0.12 * lv) + GEAR_BONUS.armor * (h.gear.armor ?? 0) * gearMult + (st.armyDefense ?? 0)) * (1 + aura),
+    march: d.marchBonus + 0.005 * lv * (d.marchBonus > 0 ? 3 : 1) + GEAR_BONUS.boots * (h.gear.boots ?? 0) * gearMult + (st.march ?? 0),
     gather: d.gatherBonus * (1 + 0.1 * lv) + (st.gather ?? 0),
     hunt: d.huntBonus * (1 + 0.1 * lv) + (st.hunt ?? 0),
     woundReduce: (h.id === 'paladin' ? 0.01 * h.level : 0) + (st.woundReduce ?? 0),
@@ -895,7 +909,7 @@ export function heroBusy(s: GameState, owner: string, heroId: HeroId): boolean {
 function grantXp(h: Hero | undefined, xp: number, s?: GameState): string[] {
   if (!h) return [];
   const lines: string[] = [];
-  if (s && s.heroes.includes(h)) xp = Math.round(xp * (1 + monumentXpBonus(playerTown(s))));
+  if (s && s.heroes.includes(h)) xp = Math.round(xp * (1 + monumentXpBonus(playerTown(s))) * heroHallXpMult(playerTown(s).buildings.herohall));
   h.xp += xp;
   while (h.xp >= heroXpForLevel(h.level) && h.level < 60) { h.xp -= heroXpForLevel(h.level); h.level++; lines.push(`${HEROES[h.id].name} reached level ${h.level}!`); }
   return lines;
@@ -1064,13 +1078,13 @@ export function unitCounterMult(u: UnitId, enemy: Troops): number {
   if (!target) return 1;
   return 1 + COUNTER_BONUS * classShares(enemy)[target];
 }
-export function armyPower(t: Troops, side: 'attack' | 'defense', bonus: number, siegeBonus = 0, research?: ResearchLevels, enemy?: Troops, classBonus?: Partial<Record<UnitClass, number>>): number {
+export function armyPower(t: Troops, side: 'attack' | 'defense', bonus: number, siegeBonus = 0, research?: ResearchLevels, enemy?: Troops, classBonus?: Partial<Record<UnitClass, number>>, t5Bonus = 0): number {
   let p = 0;
   for (const u of UNIT_IDS) {
     const rm = side === 'attack' ? researchUnitAttackMult(research, u) : researchUnitDefenseMult(research, u);
     const cm = enemy ? unitCounterMult(u, enemy) : 1;
     const km = 1 + (classBonus?.[UNITS[u].unitClass] ?? 0);
-    p += (t[u] ?? 0) * (side === 'attack' ? UNITS[u].attack : UNITS[u].defense) * rm * cm * km * (side === 'attack' && isSiegeUnit(u) ? 1 + siegeBonus : 1);
+    p += (t[u] ?? 0) * (side === 'attack' ? UNITS[u].attack : UNITS[u].defense) * rm * cm * km * (UNITS[u].tier === 5 ? 1 + t5Bonus : 1) * (side === 'attack' && isSiegeUnit(u) ? 1 + siegeBonus : 1);
   }
   return p * (1 + bonus);
 }
@@ -1116,19 +1130,21 @@ export function tacticalCounterLines(atk: Troops, def: Troops, atkIsPlayer: bool
 }
 
 /** Deterministic army power (no battle randomness) for previews and tests. */
-export function armyAttackPower(t: Troops, town: Town, siegeBonus = 0): number { return armyPower(t, 'attack', 0, siegeBonus, town.research); }
-export function armyDefensePower(t: Troops, town: Town): number { return armyPower(t, 'defense', 0, 0, town.research); }
+export function armyAttackPower(t: Troops, town: Town, siegeBonus = 0): number { return armyPower(t, 'attack', 0, siegeBonus, town.research, undefined, undefined, t5CombatBonus(town)); }
+export function armyDefensePower(t: Troops, town: Town): number { return armyPower(t, 'defense', 0, 0, town.research, undefined, undefined, t5CombatBonus(town)); }
+/** Barracks Lv 25 Endgame perk: T5 troops +5% attack and defense. */
+export function t5CombatBonus(town: Town | undefined): number { return town && (town.buildings.barracks ?? 0) >= 25 ? 0.05 : 0; }
 /** City defense fraction from walls, Watchtower and defense research. */
-export function cityDefenseBonus(town: Town): number { return 0.04 * town.buildings.walls + researchCityDefenseBonus(town.research) + watchtowerDefenseBonus(town); }
+export function cityDefenseBonus(town: Town): number { return wallsDefenseAt(town.buildings.walls) + researchCityDefenseBonus(town.research) + watchtowerDefenseBonus(town); }
 function splitLosses(t: Troops, frac: number): Troops {
   const out: Troops = {};
   for (const u of UNIT_IDS) { const l = Math.min(t[u] ?? 0, Math.round((t[u] ?? 0) * frac)); if (l > 0) out[u] = l; }
   return out;
 }
 interface FightHeroes { atk?: HeroBonus; def?: HeroBonus }
-function fight(s: GameState, atk: Troops, def: Troops, atkBonus: number, defBonus: number, siegeBonus = 0, atkResearch?: ResearchLevels, defResearch?: ResearchLevels, heroes?: FightHeroes): FightResult {
-  const ap = armyPower(atk, 'attack', atkBonus, siegeBonus + (heroes?.atk?.siege ?? 0), atkResearch, def, heroes?.atk?.classAttack) * (0.92 + rand(s) * 0.16);
-  const dp = Math.max(1, armyPower(def, 'defense', defBonus, 0, defResearch, atk, heroes?.def?.classDefense) * (0.92 + rand(s) * 0.16));
+function fight(s: GameState, atk: Troops, def: Troops, atkBonus: number, defBonus: number, siegeBonus = 0, atkResearch?: ResearchLevels, defResearch?: ResearchLevels, heroes?: FightHeroes, t5Atk = 0, t5Def = 0): FightResult {
+  const ap = armyPower(atk, 'attack', atkBonus, siegeBonus + (heroes?.atk?.siege ?? 0), atkResearch, def, heroes?.atk?.classAttack, t5Atk) * (0.92 + rand(s) * 0.16);
+  const dp = Math.max(1, armyPower(def, 'defense', defBonus, 0, defResearch, atk, heroes?.def?.classDefense, t5Def) * (0.92 + rand(s) * 0.16));
   const win = ap > dp;
   const ratio = ap / dp;
   const atkFrac = win ? clamp(0.35 / Math.max(0.2, ratio), 0.03, 0.6) : clamp(0.45 + 0.2 / Math.max(0.2, ratio), 0.45, 0.9);
@@ -1178,7 +1194,7 @@ function townDefenseFacts(s: GameState, town: Town, defBefore: Troops): Partial<
   const lb = landmarkBuffs(s, town.owner);
   return {
     wallsLevel: town.buildings.walls ?? 0,
-    wallsPct: r1(4 * (town.buildings.walls ?? 0)),
+    wallsPct: r1(100 * wallsDefenseAt(town.buildings.walls ?? 0)),
     watchtowerLevel: town.buildings.watchtower ?? 0,
     watchtowerPct: r1(watchtowerDefenseBonus(town) * 100),
     researchPct: r1(researchCityDefenseBonus(town.research) * 100),
@@ -1355,7 +1371,7 @@ function arriveGather(s: GameState, m: March, now: number) {
       const hero = marchHero(s, m.owner, m.heroId);
       const oh = marchHero(s, other.owner, other.heroId);
       const at = townById(s, m.fromTownId)!; const ot = townById(s, other.fromTownId)!;
-      const res = fight(s, m.troops, other.troops, heroBonus(hero, s).attack + (landmarkBuffs(s, m.owner).armyAttack + royalBuffsFor(s, m.owner).armyAttack), heroBonus(oh, s).defense + (landmarkBuffs(s, other.owner).armyDefense + royalBuffsFor(s, other.owner).armyDefense), 0, at.research, ot.research, { atk: heroBonus(hero, s), def: heroBonus(oh, s) });
+      const res = fight(s, m.troops, other.troops, heroBonus(hero, s).attack + (landmarkBuffs(s, m.owner).armyAttack + royalBuffsFor(s, m.owner).armyAttack), heroBonus(oh, s).defense + (landmarkBuffs(s, other.owner).armyDefense + royalBuffsFor(s, other.owner).armyDefense), 0, at.research, ot.research, { atk: heroBonus(hero, s), def: heroBonus(oh, s) }, t5CombatBonus(at), t5CombatBonus(ot));
       const sentA: Troops = { ...m.troops }, sentD: Troops = { ...other.troops };
       const la = applyLosses(s, at, m.troops, res.atkLoss, WOUNDED_SHARE);
       const lo = applyLosses(s, ot, other.troops, res.defLoss, DEFENDER_WOUNDED_SHARE);
@@ -1424,7 +1440,7 @@ export function huntBasePower(s: GameState, owner: string, troops: Troops, heroI
   const hb = heroBonus(hero, s);
   const t = townOf(s, owner);
   const lb = landmarkBuffs(s, owner);
-  return armyPower(troops, 'attack', hb.attack + hb.hunt, 0, t?.research, undefined, hb.classAttack) * researchHuntDamageMult(t?.research) * (1 + lb.hunt + royalBuffsFor(s, owner).hunt + royalBuffsFor(s, owner).armyAttack);
+  return armyPower(troops, 'attack', hb.attack + hb.hunt, 0, t?.research, undefined, hb.classAttack, t5CombatBonus(t)) * researchHuntDamageMult(t?.research) * (1 + lb.hunt + royalBuffsFor(s, owner).hunt + royalBuffsFor(s, owner).armyAttack);
 }
 
 /** Exact probability (0..1) that a hunt with expected power `base` beats `monsterPower` (win when rolled power > monster power). */
@@ -1528,7 +1544,7 @@ function arriveHunt(s: GameState, m: March, now: number) {
     // Named Apex Bosses pay richer rewards than regular monsters; the first victory over each is richer still.
     const mult = (mon.boss ? (firstKill ? 5 : 4) : 1) * track;
     const xp = Math.round((25 + 20 * mon.level) * mult * researchHuntXpMult(t?.research));
-    const loot = Math.round((150 + 120 * mon.level) * mult);
+    const loot = Math.round((20 + 15 * mon.level) * mult);
     const kinds: (keyof Res)[] = ['food', 'wood', 'stone', 'gold'];
     m.cargo[pick(s, kinds)] += loot;
     m.cargo[pick(s, kinds)] += Math.round(loot * 0.5);
@@ -1584,6 +1600,16 @@ function defenderTroops(s: GameState, town: Town): Troops {
   return d;
 }
 
+
+/** Walls Lv 25 Endgame perk: attackers of this town lose 5% more troops. */
+function wallsExtraAttackerLoss(town: Town, losses: Troops, sent: Troops): Troops {
+  const m = wallsAttackerLossMult(town.buildings.walls ?? 0);
+  if (m === 1) return losses;
+  const out: Troops = { ...losses };
+  for (const u of UNIT_IDS) { const l = losses[u] ?? 0; if (l > 0) out[u] = Math.min(sent[u] ?? l, Math.round(l * m)); }
+  return out;
+}
+
 function arriveAttack(s: GameState, m: March, now: number) {
   const town = townById(s, m.targetId);
   const home = townById(s, m.fromTownId)!;
@@ -1591,15 +1617,16 @@ function arriveAttack(s: GameState, m: March, now: number) {
   const hero = marchHero(s, m.owner, m.heroId);
   const def = defenderTroops(s, town);
   const defBefore = { ...def };
-  const wallBonus = 0.04 * town.buildings.walls + researchCityDefenseBonus(town.research) + watchtowerDefenseBonus(town);
+  const wallBonus = wallsDefenseAt(town.buildings.walls) + researchCityDefenseBonus(town.research) + watchtowerDefenseBonus(town);
   const garrison = homeGarrisonBonus(s, town.owner);
-  const res = fight(s, m.troops, def, heroBonus(hero, s).attack + (landmarkBuffs(s, m.owner).armyAttack + royalBuffsFor(s, m.owner).armyAttack), wallBonus + garrison.bonus + (landmarkBuffs(s, town.owner).armyDefense + royalBuffsFor(s, town.owner).armyDefense) + landmarkBuffs(s, town.owner).garrisonDefense, siegeAttackBonus(home), home.research, town.research, { atk: heroBonus(hero, s), def: garrison.hero ? heroBonus(garrison.hero as Hero, s) : undefined });
+  const res = fight(s, m.troops, def, heroBonus(hero, s).attack + (landmarkBuffs(s, m.owner).armyAttack + royalBuffsFor(s, m.owner).armyAttack), wallBonus + garrison.bonus + (landmarkBuffs(s, town.owner).armyDefense + royalBuffsFor(s, town.owner).armyDefense) + landmarkBuffs(s, town.owner).garrisonDefense, siegeAttackBonus(home), home.research, town.research, { atk: heroBonus(hero, s), def: garrison.hero ? heroBonus(garrison.hero as Hero, s) : undefined }, t5CombatBonus(home), t5CombatBonus(town));
   // remove defender losses proportionally from garrison (relief ignored for simplicity)
   const sentA: Troops = { ...m.troops };
   const garrisonLoss: Troops = {};
   for (const u of UNIT_IDS) garrisonLoss[u] = Math.min(town.troops[u] ?? 0, res.defLoss[u] ?? 0);
   const dl = applyLosses(s, town, town.troops, garrisonLoss, DEFENDER_WOUNDED_SHARE);
   const allyLines = AH()?.applyDefenderLosses(s, town, res.defLoss, defBefore, now) ?? [];
+  res.atkLoss = wallsExtraAttackerLoss(town, res.atkLoss, m.troops);
   const al = applyLosses(s, home, m.troops, res.atkLoss, WOUNDED_SHARE);
   const attackDetail = (): BattleDetail => makeBattleDetail({
     battle: 'attack',
@@ -1638,7 +1665,7 @@ function arriveAttack(s: GameState, m: March, now: number) {
 export function siegeDurationMs(s: GameState, town: Town, attacker?: Town): number {
   const gm = clamp(SIEGE.baseGameMinutes + SIEGE.perCastleLevelGameMinutes * town.buildings.castle + SIEGE.perWallLevelGameMinutes * town.buildings.walls, SIEGE.floorGameMinutes, SIEGE.capGameMinutes);
   // Siege Engineering speeds the besieger's progress; Fortified Ramparts slow sieges against the defender.
-  return ((gm / s.speed) * MIN * researchSiegeResistanceMult(town.research)) / (attacker ? researchSiegeProgressMult(attacker.research) : 1);
+  return ((gm / s.speed) * MIN * researchSiegeResistanceMult(town.research) * wallsSiegeDurationMult(town.buildings.walls ?? 0)) / (attacker ? researchSiegeProgressMult(attacker.research) : 1);
 }
 
 function alertDefender(s: GameState, town: Town, siege: Siege, now: number) {
@@ -1665,12 +1692,13 @@ function arriveSiege(s: GameState, m: March, now: number) {
   const garrison = homeGarrisonBonus(s, town.owner);
   const siegeDef = defenderTroops(s, town);
   const siegeDefBefore = { ...siegeDef };
-  const res = fight(s, m.troops, siegeDef, heroBonus(hero, s).attack + (landmarkBuffs(s, m.owner).armyAttack + royalBuffsFor(s, m.owner).armyAttack), 0.04 * town.buildings.walls + researchCityDefenseBonus(town.research) + watchtowerDefenseBonus(town) + garrison.bonus + (landmarkBuffs(s, town.owner).armyDefense + royalBuffsFor(s, town.owner).armyDefense) + landmarkBuffs(s, town.owner).garrisonDefense, siegeAttackBonus(home), home.research, town.research, { atk: heroBonus(hero, s), def: garrison.hero ? heroBonus(garrison.hero as Hero, s) : undefined });
+  const res = fight(s, m.troops, siegeDef, heroBonus(hero, s).attack + (landmarkBuffs(s, m.owner).armyAttack + royalBuffsFor(s, m.owner).armyAttack), wallsDefenseAt(town.buildings.walls) + researchCityDefenseBonus(town.research) + watchtowerDefenseBonus(town) + garrison.bonus + (landmarkBuffs(s, town.owner).armyDefense + royalBuffsFor(s, town.owner).armyDefense) + landmarkBuffs(s, town.owner).garrisonDefense, siegeAttackBonus(home), home.research, town.research, { atk: heroBonus(hero, s), def: garrison.hero ? heroBonus(garrison.hero as Hero, s) : undefined }, t5CombatBonus(home), t5CombatBonus(town));
   const siegeLoss: Troops = {};
   for (const u of UNIT_IDS) siegeLoss[u] = Math.min(town.troops[u] ?? 0, res.defLoss[u] ?? 0);
   const dl = applyLosses(s, town, town.troops, siegeLoss, DEFENDER_WOUNDED_SHARE);
   const siegeAllyLines = AH()?.applyDefenderLosses(s, town, res.defLoss, siegeDefBefore, now) ?? [];
   const siegeSent: Troops = { ...m.troops };
+  res.atkLoss = wallsExtraAttackerLoss(town, res.atkLoss, m.troops);
   const al = applyLosses(s, home, m.troops, res.atkLoss, WOUNDED_SHARE);
   const siegeDetail = (held: boolean): BattleDetail => makeBattleDetail({
     battle: 'siege',
@@ -1785,7 +1813,7 @@ export function sally(s: GameState, owner: string, now: number): string | null {
   if (troopCount(def) === 0) return 'No troops to sally with.';
   const sallyHero = homeGarrisonBonus(s, owner);
   const besiegerHero = marchHero(s, siege.attacker, siege.heroId);
-  const res = fight(s, def, siege.troops, 0.1 + sallyHero.bonus + (landmarkBuffs(s, town.owner).armyAttack + royalBuffsFor(s, town.owner).armyAttack) + landmarkBuffs(s, town.owner).garrisonDefense, (landmarkBuffs(s, siege.attacker).armyDefense + royalBuffsFor(s, siege.attacker).armyDefense), 0, town.research, townOf(s, siege.attacker)?.research, { atk: sallyHero.hero ? heroBonus(sallyHero.hero as Hero, s) : undefined, def: besiegerHero ? heroBonus(besiegerHero, s) : undefined });
+  const res = fight(s, def, siege.troops, 0.1 + sallyHero.bonus + (landmarkBuffs(s, town.owner).armyAttack + royalBuffsFor(s, town.owner).armyAttack) + landmarkBuffs(s, town.owner).garrisonDefense, (landmarkBuffs(s, siege.attacker).armyDefense + royalBuffsFor(s, siege.attacker).armyDefense), 0, town.research, townOf(s, siege.attacker)?.research, { atk: sallyHero.hero ? heroBonus(sallyHero.hero as Hero, s) : undefined, def: besiegerHero ? heroBonus(besiegerHero, s) : undefined }, t5CombatBonus(town), t5CombatBonus(townOf(s, siege.attacker)));
   const garrisonLoss: Troops = {};
   for (const u of UNIT_IDS) garrisonLoss[u] = Math.min(town.troops[u] ?? 0, res.atkLoss[u] ?? 0);
   const dl = applyLosses(s, town, town.troops, garrisonLoss, DEFENDER_WOUNDED_SHARE);
@@ -1838,22 +1866,95 @@ export function sendRelief(s: GameState, owner: string, targetTownId: string, tr
   return startMarch(s, owner, { kind: 'reinforce', targetId: targetTownId, troops, heroId: null }, now);
 }
 
-// ---------- town queues ----------
+// ---------- town queues (1 active + 1 Next-up per queue) ----------
+function refund(t: Town, paid: Res | Partial<Res> | undefined, share: number) {
+  if (!paid) return;
+  const cap = storageCap(t);
+  for (const k of RES_KEYS) t.resources[k] = Math.min(Math.max(cap, t.resources[k]), t.resources[k] + Math.floor((paid[k] ?? 0) * share));
+}
+function totalCost(c: Res | Partial<Res>, mult = 1): Res {
+  return { food: (c.food ?? 0) * mult, wood: (c.wood ?? 0) * mult, stone: (c.stone ?? 0) * mult, gold: (c.gold ?? 0) * mult };
+}
+
+/** Projected level of a building once active + queued construction finish. */
+function projectedBuilding(t: Town, b: BuildingId): number {
+  let l = t.buildings[b] ?? 0;
+  for (const j of t.buildQueue) if (j.building === b) l = Math.max(l, j.toLevel);
+  if (t.buildNext && t.buildNext.building === b) l = Math.max(l, t.buildNext.toLevel);
+  return l;
+}
+function projectedResearch(t: Town, r: ResearchId): number {
+  let l = t.research[r] ?? 0;
+  for (const j of t.researchQueue) if (j.research === r) l = Math.max(l, j.toLevel);
+  if (t.researchNext && t.researchNext.research === r) l = Math.max(l, t.researchNext.toLevel);
+  return l;
+}
+
+/**
+ * Why a building upgrade to `to` cannot be queued given projected levels, or null.
+ * `projected` uses the levels the town will have when the queued job starts.
+ */
+export function buildQueueLockReason(t: Town, b: BuildingId, projected: boolean): string | null {
+  const cur = projected ? projectedBuilding(t, b) : (t.buildings[b] ?? 0);
+  const to = cur + 1;
+  if (to > BUILDINGS[b].maxLevel) return 'Already at max level';
+  const castle = projected ? projectedBuilding(t, 'castle') : t.buildings.castle;
+  if (b !== 'castle' && to > castle + 1) return 'Upgrade the Castle first';
+  if (cur === 0) {
+    const req = constructCastleReq(b);
+    if (castle < req) return `Unlocks at Castle Lv ${req}`;
+  }
+  return null;
+}
+
 export function upgradeBuilding(s: GameState, owner: string, b: BuildingId, now: number): string | null {
   now = Math.max(now, s.lastTick);
   const t = townOf(s, owner); if (!t) return 'No town.';
-  if (t.buildQueue.length > 0) return 'The builders are busy.';
-  const to = t.buildings[b] + 1;
-  if (to > BUILDINGS[b].maxLevel) return 'Already at max level.';
-  if (b !== 'castle' && to > t.buildings.castle + 1) return 'Upgrade the Castle first.';
-  if (t.buildings[b] === 0) {
-    const locked = constructLockReason(t, b);
-    if (locked) return locked + '.';
-  }
+  const active = t.buildQueue.length > 0;
+  if (active && t.buildNext) return 'The builders are busy and one project is already queued.';
+  const lock = buildQueueLockReason(t, b, active);
+  if (lock) return lock + '.';
+  const to = (active ? projectedBuilding(t, b) : (t.buildings[b] ?? 0)) + 1;
   const cost = buildingCost(b, to);
   if (!canAfford(t.resources, cost)) return 'Not enough resources.';
   pay(t.resources, cost);
-  t.buildQueue.push({ building: b, toLevel: to, startedAt: now, endsAt: now + buildingTimeMs(s, t, b, to) });
+  if (!active) {
+    t.buildQueue.push({ building: b, toLevel: to, startedAt: now, endsAt: now + buildingTimeMs(s, t, b, to), paid: { ...cost } });
+  } else {
+    t.buildNext = { building: b, toLevel: to, startedAt: 0, endsAt: 0, paid: { ...cost }, queued: true };
+  }
+  return null;
+}
+
+/** Training cost for a batch, including the Barracks Lv 22 Endgame perk (T5 troop cost -5%). */
+export function trainCost(t: Town, u: UnitId, count: number): Res {
+  const c = totalCost(UNITS[u].cost, count);
+  if (UNITS[u].tier === 5 && (t.buildings.barracks ?? 0) >= 22) for (const k of RES_KEYS) c[k] = Math.ceil(c[k] * 0.95 - 1e-9);
+  return c;
+}
+
+/** Training duration in real ms for a batch. */
+export function trainTimeMs(s: GameState, t: Town, u: UnitId, count: number): number {
+  let ms = ((UNITS[u].minutes * count) / s.speed) * MIN;
+  ms /= researchTrainSpeedMult(t.research);
+  const bl = t.buildings.barracks ?? 0;
+  if (!isSiegeUnit(u)) {
+    let bonus = barracksTrainSpeedBonus(bl);
+    if (bl >= 21) bonus += 0.03;
+    if (bl >= 23) bonus += 0.04;
+    if (bl >= 25) bonus += 0.05;
+    ms /= 1 + bonus;
+  }
+  if (UNITS[u].tier === 5 && bl >= 24) ms /= 1.10; // Barracks Lv 24: T5 training time -10%
+  ms /= 1 + landmarkBuffs(s, t.owner).train + royalBuffsFor(s, t.owner).train;
+  if (isSiegeUnit(u)) ms /= 1 + siegeTrainSpeedBonus(t.buildings.siegeWorkshop ?? 0);
+  if (t.siegeId) ms *= SIEGE.besiegedSlowdown;
+  return ms;
+}
+
+function trainHallMissing(t: Town, u: UnitId): string | null {
+  const siegeHall = isSiegeUnit(u) && (t.buildings.siegeWorkshop ?? 0) > 0;
+  if (t.buildings.barracks <= 0 && !siegeHall) return 'Build the Barracks first.';
   return null;
 }
 
@@ -1862,20 +1963,27 @@ export function trainTroops(s: GameState, owner: string, u: UnitId, count: numbe
   const t = townOf(s, owner); if (!t) return 'No town.';
   count = Math.floor(count);
   if (count <= 0) return 'Choose a quantity.';
-  if (t.trainQueue.length > 0) return 'The Barracks is busy.';
-  const siegeHall = isSiegeUnit(u) && (t.buildings.siegeWorkshop ?? 0) > 0;
-  if (t.buildings.barracks <= 0 && !siegeHall) return 'Build the Barracks first.';
-  if (!unitUnlocked(t, u)) return unitLockText(u, t) + '.';
-  if (!canAfford(t.resources, UNITS[u].cost, count)) return 'Not enough resources.';
-  pay(t.resources, UNITS[u].cost, count);
-  let ms = ((UNITS[u].minutes * count) / s.speed) * MIN;
-  ms /= researchTrainSpeedMult(t.research);
-  if (!isSiegeUnit(u)) ms /= 1 + barracksTrainSpeedBonus(t.buildings.barracks);
-  ms /= 1 + landmarkBuffs(s, owner).train + royalBuffsFor(s, owner).train;
-  if (isSiegeUnit(u)) ms /= 1 + siegeTrainSpeedBonus(t.buildings.siegeWorkshop ?? 0);
-  if (t.siegeId) ms *= SIEGE.besiegedSlowdown;
-  t.trainQueue.push({ unit: u, count, startedAt: now, endsAt: now + ms });
+  const active = t.trainQueue.length > 0;
+  if (active && t.trainNext) return 'The Barracks is busy and one batch is already queued.';
+  const miss = trainHallMissing(t, u);
+  if (miss) return miss;
+  // A queued batch may rely on a Barracks / research upgrade that is still in progress; it is re-checked when it starts.
+  if (!unitUnlocked(t, u) && !active) return unitLockText(u, t) + '.';
+  if (!unitUnlocked(t, u) && active && !unitCouldUnlockSoon(t, u)) return unitLockText(u, t) + '.';
+  const cost = trainCost(t, u, count);
+  if (!canAfford(t.resources, cost)) return 'Not enough resources.';
+  pay(t.resources, cost);
+  if (!active) t.trainQueue.push({ unit: u, count, startedAt: now, endsAt: now + trainTimeMs(s, t, u, count), paid: { ...cost } });
+  else t.trainNext = { unit: u, count, paid: { ...cost } };
   return null;
+}
+
+/** True if a locked unit might become trainable once current construction / research finishes. */
+function unitCouldUnlockSoon(t: Town, u: UnitId): boolean {
+  const copy: Town = { ...t, buildings: { ...t.buildings }, research: { ...t.research } };
+  for (const b of BUILDING_IDS) copy.buildings[b] = projectedBuilding(t, b);
+  for (const r of RESEARCH_IDS) copy.research[r] = projectedResearch(t, r);
+  return unitUnlocked(copy, u);
 }
 
 export function healCost(troops: Troops): Res {
@@ -1883,18 +1991,26 @@ export function healCost(troops: Troops): Res {
   for (const u of UNIT_IDS) for (const k of RES_KEYS) c[k] += Math.ceil(UNITS[u].cost[k] * 0.4) * (troops[u] ?? 0);
   return c;
 }
+/** Hospital Lv 24 Endgame perk: healing cost -10%. */
+export function healCostFor(t: Town, troops: Troops): Res {
+  const c = healCost(troops);
+  if ((t.buildings.hospital ?? 0) >= 24) for (const k of RES_KEYS) c[k] = Math.floor(c[k] * 0.9 + 1e-9);
+  return c;
+}
+/** Hospital Endgame perks: healing speed +10% at Lv 22 and +15% at Lv 25. */
+export function hospitalHealSpeedMult(level: number): number { return (1 + (level >= 22 ? 0.10 : 0)) * (1 + (level >= 25 ? 0.15 : 0)); }
 export function healWounded(s: GameState, owner: string, now: number): string | null {
   now = Math.max(now, s.lastTick);
   const t = townOf(s, owner); if (!t) return 'No town.';
   if (t.buildings.hospital <= 0) return 'Build the Hospital first.';
   if (t.healQueue.length > 0) return 'The Hospital is busy.';
   if (troopCount(t.wounded) === 0) return 'No wounded troops.';
-  const cost = healCost(t.wounded);
+  const cost = healCostFor(t, t.wounded);
   if (!canAfford(t.resources, cost)) return 'Not enough resources.';
   pay(t.resources, cost);
   let gm = 0;
   for (const u of UNIT_IDS) gm += UNITS[u].minutes * (t.wounded[u] ?? 0) * 0.5;
-  gm /= (1 + 0.15 * (t.buildings.hospital - 1)) * researchHealSpeedMult(t.research);
+  gm /= (1 + 0.15 * (t.buildings.hospital - 1)) * researchHealSpeedMult(t.research) * hospitalHealSpeedMult(t.buildings.hospital);
   gm /= 1 + royalBuffsFor(s, owner).heal;
   const troops = { ...t.wounded };
   t.wounded = {};
@@ -1902,10 +2018,38 @@ export function healWounded(s: GameState, owner: string, now: number): string | 
   return null;
 }
 
-export function researchCost(r: ResearchId, toLevel: number): Res {
-  const d = RESEARCH[r];
-  const m = Math.pow(1.5, toLevel - 1);
-  return { food: Math.round(d.baseCost.food * m), wood: Math.round(d.baseCost.wood * m), stone: Math.round(d.baseCost.stone * m), gold: Math.round(d.baseCost.gold * m) };
+/** Lv 1 research cost total for a tech: 15% of its old base total, from 60 (Forced March / Crop Rotation) up to ~110. */
+export function researchBaseCost(r: ResearchId): number {
+  const c = RESEARCH[r].baseCost;
+  const sum = c.food + c.wood + c.stone + c.gold;
+  if (r === 'marching') return 60;
+  return Math.max(60, Math.min(110, Math.round(sum * 0.15 / 5) * 5));
+}
+export function researchCost(r: ResearchId, toLevel: number, t?: Town): Res {
+  const total = cleanRound(researchBaseCost(r) * interpGeo(RESEARCH_COST_ANCHORS, Math.max(1, toLevel)));
+  const out = splitByMix(total, RESEARCH[r].baseCost);
+  const disc = t ? academyCostDiscount(t.buildings.academy) : 0;
+  if (disc > 0) for (const k of RES_KEYS) out[k] = Math.floor(out[k] * (1 - disc) + 1e-9);
+  return out;
+}
+/** Academy Lv 22 / 24 / 25 Endgame perks: research cost -3% / -3% / -4%. */
+export function academyCostDiscount(academy: number): number {
+  return (academy >= 22 ? 0.03 : 0) + (academy >= 24 ? 0.03 : 0) + (academy >= 25 ? 0.04 : 0);
+}
+/** Academy Lv 21 / 23 / 25 Endgame perks: research speed +4% / +5% / +6% (on top of the normal +2% per level). */
+export function academyEndgameSpeed(academy: number): number {
+  return (academy >= 21 ? 0.04 : 0) + (academy >= 23 ? 0.05 : 0) + (academy >= 25 ? 0.06 : 0);
+}
+/** Research duration in real ms. */
+export function researchTimeMs(s: GameState, t: Town, r: ResearchId, toLevel: number): number {
+  const cropMin = interpGeo(RESEARCH_TIME_ANCHORS, Math.max(1, toLevel));
+  const realMin = cropMin * (RESEARCH[r].baseMinutes / 15) * (STANDARD_SPEED / Math.max(1, s.speed));
+  let ms = realMin * MIN;
+  ms /= 1 + cityHeroBonus(s, t.owner).research;
+  ms /= 1 + academyResearchSpeedBonus(t.buildings.academy) + academyEndgameSpeed(t.buildings.academy);
+  ms /= 1 + landmarkBuffs(s, t.owner).research + royalBuffsFor(s, t.owner).research;
+  if (t.siegeId) ms *= SIEGE.besiegedSlowdown;
+  return ms;
 }
 /**
  * Why `owner` cannot research the next level of `r` right now (ignoring cost and the busy queue), or null if allowed.
@@ -1916,7 +2060,7 @@ export function researchLockReason(t: Town, r: ResearchId): string | null {
   const d = RESEARCH[r];
   const to = (t.research[r] ?? 0) + 1;
   if (to > d.maxLevel) return 'Already at max level';
-  const needAcademy = Math.max(d.academyLevel, to - 1);
+  const needAcademy = Math.max(d.academyLevel, to);
   if (t.buildings.academy < needAcademy) return `Requires Academy Lv ${needAcademy}`;
   if (d.prereq && (t.research[d.prereq.id] ?? 0) < d.prereq.level) return `Requires ${RESEARCH[d.prereq.id].name} Lv ${d.prereq.level}`;
   return null;
@@ -1947,24 +2091,104 @@ export function migrateResearchTree(s: GameState): boolean {
   return true;
 }
 
+/** Research lock reason using projected Academy / research levels (for queueing behind in-progress work). */
+export function researchQueueLockReason(t: Town, r: ResearchId): string | null {
+  const acad = Math.max(t.buildings.academy, projectedBuilding(t, 'academy'));
+  if (t.buildings.academy <= 0 && acad <= 0) return 'Build the Academy first';
+  const d = RESEARCH[r];
+  const to = projectedResearch(t, r) + 1;
+  if (to > d.maxLevel) return 'Already at max level';
+  const needAcademy = Math.max(d.academyLevel, to);
+  if (acad < needAcademy) return `Requires Academy Lv ${needAcademy}`;
+  if (d.prereq && projectedResearch(t, d.prereq.id) < d.prereq.level) return `Requires ${RESEARCH[d.prereq.id].name} Lv ${d.prereq.level}`;
+  return null;
+}
+
 export function startResearch(s: GameState, owner: string, r: ResearchId, now: number): string | null {
   now = Math.max(now, s.lastTick);
   const t = townOf(s, owner); if (!t) return 'No town.';
   if (t.buildings.academy <= 0) return 'Build the Academy first.';
-  if (t.researchQueue.length > 0) return 'The Academy is busy.';
-  const lock = researchLockReason(t, r);
+  const active = t.researchQueue.length > 0;
+  if (active && t.researchNext) return 'The Academy is busy and one research is already queued.';
+  const lock = active ? researchQueueLockReason(t, r) : researchLockReason(t, r);
   if (lock) return lock + '.';
-  const to = (t.research[r] ?? 0) + 1;
-  const cost = researchCost(r, to);
+  const to = (active ? projectedResearch(t, r) : (t.research[r] ?? 0)) + 1;
+  const cost = researchCost(r, to, t);
   if (!canAfford(t.resources, cost)) return 'Not enough resources.';
   pay(t.resources, cost);
-  let ms = ((RESEARCH[r].baseMinutes * Math.pow(1.4, to - 1)) / s.speed) * MIN;
-  ms /= 1 + cityHeroBonus(s, t.owner).research;
-  ms /= 1 + academyResearchSpeedBonus(t.buildings.academy);
-  ms /= 1 + landmarkBuffs(s, t.owner).research + royalBuffsFor(s, t.owner).research;
-  if (t.siegeId) ms *= SIEGE.besiegedSlowdown;
-  t.researchQueue.push({ research: r, toLevel: to, startedAt: now, endsAt: now + ms });
+  if (!active) t.researchQueue.push({ research: r, toLevel: to, startedAt: now, endsAt: now + researchTimeMs(s, t, r, to), paid: { ...cost } });
+  else t.researchNext = { research: r, toLevel: to, paid: { ...cost } };
   return null;
+}
+
+export type QueueKind = 'build' | 'train' | 'research';
+
+/**
+ * Cancel a job. slot 0 = active job (50% refund), slot 1 = Next-up job (100% refund).
+ * Cancelling the active job promotes the Next-up job, which starts now (or is refunded if its prerequisites fail).
+ */
+export function cancelQueueJob(s: GameState, kind: QueueKind, slot: 0 | 1, now: number): string | null {
+  now = Math.max(now, s.lastTick);
+  const t = playerTown(s);
+  if (slot === 1) {
+    if (kind === 'build') { if (!t.buildNext) return 'Nothing queued.'; refund(t, t.buildNext.paid ?? buildingCost(t.buildNext.building, t.buildNext.toLevel), 1); t.buildNext = null; }
+    if (kind === 'train') { if (!t.trainNext) return 'Nothing queued.'; refund(t, t.trainNext.paid ?? trainCost(t, t.trainNext.unit, t.trainNext.count), 1); t.trainNext = null; }
+    if (kind === 'research') { if (!t.researchNext) return 'Nothing queued.'; refund(t, t.researchNext.paid ?? researchCost(t.researchNext.research, t.researchNext.toLevel, t), 1); t.researchNext = null; }
+    return null;
+  }
+  if (kind === 'build') {
+    const j = t.buildQueue[0]; if (!j) return 'Nothing in progress.';
+    refund(t, j.paid ?? buildingCost(j.building, j.toLevel), 0.5);
+    t.buildQueue = [];
+  } else if (kind === 'train') {
+    const j = t.trainQueue[0]; if (!j) return 'Nothing in progress.';
+    refund(t, j.paid ?? trainCost(t, j.unit, j.count), 0.5);
+    t.trainQueue = [];
+  } else {
+    const j = t.researchQueue[0]; if (!j) return 'Nothing in progress.';
+    refund(t, j.paid ?? researchCost(j.research, j.toLevel, t), 0.5);
+    t.researchQueue = [];
+  }
+  startNextJobs(s, t, now, now);
+  return null;
+}
+
+function queueReport(s: GameState, t: Town, title: string, line: string, at: number) {
+  if (!isPlayer(t.owner)) return;
+  report(s, 'info', title, [line], at);
+}
+
+/**
+ * Start the Next-up job of each queue if the active slot is free. `at` is the moment the active job ended
+ * (exact hand-off time, so offline catch-up does not lose time). Failed prerequisites refund 100%.
+ */
+function startNextJobs(s: GameState, t: Town, at: number, reportAt: number) {
+  if (t.buildQueue.length === 0 && t.buildNext) {
+    const n = t.buildNext; t.buildNext = null;
+    const ok = (t.buildings[n.building] ?? 0) + 1 === n.toLevel && buildQueueLockReason(t, n.building, false) === null;
+    if (ok) t.buildQueue.push({ building: n.building, toLevel: n.toLevel, startedAt: at, endsAt: at + buildingTimeMs(s, t, n.building, n.toLevel), paid: n.paid });
+    else {
+      refund(t, n.paid, 1);
+      queueReport(s, t, 'Queued construction cancelled', `${BUILDINGS[n.building].name} → Lv ${n.toLevel} could not start (${buildQueueLockReason(t, n.building, false) ?? 'requirements not met'}). Resources refunded in full.`, reportAt);
+    }
+  }
+  if (t.researchQueue.length === 0 && t.researchNext) {
+    const n = t.researchNext; t.researchNext = null;
+    const ok = (t.research[n.research] ?? 0) + 1 === n.toLevel && researchLockReason(t, n.research) === null;
+    if (ok) t.researchQueue.push({ research: n.research, toLevel: n.toLevel, startedAt: at, endsAt: at + researchTimeMs(s, t, n.research, n.toLevel), paid: n.paid });
+    else {
+      refund(t, n.paid, 1);
+      queueReport(s, t, 'Queued research cancelled', `${RESEARCH[n.research].name} → Lv ${n.toLevel} could not start (${researchLockReason(t, n.research) ?? 'requirements not met'}). Resources refunded in full.`, reportAt);
+    }
+  }
+  if (t.trainQueue.length === 0 && t.trainNext) {
+    const n = t.trainNext; t.trainNext = null;
+    if (!trainHallMissing(t, n.unit) && unitUnlocked(t, n.unit)) t.trainQueue.push({ unit: n.unit, count: n.count, startedAt: at, endsAt: at + trainTimeMs(s, t, n.unit, n.count), paid: n.paid });
+    else {
+      refund(t, n.paid, 1);
+      queueReport(s, t, 'Queued training cancelled', `${n.count} ${UNITS[n.unit].name} could not start (${trainHallMissing(t, n.unit) ?? unitLockText(n.unit, t)}). Resources refunded in full.`, reportAt);
+    }
+  }
 }
 
 export type SpeedupTarget = 'build' | 'train' | 'heal' | 'research';
@@ -1977,7 +2201,8 @@ export function useSpeedup(s: GameState, target: SpeedupTarget, minutes: number,
   s.speedups -= minutes;
   q[0].endsAt -= minutes * MIN;
   q[0].startedAt -= minutes * MIN;
-  tick(s, now);
+  if (now <= s.lastTick) processEvents(s, now);
+  else tick(s, now);
   return null;
 }
 
@@ -1996,6 +2221,8 @@ export function craftGear(s: GameState, id: HeroId, slot: GearSlot): string | nu
   if (!h.unlocked) return 'Hero is locked.';
   const to = h.gear[slot] + 1;
   if (to > GEAR_MAX_TIER) return 'Gear is at max tier.';
+  const tierLock = gearTierLockReason(s, to);
+  if (tierLock) return tierLock + ' to forge tier ' + to + ' gear.';
   const t = playerTown(s);
   const gc = gearCosts(s, to);
   if (s.materials < gc.materials) return 'Not enough gear materials.';
@@ -2072,13 +2299,15 @@ function botAct(s: GameState, b: BotMind, now: number) {
   botConsiderRoyal(s, b.id, now, () => rand(s));
 
   // build
-  if (t.buildQueue.length === 0 && rand(s) < 0.35 + p.build * 0.1) {
-    const options = BUILDING_IDS.filter((id) => !NEW_CITY_BUILDINGS.includes(id) && (t.buildings[id] ?? 0) < BUILDINGS[id].maxLevel && (id === 'castle' || t.buildings[id] + 1 <= t.buildings.castle + 1));
+  if ((t.buildQueue.length === 0 || !t.buildNext) && rand(s) < 0.35 + p.build * 0.1) {
+    // Bots use every building the staggered unlock schedule has opened, and may line up one Next-up project.
+    const queuedB = t.buildNext?.building;
+    const options = BUILDING_IDS.filter((id) => id !== queuedB && projectedBuilding(t, id) < BUILDINGS[id].maxLevel && buildQueueLockReason(t, id, t.buildQueue.length > 0) === null);
     const affordable = options.filter((id) => canAfford(t.resources, buildingCost(id, t.buildings[id] + 1)));
     if (affordable.length) upgradeBuilding(s, b.id, affordable.includes('castle') && rand(s) < 0.3 ? 'castle' : pick(s, affordable), now);
   }
   // train
-  if (t.trainQueue.length === 0 && rand(s) < 0.6) {
+  if ((t.trainQueue.length === 0 || !t.trainNext) && rand(s) < 0.6) {
     const opts = UNIT_IDS.filter((u) => unitUnlocked(t, u));
     const u = opts.length ? pick(s, opts) : null;
     let n = 1;
@@ -2090,7 +2319,7 @@ function botAct(s: GameState, b: BotMind, now: number) {
   // heal
   if (t.healQueue.length === 0 && troopCount(t.wounded) > 0) healWounded(s, b.id, now);
   // research
-  if (t.researchQueue.length === 0 && rand(s) < 0.3) {
+  if ((t.researchQueue.length === 0 || !t.researchNext) && rand(s) < 0.3) {
     const opts = RESEARCH_IDS.filter((r) => researchLockReason(t, r) === null && canAfford(t.resources, researchCost(r, (t.research[r] ?? 0) + 1)));
     if (opts.length) startResearch(s, b.id, pick(s, opts), now);
   }
@@ -2153,15 +2382,19 @@ function processBots(s: GameState, now: number) {
 
 // ---------- tick ----------
 function completeQueues(s: GameState, t: Town, now: number) {
+  // Building completions first so a Next-up job that depended on them sees the new level.
   for (const j of [...t.buildQueue]) if (j.endsAt <= now) {
     t.buildings[j.building] = j.toLevel;
     t.buildQueue = t.buildQueue.filter((x) => x !== j);
     if (isPlayer(t.owner)) { s.stats.upgrades++; questProgress(s, 'upgrade'); }
+    if (isPlayer(t.owner) && j.building === 'castle') announceUnlocks(s, t, j.toLevel, now);
+    if (t.buildNext) startNextJobs(s, t, j.endsAt, now);
   }
   for (const j of [...t.trainQueue]) if (j.endsAt <= now) {
     t.troops[j.unit] = (t.troops[j.unit] ?? 0) + j.count;
     t.trainQueue = t.trainQueue.filter((x) => x !== j);
     if (isPlayer(t.owner)) { s.stats.trained += j.count; questProgress(s, 'train', j.count); }
+    if (t.trainNext) startNextJobs(s, t, j.endsAt, now);
   }
   for (const j of [...t.healQueue]) if (j.endsAt <= now) {
     addTroops(t.troops, j.troops);
@@ -2171,11 +2404,21 @@ function completeQueues(s: GameState, t: Town, now: number) {
     t.research[j.research] = j.toLevel;
     t.researchQueue = t.researchQueue.filter((x) => x !== j);
     if (isPlayer(t.owner)) { s.stats.researched++; questProgress(s, 'research'); }
+    if (t.researchNext) startNextJobs(s, t, j.endsAt, now);
   }
 }
 
-
-
+const UNLOCK_NOTES: Partial<Record<BuildingId, string>> = {
+  embassy: 'Alliances are now available from the Embassy.',
+  academy: 'Research is now available at the Academy.',
+  goldmine: 'Gold production is now available from the Gold Mine.',
+};
+function announceUnlocks(s: GameState, t: Town, castleLevel: number, now: number) {
+  const opened = BUILDING_IDS.filter((b) => (CONSTRUCT[b]?.castle ?? 0) === castleLevel && (t.buildings[b] ?? 0) === 0);
+  if (!opened.length) return;
+  const lines = opened.map((b) => `${BUILDINGS[b].name}${UNLOCK_NOTES[b] ? ': ' + UNLOCK_NOTES[b] : ''}`);
+  report(s, 'info', `New building${opened.length > 1 ? 's' : ''} unlocked`, [`Castle Lv ${castleLevel} opens:`, ...lines], now);
+}
 
 interface ProdCache {
   mult: number; heroStamp: number; busy: number;
@@ -2309,7 +2552,7 @@ function produce(s: GameState, t: Town, dtMs: number) {
     const add = c.rates[i] * c.mult * hours;
     if (t.resources[k] < cap) t.resources[k] = Math.min(cap, t.resources[k] + add);
   }
-  t.resources.food = Math.max(0, t.resources.food - c.upkeep * hours * 0.25);
+  t.resources.food = Math.max(0, t.resources.food - c.upkeep * hours * 0.25 * UPKEEP_ECONOMY_SCALE);
 }
 
 function nextEventTime(s: GameState, from: number, to: number): number {
@@ -2447,7 +2690,7 @@ export function tick(s: GameState, now: number): void {
     for (const town of s.towns) produce(s, town, dt);
     // energy regen
     const emax = energyMax(s);
-    if (s.energy < emax) s.energy = Math.min(emax, s.energy + dt / (ENERGY.regenRealMinutes * MIN));
+    if (s.energy < emax) s.energy = Math.min(emax, s.energy + dt / (ENERGY.regenRealMinutes * MIN) * (playerTown(s).buildings.herohall >= 24 ? 1.10 : 1));
     t = nt;
   }
   processEvents(s, now);
@@ -2470,7 +2713,7 @@ function captureAttackPower(s: GameState, owner: string, troops: Troops, heroId:
   const hero = marchHero(s, owner, heroId ?? null);
   const hb = heroBonus(hero, s);
   const t = townOf(s, owner);
-  return armyPower(troops, 'attack', hb.attack + landmarkBuffs(s, owner).armyAttack + royalBuffsFor(s, owner).armyAttack + extraBonus, 0, t?.research, defenders, hb.classAttack);
+  return armyPower(troops, 'attack', hb.attack + landmarkBuffs(s, owner).armyAttack + royalBuffsFor(s, owner).armyAttack + extraBonus, 0, t?.research, defenders, hb.classAttack, t5CombatBonus(t));
 }
 
 /** Expected defense power of a landmark's defenders, including the holder's research, home hero and landmark buffs. */
@@ -2483,7 +2726,7 @@ function landmarkDefensePower(s: GameState, lm: Landmark, attackers: Troops, ext
   const g = homeGarrisonBonus(s, lm.owner);
   const lb = landmarkBuffs(s, lm.owner);
   const heroDef = g.hero ? heroBonus(g.hero as Hero, s).defense * 0.5 : 0;
-  return Math.max(1, armyPower(d.troops, 'defense', g.bonus + heroDef + lb.armyDefense + royalBuffsFor(s, lm.owner!).armyDefense + extraBonus + (d.watch ? 0 : 0.05), 0, t?.research, attackers, g.hero ? heroBonus(g.hero as Hero, s).classDefense : undefined));
+  return Math.max(1, armyPower(d.troops, 'defense', g.bonus + heroDef + lb.armyDefense + royalBuffsFor(s, lm.owner!).armyDefense + extraBonus + (d.watch ? 0 : 0.05), 0, t?.research, attackers, g.hero ? heroBonus(g.hero as Hero, s).classDefense : undefined, t5CombatBonus(t)));
 }
 
 /**
@@ -2949,3 +3192,57 @@ import { royalBuffsFor, syncRoyal, botConsiderRoyal } from './royal';
 // Install alliance hooks once the engine module is fully initialised.
 import { installAllianceHooks, noteHoldingCaptured } from './alliances';
 installAllianceHooks(beginReturn);
+
+// ---------- progression & economy overhaul migration ----------
+const OLD_STORAGE_BASE = 6000;
+const OLD_STORAGE_GROWTH = 1.22;
+/** Old troop unlock rules (before every-5-levels gates), used to grandfather tiers existing towns could already train. */
+const OLD_UNIT_RULES: Record<string, { b: number; legacy?: number; r?: [ResearchId, number] }> = {
+  militia: { b: 1 }, spearman: { b: 3 }, halberdier: { b: 6, r: ['drills', 3] }, royalGuard: { b: 9, r: ['drills', 6] },
+  archer: { b: 2 }, crossbowman: { b: 4, r: ['fletching', 1] }, longbowman: { b: 7, r: ['fletching', 3] }, marksman: { b: 9, r: ['fletching', 6] },
+  scoutRider: { b: 2 }, cavalry: { b: 4 }, knight: { b: 7, r: ['horsemanship', 3] }, paladin: { b: 10, r: ['horsemanship', 6] },
+  siegeCart: { b: 1 }, ram: { b: 1, legacy: 3 }, catapult: { b: 3, legacy: 6 }, trebuchet: { b: 7, r: ['siegeEngineering', 4] },
+};
+function oldUnitUnlocked(t: Town, u: UnitId): boolean {
+  const rule = OLD_UNIT_RULES[u];
+  if (!rule) return false;
+  const d = UNITS[u];
+  let bOk: boolean;
+  if (d.trainedIn === 'barracks') bOk = (t.buildings.barracks ?? 0) >= rule.b;
+  else bOk = (t.buildings.siegeWorkshop ?? 0) >= rule.b || (!!rule.legacy && (t.buildings.barracks ?? 0) >= rule.legacy);
+  const rOk = !rule.r || (t.research?.[rule.r[0]] ?? 0) >= rule.r[1];
+  return bOk && rOk;
+}
+
+/**
+ * One-time migration to the rescaled economy. Stockpiles keep their share of the old storage cap applied to the new cap;
+ * resources on the map (node amounts, march cargo) are divided by 8. Building / research levels, troops and running jobs are kept.
+ * Troop tiers a town could already train stay trainable. Idempotent via `overhaulV1`.
+ */
+export function migrateOverhaul(s: GameState): boolean {
+  if (s.overhaulV1) return false;
+  for (const t of s.towns ?? []) {
+    const castle = Math.max(1, t.buildings?.castle ?? 1);
+    const oldCap = Math.round(OLD_STORAGE_BASE * Math.pow(OLD_STORAGE_GROWTH, castle - 1));
+    const newCap = storageCap(t);
+    if (t.resources) for (const k of RES_KEYS) {
+      const v = t.resources[k] ?? 0;
+      t.resources[k] = Math.max(0, Math.round((v / oldCap) * newCap * 100) / 100);
+    }
+    const gf = UNIT_IDS.filter((u) => oldUnitUnlocked(t, u) && !(unitUnlocked({ ...t, grandfatheredUnits: undefined }, u)));
+    if (gf.length) t.grandfatheredUnits = gf;
+    // Jobs already paid keep their original timer; remember what was paid (old costs) is not needed for refunds:
+    // refunds fall back to the current cost when `paid` is absent.
+  }
+  for (const n of s.nodes ?? []) {
+    n.amount = Math.round((n.amount ?? 0) / 8);
+    n.maxAmount = Math.max(1, Math.round((n.maxAmount ?? 0) / 8));
+    if (n.amount > n.maxAmount) n.amount = n.maxAmount;
+  }
+  for (const m of s.marches ?? []) if (m.cargo) for (const k of RES_KEYS) m.cargo[k] = Math.round(((m.cargo[k] ?? 0) / 8) * 100) / 100;
+  for (const q of s.quests ?? []) if (q.reward && !q.claimed) for (const k of RES_KEYS) if (q.reward[k]) q.reward[k] = Math.max(1, Math.round(q.reward[k]! / 5));
+  const chest = s.kingdom?.event?.chest;
+  if (chest?.resources && chest.resources.food > 6000) for (const k of RES_KEYS) chest.resources[k] = Math.round(chest.resources[k] / 10);
+  s.overhaulV1 = true;
+  return true;
+}

@@ -1693,3 +1693,19 @@ button.res:active { transform: translateY(1px); }
 @media (max-width: 600px) {
   .city-scene.master .label.city-label { font-size: 9px; line-height: 14px; padding: 0 2px 0 5px; gap: 2px; border-width: 1px; }
 }
+
+/* Staggered unlocks: locked plots stay on the starter painting, dimmed, with a lock badge. */
+.city-scene.master .bldg.locked-plot .hit-glow { opacity: 0; }
+.city-scene.master .bldg.locked-plot { filter: grayscale(.7) brightness(.8); }
+.bldg .plot-badge.locked { background: rgba(60, 45, 30, .82); border-color: #d8c08a; width: auto; min-width: 24px; border-radius: 999px; padding: 0 4px; gap: 1px; font-size: 12px; }
+.bldg .plot-badge .plot-lock-lv { font-size: 9px; font-weight: 900; color: #ffe9b8; }
+.queue-slots { display: grid; gap: 6px; margin: 6px 0; }
+.queue-slot { border: 1.5px solid #c9a45a; border-radius: 8px; padding: 6px 8px; background: rgba(255, 248, 225, .8); font-size: 12.5px; }
+.queue-slot.next { border-style: dashed; }
+.queue-slot.empty { opacity: .8; }
+.queue-cancel { margin-top: 4px; }
+.queue-slot.next .queue-cancel { margin-top: 0; }
+.activity-row.queued { opacity: .9; }
+.activity-row.queued .activity-text { font-style: italic; }
+.castle-grand-citadel { filter: drop-shadow(0 0 10px rgba(255, 210, 80, .95)) saturate(1.25); }
+.tier-pill.t5 { background: linear-gradient(180deg, #f3d9ff, #a64fd6); border-color: #5e2280; color: #2e0a40; }

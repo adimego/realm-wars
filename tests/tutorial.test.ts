@@ -27,7 +27,7 @@ function buildBarracks(s: GameState, t = T0) {
 describe('starting buildings', () => {
   it('new games start with only the Castle and resource buildings built', () => {
     const p = playerTown(fresh());
-    expect(p.buildings).toMatchObject({ castle: 1, farm: 1, lumber: 1, quarry: 1, goldmine: 1, barracks: 0, walls: 0, hospital: 0, herohall: 0, academy: 0 });
+    expect(p.buildings).toMatchObject({ castle: 1, farm: 1, lumber: 1, quarry: 1, goldmine: 0, barracks: 0, walls: 0, hospital: 0, herohall: 0, academy: 0 });
   });
 
   it('bots keep fully built cities', () => {
@@ -38,15 +38,21 @@ describe('starting buildings', () => {
   it('locks construction behind Castle level requirements', () => {
     const s = fresh();
     const p = playerTown(s);
+    p.resources = { food: 1e6, wood: 1e6, stone: 1e6, gold: 1e6 };
     expect(constructLockReason(p, 'barracks')).toBeNull();
-    expect(constructLockReason(p, 'walls')).toBeNull();
-    expect(upgradeBuilding(s, 'player', 'hospital', T0)).toBe('Requires Castle Lv 2.');
-    expect(upgradeBuilding(s, 'player', 'herohall', T0)).toBe('Requires Castle Lv 2.');
-    expect(upgradeBuilding(s, 'player', 'academy', T0)).toBe('Requires Castle Lv 3.');
-    p.buildings.castle = 2;
+    expect(constructLockReason(p, 'walls')).toBe('Unlocks at Castle Lv 2');
+    expect(upgradeBuilding(s, 'player', 'hospital', T0)).toBe('Unlocks at Castle Lv 3.');
+    expect(upgradeBuilding(s, 'player', 'herohall', T0)).toBe('Unlocks at Castle Lv 4.');
+    expect(upgradeBuilding(s, 'player', 'academy', T0)).toBe('Unlocks at Castle Lv 3.');
+    p.buildings.castle = 3;
     expect(upgradeBuilding(s, 'player', 'hospital', T0)).toBeNull();
     p.buildQueue = [];
-    expect(upgradeBuilding(s, 'player', 'academy', T0)).toBe('Requires Castle Lv 3.');
+    expect(upgradeBuilding(s, 'player', 'academy', T0)).toBeNull();
+    p.buildQueue = [];
+    expect(upgradeBuilding(s, 'player', 'herohall', T0)).toBe('Unlocks at Castle Lv 4.');
+    p.buildings.castle = 4;
+    expect(upgradeBuilding(s, 'player', 'herohall', T0)).toBeNull();
+    p.buildQueue = [];
     p.buildings.castle = 3;
     expect(upgradeBuilding(s, 'player', 'academy', T0)).toBeNull();
   });

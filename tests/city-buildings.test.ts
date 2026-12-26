@@ -30,10 +30,10 @@ describe('18 city buildings', () => {
   it('new games start with only the Castle and resource buildings built', () => {
     const p = playerTown(fresh());
     for (const id of BUILDING_IDS) {
-      const startBuilt = ['castle', 'farm', 'lumber', 'quarry', 'goldmine'].includes(id);
+      const startBuilt = ['castle', 'farm', 'lumber', 'quarry'].includes(id);
       expect(p.buildings[id], id).toBe(startBuilt ? 1 : 0);
     }
-    expect(BUILDING_IDS.filter((id) => p.buildings[id] === 0)).toHaveLength(13);
+    expect(BUILDING_IDS.filter((id) => p.buildings[id] === 0)).toHaveLength(14);
   });
 
   it('existing saves get the 8 new buildings at level 0 and keep old levels', () => {
@@ -57,9 +57,9 @@ describe('18 city buildings', () => {
     const p = rich(s);
     expect(upgradeBuilding(s, 'player', 'warehouse', T0)).toBeNull();
     p.buildQueue = [];
-    expect(upgradeBuilding(s, 'player', 'marketplace', T0)).toMatch(/Castle Lv 2/);
-    expect(upgradeBuilding(s, 'player', 'embassy', T0)).toMatch(/Castle Lv 3/);
-    p.buildings.castle = 3;
+    expect(upgradeBuilding(s, 'player', 'marketplace', T0)).toMatch(/Castle Lv 5/);
+    expect(upgradeBuilding(s, 'player', 'embassy', T0)).toMatch(/Castle Lv 5/);
+    p.buildings.castle = 5;
     expect(upgradeBuilding(s, 'player', 'embassy', T0)).toBeNull();
   });
 });
@@ -87,7 +87,8 @@ describe('upgrade effect previews', () => {
     p.buildings.lumber = 5;
     const fx = getBuildingUpgradeEffects(s, p, 'lumber', 5, 6);
     expect(fx[0].label).toBe('Wood production');
-    const expectRate = (lvl: number) => Math.floor(60 * Math.pow(1.17, lvl - 1) * s.speed + 1e-6).toLocaleString('en-US') + '/h';
+    const PROD = [120, 145, 175, 210, 250, 300, 355];
+    const expectRate = (lvl: number) => PROD[lvl - 1].toLocaleString('en-US') + '/h';
     expect(fx[0].from).toBe(expectRate(5));
     expect(fx[0].to).toBe(expectRate(6));
   });
@@ -95,10 +96,11 @@ describe('upgrade effect previews', () => {
   it('castle preview lists unlocks and new building previews show their stats', () => {
     const s = fresh();
     const p = playerTown(s);
-    const c = getBuildingUpgradeEffects(s, p, 'castle', 1, 2).map(formatUpgradeEffect).join(' | ');
+    const c = getBuildingUpgradeEffects(s, p, 'castle', 4, 5).map(formatUpgradeEffect).join(' | ');
     expect(c).toContain('Marketplace');
-    expect(c).toContain('Max building level: 2 → 3');
-    expect(getBuildingUpgradeEffects(s, p, 'warehouse', 0, 1).map(formatUpgradeEffect)).toContain('Protected per resource: 0 → 600 (+600)');
+    expect(c).toContain('Embassy');
+    expect(c).toContain('Max building level: 5 → 6');
+    expect(getBuildingUpgradeEffects(s, p, 'warehouse', 0, 1).map(formatUpgradeEffect)).toContain('Protected per resource: 0 → 80 (+80)');
     expect(getBuildingUpgradeEffects(s, p, 'marketplace', 1, 2).map(formatUpgradeEffect)).toContain('Trade exchange rate: 65% → 68% (+3%)');
     expect(getBuildingUpgradeEffects(s, p, 'smithy', 0, 1).map(formatUpgradeEffect)).toContain('Gear forge discount: +0% → +5% (+5%)');
   });
@@ -109,7 +111,7 @@ describe('new building mechanics', () => {
     const s = fresh(3);
     const p = playerTown(s);
     p.buildings.warehouse = warehouse;
-    p.resources = { food: 700, wood: 700, stone: 700, gold: 700 };
+    p.resources = { food: 100, wood: 100, stone: 100, gold: 100 };
     p.troops = {};
     const bot = s.towns.find((t) => t.owner !== 'player')!;
     bot.troops = { militia: 500 };
@@ -125,12 +127,12 @@ describe('new building mechanics', () => {
   it('Warehouse protects resources from raids', () => {
     const none = raid(0);
     const prot = raid(1);
-    expect(warehouseProtection(playerTown(prot.s))).toBe(600);
-    const lostNone = 700 - none.p.resources.food;
-    const lostProt = 700 - prot.p.resources.food;
+    expect(warehouseProtection(playerTown(prot.s))).toBe(80);
+    const lostNone = 100 - none.p.resources.food;
+    const lostProt = 100 - prot.p.resources.food;
     expect(lostNone).toBeGreaterThan(0);
     expect(lostProt).toBeLessThan(lostNone);
-    for (const k of ['food', 'wood', 'stone', 'gold'] as const) expect(prot.p.resources[k]).toBeGreaterThanOrEqual(600 - 1);
+    for (const k of ['food', 'wood', 'stone', 'gold'] as const) expect(prot.p.resources[k]).toBeGreaterThanOrEqual(80 - 1);
   });
 
   it('Marketplace exchanges resources at level-scaled rates', () => {
@@ -139,16 +141,16 @@ describe('new building mechanics', () => {
     expect(tradeResources(s, 'food', 'wood')).toMatch(/Marketplace/);
     p.buildings.marketplace = 1;
     expect(marketRate(1)).toBeCloseTo(0.65);
-    expect(marketRate(10)).toBeCloseTo(0.92);
-    expect(marketRate(11)).toBeCloseTo(0.95);
-    expect(marketRate(20)).toBeCloseTo(0.9725);
+    expect(marketRate(10)).toBeCloseTo(0.86);
+    expect(marketRate(15)).toBeCloseTo(0.92);
+    expect(marketRate(20)).toBeCloseTo(0.96);
     expect(marketRate(25)).toBeCloseTo(0.985);
     const wood = p.resources.wood;
     expect(tradeResources(s, 'food', 'wood')).toBeNull();
     expect(p.resources.wood - wood).toBe(marketReceive(1));
-    expect(marketReceive(1)).toBe(325);
+    expect(marketReceive(1)).toBe(39);
     p.buildings.marketplace = 2;
-    expect(marketReceive(2)).toBe(340);
+    expect(marketReceive(2)).toBe(40);
     expect(tradeResources(s, 'gold', 'gold')).toMatch(/different/);
   });
 
@@ -159,7 +161,7 @@ describe('new building mechanics', () => {
     const hero = s.heroes.find((h) => h.unlocked)!;
     hero.gear.weapon = 2; // upgrading to tier 3 costs 20 materials / 350 gold before discounts
     const base = gearCosts(s, 3);
-    p.buildings.smithy = 4;
+    p.buildings.smithy = 10;
     const disc = gearCosts(s, 3);
     expect(disc.materials).toBeLessThan(base.materials);
     expect(disc.gold).toBeLessThan(base.gold);
@@ -188,13 +190,12 @@ describe('new building mechanics', () => {
     const s = fresh();
     const p = rich(s);
     p.buildings.embassy = 3;
-    p.buildings.castle = 3;
+    p.buildings.castle = 8;
     expect(upgradeBuilding(s, 'player', 'castle', T0)).toBeNull();
     const end = p.buildQueue[0].endsAt;
     expect(embassyAid(s, 'build', T0)).toBeNull();
-    // Kingdom Aid removes 2 min per Embassy level (6 min here); this short job finishes immediately.
+    // Kingdom Aid removes 2 min per Embassy level (6 min here).
     expect(end - p.buildQueue[0].endsAt).toBe(Math.min(6 * MIN, end - T0));
-    expect(p.buildQueue[0].endsAt).toBe(T0);
     expect(embassyAid(s, 'build', T0)).toMatch(/already/);
   });
 
@@ -216,17 +217,17 @@ describe('new building mechanics', () => {
     const s = fresh();
     const p = rich(s);
     expect(trainTroops(s, 'player', 'ram', 1, T0)).toMatch(/Barracks/);
-    p.buildings.siegeWorkshop = 1;
+    p.buildings.siegeWorkshop = 5;
     expect(unitUnlocked(p, 'ram')).toBe(true);
     expect(unitUnlocked(p, 'catapult')).toBe(false);
     expect(trainTroops(s, 'player', 'ram', 2, T0)).toBeNull();
     const fast = p.trainQueue[0].endsAt - T0;
     p.trainQueue = [];
-    p.buildings.siegeWorkshop = 3;
+    p.buildings.siegeWorkshop = 10;
     expect(trainTroops(s, 'player', 'catapult', 1, T0)).toBeNull();
     p.trainQueue = [];
     p.buildings.siegeWorkshop = 0;
-    p.buildings.barracks = 3;
+    p.buildings.barracks = 5;
     expect(trainTroops(s, 'player', 'ram', 2, T0)).toBeNull();
     expect(p.trainQueue[0].endsAt - T0).toBeGreaterThan(fast);
   });

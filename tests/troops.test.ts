@@ -19,13 +19,13 @@ function rich(s: GameState) {
 }
 
 describe('T1-T4 troop ladder', () => {
-  it('has 16 units, 4 classes x 4 tiers, with escalating tier power', () => {
-    expect(UNIT_IDS).toHaveLength(16);
+  it('has 20 units, 4 classes x 5 tiers, with escalating tier power', () => {
+    expect(UNIT_IDS).toHaveLength(20);
     for (const id of ['militia', 'spearman', 'archer', 'cavalry', 'ram', 'catapult']) expect(UNIT_IDS).toContain(id);
     for (const cls of ['infantry', 'archer', 'cavalry', 'siege'] as UnitClass[]) {
       const list = unitsOfClass(cls);
-      expect(list).toHaveLength(4);
-      expect(list.map((u) => UNITS[u].tier)).toEqual([1, 2, 3, 4]);
+      expect(list).toHaveLength(5);
+      expect(list.map((u) => UNITS[u].tier)).toEqual([1, 2, 3, 4, 5]);
       for (let i = 1; i < list.length; i++) {
         const a = UNITS[list[i - 1]], b = UNITS[list[i]];
         expect(b.attack + b.defense).toBeGreaterThan(a.attack + a.defense);
@@ -46,29 +46,29 @@ describe('T1-T4 troop ladder', () => {
   it('blocks locked units by building level and Academy research, and unlocks once met', () => {
     const s = fresh();
     const p = rich(s);
-    p.buildings.barracks = 6;
+    p.buildings.barracks = 10;
     p.buildings.siegeWorkshop = 1;
-    // Halberdier: Barracks 6 but needs Infantry Tactics Lv 3.
+    // Halberdier: Barracks 10 but needs Infantry Tactics Lv 5.
     expect(unitUnlocked(p, 'halberdier')).toBe(false);
-    expect(unitLockText('halberdier', p)).toBe('Requires Infantry Tactics Lv 3');
-    expect(trainTroops(s, 'player', 'halberdier', 1, T0)).toBe('Requires Infantry Tactics Lv 3.');
-    p.research.drills = 3;
+    expect(unitLockText('halberdier', p)).toBe('Requires Infantry Tactics Lv 5');
+    expect(trainTroops(s, 'player', 'halberdier', 1, T0)).toBe('Requires Infantry Tactics Lv 5.');
+    p.research.drills = 5;
     expect(unitUnlocked(p, 'halberdier')).toBe(true);
     expect(trainTroops(s, 'player', 'halberdier', 2, T0)).toBeNull();
     p.trainQueue = [];
-    // Royal Guard needs Barracks 9 and Infantry Tactics 6: both reasons listed.
-    expect(unitLockText('royalGuard', p)).toBe('Requires Barracks Lv 9 · Infantry Tactics Lv 6');
+    // Royal Guard needs Barracks 15 and Infantry Tactics 10: both reasons listed.
+    expect(unitLockText('royalGuard', p)).toBe('Requires Barracks Lv 15 · Infantry Tactics Lv 10');
     // Crossbowman needs Fletching Lv 1.
-    p.buildings.barracks = 4;
+    p.buildings.barracks = 5;
     expect(trainTroops(s, 'player', 'crossbowman', 1, T0)).toBe('Requires Fletching Lv 1.');
     p.research.fletching = 1;
     expect(trainTroops(s, 'player', 'crossbowman', 1, T0)).toBeNull();
     p.trainQueue = [];
-    // Legacy Cavalry still trains at Barracks Lv 4 with no Horsemanship.
+    // Cavalry trains at Barracks Lv 5 with no Horsemanship.
     expect(trainTroops(s, 'player', 'cavalry', 1, T0)).toBeNull();
     p.trainQueue = [];
-    // Light Rider at Barracks Lv 2.
-    p.buildings.barracks = 2;
+    // Light Rider at Barracks Lv 1.
+    p.buildings.barracks = 1;
     expect(trainTroops(s, 'player', 'scoutRider', 1, T0)).toBeNull();
     p.trainQueue = [];
     // Siege Cart: Siege Workshop Lv 1 only.
@@ -76,27 +76,27 @@ describe('T1-T4 troop ladder', () => {
     p.trainQueue = [];
     p.buildings.siegeWorkshop = 0;
     expect(unitLockText('siegeCart', p)).toBe('Requires Siege Workshop Lv 1');
-    // Grand Trebuchet: Siege Workshop Lv 7 + Siege Engineering Lv 4.
-    p.buildings.barracks = 12;
-    p.buildings.siegeWorkshop = 6;
-    expect(unitLockText('trebuchet', p)).toBe('Requires Siege Workshop Lv 7 · Siege Engineering Lv 4');
-    p.buildings.siegeWorkshop = 7;
-    expect(trainTroops(s, 'player', 'trebuchet', 1, T0)).toBe('Requires Siege Engineering Lv 4.');
-    p.research.siegeEngineering = 4;
+    // Grand Trebuchet: Siege Workshop Lv 15 + Siege Engineering Lv 10.
+    p.buildings.barracks = 15;
+    p.buildings.siegeWorkshop = 14;
+    expect(unitLockText('trebuchet', p)).toBe('Requires Siege Workshop Lv 15 · Siege Engineering Lv 10');
+    p.buildings.siegeWorkshop = 15;
+    expect(trainTroops(s, 'player', 'trebuchet', 1, T0)).toBe('Requires Siege Engineering Lv 10.');
+    p.research.siegeEngineering = 10;
     expect(trainTroops(s, 'player', 'trebuchet', 1, T0)).toBeNull();
   });
 
   it('applies Academy class bonuses to T3/T4 units via unitClass', () => {
     const r = { drills: 5, fletching: 5, horsemanship: 5, siegeEngineering: 5, armor: 5 };
-    expect(researchUnitAttackMult(r, 'royalGuard')).toBeCloseTo(1.4);
-    expect(researchUnitDefenseMult(r, 'halberdier')).toBeCloseTo(1.2 * 1.4);
-    expect(researchUnitAttackMult(r, 'marksman')).toBeCloseTo(1.2 * 1.45);
-    expect(researchUnitAttackMult(r, 'longbowman')).toBeCloseTo(1.2 * 1.45);
-    expect(researchUnitAttackMult(r, 'paladin')).toBeCloseTo(1.2 * 1.45);
-    expect(researchUnitAttackMult(r, 'scoutRider')).toBeCloseTo(1.2 * 1.45);
-    expect(researchUnitAttackMult(r, 'trebuchet')).toBeCloseTo(1.2 * 1.5);
-    expect(researchUnitAttackMult(r, 'siegeCart')).toBeCloseTo(1.2 * 1.5);
-    expect(researchUnitDefenseMult(r, 'knight')).toBeCloseTo(1.2);
+    expect(researchUnitAttackMult(r, 'royalGuard')).toBeCloseTo(1.1);
+    expect(researchUnitDefenseMult(r, 'halberdier')).toBeCloseTo(1.05 * 1.1);
+    expect(researchUnitAttackMult(r, 'marksman')).toBeCloseTo(1.05 * 1.15);
+    expect(researchUnitAttackMult(r, 'longbowman')).toBeCloseTo(1.05 * 1.15);
+    expect(researchUnitAttackMult(r, 'paladin')).toBeCloseTo(1.05 * 1.15);
+    expect(researchUnitAttackMult(r, 'scoutRider')).toBeCloseTo(1.05 * 1.15);
+    expect(researchUnitAttackMult(r, 'trebuchet')).toBeCloseTo(1.05 * 1.15);
+    expect(researchUnitAttackMult(r, 'siegeCart')).toBeCloseTo(1.05 * 1.15);
+    expect(researchUnitDefenseMult(r, 'knight')).toBeCloseTo(1.05);
   });
 
   it('counter triangle: Infantry > Cavalry > Archers > Infantry', () => {
@@ -141,15 +141,15 @@ describe('T1-T4 troop ladder', () => {
   it('lists newly unlocked troops in Barracks and Siege Workshop upgrade previews', () => {
     const s = fresh();
     const p = playerTown(s);
-    const b6 = getBuildingUpgradeEffects(s, p, 'barracks', 5, 6).find((e) => e.label === 'New troops unlocked');
+    const b6 = getBuildingUpgradeEffects(s, p, 'barracks', 9, 10).find((e) => e.label === 'New troops unlocked');
     expect(b6?.to).toContain('Halberdier');
-    const b2 = getBuildingUpgradeEffects(s, p, 'barracks', 1, 2).find((e) => e.label === 'New troops unlocked');
+    const b2 = getBuildingUpgradeEffects(s, p, 'barracks', 0, 1).find((e) => e.label === 'New troops unlocked');
     expect(b2?.to).toContain('Light Rider');
     expect(b2?.to).toContain('Archer');
     const w1 = getBuildingUpgradeEffects(s, p, 'siegeWorkshop', 0, 1).find((e) => e.label === 'New siege unlocked');
     expect(w1?.to).toContain('Siege Cart');
-    expect(w1?.to).toContain('Battering Ram');
-    const w7 = getBuildingUpgradeEffects(s, p, 'siegeWorkshop', 6, 7).find((e) => e.label === 'New siege unlocked');
+    expect(w1?.to).not.toContain('Battering Ram');
+    const w7 = getBuildingUpgradeEffects(s, p, 'siegeWorkshop', 14, 15).find((e) => e.label === 'New siege unlocked');
     expect(w7?.to).toContain('Grand Trebuchet');
   });
 
@@ -171,8 +171,8 @@ describe('T1-T4 troop ladder', () => {
       expect(lp.troops[u] ?? 0).toBe(0);
       expect(lp.wounded[u] ?? 0).toBe(0);
     }
-    lp.buildings.barracks = 10;
-    lp.research.drills = 6;
+    lp.buildings.barracks = 15;
+    lp.research.drills = 10;
     lp.resources = { food: 1e6, wood: 1e6, stone: 1e6, gold: 1e6 };
     expect(trainTroops(loaded, 'player', 'royalGuard', 1, loaded.lastTick)).toBeNull();
   });

@@ -23,12 +23,13 @@ describe('Watchtower intel progression (max level 25)', () => {
     expect(watchtowerIntelLabel(0)).toBe('None');
     expect(watchtowerIntelLabel(1)).toBe('Incoming alerts');
     expect(watchtowerIntelLabel(3)).toBe('Incoming alerts');
-    expect(watchtowerIntelLabel(4)).toBe('Attacker name');
-    expect(watchtowerIntelLabel(7)).toBe('Rough army size');
-    expect(watchtowerIntelLabel(10)).toBe('Hero & march type');
-    expect(watchtowerIntelLabel(15)).toBe('Unit types');
-    expect(watchtowerIntelLabel(19)).toBe('Unit types');
-    expect(watchtowerIntelLabel(20)).toBe('Exact unit counts');
+    expect(watchtowerIntelLabel(4)).toBe('Incoming alerts');
+    expect(watchtowerIntelLabel(5)).toBe('Attacker name');
+    expect(watchtowerIntelLabel(10)).toBe('Rough army size');
+    expect(watchtowerIntelLabel(15)).toBe('Hero & march type');
+    expect(watchtowerIntelLabel(20)).toBe('Unit types');
+    expect(watchtowerIntelLabel(21)).toBe('Unit types');
+    expect(watchtowerIntelLabel(24)).toBe("Attacker's alliance tag");
     expect(watchtowerIntelLabel(25)).toBe('Exact unit counts');
   });
 
@@ -40,7 +41,7 @@ describe('Watchtower intel progression (max level 25)', () => {
     expect(v.kind).toBeNull();
     expect(v.unitTypes).toBeNull();
     expect(v.exactTroops).toBeNull();
-    expect(v.next).toEqual({ level: 4, name: 'Attacker name' });
+    expect(v.next).toEqual({ level: 5, name: 'Attacker name' });
   });
 
   it('Lv 3 no longer reveals exact unit counts, hero or attacker', () => {
@@ -52,26 +53,27 @@ describe('Watchtower intel progression (max level 25)', () => {
     expect(v.unitTypes).toBeNull();
   });
 
-  it('reveals attacker at Lv 4, rough size at Lv 7, hero and march type at Lv 10', () => {
-    expect(watchtowerThreatIntel(4, threat).attackerName).toBe('Ironvale');
-    expect(watchtowerThreatIntel(6, threat).sizeLabel).toBeNull();
-    expect(watchtowerThreatIntel(7, threat).sizeLabel).toBe('Medium force');
-    expect(watchtowerThreatIntel(9, threat).heroKnown).toBe(false);
-    const v = watchtowerThreatIntel(10, threat);
+  it('reveals attacker at Lv 5, rough size at Lv 10, hero and march type at Lv 15', () => {
+    expect(watchtowerThreatIntel(4, threat).attackerName).toBeNull();
+    expect(watchtowerThreatIntel(5, threat).attackerName).toBe('Ironvale');
+    expect(watchtowerThreatIntel(9, threat).sizeLabel).toBeNull();
+    expect(watchtowerThreatIntel(10, threat).sizeLabel).toBe('Medium force');
+    expect(watchtowerThreatIntel(14, threat).heroKnown).toBe(false);
+    const v = watchtowerThreatIntel(15, threat);
     expect(v.heroKnown).toBe(true);
     expect(v.kind).toBe('Attack');
     expect(v.unitTypes).toBeNull();
     expect(v.exactTroops).toBeNull();
   });
 
-  it('shows unit types and an approximate total from Lv 15, exact counts only from Lv 20', () => {
-    const v = watchtowerThreatIntel(15, threat);
+  it('shows unit types and an approximate total from Lv 20, exact counts only from Lv 25', () => {
+    const v = watchtowerThreatIntel(20, threat);
     expect(v.unitTypes).toEqual(['militia', 'archer', 'cavalry']);
     expect(v.approxTotal).toBe(450);
     expect(v.approxTotal).not.toBe(threat.troopCount);
     expect(v.exactTroops).toBeNull();
-    expect(watchtowerThreatIntel(19, threat).exactTroops).toBeNull();
-    const e = watchtowerThreatIntel(20, threat);
+    expect(watchtowerThreatIntel(24, threat).exactTroops).toBeNull();
+    const e = watchtowerThreatIntel(25, threat);
     expect(e.exactTroops).toEqual(threat.troops);
     expect(e.exactTotal).toBe(457);
     expect(e.approxTotal).toBeNull();
@@ -95,7 +97,7 @@ describe('Watchtower intel progression (max level 25)', () => {
       p.buildings.watchtower = l;
       const now = cityDefenseBonus(p);
       expect(now).toBeGreaterThan(prev);
-      expect(watchtowerDefenseBonus(p)).toBeCloseTo(0.02 * l);
+      expect(watchtowerDefenseBonus(p)).toBeCloseTo(0.02 * l + (l >= 21 ? 0.02 : 0) + (l >= 23 ? 0.02 : 0) + (l >= 25 ? 0.04 : 0));
       prev = now;
     }
   });
@@ -105,8 +107,8 @@ describe('Watchtower intel progression (max level 25)', () => {
     const p = playerTown(s);
     const mid = getBuildingUpgradeEffects(s, p, 'watchtower', 5, 6);
     expect(mid.find((e) => e.label === 'Garrison defense')?.delta).toBe('+2%');
-    expect(mid.find((e) => e.label === 'Next intel unlock')?.to).toBe('Rough army size at Lv 7');
-    const up = getBuildingUpgradeEffects(s, p, 'watchtower', 19, 20);
+    expect(mid.find((e) => e.label === 'Next intel unlock')?.to).toBe('Rough army size at Lv 10');
+    const up = getBuildingUpgradeEffects(s, p, 'watchtower', 24, 25);
     expect(up.find((e) => e.label === 'Unlocks intel')?.to).toBe('Exact unit counts');
     expect(watchtowerNewIntel(2, 3)).toEqual([]);
     expect(watchtowerNextIntel(25)).toBeNull();
@@ -123,24 +125,27 @@ describe('other buildings keep improving past their old caps', () => {
     expect(smithyDiscountAt(1)).toBeCloseTo(0.05);
     expect(smithyDiscountAt(8)).toBeCloseTo(0.4);
     expect(smithyDiscountAt(9)).toBeCloseTo(0.41);
-    expect(smithyDiscountAt(25)).toBeCloseTo(0.57);
+    expect(smithyDiscountAt(20)).toBeCloseTo(0.52);
+    expect(smithyDiscountAt(25)).toBeCloseTo(0.68);
   });
 
   it('Marketplace rate keeps improving after Lv 11', () => {
     expect(marketRate(1)).toBeCloseTo(0.65);
-    expect(marketRate(11)).toBeCloseTo(0.95);
-    for (let l = 12; l <= 25; l++) expect(marketRate(l)).toBeGreaterThan(marketRate(l - 1));
+    expect(marketRate(10)).toBeCloseTo(0.86);
+    expect(marketRate(15)).toBeCloseTo(0.92);
+    expect(marketRate(20)).toBeCloseTo(0.96);
+    for (let l = 2; l <= 25; l++) expect(marketRate(l)).toBeGreaterThanOrEqual(marketRate(l - 1));
     expect(marketRate(25)).toBeCloseTo(0.985);
   });
 
   it('Embassy ally slots are spaced out, with Lv 1-2 unchanged', () => {
     expect(embassyAllySlots(1)).toBe(1);
-    expect(embassyAllySlots(2)).toBe(2);
-    expect(embassyAllySlots(6)).toBe(2);
-    expect(embassyAllySlots(7)).toBe(3);
-    expect(embassyAllySlots(13)).toBe(4);
+    expect(embassyAllySlots(2)).toBe(1);
+    expect(embassyAllySlots(5)).toBe(2);
+    expect(embassyAllySlots(10)).toBe(3);
+    expect(embassyAllySlots(15)).toBe(4);
     const s = fresh();
-    const fx = getBuildingUpgradeEffects(s, playerTown(s), 'embassy', 6, 7);
+    const fx = getBuildingUpgradeEffects(s, playerTown(s), 'embassy', 9, 10);
     expect(fx.find((e) => e.label === 'Allied lord slots')).toMatchObject({ from: '2', to: '3' });
   });
 

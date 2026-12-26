@@ -10,10 +10,12 @@ export type Troops = Partial<Record<UnitId, number>>;
 
 export type OwnerId = string; // 'player' or bot id
 
-export interface BuildJob { building: BuildingId; toLevel: number; startedAt: number; endsAt: number }
-export interface TrainJob { unit: UnitId; count: number; startedAt: number; endsAt: number }
+export interface BuildJob { building: BuildingId; toLevel: number; startedAt: number; endsAt: number; paid?: Res; queued?: boolean }
+export interface QueuedTrainJob { unit: UnitId; count: number; paid?: Res }
+export interface QueuedResearchJob { research: ResearchId; toLevel: number; paid?: Res }
+export interface TrainJob { unit: UnitId; count: number; startedAt: number; endsAt: number; paid?: Res }
 export interface HealJob { troops: Troops; startedAt: number; endsAt: number }
-export interface ResearchJob { research: ResearchId; toLevel: number; startedAt: number; endsAt: number }
+export interface ResearchJob { research: ResearchId; toLevel: number; startedAt: number; endsAt: number; paid?: Res }
 
 export interface Town {
   id: string;
@@ -32,6 +34,12 @@ export interface Town {
   research: Partial<Record<ResearchId, number>>;
   /** Siege currently underway against this town, if any. */
   siegeId: string | null;
+  /** 1+1 queues: the single "Next up" job waiting behind the active one (building / training / research). */
+  buildNext?: BuildJob | null;
+  trainNext?: QueuedTrainJob | null;
+  researchNext?: QueuedResearchJob | null;
+  /** Troop tiers grandfathered for saves made before the every-5-levels tier gates (units this town could already train). */
+  grandfatheredUnits?: UnitId[];
   /** When this castle last relocated (absent if it never relocated). */
   lastRelocatedAt?: number;
 }
@@ -265,8 +273,10 @@ export interface HuntProgress {
 export interface CityFeatures {
   /** When each of the 3 Tavern bounties becomes available again (real ms). */
   bountyReadyAt: number[];
+  /** Marketplace Lv 25: when the daily no-loss trade was last used (real ms). */
+  freeTradeAt?: number;
   /** Key of the construction / research job that already received Embassy Kingdom Aid. */
-  embassyAid: { build?: string; research?: string };
+  embassyAid: { build?: string; research?: string; train?: string };
   /** Highest Hero Stage Trial cleared (0-5). */
   trialsCleared: number;
   /** When each trial stage was last won (for the daily repeat reward). */
@@ -306,6 +316,8 @@ export interface GameState {
   landmarks?: Landmark[];
   /** Set once the research tree migration ran (older saves are migrated on load). */
   researchTreeV2?: boolean;
+  /** Set once the progression & economy overhaul migration ran. */
+  overhaulV1?: boolean;
   /** City building features (absent in saves made before the 8 extra buildings). */
   city?: CityFeatures;
   version: 1;

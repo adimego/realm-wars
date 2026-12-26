@@ -4,7 +4,7 @@ import { playerTown, troopCount } from './engine';
 
 export const TUTORIAL_STEPS = 7;
 
-export const TUTORIAL_REWARD = { food: 500, wood: 500, stone: 400, gold: 200, speedupMin: 15 };
+export const TUTORIAL_REWARD = { food: 120, wood: 120, stone: 100, gold: 50, speedupMin: 15 };
 
 export type TutorialScreen = 'city' | 'map' | 'heroes' | 'quests' | 'reports';
 

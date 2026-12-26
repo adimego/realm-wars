@@ -3,6 +3,7 @@
 // Pure TypeScript, no React. Must not import engine.ts (engine imports this module).
 import { MAP_W, MAP_H, ZONE_W, ZONE_H, footprintOnBlocked, type BarrierType, minSpacing, MAP_EDGE_MARGIN, NODE_KINDS, NODE_BASE_AMOUNT, MONSTERS, MONSTER_POWER, type MapPlaceKind } from '../config/world';
 import { UNIT_IDS, UNITS } from '../config/units';
+import { UNLOCK_CASTLE } from '../config/progression';
 import type { GameState, Troops, Landmark, LandmarkKey, Report, BotMind, Town } from './types';
 import { landmarksOf, LANDMARK_BY_ID, NEUTRAL_GARRISON } from './landmarks';
 
@@ -390,7 +391,7 @@ export function resolvePalaceEvent(s: GameState, now: number) {
     'The Grand Palace is sealed under the Royal Shield until next Sunday.',
   ];
   if (best === 'player') {
-    ev.chest = { resources: { food: 60000, wood: 60000, stone: 45000, gold: 25000 }, medals: 40, materials: 60, speedupMin: 600, wonAt: now };
+    ev.chest = { resources: { food: 6000, wood: 6000, stone: 4500, gold: 2500 }, medals: 40, materials: 60, speedupMin: 600, wonAt: now };
     lines.push('Your alliance earned the Weekly Monarch Chest! Claim it from the Grand Palace panel.');
   }
   kreport(s, 'Grand Palace Siege decided', lines, now);
@@ -839,12 +840,15 @@ export function ensureKingdom(s: GameState, now: number, opts: { newGame?: boole
       botSeq++;
       const id = 'bot' + botSeq;
       const lvl = 1 + Math.floor(rng() * 4);
-      const b = { castle: lvl + 1, farm: 1, lumber: 1, quarry: 1, goldmine: 1, barracks: 1, hospital: 1, academy: 1, herohall: 1, walls: 1, warehouse: 0, watchtower: 0, marketplace: 0, smithy: 0, tavern: 0, embassy: 0, siegeWorkshop: 0, heroMonument: 0 } as Town['buildings'];
-      for (const key of ['farm', 'lumber', 'quarry', 'goldmine', 'barracks', 'hospital', 'academy', 'herohall', 'walls'] as (keyof Town['buildings'])[]) b[key] = Math.max(1, lvl + Math.floor(rng() * 3) - 1);
+      const b = { castle: lvl + 1, farm: 1, lumber: 1, quarry: 1, goldmine: 0, barracks: 0, hospital: 0, academy: 0, herohall: 0, walls: 0, warehouse: 0, watchtower: 0, marketplace: 0, smithy: 0, tavern: 0, embassy: 0, siegeWorkshop: 0, heroMonument: 0 } as Town['buildings'];
+      for (const key of ['farm', 'lumber', 'quarry', 'goldmine', 'barracks', 'hospital', 'academy', 'herohall', 'walls'] as (keyof Town['buildings'])[]) {
+        const req = key === 'farm' || key === 'lumber' || key === 'quarry' ? 0 : (UNLOCK_CASTLE[key] ?? 1);
+        b[key] = b.castle >= req ? Math.max(1, lvl + Math.floor(rng() * 3) - 1) : 0;
+      }
       const ni = Math.floor(rng() * names.length);
       const name = names.splice(ni, 1)[0] ?? 'Rival Hold ' + botSeq;
       s.towns.push({ id: 'town_' + id, owner: id, name, x: spot.x, y: spot.y, buildings: b,
-        resources: { food: 2000, wood: 2000, stone: 1600, gold: 800 },
+        resources: { food: 530, wood: 530, stone: 425, gold: 215 },
         troops: { militia: 30 + lvl * 15, archer: 10 + lvl * 8, spearman: lvl * 5, ram: lvl >= 3 ? 2 : 0 }, wounded: {},
         buildQueue: [], trainQueue: [], healQueue: [], researchQueue: [], research: {}, siegeId: null });
       const personality = PERSONALITIES[botSeq % 4];

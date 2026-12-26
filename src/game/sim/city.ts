@@ -1,13 +1,16 @@
 // Gameplay for the 8 extra city buildings (Warehouse, Watchtower, Marketplace, Smithy,
 // Tavern, Embassy, Siege Workshop, Hero Monument) and the upgrade-effect previews for all 18 buildings.
 // Pure TypeScript, no React.
-import { BUILDINGS, BUILDING_IDS, NEW_CITY_BUILDINGS, PRODUCTION_BASE_PER_HOUR, PRODUCTION_GROWTH, STORAGE_BASE, STORAGE_GROWTH, HOSPITAL_BASE_CAP, HOSPITAL_CAP_PER_LEVEL, type BuildingId } from '../config/buildings';
+import { BUILDINGS, BUILDING_IDS, NEW_CITY_BUILDINGS, type BuildingId } from '../config/buildings';
 import { UNITS, UNIT_IDS, LEGACY_BARRACKS_SIEGE_LEVEL, type UnitId } from '../config/units';
 import { HEROES, GEAR_MATERIAL_COST, GEAR_GOLD_COST, RESEARCH, RESEARCH_IDS, heroXpForLevel, type HeroId } from '../config/heroes';
 import { MARCH, SIEGE } from '../config/world';
 import { researchProductionMult, researchMarchSlotBonus, researchHospitalCapMult, researchEnergyBonus } from '../config/research';
 import type { GameState, Town, Res, Troops, CityFeatures, Hero } from './types';
 import { landmarkBuffs, landmarksOf } from './landmarks';
+import { curveBonus, productionAtLevel, storageAtLevel, milestoneCount, hospitalBedsAt, heroHallEnergy, heroHallXpMult } from '../config/progression';
+
+import { STANDARD_SPEED } from '../config/world';
 
 const MIN = 60_000;
 const RES_KEYS: (keyof Res)[] = ['food', 'wood', 'stone', 'gold'];
@@ -52,13 +55,20 @@ function city(s: GameState): CityFeatures {
 }
 
 // ======================= Warehouse =======================
-export const WAREHOUSE_PROTECT_PER_LEVEL = 600;
-export function warehouseProtection(t: Town): number { return WAREHOUSE_PROTECT_PER_LEVEL * lvlOf(t, 'warehouse'); }
+export const WAREHOUSE_PROTECT_PER_LEVEL = 80;
+/** Warehouse: +80 protected per level, plus +200 at Lv 5, 10, 15, 20 and 25. */
+export function warehouseProtectionAt(level: number): number { return WAREHOUSE_PROTECT_PER_LEVEL * Math.max(0, level) + 200 * milestoneCount(level); }
+export function warehouseProtection(t: Town): number { return warehouseProtectionAt(lvlOf(t, 'warehouse')); }
 
 // ======================= Watchtower =======================
-export function watchtowerDefenseBonus(t: Town): number { return 0.02 * lvlOf(t, 'watchtower'); }
+/** Watchtower garrison defense: +2% per level, Endgame +4% at 21, +4% at 23, +6% at 25 (instead of the normal +2%). */
+export function watchtowerDefenseAt(level: number): number {
+  const l = Math.max(0, level);
+  return 0.02 * l + (l >= 21 ? 0.02 : 0) + (l >= 23 ? 0.02 : 0) + (l >= 25 ? 0.04 : 0);
+}
+export function watchtowerDefenseBonus(t: Town): number { return watchtowerDefenseAt(lvlOf(t, 'watchtower')); }
 /** Watchtower level at which each intel milestone unlocks (max level 25). Levels in between are garrison defense upgrades. */
-export const WATCH_INTEL_LEVELS = { alerts: 1, attacker: 4, size: 7, heroType: 10, unitTypes: 15, exact: 20 } as const;
+export const WATCH_INTEL_LEVELS = { alerts: 1, attacker: 5, size: 10, heroType: 15, unitTypes: 20, castleLevel: 22, allianceTag: 24, exact: 25 } as const;
 
 export type WatchIntelKey = keyof typeof WATCH_INTEL_LEVELS;
 const WATCH_INTEL_NAMES: Record<WatchIntelKey, string> = {
@@ -68,8 +78,10 @@ const WATCH_INTEL_NAMES: Record<WatchIntelKey, string> = {
   heroType: 'Hero & march type',
   unitTypes: 'Unit types',
   exact: 'Exact unit counts',
+  castleLevel: "Attacker's Castle level",
+  allianceTag: "Attacker's alliance tag",
 };
-const WATCH_INTEL_ORDER: WatchIntelKey[] = ['alerts', 'attacker', 'size', 'heroType', 'unitTypes', 'exact'];
+const WATCH_INTEL_ORDER: WatchIntelKey[] = ['alerts', 'attacker', 'size', 'heroType', 'unitTypes', 'castleLevel', 'allianceTag', 'exact'];
 
 /** Highest intel milestone reached at this Watchtower level (null if not built). */
 export function watchtowerIntelTier(level: number): WatchIntelKey | null {
@@ -119,6 +131,10 @@ export interface ThreatIntelView {
   approxTotal: number | null;
   exactTroops: Troops | null;
   exactTotal: number | null;
+  /** Attacker's Castle level (Watchtower Lv 22+). */
+  attackerCastle: number | null;
+  /** Attacker's alliance tag (Watchtower Lv 24+), '' if the attacker has no alliance. */
+  attackerTag: string | null;
   /** Name of the next intel milestone and the level that unlocks it. */
   next: { level: number; name: string } | null;
 }
@@ -137,6 +153,8 @@ export function watchtowerThreatIntel(level: number, t: IncomingThreat): ThreatI
     approxTotal: has('unitTypes') && !has('exact') ? approximateTroopTotal(t.troopCount) : null,
     exactTroops: has('exact') ? { ...t.troops } : null,
     exactTotal: has('exact') ? t.troopCount : null,
+    attackerCastle: has('castleLevel') ? (t.attackerCastle ?? null) : null,
+    attackerTag: has('allianceTag') ? (t.attackerTag ?? '') : null,
     next: watchtowerNextIntel(level),
   };
 }
@@ -151,6 +169,18 @@ export interface IncomingThreat {
   heroName: string | null;
   /** Set when the march targets a landmark the player holds instead of the castle. */
   landmarkId?: string;
+  attackerCastle?: number;
+  attackerTag?: string;
+}
+
+/** Public facts about an attacker used by Watchtower Lv 22 / 24 intel. */
+function attackerFacts(s: GameState, owner: string): { attackerCastle: number; attackerTag: string } {
+  const castle = townOf(s, owner)?.buildings.castle ?? 0;
+  let tag = '';
+  const a = s.alliance;
+  if (owner === 'player' || a?.members?.includes(owner)) tag = a?.founded ? a.tag : '';
+  else tag = s.kingdom?.aiAlliances?.find((x) => x.members.includes(owner))?.tag ?? '';
+  return { attackerCastle: castle, attackerTag: tag };
 }
 
 /** Enemy marches heading for the player's castle, plus sieges already underway. */
@@ -162,47 +192,71 @@ export function incomingThreats(s: GameState): IncomingThreat[] {
   for (const m of s.marches) {
     if (m.owner === 'player' || m.phase !== 'outbound' || m.targetType !== 'town' || m.targetId !== p.id) continue;
     if (m.kind !== 'attack' && m.kind !== 'siege' && m.kind !== 'scout') continue;
-    out.push({ id: m.id, kind: m.kind, arriveAt: m.arriveAt, attackerName: nameOf(m.owner), troops: m.troops, troopCount: count(m.troops), heroName: m.heroId ? HEROES[m.heroId].name : null });
+    out.push({ id: m.id, kind: m.kind, arriveAt: m.arriveAt, attackerName: nameOf(m.owner), troops: m.troops, troopCount: count(m.troops), heroName: m.heroId ? HEROES[m.heroId].name : null, ...attackerFacts(s, m.owner) });
   }
   // Rival marches on landmarks the player holds.
   const held = new Set(landmarksOf(s).filter((l) => l.owner === 'player').map((l) => l.id));
   for (const m of s.marches) {
     if (m.owner === 'player' || m.phase !== 'outbound' || m.targetType !== 'landmark' || !held.has(m.targetId)) continue;
-    out.push({ id: m.id, kind: 'attack', arriveAt: m.arriveAt, attackerName: nameOf(m.owner), troops: m.troops, troopCount: count(m.troops), heroName: m.heroId ? HEROES[m.heroId].name : null, landmarkId: m.targetId });
+    out.push({ id: m.id, kind: 'attack', arriveAt: m.arriveAt, attackerName: nameOf(m.owner), troops: m.troops, troopCount: count(m.troops), heroName: m.heroId ? HEROES[m.heroId].name : null, landmarkId: m.targetId, ...attackerFacts(s, m.owner) });
   }
   for (const g of s.sieges) {
     if (g.targetTownId !== p.id || g.attacker === 'player') continue;
-    out.push({ id: g.id, kind: 'besieging', arriveAt: g.endsAt, attackerName: nameOf(g.attacker), troops: g.troops, troopCount: count(g.troops), heroName: g.heroId ? HEROES[g.heroId].name : null });
+    out.push({ id: g.id, kind: 'besieging', arriveAt: g.endsAt, attackerName: nameOf(g.attacker), troops: g.troops, troopCount: count(g.troops), heroName: g.heroId ? HEROES[g.heroId].name : null, ...attackerFacts(s, g.attacker) });
   }
   return out.sort((a, b) => a.arriveAt - b.arriveAt);
 }
 
 // ======================= Marketplace =======================
-export const MARKET_TRADE_AMOUNT = 500;
-/** 65% at Lv 1, +3% per level up to 95% at Lv 11, then +0.25% per level up to 98.5% at Lv 25. */
+export const MARKET_TRADE_AMOUNT = 60;
+/**
+ * Marketplace rate: 65% at Lv 1, 77% at 5, 86% at 10, 92% at 15, 96% at 20 (linear between milestones),
+ * then Endgame perks: +0.5% at 21, 22 and 24, +1% at 25 (98.5%).
+ */
 export function marketRate(level: number): number {
   if (level <= 0) return 0;
-  if (level <= 11) return Math.min(0.95, 0.65 + 0.03 * (level - 1));
-  return Math.min(0.985, 0.95 + 0.0025 * (level - 11));
+  const pts: [number, number][] = [[1, 0.65], [5, 0.77], [10, 0.86], [15, 0.92], [20, 0.96]];
+  let base = 0.96;
+  if (level <= 20) {
+    base = 0.65;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const [l0, r0] = pts[i], [l1, r1] = pts[i + 1];
+      if (level >= l0 && level <= l1) { base = r0 + (r1 - r0) * (level - l0) / (l1 - l0); break; }
+    }
+  }
+  base += (level >= 21 ? 0.005 : 0) + (level >= 22 ? 0.005 : 0) + (level >= 24 ? 0.005 : 0) + (level >= 25 ? 0.01 : 0);
+  return Math.round(base * 10000) / 10000;
 }
-export function marketReceive(level: number, amount = MARKET_TRADE_AMOUNT): number {
+/** Marketplace Lv 23 Endgame perk: trade size +50%. */
+export function marketTradeAmount(level: number): number { return Math.round(MARKET_TRADE_AMOUNT * (level >= 23 ? 1.5 : 1)); }
+export const FREE_TRADE_COOLDOWN_MS = 24 * 60 * MIN;
+/** Marketplace Lv 25: one no-loss trade (100% rate) per day. */
+export function freeTradeReady(s: GameState, now: number): boolean {
+  const p = playerTown(s);
+  if (lvlOf(p, 'marketplace') < 25) return false;
+  const last = s.city?.freeTradeAt ?? 0;
+  return !last || now - last >= FREE_TRADE_COOLDOWN_MS;
+}
+export function marketReceive(level: number, amount = marketTradeAmount(level)): number {
   return Math.floor(amount * marketRate(level) + 1e-9);
 }
 
 /** Trade an amount of one resource for another at the Marketplace rate. */
-export function tradeResources(s: GameState, give: keyof Res, get: keyof Res, amount = MARKET_TRADE_AMOUNT): string | null {
+export function tradeResources(s: GameState, give: keyof Res, get: keyof Res, amount?: number, now = Date.now(), useFreeTrade = false): string | null {
   const p = playerTown(s);
   const lvl = lvlOf(p, 'marketplace');
   if (lvl <= 0) return 'Build the Marketplace first.';
   if (give === get) return 'Choose two different resources.';
   if (!RES_KEYS.includes(give) || !RES_KEYS.includes(get)) return 'Unknown resource.';
-  amount = Math.floor(amount);
+  amount = Math.floor(amount ?? marketTradeAmount(lvl));
   if (amount <= 0) return 'Choose an amount.';
   if (p.resources[give] < amount) return 'Not enough ' + RES_NAME[give].toLowerCase() + '.';
-  const receive = marketReceive(lvl, amount);
+  if (useFreeTrade && !freeTradeReady(s, now)) return lvl < 25 ? 'No-loss trades unlock at Marketplace Lv 25.' : 'The daily no-loss trade was already used.';
+  const receive = useFreeTrade ? amount : marketReceive(lvl, amount);
   if (receive <= 0) return 'Trade too small.';
   p.resources[give] -= amount;
   p.resources[get] += receive;
+  if (useFreeTrade) city(s).freeTradeAt = now;
   return null;
 }
 
@@ -211,26 +265,39 @@ export function tradeResources(s: GameState, give: keyof Res, get: keyof Res, am
 export function smithyDiscount(t: Town): number { return smithyDiscountAt(lvlOf(t, 'smithy')); }
 export function smithyDiscountAt(level: number): number {
   const l = Math.max(0, level);
-  return l <= 8 ? 0.05 * l : Math.min(0.57, 0.4 + 0.01 * (l - 8));
+  const base = l <= 8 ? 0.05 * l : Math.min(0.57, 0.4 + 0.01 * (l - 8));
+  // Endgame perks: +3% at 21, +3% at 23, +5% at 25.
+  return base + (l >= 21 ? 0.03 : 0) + (l >= 23 ? 0.03 : 0) + (l >= 25 ? 0.05 : 0);
+}
+/** Smithy level needed to forge / upgrade gear to a tier: tiers 2-5 need Smithy 5, 10, 15, 20. */
+export function smithyTierReq(toTier: number): number { return toTier <= 1 ? 0 : Math.min(20, 5 * (toTier - 1)); }
+export function gearTierLockReason(s: GameState, toTier: number): string | null {
+  const req = smithyTierReq(toTier);
+  const have = lvlOf(playerTown(s), 'smithy');
+  return have < req ? `Requires Smithy Lv ${req}` : null;
 }
 export function gearCosts(s: GameState, toTier: number): { materials: number; gold: number } {
-  const d = Math.min(0.6, smithyDiscount(playerTown(s)) + landmarkBuffs(s, 'player').forgeDiscount);
+  const smithy = lvlOf(playerTown(s), 'smithy');
+  const d = Math.min(0.75, smithyDiscount(playerTown(s)) + landmarkBuffs(s, 'player').forgeDiscount);
+  // Lv 22: gear upgrade cost -3% extra (upgrades to tier 2+). Lv 24: gear materials cost -5%.
+  const up = toTier >= 2 && smithy >= 22 ? 0.03 : 0;
+  const matExtra = smithy >= 24 ? 0.05 : 0;
   const baseM = GEAR_MATERIAL_COST[toTier] ?? 0;
   const baseG = GEAR_GOLD_COST[toTier] ?? 0;
   return {
-    materials: baseM > 0 ? Math.max(1, Math.ceil(baseM * (1 - d) - 1e-9)) : 0,
-    gold: baseG > 0 ? Math.max(1, Math.ceil(baseG * (1 - d) - 1e-9)) : 0,
+    materials: baseM > 0 ? Math.max(1, Math.ceil(baseM * (1 - d) * (1 - up) * (1 - matExtra) - 1e-9)) : 0,
+    gold: baseG > 0 ? Math.max(1, Math.ceil(baseG * (1 - d) * (1 - up) - 1e-9)) : 0,
   };
 }
 
 // ======================= Tavern =======================
 export interface BountyDef { id: number; name: string; desc: string; cooldownMin: number; xp: number; medals: number; materials: number; speedups: number; reward: Partial<Res> }
 export const BOUNTIES: BountyDef[] = [
-  { id: 0, name: 'Quick Patrol', desc: 'Send a hero to patrol the roads around the castle.', cooldownMin: 15, xp: 30, medals: 0, materials: 1, speedups: 0, reward: { food: 150, wood: 150 } },
-  { id: 1, name: 'Monster Bounty', desc: 'Track down beasts troubling the nearby villages.', cooldownMin: 30, xp: 60, medals: 1, materials: 2, speedups: 5, reward: { stone: 200, gold: 60 } },
-  { id: 2, name: 'Supply Escort', desc: 'Escort a merchant caravan safely to the castle.', cooldownMin: 60, xp: 120, medals: 1, materials: 3, speedups: 10, reward: { food: 400, wood: 400, stone: 300, gold: 150 } },
+  { id: 0, name: 'Quick Patrol', desc: 'Send a hero to patrol the roads around the castle.', cooldownMin: 15, xp: 30, medals: 0, materials: 1, speedups: 0, reward: { food: 40, wood: 40 } },
+  { id: 1, name: 'Monster Bounty', desc: 'Track down beasts troubling the nearby villages.', cooldownMin: 30, xp: 60, medals: 1, materials: 2, speedups: 5, reward: { stone: 50, gold: 15 } },
+  { id: 2, name: 'Supply Escort', desc: 'Escort a merchant caravan safely to the castle.', cooldownMin: 60, xp: 120, medals: 1, materials: 3, speedups: 10, reward: { food: 100, wood: 100, stone: 75, gold: 40 } },
 ];
-export function tavernRewardBonus(level: number): number { return 0.15 * Math.max(0, level); }
+export function tavernRewardBonus(level: number): number { return tavernRewardBonusAt(level); }
 
 export function bountyRewards(level: number, id: number) {
   const b = BOUNTIES[id];
@@ -259,7 +326,7 @@ export function claimBounty(s: GameState, id: number, heroId: HeroId | null, now
   const hero = heroId ? s.heroes.find((h) => h.id === heroId && h.unlocked) : s.heroes.find((h) => h.unlocked);
   if (!hero) return 'No hero available for this bounty.';
   const r = bountyRewards(lvl, id);
-  const ups = addHeroXp(hero, r.xp);
+  const ups = addHeroXp(hero, Math.round(r.xp * heroHallXpMult(lvlOf(p, 'herohall'))));
   s.medals += r.medals;
   s.materials += r.materials;
   s.speedups += r.speedups;
@@ -277,7 +344,11 @@ export function claimBounty(s: GameState, id: number, heroId: HeroId | null, now
 
 // ======================= Embassy =======================
 export function embassyAidMinutes(level: number): number { return 2 * Math.max(0, level); }
-export function embassyGarrisonCap(level: number): number { return 50 * Math.max(0, level); }
+/** Embassy reinforcement cap: 50 pop per level, +100 at Lv 10 and 20, Endgame +150 at 21, +200 at 23, +300 at 25. */
+export function embassyGarrisonCap(level: number): number {
+  const l = Math.max(0, level);
+  return 50 * l + (l >= 10 ? 100 : 0) + (l >= 20 ? 100 : 0) + (l >= 21 ? 150 : 0) + (l >= 23 ? 200 : 0) + (l >= 25 ? 300 : 0);
+}
 
 /** Population of allied relief troops stationed in the player's besieged castle. */
 export function stationedReliefPop(s: GameState): number {
@@ -287,9 +358,10 @@ export function stationedReliefPop(s: GameState): number {
   return g.relief.reduce((a, r) => a + UNIT_IDS.reduce((b, u) => b + (r.troops[u] ?? 0) * UNITS[u].pop, 0), 0);
 }
 
-export type AidTarget = 'build' | 'research';
+export type AidTarget = 'build' | 'research' | 'train';
 function aidKey(t: Town, target: AidTarget): string | null {
   if (target === 'build') { const j = t.buildQueue[0]; return j ? `b:${j.building}:${j.toLevel}:${j.startedAt}` : null; }
+  if (target === 'train') { const j = t.trainQueue[0]; return j ? `t:${j.unit}:${j.count}:${j.startedAt}` : null; }
   const j = t.researchQueue[0]; return j ? `r:${j.research}:${j.toLevel}:${j.startedAt}` : null;
 }
 export function embassyAidUsed(s: GameState, target: AidTarget): boolean {
@@ -302,12 +374,13 @@ export function embassyAid(s: GameState, target: AidTarget, now: number): string
   const p = playerTown(s);
   const lvl = lvlOf(p, 'embassy');
   if (lvl <= 0) return 'Build the Embassy first.';
-  const job = target === 'build' ? p.buildQueue[0] : p.researchQueue[0];
-  if (!job) return target === 'build' ? 'No construction in progress.' : 'No research in progress.';
+  if (target === 'train' && lvl < 22) return 'Kingdom Aid works on training from Embassy Lv 22.';
+  const job = target === 'build' ? p.buildQueue[0] : target === 'train' ? p.trainQueue[0] : p.researchQueue[0];
+  if (!job) return target === 'build' ? 'No construction in progress.' : target === 'train' ? 'No training in progress.' : 'No research in progress.';
   const c = city(s);
   const key = aidKey(p, target)!;
-  if (c.embassyAid[target] === key) return 'Kingdom Aid was already sent for this ' + (target === 'build' ? 'construction.' : 'research.');
-  const cut = embassyAidMinutes(lvl) * MIN;
+  if (c.embassyAid[target] === key) return 'Kingdom Aid was already sent for this ' + (target === 'build' ? 'construction.' : target === 'train' ? 'training batch.' : 'research.');
+  const cut = (embassyAidMinutes(lvl) + (lvl >= 25 ? 10 : 0)) * MIN;
   job.endsAt = Math.max(now, job.endsAt - cut);
   c.embassyAid[target] = key;
   return null;
@@ -319,10 +392,9 @@ export function embassyAid(s: GameState, target: AidTarget, now: number): string
  */
 export function embassyAllySlots(level: number): number {
   if (level <= 0) return 0;
-  if (level === 1) return 1;
-  if (level <= 6) return 2;
-  if (level <= 12) return 3;
-  return 4;
+  let n = 1;
+  for (const l of [5, 10, 15, 20, 24]) if (level >= l) n++;
+  return n;
 }
 
 // ======================= Siege Workshop =======================
@@ -345,6 +417,7 @@ export function unitResearchMet(t: Town, u: UnitId): boolean {
 }
 /** A unit can be trained if its training building meets its level and its Academy prerequisite (if any) is researched. */
 export function unitUnlocked(t: Town, u: UnitId): boolean {
+  if (t.grandfatheredUnits?.includes(u)) return true;
   return unitBuildingMet(t, u) && unitResearchMet(t, u);
 }
 function buildingReqText(u: UnitId): string {
@@ -386,8 +459,8 @@ export function barracksTrainSpeedBonus(level: number): number { return 0.01 * M
 export function academyResearchSpeedBonus(level: number): number { return 0.02 * Math.max(0, level); }
 
 // ======================= Hero Monument =======================
-export function monumentXpBonus(t: Town | undefined): number { return 0.04 * lvlOf(t, 'heroMonument'); }
-export function monumentPowerBonus(t: Town | undefined): number { return 0.02 * lvlOf(t, 'heroMonument'); }
+export function monumentXpBonus(t: Town | undefined): number { return monumentXpBonusAt(lvlOf(t, 'heroMonument')); }
+export function monumentPowerBonus(t: Town | undefined): number { return monumentPowerBonusAt(lvlOf(t, 'heroMonument')); }
 
 export interface TrialDef { stage: number; name: string; enemy: string; power: number; medals: number; materials: number; xp: number }
 export const TRIALS: TrialDef[] = [
@@ -433,7 +506,7 @@ export function runHeroTrial(s: GameState, stage: number, now: number): { error:
     const mats = Math.max(1, Math.round(def.materials * share));
     const xp = Math.round(def.xp * share * (1 + monumentXpBonus(p)));
     s.medals += medals; s.materials += mats;
-    for (const h of heroes) lines.push(...addHeroXp(h, xp));
+    for (const h of heroes) lines.push(...addHeroXp(h, Math.round(xp * heroHallXpMult(lvlOf(p, 'herohall')))));
     if (!repeat) c.trialsCleared = stage;
     c.trialDailyAt[stage - 1] = now;
     lines.push(`${repeat ? 'Daily reward' : 'First clear'}: +${medals} hero medals, +${mats} gear materials, +${xp} XP to each hero.`);
@@ -460,27 +533,27 @@ function text(label: string, from: string, to: string): UpgradeEffect { return {
 
 function prodAt(s: GameState, t: Town, res: keyof Res, lvl: number): number {
   if (lvl <= 0) return 0;
-  let rate = PRODUCTION_BASE_PER_HOUR * Math.pow(PRODUCTION_GROWTH, lvl - 1);
+  let rate = productionAtLevel(lvl) / STANDARD_SPEED;
   rate *= researchProductionMult(t.research, res);
+  if (t.buildings.castle >= 25) rate *= 1.10;
   if (t.siegeId) rate *= SIEGE.besiegedProduction;
   return rate * s.speed;
 }
-function storageAt(level: number): number { return level <= 0 ? 0 : Math.round(STORAGE_BASE * Math.pow(STORAGE_GROWTH, level - 1)); }
+function storageAt(level: number): number { return storageAtLevel(level); }
 function marchSlotsAt(t: Town, castle: number): number {
   let n = MARCH.baseSlots;
-  if (castle >= 5) n++;
-  if (castle >= 10) n++;
+  for (const l of [5, 10, 15, 20, 22, 24]) if (castle >= l) n++;
   n += researchMarchSlotBonus(t.research);
   return n;
 }
-function hospitalCapAt(level: number, t?: Town): number { return level <= 0 ? 0 : Math.round((HOSPITAL_BASE_CAP + HOSPITAL_CAP_PER_LEVEL * level) * researchHospitalCapMult(t?.research)); }
+function hospitalCapAt(level: number, t?: Town): number { return level <= 0 ? 0 : Math.round(hospitalBedsAt(level) * researchHospitalCapMult(t?.research)); }
 function siegeMinutesAt(t: Town, walls: number): number {
   return Math.round(Math.max(SIEGE.floorGameMinutes, Math.min(SIEGE.capGameMinutes, SIEGE.baseGameMinutes + SIEGE.perCastleLevelGameMinutes * t.buildings.castle + SIEGE.perWallLevelGameMinutes * walls)));
 }
 
 /** Buildings whose construction requires a given Castle level. */
 function unlockedAtCastle(level: number): string[] {
-  const req: Partial<Record<BuildingId, number>> = { barracks: 1, walls: 1, warehouse: 1, watchtower: 1, hospital: 2, herohall: 2, marketplace: 2, smithy: 2, tavern: 2, academy: 3, embassy: 3, siegeWorkshop: 3, heroMonument: 3 };
+  const req: Partial<Record<BuildingId, number>> = { barracks: 1, warehouse: 1, walls: 2, watchtower: 2, hospital: 3, academy: 3, herohall: 4, tavern: 4, embassy: 5, marketplace: 5, goldmine: 6, smithy: 6, siegeWorkshop: 8, heroMonument: 10 };
   return BUILDING_IDS.filter((b) => req[b] === level).map((b) => BUILDINGS[b].name);
 }
 
@@ -517,7 +590,7 @@ export function getBuildingUpgradeEffects(s: GameState, town: Town, buildingId: 
       break;
     }
     case 'walls':
-      out.push(percent('City defense bonus', 0.04 * a, 0.04 * b));
+      out.push(percent('City defense bonus', wallsDefenseAt(a), wallsDefenseAt(b)));
       out.push(num('Siege duration against you', siegeMinutesAt(town, a), siegeMinutesAt(town, b), ' game min'));
       break;
     case 'hospital':
@@ -526,7 +599,7 @@ export function getBuildingUpgradeEffects(s: GameState, town: Town, buildingId: 
       break;
     case 'academy': {
       out.push(percent('Research speed', academyResearchSpeedBonus(a), academyResearchSpeedBonus(b)));
-      out.push(num('Max research level', Math.min(10, a + 1), Math.min(10, b + 1)));
+      out.push(num('Max research level', Math.min(25, a), Math.min(25, b)));
       const before = RESEARCH_IDS.filter((r) => a >= RESEARCH[r].academyLevel).map((r) => RESEARCH[r].name);
       const after = RESEARCH_IDS.filter((r) => b >= RESEARCH[r].academyLevel).map((r) => RESEARCH[r].name);
       const fresh = after.filter((r) => !before.includes(r));
@@ -535,14 +608,14 @@ export function getBuildingUpgradeEffects(s: GameState, town: Town, buildingId: 
     }
     case 'herohall': {
       const eb = researchEnergyBonus(town.research);
-      out.push(num('Max hero energy', 100 + 5 * a + eb, 100 + 5 * b + eb));
+      out.push(num('Max hero energy', 100 + heroHallEnergy(a) + eb, 100 + heroHallEnergy(b) + eb));
       break;
     }
     case 'warehouse':
-      out.push(num('Protected per resource', WAREHOUSE_PROTECT_PER_LEVEL * a, WAREHOUSE_PROTECT_PER_LEVEL * b));
+      out.push(num('Protected per resource', warehouseProtectionAt(a), warehouseProtectionAt(b)));
       break;
     case 'watchtower': {
-      out.push(percent('Garrison defense', 0.02 * a, 0.02 * b));
+      out.push(percent('Garrison defense', watchtowerDefenseAt(a), watchtowerDefenseAt(b)));
       out.push(text('Intel level', watchtowerIntelLabel(a), watchtowerIntelLabel(b)));
       const fresh = watchtowerNewIntel(a, b);
       if (fresh.length) out.push(text('Unlocks intel', '—', fresh.join(', ')));
@@ -580,13 +653,14 @@ export function getBuildingUpgradeEffects(s: GameState, town: Town, buildingId: 
       break;
     }
     case 'heroMonument':
-      out.push(percent('Hero XP aura', 0.04 * a, 0.04 * b));
-      out.push(percent('Hero power aura', 0.02 * a, 0.02 * b));
+      out.push(percent('Hero XP aura', monumentXpBonusAt(a), monumentXpBonusAt(b)));
+      out.push(percent('Hero power aura', monumentPowerBonusAt(a), monumentPowerBonusAt(b)));
       if (a < 1 && b >= 1) out.push(text('Unlocks', '—', 'Hero Stage Trials'));
       break;
     default:
       break;
   }
+  for (const pk of endgamePerksBetween(buildingId, a, b)) out.push(text('Endgame perk', '—', pk));
   return out;
 }
 
@@ -633,7 +707,8 @@ export function getResearchUpgradeEffects(s: GameState, town: Town, researchId: 
   const prod = (res: keyof Res, t: Town) => {
     const b = BUILDING_IDS.find((id) => BUILDINGS[id].produces === res);
     if (!b || t.buildings[b] <= 0) return 0;
-    let rate = PRODUCTION_BASE_PER_HOUR * Math.pow(PRODUCTION_GROWTH, t.buildings[b] - 1) * researchProductionMult(t.research, res);
+    let rate = productionAtLevel(t.buildings[b]) / STANDARD_SPEED * researchProductionMult(t.research, res);
+    if (t.buildings.castle >= 25) rate *= 1.10;
     if (t.siegeId) rate *= SIEGE.besiegedProduction;
     return rate * s.speed;
   };
@@ -646,7 +721,7 @@ export function getResearchUpgradeEffects(s: GameState, town: Town, researchId: 
     out.push({ label, from: fmtDur(base / ma), to: fmtDur(base / mb), delta: mb > ma ? '−' + Math.round((1 - ma / mb) * 100) + '%' : undefined });
   };
   const slots = (t: Town) => { let n = MARCH.baseSlots; if (t.buildings.castle >= 5) n++; if (t.buildings.castle >= 10) n++; return n + slotBonus(t.research); };
-  const hosp = (t: Town) => t.buildings.hospital <= 0 ? 0 : Math.round((HOSPITAL_BASE_CAP + HOSPITAL_CAP_PER_LEVEL * t.buildings.hospital) * hospMult(t.research));
+  const hosp = (t: Town) => t.buildings.hospital <= 0 ? 0 : Math.round(hospitalBedsAt(t.buildings.hospital) * hospMult(t.research));
   const sample = (units: UnitId[]): Troops => { const tr: Troops = {}; for (const u of units) tr[u] = 100; return tr; };
   const atkPower = (tr: Troops, t: Town) => UNIT_IDS.reduce((x, u) => x + (tr[u] ?? 0) * UNITS[u].attack * researchUnitAttackMult(t.research, u), 0);
   const defPower = (tr: Troops, t: Town) => UNIT_IDS.reduce((x, u) => x + (tr[u] ?? 0) * UNITS[u].defense * researchUnitDefenseMult(t.research, u), 0);
@@ -698,8 +773,8 @@ export function getResearchUpgradeEffects(s: GameState, town: Town, researchId: 
       break;
     case 'trophyLooting': {
       out.push(multLine('Hunt rewards', researchHuntRewardMult(ra), researchHuntRewardMult(rb)));
-      const ea = 100 + 5 * town.buildings.herohall + 5 * a;
-      const eb = 100 + 5 * town.buildings.herohall + 5 * b;
+      const ea = 100 + heroHallEnergy(town.buildings.herohall) + curveBonus('energy', a);
+      const eb = 100 + heroHallEnergy(town.buildings.herohall) + curveBonus('energy', b);
       out.push(num('Max Hero Energy', ea, eb));
       break;
     }
@@ -731,5 +806,43 @@ export function getResearchUpgradeEffects(s: GameState, town: Town, researchId: 
     default:
       break;
   }
+  return out;
+}
+
+// ======================= Milestone steps & Endgame perks =======================
+/** Walls city defense: +4% per level, +2% bonus step at Lv 5/10/15/20/25, Endgame +6% at 21 and 23, +10% at 25 (instead of +4%). */
+export function wallsDefenseAt(level: number): number {
+  const l = Math.max(0, level);
+  return 0.04 * l + 0.02 * milestoneCount(l) + (l >= 21 ? 0.02 : 0) + (l >= 23 ? 0.02 : 0) + (l >= 25 ? 0.06 : 0);
+}
+/** Siege duration multiplier from Walls Endgame perks (Lv 22 and 24: sieges against you last 10% longer each). */
+export function wallsSiegeDurationMult(level: number): number { return (level >= 22 ? 1.1 : 1) * (level >= 24 ? 1.1 : 1); }
+/** Walls Lv 25: attackers lose 5% more troops. */
+export function wallsAttackerLossMult(level: number): number { return level >= 25 ? 1.05 : 1; }
+/** Tavern bounty bonus: +15% per level plus a +10% bonus step at Lv 5/10/15/20/25. */
+export function tavernRewardBonusAt(level: number): number { return 0.15 * Math.max(0, level) + 0.10 * milestoneCount(level); }
+/** Hero Monument XP aura: +4% per level plus +2% bonus step at Lv 5/10/15/20/25. */
+export function monumentXpBonusAt(level: number): number { return 0.04 * Math.max(0, level) + 0.02 * milestoneCount(level); }
+/** Hero Monument power aura: +2% per level plus +1% bonus step at Lv 5/10/15/20/25. */
+export function monumentPowerBonusAt(level: number): number { return 0.02 * Math.max(0, level) + 0.01 * milestoneCount(level); }
+
+/** Named Lv 21-25 Endgame perks gained when raising a building from -> to. */
+export const ENDGAME_PERKS: Partial<Record<BuildingId, Record<number, string>>> = {
+  castle: { 21: 'Storage +3,000; all city construction +3%', 22: '+1 march slot', 23: 'Storage +4,000; all city construction +3%', 24: '+1 march slot', 25: 'Storage +5,500; all production +10%; grand citadel look' },
+  barracks: { 21: 'Training speed +3%', 22: 'T5 troop cost −5%', 23: 'Training speed +4%', 24: 'T5 training time −10%', 25: 'Training speed +5%; T5 troops +5% attack and defense' },
+  walls: { 21: 'City defense +6% (instead of +4%)', 22: 'Sieges against you last 10% longer', 23: 'City defense +6% (instead of +4%)', 24: 'Sieges against you last 10% longer', 25: 'City defense +10% (instead of +4%); attackers lose 5% more troops' },
+  watchtower: { 21: 'Garrison defense +4% (instead of +2%)', 22: "Shows the attacker's Castle level", 23: 'Garrison defense +4% (instead of +2%)', 24: "Shows the attacker's alliance tag", 25: 'Exact unit counts; garrison defense +6% (instead of +2%)' },
+  embassy: { 21: 'Reinforcement cap +150 pop', 22: 'Kingdom Aid also works on training', 23: 'Reinforcement cap +200 pop', 24: '+1 allied lord slot (6 total)', 25: 'Reinforcement cap +300 pop; Kingdom Aid −10 min extra' },
+  academy: { 21: 'Research speed +4%', 22: 'Research cost −3%', 23: 'Research speed +5%', 24: 'Research cost −3%', 25: 'Research speed +6%; research cost −4%' },
+  smithy: { 21: 'Gear discount +3%', 22: 'Gear upgrade cost −3% extra', 23: 'Gear discount +3%', 24: 'Gear materials cost −5%', 25: 'Gear discount +5%; hero gear bonus +5%' },
+  hospital: { 21: '+150 beds', 22: 'Healing speed +10%', 23: '+200 beds', 24: 'Healing cost −10%', 25: '+300 beds; healing speed +15%' },
+  marketplace: { 21: 'Trade rate +0.5%', 22: 'Trade rate +0.5%', 23: 'Trade size +50%', 24: 'Trade rate +0.5%', 25: 'Trade rate +1%; no-loss trades once per day' },
+  herohall: { 21: '+10 max energy', 22: 'Hero XP gain +5%', 23: '+10 max energy', 24: 'Energy regen 10% faster', 25: '+15 max energy; hero XP gain +5%' },
+};
+export function endgamePerksBetween(b: BuildingId, from: number, to: number): string[] {
+  const m = ENDGAME_PERKS[b];
+  if (!m) return [];
+  const out: string[] = [];
+  for (let l = Math.max(21, from + 1); l <= to; l++) if (m[l]) out.push('Lv ' + l + ': ' + m[l]);
   return out;
 }

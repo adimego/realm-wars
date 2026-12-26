@@ -90,12 +90,15 @@ describe('building timers and queues', () => {
     expect(playerTown(s).resources.wood).toBeLessThan(wood);
     const job = playerTown(s).buildQueue[0];
     expect(job.endsAt).toBeGreaterThan(T0);
-    expect(upgradeBuilding(s, 'player', 'lumber', T0)).toMatch(/busy/);
+    expect(upgradeBuilding(s, 'player', 'lumber', T0)).toBeNull(); // 1+1 queue: goes to the Next-up slot
+    expect(p.buildNext?.building).toBe('lumber');
+    expect(upgradeBuilding(s, 'player', 'quarry', T0)).toMatch(/busy|queue|full/i);
     tick(s, job.endsAt - 1000);
     expect(playerTown(s).buildings.farm).toBe(1);
     tick(s, job.endsAt + 1);
     expect(playerTown(s).buildings.farm).toBe(2);
-    expect(playerTown(s).buildQueue.length).toBe(0);
+    expect(playerTown(s).buildings.lumber).toBe(1); // Next-up started the moment the Farm finished
+    expect(playerTown(s).buildQueue.length).toBe(1);
   });
 
   it('finishes upgrades during offline catch-up', () => {

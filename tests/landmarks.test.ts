@@ -144,7 +144,7 @@ describe('capture, garrison and ownership', () => {
     const lm = s.landmarks!.find((l) => l.key === 'harvest')!;
     lm.x = p.x + 260; lm.y = p.y + 40; // same zone as the player (gates guard other zones)
     expect(startMarch(s, 'player', { kind: 'capture', targetId: lm.id, troops: { militia: 400, archer: 250 }, heroId: 'warrior' }, s.lastTick)).toBeNull();
-    advanceUntil(s, () => !s.marches.some((m) => m.kind === 'capture' && m.phase === 'outbound'));
+    advanceUntil(s, () => !s.marches.some((m) => m.owner === 'player' && m.kind === 'capture' && m.phase === 'outbound'));
     expect(lm.owner).toBe('player');
     const stationed = Object.values(lm.garrison).reduce((a, b) => a + (b ?? 0), 0);
     expect(stationed).toBeGreaterThan(0);
@@ -183,7 +183,7 @@ describe('capture, garrison and ownership', () => {
     lm.x = pt.x + 260; lm.y = pt.y + 40;
     const before = Object.values(lm.garrison).reduce((a, b) => a + (b ?? 0), 0);
     expect(startMarch(s, 'player', { kind: 'capture', targetId: lm.id, troops: { militia: 30 }, heroId: null }, s.lastTick)).toBeNull();
-    advanceUntil(s, () => !s.marches.some((m) => m.kind === 'capture' && m.phase === 'outbound'));
+    advanceUntil(s, () => !s.marches.some((m) => m.owner === 'player' && m.kind === 'capture' && m.phase === 'outbound'));
     expect(lm.owner).toBeNull();
     const after = Object.values(lm.garrison).reduce((a, b) => a + (b ?? 0), 0);
     expect(after).toBeLessThan(before);

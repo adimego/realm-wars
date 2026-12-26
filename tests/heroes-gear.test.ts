@@ -118,9 +118,9 @@ describe('6-slot gear with rarity tiers', () => {
     expect(forgeGearToBag(s, 'helm')).toBeNull();
     const item = s.gearBag![0];
     expect(item.tier).toBe(1);
-    p.buildings.smithy = 4;
+    p.buildings.smithy = 20;
     const c = gearCosts(s, 2);
-    expect(c.materials).toBe(Math.ceil(10 * 0.8 - 1e-9));
+    expect(c.materials).toBe(Math.ceil(10 * (1 - 0.52) - 1e-9));
     const mats = s.materials;
     expect(upgradeBagGear(s, item.id)).toBeNull();
     expect(s.materials).toBe(mats - c.materials);
@@ -134,6 +134,7 @@ describe('6-slot gear with rarity tiers', () => {
     s.materials = 1000;
     const bram = s.heroes.find((h) => h.id === 'warrior')!;
     const wren = s.heroes.find((h) => h.id === 'ranger')!;
+    s.towns.find((t) => t.owner === "player")!.buildings.smithy = 20;
     expect(craftGear(s, 'warrior', 'shield')).toBeNull();
     expect(bram.gear.shield).toBe(1);
     expect(craftGear(s, 'warrior', 'shield')).toBeNull();

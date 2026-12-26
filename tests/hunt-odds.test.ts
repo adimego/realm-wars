@@ -103,7 +103,7 @@ describe('estimateHuntOutcome', () => {
     const s2 = setup(3, { tracking: 3, monument: 5, heroLevel: 10 });
     const b2 = estimateHuntOutcome(s2, monster(s2), troops, 'warrior');
     const n2 = estimateHuntOutcome(s2, monster(s2), troops, null);
-    expect(n2.playerPower / none.playerPower).toBeCloseTo(1.3, 9);
+    expect(n2.playerPower / none.playerPower).toBeCloseTo(1.09, 9);
     const hb2 = heroBonus(s2.heroes.find((h) => h.id === 'warrior'), s2);
     const inf2 = 40 * UNITS.militia.attack * (1 + (hb2.classAttack.infantry ?? 0));
     const arc2 = 20 * UNITS.archer.attack * (1 + (hb2.classAttack.archer ?? 0));

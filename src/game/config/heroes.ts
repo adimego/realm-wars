@@ -50,7 +50,7 @@ export const GEAR_ART: Partial<Record<GearSlot, string>> = { weapon: 'icons/weap
 export const GEAR_MAX_TIER = 5;
 /** Materials needed to craft/upgrade to tier t (index t). */
 export const GEAR_MATERIAL_COST = [0, 4, 10, 20, 36, 60];
-export const GEAR_GOLD_COST = [0, 50, 150, 350, 700, 1200];
+export const GEAR_GOLD_COST = [0, 20, 60, 140, 280, 480];
 /** Bonus per gear tier. */
 export const GEAR_BONUS: Record<GearSlot, number> = { weapon: 0.04, helm: 0.03, armor: 0.04, boots: 0.05, shield: 0.03, accessory: 0.03 };
 
