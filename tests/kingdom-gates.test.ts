@@ -87,7 +87,7 @@ describe('12 alliance-controlled gates (3-tier progression)', () => {
       expect(mine.filter((g) => g.kind === 'promised')).toHaveLength(1);
     }
     const spots = Object.fromEntries(pl.map((g) => [g.id, [g.x, g.y]]));
-    expect(spots).toEqual({ gate_p1: [3600, 1925], gate_p3: [4633, 2700], gate_p5: [3600, 3475], gate_p7: [2567, 2700] });
+    expect(spots).toEqual({ gate_p1: [3600, 1485], gate_p3: [4415, 1840], gate_p5: [3600, 2660], gate_p7: [2805, 1815] });
     for (const g of pl) expect(g.barrierType).toBe('wall');
     for (const id of ['gate_p0', 'gate_p2', 'gate_p4', 'gate_p6']) expect(gates.some((g) => g.id === id)).toBe(false);
     for (const g of gates) {
@@ -351,9 +351,9 @@ describe('legacy 16-gate save migration', () => {
     for (const id of ['gate_p0', 'gate_p2', 'gate_p4', 'gate_p6']) expect(gates.some((g) => g.id === id)).toBe(false);
     expect(gates.find((g) => g.id === 'gate_p5')!.owner).toBe('player');
     expect(gates.find((g) => g.id === 'gate_b0_1')!.owner).toBe('bot1');
-    expect(gates.find((g) => g.id === 'gate_b0_1')!.x).toBe(2534);
+    expect(gates.find((g) => g.id === 'gate_b0_1')!.x).toBe(1985);
     for (const g of gates) expect(g.barrierType).toBe(g.kind === 'promised' ? 'wall' : g.barrierType ?? 'missing');
-    expect(Object.fromEntries(gates.filter((g) => g.kind === 'promised').map((g) => [g.id, [g.x, g.y]]))).toEqual({ gate_p1: [3600, 1925], gate_p3: [4633, 2700], gate_p5: [3600, 3475], gate_p7: [2567, 2700] });
+    expect(Object.fromEntries(gates.filter((g) => g.kind === 'promised').map((g) => [g.id, [g.x, g.y]]))).toEqual({ gate_p1: [3600, 1485], gate_p3: [4415, 1840], gate_p5: [3600, 2660], gate_p7: [2805, 1815] });
     const lp = playerTown(loaded);
     expect(lp.x).toBe(p0.x); expect(lp.y).toBe(p0.y);
     expect(lp.resources.gold).toBeGreaterThanOrEqual(9876);
@@ -393,16 +393,16 @@ describe('v2 terrain spawn exclusions', () => {
 
 describe('Grand Palace plaza spawn clearance', () => {
   it('keeps towns, nodes, monsters and watch-towers off the giant plaza and palace footprint', () => {
-    expect(footprintOnBlocked(3600, 2700, 'other')).toBe(true);
-    expect(footprintOnBlocked(3600 + 330, 2700, 'other')).toBe(true);
-    expect(footprintOnBlocked(3600, 2700 + 330, 'other')).toBe(true);
+    expect(footprintOnBlocked(3600, 2055, 'other')).toBe(true);
+    expect(footprintOnBlocked(3600 + 330, 2055, 'other')).toBe(true);
+    expect(footprintOnBlocked(3600, 2055 + 250, 'other')).toBe(true);
     for (const seed of [1, 2, 3, 5, 8, 13]) {
       const s = newGame(FRI, seed);
       const palace = grandPalace(s)!;
       expect(palace.x).toBe(3600);
-      expect(palace.y).toBe(2700);
+      expect(palace.y).toBe(2055);
       for (const e of [...s.towns, ...s.nodes, ...s.monsters, ...towersOf(s)]) {
-        expect(Math.hypot(e.x - 3600, e.y - 2700), 'seed ' + seed + ' at ' + Math.round(e.x) + ',' + Math.round(e.y)).toBeGreaterThan(345);
+        expect(Math.hypot(e.x - 3600, e.y - 2055), 'seed ' + seed + ' at ' + Math.round(e.x) + ',' + Math.round(e.y)).toBeGreaterThan(345);
       }
     }
   });
@@ -411,15 +411,15 @@ describe('Grand Palace plaza spawn clearance', () => {
     const s = newGame(FRI, 4);
     const n = s.nodes[0];
     n.respawnAt = null;
-    n.x = 3660; n.y = 2790;
+    n.x = 3660; n.y = 2100;
     const store: Record<string, string> = {};
     const storage: StorageLike = { getItem: (k) => store[k] ?? null, setItem: (k, v) => { store[k] = v; }, removeItem: (k) => { delete store[k]; } };
     saveGame(storage, s);
     const loaded = loadGame(storage, FRI).state;
     const moved = loaded.nodes.find((x) => x.id === n.id)!;
-    expect(Math.hypot(moved.x - 3600, moved.y - 2700)).toBeGreaterThan(345);
+    expect(Math.hypot(moved.x - 3600, moved.y - 2055)).toBeGreaterThan(345);
     const palace = grandPalace(loaded)!;
     expect(palace.x).toBe(3600);
-    expect(palace.y).toBe(2700);
+    expect(palace.y).toBe(2055);
   });
 });

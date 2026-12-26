@@ -633,18 +633,18 @@ export const BARRIER_GATE_LABEL: Record<BarrierType, string> = {
  * The Promised Land has exactly 4 gates, one centered on each regal wall (guarded by the 4 Middle Zones).
  */
 const CANONICAL_GATES: Record<string, { x: number; y: number }> = {
-  gate_b0_1: { x: 2534, y: 987 },
-  gate_b1_2: { x: 4406, y: 909 },
-  gate_b2_3: { x: 5850, y: 1849 },
-  gate_b3_4: { x: 5877, y: 3509 },
-  gate_b4_5: { x: 4666, y: 4413 },
-  gate_b5_6: { x: 2501, y: 4401 },
-  gate_b6_7: { x: 1296, y: 3466 },
-  gate_b7_0: { x: 1291, y: 1942 },
-  gate_p1: { x: 3600, y: 1925 },
-  gate_p3: { x: 4633, y: 2700 },
-  gate_p5: { x: 3600, y: 3475 },
-  gate_p7: { x: 2567, y: 2700 },
+  gate_b0_1: { x: 1985, y: 1130 },
+  gate_b1_2: { x: 5160, y: 1105 },
+  gate_b2_3: { x: 4685, y: 1535 },
+  gate_b3_4: { x: 5400, y: 3160 },
+  gate_b4_5: { x: 4770, y: 2850 },
+  gate_b5_6: { x: 1785, y: 3145 },
+  gate_b6_7: { x: 2460, y: 2855 },
+  gate_b7_0: { x: 2585, y: 1560 },
+  gate_p1: { x: 3600, y: 1485 },
+  gate_p3: { x: 4415, y: 1840 },
+  gate_p5: { x: 3600, y: 2660 },
+  gate_p7: { x: 2805, y: 1815 },
 };
 
 /** Promised Land gates of the old 16-gate layout that stood beside the corner zones (removed in the 12-gate layout). */
@@ -831,8 +831,7 @@ export function ensureKingdom(s: GameState, now: number, opts: { newGame?: boole
     lms.push(lm);
   });
   const oldPalace = existing.find((l) => l.id === GRAND_PALACE_ID);
-  const pc = zoneCenter(PROMISED_LAND);
-  const pspot = { x: pc.x, y: pc.y };
+  const pspot = { x: GRAND_PALACE_CENTER.x, y: GRAND_PALACE_CENTER.y };
   const pg = cloneT(NEUTRAL_GARRISON.citadel);
   const palace: Landmark = oldPalace
     ? { ...oldPalace, key: 'citadel', x: pspot.x, y: pspot.y }
@@ -921,7 +920,7 @@ function clearBarrierOccupants(s: GameState) {
   for (const n of s.nodes ?? []) if (n.respawnAt === null) move(n, 'other');
   for (const m of s.monsters ?? []) if (m.alive) move(m, 'other');
   for (const l of s.landmarks ?? []) {
-    if (l.id === GRAND_PALACE_ID) { const c = zoneCenter(PROMISED_LAND); l.x = c.x; l.y = c.y; continue; }
+    if (l.id === GRAND_PALACE_ID) { l.x = GRAND_PALACE_CENTER.x; l.y = GRAND_PALACE_CENTER.y; continue; }
     move(l, 'other');
   }
   for (const t of s.kingdom?.towers ?? []) move(t, 'other');
@@ -946,9 +945,8 @@ function repairKingdom(s: GameState) {
     s.landmarks!.push({ id, key, x: spot.x, y: spot.y, owner: null, garrison: g, neutralMax: cloneT(g), regenAt: null, capturedAt: null });
   });
   if (!s.landmarks.some((l) => l.id === GRAND_PALACE_ID)) {
-    const pc = zoneCenter(PROMISED_LAND);
-    // The Grand Palace always stands at the centre of the plaza, even though that plaza is now a spawn exclusion.
-    const spot = { x: pc.x, y: pc.y };
+    // The Grand Palace always stands at the centre of the painted plaza, even though that plaza is a spawn exclusion.
+    const spot = { x: GRAND_PALACE_CENTER.x, y: GRAND_PALACE_CENTER.y };
     const g = cloneT(NEUTRAL_GARRISON.citadel);
     s.landmarks.push({ id: GRAND_PALACE_ID, key: 'citadel', x: spot.x, y: spot.y, owner: null, garrison: g, neutralMax: cloneT(g), regenAt: null, capturedAt: null });
   }

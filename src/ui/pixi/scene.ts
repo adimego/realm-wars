@@ -8,7 +8,7 @@ import { isAlly, landmarkHeldByAlly, allianceTag } from '../../game/sim/alliance
 import { castleVisualTier } from '../../game/sim/castleTier';
 import { MAP_W, MAP_H, NODE_NAMES } from '../../game/config/world';
 
-import { asset, NODE_ART, LANDMARK_ART, monsterArt, castleTierArt, marchArt, gateArt, STRONGHOLD_ART } from '../assets';
+import { asset, NODE_ART, LANDMARK_ART, monsterArt, castleTierArt, marchArt, STRONGHOLD_ART } from '../assets';
 import { dur } from '../format';
 import { ParticlePool, makeMotionTextures, mulberry, type MotionTextures } from './motion';
 
@@ -412,12 +412,9 @@ export class WorldScene {
       const ps = pillSize(lb);
       const root = new Container(); root.position.set(lm.x, lm.y);
       if (palace) {
-        const w = 668;
-        const sp = this.sprite(LANDMARK_ART.citadel, w);
-        sp.anchor.set(0, 0); sp.position.set(-w / 2, -363);
-        const shadow = this.shadow(690, 372, 0x1c2206, 0.42); shadow.position.set(0, 112);
-        const aura = new Sprite(this.fx.aura[own]); aura.anchor.set(0.5); aura.width = 600; aura.height = 600;
-        root.addChild(shadow, aura, sp);
+        // The Grand Palace is painted into the plaza; only glow, shield and banner are drawn on top.
+        const aura = new Sprite(this.fx.aura[own]); aura.anchor.set(0.5); aura.width = 520; aura.height = 460; aura.position.set(0, -10);
+        root.addChild(aura);
         this.palaceFx.aura = aura;
         for (const [bx, by] of PALACE_BRAZIERS) {
           const glow = new Sprite(this.mt.soft); glow.anchor.set(0.5);
@@ -429,8 +426,8 @@ export class WorldScene {
         const shielded = phase === 'locked' || phase === 'vanguard';
         const siege = phase === 'siege' || phase === 'final';
         if (shielded) {
-          const dome = new Sprite(this.fx.dome); dome.anchor.set(0.5); dome.width = 620; dome.height = 640; dome.position.set(0, -20);
-          const rim = new Graphics(); rim.ellipse(0, -20, 306, 316).stroke({ color: 0xbee6ff, width: 3, alpha: 0.35 });
+          const dome = new Sprite(this.fx.dome); dome.anchor.set(0.5); dome.width = 540; dome.height = 500; dome.position.set(0, -16);
+          const rim = new Graphics(); rim.ellipse(0, -16, 268, 246).stroke({ color: 0xbee6ff, width: 3, alpha: 0.35 });
           const domeWrap = new Container();
           domeWrap.addChild(dome, rim);
           root.addChild(domeWrap);
@@ -438,15 +435,15 @@ export class WorldScene {
         }
         if (siege) {
           const ring = new Graphics();
-          ring.circle(0, 0, 295).stroke({ color: 0xff6030, width: 7, alpha: 0.85 });
-          ring.circle(0, 0, 306).stroke({ color: 0xff6e28, width: 14, alpha: 0.22 });
+          ring.ellipse(0, 20, 250, 175).stroke({ color: 0xff6030, width: 7, alpha: 0.85 });
+          ring.ellipse(0, 20, 262, 186).stroke({ color: 0xff6e28, width: 14, alpha: 0.22 });
           root.addChild(ring);
           this.palaceFx.siege = ring;
         }
-        lb.position.set(lm.x, lm.y + 296 + ps.h / 2);
-        const hit: Hit = { id: lm.id, type: 'landmark', x0: lm.x - 320, x1: lm.x + 320, y0: lm.y - 363, y1: lm.y + 296 + ps.h, depth: lm.y };
+        lb.position.set(lm.x, lm.y - 250 - ps.h / 2);
+        const hit: Hit = { id: lm.id, type: 'landmark', x0: lm.x - 250, x1: lm.x + 250, y0: lm.y - 250 - ps.h, y1: lm.y + 190, depth: lm.y };
         this.hits.push(hit);
-        this.add({ id: lm.id, root, label: lb, x: lm.x, y: lm.y, pad: 760, hit, ringR: 330 }, lm.y);
+        this.add({ id: lm.id, root, label: lb, x: lm.x, y: lm.y, pad: 560, hit, ringR: 250 }, lm.y);
         continue;
       }
       const w = def.tier === 'sanctum' ? 108 : 88;
@@ -469,30 +466,27 @@ export class WorldScene {
     // Gates
     for (const g of gatesOf(s)) {
       const tone = ownerTone(s, g.owner);
-      const w = g.kind === 'promised' ? 132 : 118;
-      const sp = this.sprite(gateArt(g), w);
-      const h = sp.height;
+      // Painted bridge / gatehouse is the structure. Only a hotspot ring and floating banner are drawn.
       const lb = pill('⛩ ' + (g.kind === 'promised' ? 'Promised Land Gate' : BARRIER_GATE_LABEL[barrierTypeOf(g)]), strongholdPill(tone), holderLabelOf(s, g.owner), 9);
       const ps = pillSize(lb);
-      const top = -0.78 * (h - 6 + ps.h) + h;
-      sp.y = top - h / 2;
       const root = new Container(); root.position.set(g.x, g.y);
       const haloCol = tone === 'mine' ? 0x468ce6 : tone === 'ally' ? 0x3cc8b4 : tone === 'rival' ? 0xeb5a46 : 0xfad670;
-      const halo = this.shadow(136, 48, haloCol, 0.9); halo.y = top + 6;
-      const sh = this.shadow(110, 38, 0x222a04, 0.5); sh.y = top + 4;
-      root.addChild(halo, sh, sp);
+      const ring = new Graphics();
+      ring.ellipse(0, 0, 78, 46).stroke({ color: haloCol, width: 3, alpha: 0.55 });
+      ring.ellipse(0, 0, 86, 52).stroke({ color: haloCol, width: 8, alpha: 0.16 });
+      root.addChild(ring);
       let gAnim: ObjAnim | undefined;
       if (tone === 'mine' || tone === 'ally') {
         const glow = new Sprite(this.mt.soft); glow.anchor.set(0.5);
-        glow.width = w * 0.5; glow.height = w * 0.42; glow.tint = 0xffbe55; glow.alpha = 0.4; glow.blendMode = 'add';
-        glow.position.set(0, top - h * 0.42);
+        glow.width = 120; glow.height = 78; glow.tint = 0xffbe55; glow.alpha = 0.32; glow.blendMode = 'add';
+        glow.position.set(0, 0);
         root.addChild(glow);
         gAnim = { kind: 'gate', glow, phase: hashPhase(g.id) };
       }
-      lb.position.set(g.x, g.y + top - 6 + ps.h / 2);
-      const hit: Hit = { id: g.id, type: 'gate', x0: g.x - Math.max(w, ps.w) * 0.52, x1: g.x + Math.max(w, ps.w) * 0.52, y0: g.y + top - h - 4, y1: lb.y + ps.h / 2 + 2, depth: g.y };
+      lb.position.set(g.x, g.y - 78 - ps.h / 2);
+      const hit: Hit = { id: g.id, type: 'gate', x0: g.x - Math.max(96, ps.w * 0.52), x1: g.x + Math.max(96, ps.w * 0.52), y0: g.y - 78 - ps.h, y1: g.y + 58, depth: g.y };
       this.hits.push(hit);
-      this.add({ id: g.id, root, label: lb, x: g.x, y: g.y, pad: 200, hit, ringR: Math.max(w, h) * 0.75, anim: gAnim }, g.y);
+      this.add({ id: g.id, root, label: lb, x: g.x, y: g.y, pad: 220, hit, ringR: 92, anim: gAnim }, g.y);
     }
 
     // Watch-towers
@@ -554,8 +548,6 @@ export class WorldScene {
   private chunks = new Map<string, { sp: Sprite; used: number }>();
   private chunkPending = new Set<string>();
   private chunkClock = 0;
-  private strategic = new Container();
-  private viewZoom = 1;
 
   private buildGround() {
     this.ground.addChild(this.chunkLayer);
@@ -566,19 +558,7 @@ export class WorldScene {
       this.ground.addChildAt(sp, 0);
       this.overview = sp;
     }
-    this.buildStrategic();
-    this.world.addChildAt(this.strategic, this.world.getChildIndex(this.ground) + 1);
     this.buildAtmosphere();
-  }
-
-  private buildStrategic() {
-    const tex = this.texture('world/strategic.webp');
-    if (tex === Texture.EMPTY) return;
-    const sp = new Sprite(tex);
-    sp.width = MAP_W; sp.height = MAP_H;
-    this.strategic.addChild(sp);
-    this.strategic.alpha = 0;
-    this.strategic.eventMode = 'none';
   }
 
   /** Stream painted chunks around the viewport; keep an LRU cap so mobile memory stays light. */
@@ -620,14 +600,10 @@ export class WorldScene {
         this.chunks.delete(key);
       }
     }
-    // Strategic territory view fades in as the camera pulls back toward the continent view.
-    const z = this.viewZoom;
-    const t = Math.max(0, Math.min(1, (0.52 - z) / 0.14));
-    this.strategic.alpha = t * 0.62;
     if (this.overview) this.overview.visible = true;
   }
 
-  setViewZoom(z: number) { this.viewZoom = z; }
+  setViewZoom(_z: number) { /* zoomed-out zone tint removed */ }
 
   /** Slow drifting cloud shadows + sunlight glints on streams (built once). */
   private buildAtmosphere() {

@@ -117,7 +117,7 @@ describe('world map placement', () => {
   });
   it('barrier corridors block mountain, forest and wall seams but leave zone interiors open', () => {
     expect(terrainAt(20, 20)).toBeTruthy();   // ocean
-    expect(terrainAt(3600, 1925)).toBe(0);    // north Promised Land gate opening
+    expect(terrainAt(3600, 1490)).toBe(0);    // north Promised Land gate opening
     expect(terrainAt(1200, 900)).toBe(0);
     expect(terrainAt(3600, 2700)).toBe(0);
   });

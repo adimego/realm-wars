@@ -271,7 +271,7 @@ function footprintHitsBarrier(x: number, y: number, f: { halfW: number; up: numb
   return false;
 }
 
-export const GRAND_PALACE_CENTER = { x: 3600, y: 2700 };
+export const GRAND_PALACE_CENTER = { x: 3600, y: 2055 };
 /**
  * Clear radius (map px) around the Grand Palace centre reserved for the giant plaza (outer radius 270)
  * and the monumental palace footprint (terraced base ~334 px sideways, front stairs ~285 px below centre).

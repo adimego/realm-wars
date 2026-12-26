@@ -96,7 +96,6 @@ export const PixiWorldMap = forwardRef<PixiWorldMapHandle, Props>(function PixiW
       app.stage.addChild(scene.world);
       const paths = new Set<string>();
       paths.add('world/overview.webp');
-      paths.add('world/strategic.webp');
       for (const k of ['food', 'wood', 'stone', 'gold']) paths.add('nodes/' + k + '.webp');
       for (const k of ['goblin', 'harpy', 'gryphon', 'lion', 'orc', 'golem', 'wyvern', 'dragon']) paths.add('monsters/' + k + '.webp');
       for (const k of ['attack', 'gather', 'reinforce', 'scout']) paths.add('map/marches/' + k + '.webp');
