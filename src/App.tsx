@@ -413,31 +413,50 @@ const CONSTRUCT_UNLOCKS: Partial<Record<BuildingId, string>> = {
 // Eight more plots stay open grass for planned buildings: Hero Monument (central plaza),
 // Tavern, Smithy and Siege Workshop (west), Embassy, Warehouse and Marketplace (east),
 // and the Watchtower on the round bastion left of the gate.
-const CITY_POS: Record<BuildingId, { x: number; y: number }> = {
-  quarry: { x: 20, y: 34 }, goldmine: { x: 82, y: 27 },
-  academy: { x: 11, y: 40 }, castle: { x: 50, y: 25 }, herohall: { x: 67, y: 36.5 },
-  farm: { x: 19, y: 85 }, lumber: { x: 75, y: 84 },
-  barracks: { x: 15, y: 56 }, hospital: { x: 83, y: 56.5 }, walls: { x: 50, y: 79.5 },
-  heroMonument: { x: 50, y: 52 },
-  warehouse: { x: 35, y: 47 }, embassy: { x: 37, y: 29 }, tavern: { x: 73, y: 47 },
-  siegeWorkshop: { x: 38.5, y: 58.5 }, smithy: { x: 25.5, y: 64 }, marketplace: { x: 64, y: 61.5 },
-  watchtower: { x: 35, y: 77 },
+// ===== Master-painting City View =====
+// One cohesive painted scene: the starter painting (6 starter buildings painted in, empty plots for the
+// 12 unlockables, modest Tier-1 keep) is the backdrop. Each finished unlockable building is a
+// pixel-aligned, soft-feathered patch cut straight out of the fully-built master painting, so it looks
+// painted into the scene. Castle tiers 2–4 swap in the grand citadel patch on the same plateau.
+type CitySpot = { hit: [number, number, number, number]; label: [number, number]; badge?: [number, number] };
+const CITY_SPOTS: Record<BuildingId, CitySpot> = {
+  castle: { hit: [42.19, 0.0, 15.23, 23.89], label: [49.84, 25.6] },
+  quarry: { hit: [11.72, 13.19, 13.67, 20.83], label: [18.44, 34.6] },
+  goldmine: { hit: [73.05, 7.64, 15.62, 23.61], label: [80.62, 31.8] },
+  farm: { hit: [5.86, 70.14, 18.75, 25.69], label: [15.31, 93.33] },
+  lumber: { hit: [76.95, 68.06, 19.53, 29.17], label: [86.56, 95.0] },
+  walls: { hit: [42.81, 72.92, 15.62, 22.92], label: [50.62, 93.89] },
+  embassy: { hit: [26.95, 13.19, 12.11, 19.86], label: [32.81, 33.6], badge: [32.81, 23.61] },
+  herohall: { hit: [61.72, 13.89, 13.91, 19.17], label: [68.59, 33.6], badge: [68.59, 24.31] },
+  academy: { hit: [2.19, 19.17, 14.61, 32.92], label: [9.22, 52.6], badge: [8.75, 40.28] },
+  warehouse: { hit: [20.47, 30.56, 15.62, 22.22], label: [28.12, 53.3], badge: [28.12, 42.36] },
+  tavern: { hit: [61.72, 30.83, 16.72, 21.39], label: [70.0, 52.8], badge: [70.0, 42.36] },
+  hospital: { hit: [78.44, 31.94, 16.09, 26.11], label: [86.25, 58.6], badge: [86.25, 45.83] },
+  barracks: { hit: [8.12, 50.56, 19.53, 16.94], label: [17.81, 68.2], badge: [17.81, 59.72] },
+  smithy: { hit: [27.5, 51.39, 13.91, 18.89], label: [34.38, 70.8], badge: [34.38, 61.11] },
+  heroMonument: { hit: [42.58, 32.22, 12.5, 24.72], label: [48.75, 57.6], badge: [48.75, 45.83] },
+  marketplace: { hit: [56.88, 51.67, 14.69, 17.22], label: [64.22, 69.4], badge: [64.22, 61.11] },
+  siegeWorkshop: { hit: [70.7, 51.39, 17.19, 17.78], label: [79.22, 69.8], badge: [79.22, 61.11] },
+  watchtower: { hit: [41.25, 57.5, 7.34, 15.56], label: [44.92, 73.6], badge: [44.92, 65.28] },
 };
-// Labels that would otherwise sit on top of a neighbouring building or the gate.
-const LABEL_NUDGE: Partial<Record<BuildingId, React.CSSProperties>> = {
-  walls: { transform: 'translate(-50%, 135%)' },
-  // Sits on the grass left of the Academy so it never covers the Barracks roof below.
-  academy: { transform: 'translate(-118%, 10%)' },
+type PatchBox = { left: number; top: number; width: number; height: number };
+const CITY_PATCHES: Partial<Record<BuildingId, PatchBox>> = {
+  embassy: { left: 24.844, top: 11.111, width: 15.625, height: 24.028 },
+  herohall: { left: 60.391, top: 11.944, width: 16.719, height: 23.472 },
+  academy: { left: 0.938, top: 16.944, width: 20.703, height: 36.806 },
+  warehouse: { left: 19.141, top: 28.333, width: 18.203, height: 26.528 },
+  tavern: { left: 60.469, top: 28.75, width: 19.219, height: 25.694 },
+  hospital: { left: 77.266, top: 30.0, width: 18.047, height: 30.139 },
+  barracks: { left: 7.031, top: 48.472, width: 21.953, height: 21.389 },
+  smithy: { left: 26.25, top: 49.167, width: 16.406, height: 23.472 },
+  heroMonument: { left: 41.094, top: 30.556, width: 15.391, height: 28.75 },
+  marketplace: { left: 55.781, top: 49.583, width: 17.031, height: 21.389 },
+  siegeWorkshop: { left: 69.297, top: 49.583, width: 19.844, height: 21.806 },
+  watchtower: { left: 40.156, top: 55.972, width: 9.531, height: 17.778 },
 };
-const CITY_BASE_W: Record<BuildingId, number> = {
-  castle: 11.5, farm: 15, lumber: 13, quarry: 12, goldmine: 11, barracks: 10.5, hospital: 11.5, academy: 8.5, herohall: 10.5, walls: 13,
-  heroMonument: 8.5, warehouse: 9, embassy: 7.2, tavern: 8.5, siegeWorkshop: 8.5, smithy: 8.5, marketplace: 9.5, watchtower: 5.5,
-};
-// City-scene art overrides: the gold mine is feathered so it merges into the painted cliff cave,
-// and the Walls use the gatehouse already painted into the backdrop (invisible click target).
-const CITY_ART: Partial<Record<BuildingId, string>> = {
-  goldmine: 'city/goldmine_blend.webp',
-};
+const CASTLE_GRAND_PATCH: PatchBox = { left: 39.688, top: 0.0, width: 18.906, height: 29.861 };
+const PATCH_IDS = Object.keys(CITY_PATCHES) as BuildingId[];
+const pct = (b: PatchBox): React.CSSProperties => ({ left: b.left + '%', top: b.top + '%', width: b.width + '%', height: b.height + '%' });
 
 /** Tiered castle crest badge: Iron → Silver → Royal Gold → Crowned Imperial Gold. Pure CSS/SVG, no filters. */
 function CrestBadge({ level }: { level: number }) {
@@ -480,38 +499,40 @@ function CityView({ s, now, open, highlight, threat }: { s: GameState; now: numb
     return () => ro.disconnect();
   }, []);
 
-  const order = [...BUILDING_IDS].sort((a, b) => CITY_POS[a].y - CITY_POS[b].y);
+  const castleTier = castleVisualTier(p.buildings.castle).tier;
+  const order = [...BUILDING_IDS].sort((a, b) => (CITY_SPOTS[a].hit[1] + CITY_SPOTS[a].hit[3]) - (CITY_SPOTS[b].hit[1] + CITY_SPOTS[b].hit[3]));
   return (
     <div className="city" ref={ref}>
-      <div className="city-scene" style={{ backgroundImage: `url(${asset('city/ground_v2.webp')})` }}>
+      <div className="city-scene master" style={{ backgroundImage: `url(${asset('city/master/starter.webp')})` }}>
+        {/* Painted-in patches: exact crops of the master painting, feathered into the starter backdrop. */}
+        {p.buildings.castle > 0 && castleTier >= 2 && (
+          <img className="city-patch" src={asset('city/master/patch_castle_grand.webp')} alt="" draggable={false} aria-hidden="true" style={pct(CASTLE_GRAND_PATCH)} />
+        )}
+        {PATCH_IDS.map((id) => p.buildings[id] > 0 && (
+          <img key={'patch-' + id} className="city-patch" data-patch={id} src={asset(`city/master/patch_${id}.webp`)} alt="" draggable={false} aria-hidden="true" style={pct(CITY_PATCHES[id]!)} />
+        ))}
+        {/* Interactive click/tap targets over each painted building. */}
         {order.map((id, i) => {
           const def = BUILDINGS[id];
           const lvl = p.buildings[id];
-          const pos = CITY_POS[id];
+          const spot = CITY_SPOTS[id];
+          const [hx, hy, hw, hh] = spot.hit;
           const working = p.buildQueue.some((j) => j.building === id);
-          const tierCls = id === 'castle' && lvl > 0 ? ' castle-tier-' + castleVisualTier(lvl).tier : '';
-          const scale = 1 + Math.min(0.18, lvl * 0.012);
-          const w = CITY_BASE_W[id] * scale;
+          const tierCls = id === 'castle' && lvl > 0 ? ' castle-tier-' + castleTier : '';
+          const lock = lvl === 0 ? constructLockReason(p, id) : null;
+          const badge = spot.badge ?? [spot.label[0], spot.label[1] - 6];
           return (
-            <button key={id} data-bldg={id} className={'bldg' + (working ? ' busy' : '') + tierCls + (id === 'walls' ? ' gate' : '') + (lvl === 0 ? ' unbuilt' : '') + (highlight === id ? ' tutorial-target' : '')} style={{ left: pos.x + '%', top: pos.y + '%', width: w + '%', zIndex: 10 + i }} onClick={() => open(id)} aria-label={lvl === 0 ? (constructLockReason(p, id) ? `${def.name} — ${constructLockReason(p, id)}` : `${def.name} — Tap to construct`) : `${def.name}, level ${lvl}`} title={lvl === 0 ? (constructLockReason(p, id) ? `${def.name} — ${constructLockReason(p, id)}` : `${def.name} — Tap to construct`) : `${def.name} · Lv ${lvl}`}>
+            <button key={id} data-bldg={id} className={'bldg hit' + (working ? ' busy' : '') + tierCls + (id === 'walls' ? ' gate' : '') + (lvl === 0 ? ' unbuilt' : '') + (highlight === id ? ' tutorial-target' : '')}
+              style={{ left: hx + '%', top: hy + '%', width: hw + '%', height: hh + '%', zIndex: 100 + i }}
+              onClick={() => open(id)}
+              aria-label={lvl === 0 ? (lock ? `${def.name} — ${lock}` : `${def.name} — Tap to construct`) : `${def.name}, level ${lvl}`}
+              title={lvl === 0 ? (lock ? `${def.name} — ${lock}` : `${def.name} — Tap to construct`) : `${def.name} · Lv ${lvl}`}>
+              <span className="hit-glow" aria-hidden="true" />
               {highlight === id && <span className="tut-ring" />}
-              {lvl === 0 ? (
-                // Unbuilt plots stay open grass: an invisible spacer keeps the plot's size and tap area, no ghost silhouette.
-                <img className="sprite plot-spacer" src={asset(CITY_ART[id] ?? def.art)} alt="" draggable={false} aria-hidden="true" />
-              ) : (
-                <>
-                  <span className="shadow" />
-                  <img className="sprite" src={asset(id === 'castle' ? castleTierArt(lvl) : (CITY_ART[id] ?? def.art))} alt="" draggable={false} />
-                </>
-              )}
-              {lvl === 0 && !working && <span className="plot-badge">{constructLockReason(p, id) ? '🔒' : '🔨'}</span>}
-              {working && <span className="working">🔨</span>}
+              {lvl === 0 && !working && <span className="plot-badge" style={{ left: ((badge[0] - hx) / hw * 100) + '%', top: ((badge[1] - hy) / hh * 100) + '%' }}>{lock ? '🔒' : '🔨'}</span>}
+              {working && <span className="working" style={{ left: ((badge[0] - hx) / hw * 100) + '%', top: ((badge[1] - hy) / hh * 100) + '%' }}>🔨</span>}
               {working && <span className="build-glow" aria-hidden="true" />}
-              {id === 'castle' && lvl > 0 && castleVisualTier(lvl).tier >= 2 && <span className={'castle-halo castle-tier-' + castleVisualTier(lvl).tier} aria-hidden="true" />}
-              {id === 'castle' && lvl > 0 && castleVisualTier(lvl).tier >= 2 && <span className={'pennant pennant-' + castleVisualTier(lvl).tier} aria-hidden="true"><i className="pennant-flag" /></span>}
               {id === 'watchtower' && threat && <span className="threat-flag">⚠️</span>}
-              {id === 'smithy' && lvl > 0 && <span className="forge-smoke" aria-hidden="true"><i /><i /><i /></span>}
-              {(id === 'castle' || id === 'heroMonument') && lvl > 0 && <span className={'gold-shimmer' + (id === 'heroMonument' ? ' monument' : '')} aria-hidden="true" />}
             </button>
           );
         })}
@@ -519,16 +540,12 @@ function CityView({ s, now, open, highlight, threat }: { s: GameState; now: numb
         {order.map((id) => {
           const def = BUILDINGS[id];
           const lvl = p.buildings[id];
-          const pos = CITY_POS[id];
-          const scale = 1 + Math.min(0.18, lvl * 0.012);
-          const w = CITY_BASE_W[id] * scale;
-          // Unbuilt plots stay clean empty grass: no text label, only the hammer/lock badge on the plot itself.
           if (lvl === 0) return null;
+          const [lx, ly] = CITY_SPOTS[id].label;
           return (
-            <div key={'lbl-' + id} className={'bldg label-anchor' + (id === 'walls' ? ' gate' : '') + (lvl === 0 ? ' unbuilt' : '')} aria-hidden="true" style={{ left: pos.x + '%', top: pos.y + '%', width: w + '%', zIndex: 2000 }}>
-              <img className="sprite" src={asset(id === 'castle' ? castleTierArt(lvl) : (CITY_ART[id] ?? def.art))} alt="" draggable={false} />
-              <span className="label" style={LABEL_NUDGE[id]}><span className="nm">{def.name}</span><span className="lvl">{lvl}</span>{id === 'castle' && <CrestBadge level={lvl} />}{nudge[id] && <span className="label-dot" title={nudge[id]} />}</span>
-            </div>
+            <span key={'lbl-' + id} className="label city-label" aria-hidden="true" style={{ left: lx + '%', top: ly + '%' }}>
+              <span className="nm">{def.name}</span><span className="lvl">{lvl}</span>{id === 'castle' && <CrestBadge level={lvl} />}{nudge[id] && <span className="label-dot" title={nudge[id]} />}
+            </span>
           );
         })}
       </div>
