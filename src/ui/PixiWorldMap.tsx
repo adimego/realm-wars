@@ -1,7 +1,7 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react';
 import type { GameState } from '../game/sim/types';
 import { playerTown, grandPalace } from '../game/sim/engine';
-import { MAP_W, MAP_H } from '../game/config/world';
+import { clampCamera } from './cameraClamp';
 import { WorldScene, createApp, createFx, type MapTargetType } from './pixi/scene';
 
 export interface PixiWorldMapHandle {
@@ -14,7 +14,6 @@ export interface PixiWorldMapHandle {
 }
 
 type View = { x: number; y: number; z: number };
-const clampView = (v: View): View => ({ z: Math.max(0.35, Math.min(1.6, v.z)), x: Math.max(0, Math.min(MAP_W, v.x)), y: Math.max(0, Math.min(MAP_H, v.y)) });
 
 interface Props {
   s: GameState;
@@ -45,7 +44,7 @@ export const PixiWorldMap = forwardRef<PixiWorldMapHandle, Props>(function PixiW
   const hostRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const p0 = playerTown(s);
-  const view = useRef<View>(clampView({ x: p0.x, y: p0.y, z: 0.8 }));
+  const view = useRef<View>({ x: p0.x, y: p0.y, z: 0.8 });
   const size = useRef({ w: 800, h: 600 });
   const sceneRef = useRef<WorldScene | null>(null);
   const appRef = useRef<Awaited<ReturnType<typeof createApp>>['app'] | null>(null);
@@ -57,7 +56,7 @@ export const PixiWorldMap = forwardRef<PixiWorldMapHandle, Props>(function PixiW
   const stateDirty = useRef(true);
   stateDirty.current = true;
 
-  const setView = (next: View) => { view.current = clampView(next); dirty.current = true; };
+  const setView = (next: View) => { view.current = clampCamera(next, size.current.w, size.current.h); dirty.current = true; };
 
   useImperativeHandle(ref, () => ({
     focus: (x, y, minZoom) => { inertia.current.active = false; const v = view.current; setView({ x, y, z: minZoom ? Math.max(v.z, minZoom) : v.z }); },
@@ -96,7 +95,8 @@ export const PixiWorldMap = forwardRef<PixiWorldMapHandle, Props>(function PixiW
       sceneRef.current = scene;
       app.stage.addChild(scene.world);
       const paths = new Set<string>();
-      for (const k of ['frostmarch', 'northvale', 'suncrest', 'eastwatch', 'emberfall', 'southreach', 'dawnwood', 'westmere', 'promised']) paths.add('map/biomes/' + k + '.webp');
+      paths.add('world/overview.webp');
+      paths.add('world/strategic.webp');
       for (const k of ['food', 'wood', 'stone', 'gold']) paths.add('nodes/' + k + '.webp');
       for (const k of ['goblin', 'harpy', 'gryphon', 'lion', 'orc', 'golem', 'wyvern', 'dragon']) paths.add('monsters/' + k + '.webp');
       for (const k of ['attack', 'gather', 'reinforce', 'scout']) paths.add('map/marches/' + k + '.webp');
@@ -123,6 +123,7 @@ export const PixiWorldMap = forwardRef<PixiWorldMapHandle, Props>(function PixiW
         scene.world.position.set(sz.w / 2 - v.x * v.z, sz.h / 2 - v.y * v.z);
         scene.world.scale.set(v.z);
         const hw = sz.w / 2 / v.z, hh = sz.h / 2 / v.z;
+        scene.setViewZoom(v.z);
         scene.setCull({ x0: v.x - hw, y0: v.y - hh, x1: v.x + hw, y1: v.y + hh });
         const key = [v.x.toFixed(1), v.y.toFixed(1), v.z.toFixed(3)].join(',');
         if (key !== lastCull) { lastCull = key; canvas.dataset.cam = key; }
@@ -160,6 +161,7 @@ export const PixiWorldMap = forwardRef<PixiWorldMapHandle, Props>(function PixiW
       const ro = new ResizeObserver(() => {
         size.current = { w: host.clientWidth, h: host.clientHeight };
         app.renderer.resize(Math.max(1, size.current.w), Math.max(1, size.current.h));
+        view.current = clampCamera(view.current, size.current.w, size.current.h);
         dirty.current = true;
       });
       ro.observe(host);
@@ -175,7 +177,7 @@ export const PixiWorldMap = forwardRef<PixiWorldMapHandle, Props>(function PixiW
       const zoomAt = (sx: number, sy: number, z2: number) => {
         const v = view.current, sz = size.current;
         const wx = v.x + (sx - sz.w / 2) / v.z, wy = v.y + (sy - sz.h / 2) / v.z;
-        const nz = Math.max(0.35, Math.min(1.6, z2));
+        const nz = z2;
         setView({ z: nz, x: wx - (sx - sz.w / 2) / nz, y: wy - (sy - sz.h / 2) / nz });
       };
       const down = (e: PointerEvent) => {

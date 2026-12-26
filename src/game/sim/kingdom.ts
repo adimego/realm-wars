@@ -1,7 +1,8 @@
 // 9-zone kingdom: zones, alliance-controlled mountain-pass gates, the Grand Palace,
 // Palace Watch-Towers and the weekly Sunday 3-phase Grand Palace Siege Day.
 // Pure TypeScript, no React. Must not import engine.ts (engine imports this module).
-import { MAP_W, MAP_H, ZONE_W, ZONE_H, footprintOnBlocked, type BarrierType, minSpacing, MAP_EDGE_MARGIN, NODE_KINDS, NODE_BASE_AMOUNT, MONSTERS, MONSTER_POWER, type MapPlaceKind } from '../config/world';
+import { MAP_W, MAP_H, ZONE_W, ZONE_H, footprintOnBlocked, type BarrierType, minSpacing, MAP_EDGE_MARGIN, GRAND_PALACE_CENTER, NODE_KINDS, NODE_BASE_AMOUNT, MONSTERS, MONSTER_POWER, type MapPlaceKind } from '../config/world';
+import { maskZoneAt } from '../config/zoneMask';
 import { UNIT_IDS, UNITS } from '../config/units';
 import { UNLOCK_CASTLE } from '../config/progression';
 import type { GameState, Troops, Landmark, LandmarkKey, Report, BotMind, Town } from './types';
@@ -38,10 +39,16 @@ export const OUTER_ZONE_IDS = [0, 1, 2, 3, 4, 5, 6, 7];
 
 export function zoneById(id: number): ZoneDef { return ZONES[id] ?? ZONES[8]; }
 
-export function zoneAt(x: number, y: number): number {
+/** Zone of the old 3x3 grid layout (used only to remember an entity's zone during the organic-map migration). */
+export function legacyZoneAt(x: number, y: number): number {
   const gx = Math.max(0, Math.min(2, Math.floor(x / ZONE_W)));
   const gy = Math.max(0, Math.min(2, Math.floor(y / ZONE_H)));
   return ZONES.find((z) => z.gx === gx && z.gy === gy)!.id;
+}
+
+/** Organic province under (x, y), read from the painted continent's zone mask. */
+export function zoneAt(x: number, y: number): number {
+  return maskZoneAt(x, y);
 }
 
 export function zoneBounds(id: number): { x0: number; y0: number; x1: number; y1: number } {
@@ -128,6 +135,8 @@ export interface KingdomState {
   /** Monarch Powers: Royal Titles, Royal Decrees and the Hall of Monarchs (absent in older saves). */
   royal?: RoyalState;
   version: 1;
+  /** Painted organic continent layout. 3 = organic zone mask; absent on older grid-map saves. */
+  mapVersion?: number;
   homeZone: number;
   gates: Gate[];
   towers: WatchTower[];
@@ -529,11 +538,10 @@ function zoneLattice(kind: MapPlaceKind, zone: number): { x: number; y: number }
   let per = latticeCache[kind];
   if (!per) { per = []; latticeCache[kind] = per; }
   if (!per[zone]) {
-    const b = zoneBounds(zone);
     const edge = MAP_EDGE_MARGIN[kind];
     const pts: { x: number; y: number }[] = [];
-    for (let y = b.y0 + 80; y <= b.y1 - 80; y += 20) for (let x = b.x0 + 80; x <= b.x1 - 80; x += 20) {
-      if (x < edge || y < edge || x > MAP_W - edge || y > MAP_H - edge) continue;
+    for (let y = edge; y <= MAP_H - edge; y += 20) for (let x = edge; x <= MAP_W - edge; x += 20) {
+      if (zoneAt(x, y) !== zone) continue;
       if (!footprintOnBlocked(x, y, kind)) pts.push({ x, y });
     }
     per[zone] = pts;
@@ -625,18 +633,18 @@ export const BARRIER_GATE_LABEL: Record<BarrierType, string> = {
  * The Promised Land has exactly 4 gates, one centered on each regal wall (guarded by the 4 Middle Zones).
  */
 const CANONICAL_GATES: Record<string, { x: number; y: number }> = {
-  gate_b0_1: { x: 2400, y: 900 },
-  gate_b1_2: { x: 4800, y: 900 },
-  gate_b2_3: { x: 6000, y: 1800 },
-  gate_b3_4: { x: 6000, y: 3600 },
-  gate_b4_5: { x: 4800, y: 4500 },
-  gate_b5_6: { x: 2400, y: 4500 },
-  gate_b6_7: { x: 1200, y: 3600 },
-  gate_b7_0: { x: 1200, y: 1800 },
-  gate_p1: { x: 3600, y: 1800 },
-  gate_p3: { x: 4800, y: 2700 },
-  gate_p5: { x: 3600, y: 3600 },
-  gate_p7: { x: 2400, y: 2700 },
+  gate_b0_1: { x: 2534, y: 987 },
+  gate_b1_2: { x: 4406, y: 909 },
+  gate_b2_3: { x: 5850, y: 1849 },
+  gate_b3_4: { x: 5877, y: 3509 },
+  gate_b4_5: { x: 4666, y: 4413 },
+  gate_b5_6: { x: 2501, y: 4401 },
+  gate_b6_7: { x: 1296, y: 3466 },
+  gate_b7_0: { x: 1291, y: 1942 },
+  gate_p1: { x: 3600, y: 1925 },
+  gate_p3: { x: 4633, y: 2700 },
+  gate_p5: { x: 3600, y: 3475 },
+  gate_p7: { x: 2567, y: 2700 },
 };
 
 /** Promised Land gates of the old 16-gate layout that stood beside the corner zones (removed in the 12-gate layout). */
@@ -758,7 +766,7 @@ export const OUTER_LANDMARK_KEYS: LandmarkKey[] = ['harvest', 'forge', 'valor', 
  * new games ({ newGame: true }) move it into a random Corner Starting Zone instead.
  */
 export function ensureKingdom(s: GameState, now: number, opts: { newGame?: boolean } = {}): boolean {
-  if (s.kingdom && s.kingdom.version === 1) { repairKingdom(s); migrateGateLayout(s, now); alignGates(s); clearBarrierOccupants(s); return false; }
+  if (s.kingdom && s.kingdom.version === 1) { repairKingdom(s); migrateGateLayout(s, now); migrateOrganicMap(s); alignGates(s); clearBarrierOccupants(s); return false; }
   if (!Array.isArray(s.towns) || !Array.isArray(s.nodes) || !Array.isArray(s.monsters)) return false;
   const rng = rngOf(s);
   // New games start at random in one of the 4 Corner Starting Zones; pre-9-zone saves keep their realm in Southreach.
@@ -780,7 +788,17 @@ export function ensureKingdom(s: GameState, now: number, opts: { newGame?: boole
   }
   for (const al of s.alliance?.alerts ?? []) mv(al);
 
-  s.kingdom = { version: 1, homeZone, gates: [], towers: [], aiAlliances: [], event: freshEvent(now) };
+  // The old home rectangle does not match the organic province, so pull mapped starters back into it.
+  const pullHome = (o: { x: number; y: number }, kind: MapPlaceKind) => {
+    if (zoneAt(o.x, o.y) === homeZone && !footprintOnBlocked(o.x, o.y, kind)) return;
+    const spot = openSpotNear(s, o.x, o.y, kind, homeZone);
+    o.x = spot.x; o.y = spot.y;
+  };
+  for (const t of s.towns) pullHome(t, 'castle');
+  for (const n of s.nodes) pullHome(n, 'other');
+  for (const m of s.monsters) pullHome(m, 'other');
+
+  s.kingdom = { version: 1, mapVersion: ORGANIC_MAP_VERSION, homeZone, gates: [], towers: [], aiAlliances: [], event: freshEvent(now) };
   const k = s.kingdom;
 
   for (const z of OUTER_ZONE_IDS) {
@@ -934,6 +952,45 @@ function repairKingdom(s: GameState) {
     const g = cloneT(NEUTRAL_GARRISON.citadel);
     s.landmarks.push({ id: GRAND_PALACE_ID, key: 'citadel', x: spot.x, y: spot.y, owner: null, garrison: g, neutralMax: cloneT(g), regenAt: null, capturedAt: null });
   }
+}
+
+
+export const ORGANIC_MAP_VERSION = 3;
+
+/**
+ * One-time move of existing saves onto the painted organic continent.
+ * Each entity keeps the zone it had under the old 3x3 grid. If its spot is now blocked terrain
+ * or lies in a different organic province, it snaps to the nearest open clearing in that old zone.
+ * Gates are moved by alignGates(); ownership, garrisons and timers are untouched. Idempotent.
+ */
+export function migrateOrganicMap(s: GameState): void {
+  const k = s.kingdom;
+  if (!k || k.mapVersion === ORGANIC_MAP_VERSION) return;
+  const move = (o: { x: number; y: number }, kind: MapPlaceKind) => {
+    const oldZone = legacyZoneAt(o.x, o.y);
+    if (!footprintOnBlocked(o.x, o.y, kind) && zoneAt(o.x, o.y) === oldZone) return;
+    const spot = openSpotNear(s, o.x, o.y, kind, oldZone);
+    o.x = spot.x; o.y = spot.y;
+  };
+  for (const t of s.towns ?? []) move(t, 'castle');
+  for (const n of s.nodes ?? []) move(n, 'other');
+  for (const m of s.monsters ?? []) move(m, 'other');
+  for (const l of s.landmarks ?? []) {
+    if (l.id === GRAND_PALACE_ID) { l.x = GRAND_PALACE_CENTER.x; l.y = GRAND_PALACE_CENTER.y; continue; }
+    move(l, 'other');
+  }
+  for (const t of k.towers ?? []) move(t, 'other');
+  for (const m of s.marches ?? []) {
+    const a = { x: m.sx, y: m.sy };
+    const b = { x: m.tx, y: m.ty };
+    move(a, 'other');
+    // Targets that are gates/towns are updated by alignGates / entity moves; still snap free points.
+    const targetIsEntity = (s.towns ?? []).some((t) => t.id === m.targetId) || (k.gates ?? []).some((g) => g.id === m.targetId);
+    if (!targetIsEntity) move(b, 'other');
+    m.sx = a.x; m.sy = a.y;
+    if (!targetIsEntity) { m.tx = b.x; m.ty = b.y; }
+  }
+  k.mapVersion = ORGANIC_MAP_VERSION;
 }
 
 export function migrateKingdom(s: GameState, now: number): boolean { return ensureKingdom(s, now); }

@@ -1,12 +1,13 @@
 import { Application, Assets, Container, Graphics, Sprite, Text, Texture, type TextStyleOptions } from 'pixi.js';
 import type { GameState } from '../../game/sim/types';
 import {
-  playerTown, ZONES, gatesOf, towersOf, allianceKeyOf, holderLabelOf, heldBySameAlliance,
+  playerTown, gatesOf, towersOf, allianceKeyOf, holderLabelOf, heldBySameAlliance,
   palaceStatus, landmarkDef, barrierTypeOf, BARRIER_GATE_LABEL,
 } from '../../game/sim/engine';
 import { isAlly, landmarkHeldByAlly, allianceTag } from '../../game/sim/alliances';
 import { castleVisualTier } from '../../game/sim/castleTier';
-import { ZONE_W, ZONE_H, MAP_W, MAP_H, NODE_NAMES } from '../../game/config/world';
+import { MAP_W, MAP_H, NODE_NAMES } from '../../game/config/world';
+
 import { asset, NODE_ART, LANDMARK_ART, monsterArt, castleTierArt, marchArt, gateArt, STRONGHOLD_ART } from '../assets';
 import { dur } from '../format';
 import { ParticlePool, makeMotionTextures, mulberry, type MotionTextures } from './motion';
@@ -165,8 +166,10 @@ const PALACE_BRAZIERS: [number, number][] = [
 
 /** Sunlit water spots sampled from the painted biome streams (world coordinates). */
 const WATER_GLINTS: [number, number][] = [
-  [75, 1725], [6525, 525], [5325, 1725], [6525, 1725], [6675, 1725], [7125, 2475],
-  [4875, 4425], [1575, 4275], [1725, 1875], [225, 2625], [1575, 2625], [675, 3225],
+  [3824, 1520], [3104, 1664], [4256, 1664], [2672, 1808], [1232, 1952],
+  [2384, 2096], [2096, 2528], [2096, 2960], [4976, 2384], [4976, 2960],
+  [2384, 3248], [4832, 3248], [2672, 3536], [4544, 3536], [3104, 3680],
+  [4256, 3680], [4688, 4400], [3104, 4688], [4688, 5120],
 ];
 
 const FLYING = /harpy|gryphon|wyvern|dragon|skyfang/i;
@@ -546,15 +549,85 @@ export class WorldScene {
     this.siegeSpots = out;
   }
 
+  private overview: Sprite | null = null;
+  private chunkLayer = new Container();
+  private chunks = new Map<string, { sp: Sprite; used: number }>();
+  private chunkPending = new Set<string>();
+  private chunkClock = 0;
+  private strategic = new Container();
+  private viewZoom = 1;
+
   private buildGround() {
-    for (const z of ZONES) {
-      const sp = new Sprite(this.texture('map/biomes/' + z.key + '.webp'));
-      sp.position.set(z.gx * ZONE_W, z.gy * ZONE_H);
-      sp.width = ZONE_W + 0.5; sp.height = ZONE_H + 0.5;
-      this.ground.addChild(sp);
+    this.ground.addChild(this.chunkLayer);
+    const ov = this.texture('world/overview.webp');
+    if (ov !== Texture.EMPTY) {
+      const sp = new Sprite(ov);
+      sp.width = MAP_W; sp.height = MAP_H;
+      this.ground.addChildAt(sp, 0);
+      this.overview = sp;
     }
+    this.buildStrategic();
+    this.world.addChildAt(this.strategic, this.world.getChildIndex(this.ground) + 1);
     this.buildAtmosphere();
   }
+
+  private buildStrategic() {
+    const tex = this.texture('world/strategic.webp');
+    if (tex === Texture.EMPTY) return;
+    const sp = new Sprite(tex);
+    sp.width = MAP_W; sp.height = MAP_H;
+    this.strategic.addChild(sp);
+    this.strategic.alpha = 0;
+    this.strategic.eventMode = 'none';
+  }
+
+  /** Stream painted chunks around the viewport; keep an LRU cap so mobile memory stays light. */
+  private syncChunks() {
+    const c = this.cull;
+    if (!c) return;
+    const CH = 900;
+    const x0 = Math.max(0, Math.floor(c.x0 / CH) - 1);
+    const y0 = Math.max(0, Math.floor(c.y0 / CH) - 1);
+    const x1 = Math.min(7, Math.floor((c.x1 - 1) / CH) + 1);
+    const y1 = Math.min(5, Math.floor((c.y1 - 1) / CH) + 1);
+    const want = new Set<string>();
+    this.chunkClock++;
+    for (let cy = y0; cy <= y1; cy++) for (let cx = x0; cx <= x1; cx++) {
+      const key = cx + '_' + cy;
+      want.add(key);
+      const hit = this.chunks.get(key);
+      if (hit) { hit.used = this.chunkClock; hit.sp.visible = true; continue; }
+      if (this.chunkPending.has(key)) continue;
+      this.chunkPending.add(key);
+      const path = 'world/chunks/c_' + key + '.webp';
+      Assets.load<Texture>({ alias: path, src: asset(path) }).then((t) => {
+        this.chunkPending.delete(key);
+        if (this.chunks.has(key)) return;
+        const sp = new Sprite(t);
+        sp.position.set(cx * CH, cy * CH);
+        sp.width = CH + 0.5; sp.height = CH + 0.5;
+        this.chunkLayer.addChild(sp);
+        this.chunks.set(key, { sp, used: this.chunkClock });
+      }).catch(() => { this.chunkPending.delete(key); });
+    }
+    for (const [key, ch] of this.chunks) ch.sp.visible = want.has(key);
+    if (this.chunks.size > 18) {
+      const victims = [...this.chunks.entries()].filter(([k]) => !want.has(k)).sort((a, b) => a[1].used - b[1].used);
+      while (this.chunks.size > 16 && victims.length) {
+        const [key, ch] = victims.shift()!;
+        this.chunkLayer.removeChild(ch.sp);
+        ch.sp.destroy();
+        this.chunks.delete(key);
+      }
+    }
+    // Strategic territory view fades in as the camera pulls back toward the continent view.
+    const z = this.viewZoom;
+    const t = Math.max(0, Math.min(1, (0.52 - z) / 0.14));
+    this.strategic.alpha = t * 0.62;
+    if (this.overview) this.overview.visible = true;
+  }
+
+  setViewZoom(z: number) { this.viewZoom = z; }
 
   /** Slow drifting cloud shadows + sunlight glints on streams (built once). */
   private buildAtmosphere() {
@@ -710,10 +783,7 @@ export class WorldScene {
       o.root.visible = vis;
       if (o.label) o.label.visible = vis;
     }
-    for (const g of this.ground.children) {
-      const sp = g as Sprite;
-      g.visible = !c || !(sp.x > c.x1 + 40 || sp.x + ZONE_W < c.x0 - 40 || sp.y > c.y1 + 40 || sp.y + ZONE_H < c.y0 - 40);
-    }
+    this.syncChunks();
   }
 
   frame(time: number, extraMs: number) {

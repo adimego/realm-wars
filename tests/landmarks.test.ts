@@ -5,6 +5,7 @@ import {
   newGame, tick, startMarch, playerTown, recallLandmarkGarrison, scoutLandmark, landmarkBuffs, landmarkDefenders, landmarkDef,
   buildingTimeMs, gatherDurationMs, marchSpeed, estimateLandmarkCapture, MIN,
 } from '../src/game/sim/engine';
+import { zoneAt } from '../src/game/sim/kingdom';
 import { loadGame, saveGame, SAVE_KEY, type StorageLike } from '../src/game/save/save';
 import { incomingThreats, gearCosts } from '../src/game/sim/city';
 import { trainTroops, startResearch } from '../src/game/sim/engine';
@@ -101,11 +102,11 @@ describe('landmark generation', () => {
       }
       const L = Object.fromEntries(lms.map((l) => [l.key, l]));
       // One regional landmark per outer zone; the Grand Palace alone in the Promised Land.
-      const zoneOf = (e: { x: number; y: number }) => Math.floor(e.x / 2400) + 3 * Math.floor(e.y / 1800);
+      const zoneOf = (e: { x: number; y: number }) => zoneAt(e.x, e.y);
       const outer = lms.filter((l) => l.key !== 'citadel').map(zoneOf);
       expect(new Set(outer).size).toBe(8);
-      expect(outer.includes(4)).toBe(false);
-      expect(zoneOf(L.citadel)).toBe(4);
+      expect(outer.includes(8)).toBe(false);
+      expect(zoneOf(L.citadel)).toBe(8);
       quadHits += 4;
     }
     expect(quadHits).toBeGreaterThanOrEqual(SEEDS.length * 4 * 0.7);

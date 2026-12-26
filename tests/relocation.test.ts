@@ -91,7 +91,7 @@ describe('castle relocation', () => {
       if (footprintOnBlocked(x, y, 'castle')) { blocked++; expect(canRelocateTo(s, 'player', x, y, FRI).ok).toBe(false); }
     }
     expect(blocked).toBeGreaterThan(10);
-    const other = s.towns.find((t) => t.owner !== 'player')!;
+    const other = s.towns.find((t) => t.owner !== 'player' && !footprintOnBlocked(t.x + 30, t.y + 30, 'castle'))!;
     const ov = canRelocateTo(s, 'player', other.x + 30, other.y + 30, FRI);
     expect(ov.ok).toBe(false);
     if (!ov.ok) expect(ov.reason).toMatch(/another castle/);

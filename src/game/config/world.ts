@@ -1,4 +1,5 @@
 import type { Res } from '../sim/types';
+import { maskBlockedAt } from './zoneMask';
 
 /** Standard speed: 1 real minute = 20 game minutes. */
 export const STANDARD_SPEED = 20;
@@ -122,47 +123,22 @@ export const TERRAIN_TREE = 4;
 
 export type BarrierType = 'mountain' | 'river' | 'forest' | 'wall';
 
-interface SeamSeg { orient: 'v' | 'h'; fixed: number; a: number; b: number; type: BarrierType }
-
-/**
- * Zone seams of the 3x3 kingdom. Outer-zone seams are natural barriers; every seam touching
- * the Promised Land (x 2400..4800, y 1800..3600) is part of its regal walls.
- */
-const SEAMS: SeamSeg[] = [
-  { orient: 'v', fixed: ZONE_W, a: 0, b: ZONE_H, type: 'mountain' },              // Frostmarch | Northvale
-  { orient: 'v', fixed: ZONE_W, a: ZONE_H, b: ZONE_H * 2, type: 'wall' },         // Westmere | Promised Land
-  { orient: 'v', fixed: ZONE_W, a: ZONE_H * 2, b: ZONE_H * 3, type: 'forest' },   // Dawnwood | Southreach
-  { orient: 'v', fixed: ZONE_W * 2, a: 0, b: ZONE_H, type: 'mountain' },          // Northvale | Suncrest
-  { orient: 'v', fixed: ZONE_W * 2, a: ZONE_H, b: ZONE_H * 2, type: 'wall' },     // Promised Land | Eastwatch
-  { orient: 'v', fixed: ZONE_W * 2, a: ZONE_H * 2, b: ZONE_H * 3, type: 'river' },// Southreach | Emberfall
-  { orient: 'h', fixed: ZONE_H, a: 0, b: ZONE_W, type: 'river' },                 // Frostmarch | Westmere
-  { orient: 'h', fixed: ZONE_H, a: ZONE_W, b: ZONE_W * 2, type: 'wall' },         // Northvale | Promised Land
-  { orient: 'h', fixed: ZONE_H, a: ZONE_W * 2, b: ZONE_W * 3, type: 'river' },    // Suncrest | Eastwatch
-  { orient: 'h', fixed: ZONE_H * 2, a: 0, b: ZONE_W, type: 'forest' },            // Westmere | Dawnwood
-  { orient: 'h', fixed: ZONE_H * 2, a: ZONE_W, b: ZONE_W * 2, type: 'wall' },     // Promised Land | Southreach
-  { orient: 'h', fixed: ZONE_H * 2, a: ZONE_W * 2, b: ZONE_W * 3, type: 'mountain' }, // Eastwatch | Emberfall
-];
-
 /** Half-width (map px) of the impassable corridor of each barrier, covering its painted meander. */
 export const BARRIER_HALF_WIDTH: Record<BarrierType, number> = { mountain: 200, river: 150, forest: 210, wall: 95 };
 
-function segDist(seg: SeamSeg, x: number, y: number): number {
-  if (seg.orient === 'v') {
-    const cy = Math.max(seg.a, Math.min(seg.b, y));
-    return Math.hypot(x - seg.fixed, y - cy);
-  }
-  const cx = Math.max(seg.a, Math.min(seg.b, x));
-  return Math.hypot(x - cx, y - seg.fixed);
-}
-
-/** Barrier type of the corridor under (x, y), or null on open ground. */
+/**
+ * Painted-continent terrain: blocked if the organic zone mask marks (x, y) as ocean, river, lake,
+ * mountain, forest border or palace wall. `extra` expands the check by that many map px.
+ */
 export function barrierAt(x: number, y: number, extra = 0): BarrierType | null {
-  let best: BarrierType | null = null, bd = Infinity;
-  for (const seg of SEAMS) {
-    const d = segDist(seg, x, y);
-    if (d <= BARRIER_HALF_WIDTH[seg.type] + extra && d < bd) { bd = d; best = seg.type; }
+  if (maskBlockedAt(x, y)) return 'mountain';
+  if (extra > 0) {
+    for (let a = 0; a < 8; a++) {
+      const t = (a / 8) * Math.PI * 2;
+      if (maskBlockedAt(x + Math.cos(t) * extra, y + Math.sin(t) * extra)) return 'mountain';
+    }
   }
-  return best;
+  return null;
 }
 
 /** True if (x, y) lies inside a natural barrier corridor or on the regal walls. */
@@ -185,7 +161,7 @@ export function isBlockedAt(x: number, y: number): boolean {
 
 /** True if map point (x, y) lies in a river barrier (optionally expanded by extraMargin map px). */
 export function isWaterAt(x: number, y: number, extraMargin = 0): boolean {
-  return barrierAt(x, y, extraMargin) === 'river';
+  return barrierAt(x, y, extraMargin) !== null;
 }
 
 // ---------- Decorative streams, spring ponds and Frostmarch tarns (v2 continuous world map) ----------
@@ -258,7 +234,9 @@ function streamCell(x: number, y: number): boolean {
 
 /** True if (x, y) lies in a decorative stream, spring pond or tarn (expanded by extra map px). */
 export function inStreamWater(x: number, y: number, extra = 0): boolean {
-  if (extra <= 0) return streamCell(x, y);
+  // The painted continent's rivers and lakes live in the zone mask; the old decorative streams are gone.
+  void extra;
+  return false;
   if (streamCell(x, y)) return true;
   for (let a = 0; a < 8; a++) {
     const t = (a / 8) * Math.PI * 2;
@@ -268,13 +246,9 @@ export function inStreamWater(x: number, y: number, extra = 0): boolean {
 }
 
 function footprintHitsStream(x: number, y: number, f: { halfW: number; up: number; down: number }): boolean {
-  for (let yy = y - f.up; yy <= y + f.down + 0.1; yy += 12) {
-    for (let xx = x - f.halfW; xx <= x + f.halfW + 0.1; xx += 12) if (streamCell(xx, yy)) return true;
-  }
-  for (const yy of [y - f.up, y + f.down]) for (let xx = x - f.halfW; xx <= x + f.halfW + 0.1; xx += 12) if (streamCell(xx, yy)) return true;
+  void x; void y; void f;
   return false;
 }
-
 export type MapPlaceKind = 'castle' | 'other';
 
 export const MAP_FOOTPRINT: Record<MapPlaceKind, { halfW: number; up: number; down: number }> = {
@@ -288,28 +262,15 @@ export const MAP_GROUND_FOOTPRINT: Record<MapPlaceKind, { halfW: number; up: num
 };
 
 function footprintHitsBarrier(x: number, y: number, f: { halfW: number; up: number; down: number }, onlyRiver = false): boolean {
-  const reach = Math.max(f.halfW, f.up, f.down);
-  for (const seg of SEAMS) {
-    if (onlyRiver && seg.type !== 'river') continue;
-    const hw = BARRIER_HALF_WIDTH[seg.type];
-    // quick reject
-    if (segDist(seg, x, y) > hw + reach + 40) continue;
-    // sample the footprint rectangle densely enough that a corridor cannot slip between samples
-    for (let yy = y - f.up; yy <= y + f.down + 0.1; yy += 16) {
-      for (let xx = x - f.halfW; xx <= x + f.halfW + 0.1; xx += 16) {
-        if (segDist(seg, xx, yy) <= hw) return true;
-      }
-    }
-    // include the far edges exactly
-    for (const yy of [y - f.up, y + f.down]) for (let xx = x - f.halfW; xx <= x + f.halfW + 0.1; xx += 16) {
-      if (segDist(seg, xx, yy) <= hw) return true;
-    }
+  void onlyRiver;
+  for (let yy = y - f.up; yy <= y + f.down + 0.1; yy += 8) {
+    for (let xx = x - f.halfW; xx <= x + f.halfW + 0.1; xx += 8) if (maskBlockedAt(xx, yy)) return true;
   }
+  for (const yy of [y - f.up, y + f.down]) for (let xx = x - f.halfW; xx <= x + f.halfW + 0.1; xx += 8) if (maskBlockedAt(xx, yy)) return true;
+  for (const xx of [x - f.halfW, x + f.halfW]) for (let yy = y - f.up; yy <= y + f.down + 0.1; yy += 8) if (maskBlockedAt(xx, yy)) return true;
   return false;
 }
 
-/** True if the entity placed at (x, y) overlaps a natural barrier corridor or the regal walls. */
-/** Centre of the Grand Palace plaza in The Promised Land. */
 export const GRAND_PALACE_CENTER = { x: 3600, y: 2700 };
 /**
  * Clear radius (map px) around the Grand Palace centre reserved for the giant plaza (outer radius 270)

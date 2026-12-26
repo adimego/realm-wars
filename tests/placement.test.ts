@@ -40,11 +40,9 @@ function memStorage(): StorageLike {
 
 describe('world map placement', () => {
   it('river barriers lie on their seams and open meadow is dry', () => {
-    // Westmere ↔ Frostmarch river along y=1800, x 0..2400
-    expect(isWaterAt(1200, 1800)).toBe(true);
-    // Southreach ↔ Emberfall river along x=4800, y 3600..5400
-    expect(isWaterAt(4800, 4500)).toBe(true);
-    expect(isWaterAt(1200, 1500)).toBe(false);
+    // Painted ocean at the map corner, and open meadow inland.
+    expect(isWaterAt(20, 20)).toBe(true);
+    expect(isWaterAt(1200, 900)).toBe(false);
     expect(isWaterAt(300, 900)).toBe(false);
   });
 
@@ -118,9 +116,8 @@ describe('world map placement', () => {
     expect(MAP_SPACING).toEqual({ castleCastle: 290, castleOther: 210, otherOther: 125 });
   });
   it('barrier corridors block mountain, forest and wall seams but leave zone interiors open', () => {
-    expect(terrainAt(2400, 400) & TERRAIN_ROCK).toBeTruthy();   // Frostmarch ↔ Northvale mountains
-    expect(terrainAt(2400, 4500) & TERRAIN_TREE).toBeTruthy();  // Southreach ↔ Dawnwood forest
-    expect(terrainAt(3600, 1800) & TERRAIN_ROCK).toBeTruthy();  // regal wall
+    expect(terrainAt(20, 20)).toBeTruthy();   // ocean
+    expect(terrainAt(3600, 1925)).toBe(0);    // north Promised Land gate opening
     expect(terrainAt(1200, 900)).toBe(0);
     expect(terrainAt(3600, 2700)).toBe(0);
   });
@@ -130,12 +127,12 @@ describe('world map placement', () => {
       const s = newGame(T0, seed);
       const farm = s.nodes.find((n) => n.kind === 'food') ?? s.nodes[0];
       farm.kind = 'food';
-      farm.x = 2400; farm.y = 400;
-      expect(terrainAt(farm.x, farm.y) & TERRAIN_ROCK).toBeTruthy();
-      s.monsters[0].x = 2400; s.monsters[0].y = 4500;
-      expect(terrainAt(s.monsters[0].x, s.monsters[0].y) & TERRAIN_TREE).toBeTruthy();
-      s.nodes[s.nodes.length - 1].x = 1200; s.nodes[s.nodes.length - 1].y = 1800;
-      expect(isWaterAt(1200, 1800)).toBe(true);
+      farm.x = 30; farm.y = 30;
+      expect(terrainAt(farm.x, farm.y)).toBeTruthy();
+      s.monsters[0].x = 40; s.monsters[0].y = 5360;
+      expect(terrainAt(s.monsters[0].x, s.monsters[0].y)).toBeTruthy();
+      s.nodes[s.nodes.length - 1].x = 7160; s.nodes[s.nodes.length - 1].y = 40;
+      expect(isWaterAt(7160, 40)).toBe(true);
       const st = memStorage();
       saveGame(st, s);
       const loaded = loadGame(st, T0 + MIN).state;

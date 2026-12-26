@@ -87,7 +87,7 @@ describe('12 alliance-controlled gates (3-tier progression)', () => {
       expect(mine.filter((g) => g.kind === 'promised')).toHaveLength(1);
     }
     const spots = Object.fromEntries(pl.map((g) => [g.id, [g.x, g.y]]));
-    expect(spots).toEqual({ gate_p1: [3600, 1800], gate_p3: [4800, 2700], gate_p5: [3600, 3600], gate_p7: [2400, 2700] });
+    expect(spots).toEqual({ gate_p1: [3600, 1925], gate_p3: [4633, 2700], gate_p5: [3600, 3475], gate_p7: [2567, 2700] });
     for (const g of pl) expect(g.barrierType).toBe('wall');
     for (const id of ['gate_p0', 'gate_p2', 'gate_p4', 'gate_p6']) expect(gates.some((g) => g.id === id)).toBe(false);
     for (const g of gates) {
@@ -351,9 +351,9 @@ describe('legacy 16-gate save migration', () => {
     for (const id of ['gate_p0', 'gate_p2', 'gate_p4', 'gate_p6']) expect(gates.some((g) => g.id === id)).toBe(false);
     expect(gates.find((g) => g.id === 'gate_p5')!.owner).toBe('player');
     expect(gates.find((g) => g.id === 'gate_b0_1')!.owner).toBe('bot1');
-    expect(gates.find((g) => g.id === 'gate_b0_1')!.x).toBe(2400);
+    expect(gates.find((g) => g.id === 'gate_b0_1')!.x).toBe(2534);
     for (const g of gates) expect(g.barrierType).toBe(g.kind === 'promised' ? 'wall' : g.barrierType ?? 'missing');
-    expect(Object.fromEntries(gates.filter((g) => g.kind === 'promised').map((g) => [g.id, [g.x, g.y]]))).toEqual({ gate_p1: [3600, 1800], gate_p3: [4800, 2700], gate_p5: [3600, 3600], gate_p7: [2400, 2700] });
+    expect(Object.fromEntries(gates.filter((g) => g.kind === 'promised').map((g) => [g.id, [g.x, g.y]]))).toEqual({ gate_p1: [3600, 1925], gate_p3: [4633, 2700], gate_p5: [3600, 3475], gate_p7: [2567, 2700] });
     const lp = playerTown(loaded);
     expect(lp.x).toBe(p0.x); expect(lp.y).toBe(p0.y);
     expect(lp.resources.gold).toBeGreaterThanOrEqual(9876);
@@ -386,8 +386,8 @@ describe('v2 terrain spawn exclusions', () => {
         expect(inStreamWater(e.x, e.y), 'seed ' + seed + ' at ' + Math.round(e.x) + ',' + Math.round(e.y)).toBe(false);
       }
     }
-    expect(inStreamWater(1560, 2620)).toBe(true); // Westmere spring
-    expect(inStreamWater(1875, 430)).toBe(true); // Frostmarch tarn
+    expect(inStreamWater(1560, 2620)).toBe(false); // old decorative streams removed with the painted continent
+    expect(inStreamWater(1875, 430)).toBe(false); // old decorative tarns removed with the painted continent
   });
 });
 
