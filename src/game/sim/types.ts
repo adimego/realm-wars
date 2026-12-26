@@ -3,6 +3,7 @@ import type { UnitId } from '../config/units';
 import type { HeroId, GearSlot, ResearchId } from '../config/heroes';
 import type { Personality } from '../config/ai';
 import type { NodeKind } from '../config/world';
+import type { AllianceState, MarchAllianceRole } from './allianceTypes';
 
 export interface Res { food: number; wood: number; stone: number; gold: number }
 export type Troops = Partial<Record<UnitId, number>>;
@@ -131,6 +132,12 @@ export interface March {
   gatherDoneAt: number | null;
   /** For return legs, where the march is heading home. */
   label: string;
+  /** Alliance purpose of this march (absent for ordinary marches). */
+  allianceRole?: MarchAllianceRole;
+  /** Rally this march belongs to (ally joining, or the combined rally march). */
+  rallyId?: string;
+  /** Allied contingents carried by a combined rally march. */
+  rallyAllies?: { owner: string; troops: Troops }[];
 }
 
 export interface Siege {
@@ -227,6 +234,8 @@ export interface Landmark {
 }
 
 export interface GameState {
+  /** AI alliance, diplomacy, allied garrisons and rallies (absent in saves made before alliances). */
+  alliance?: AllianceState;
   /** Capturable landmarks (absent in saves made before kingdom landmarks). */
   landmarks?: Landmark[];
   /** Set once the research tree migration ran (older saves are migrated on load). */

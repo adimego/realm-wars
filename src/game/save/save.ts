@@ -1,5 +1,5 @@
 import type { GameState } from '../sim/types';
-import { newGame, tick, sanitizeMapPlacement, migrateMonsterRoster, migrateResearchTree, migrateHuntProgress, ensureProgressiveApexBosses, migrateMonsterRoam, migrateHeroesGear, migrateLandmarks } from '../sim/engine';
+import { newGame, tick, sanitizeMapPlacement, migrateMonsterRoster, migrateResearchTree, migrateHuntProgress, ensureProgressiveApexBosses, migrateMonsterRoam, migrateHeroesGear, migrateLandmarks, migrateAlliances } from '../sim/engine';
 import { migrateTutorial } from '../sim/tutorial';
 import { migrateCityBuildings } from '../sim/city';
 import { migrateReportsSeen } from '../sim/reports';
@@ -51,6 +51,8 @@ export function loadGame(storage: StorageLike, now: number): { state: GameState;
   migrateHeroesGear(s);
   // Saves made before kingdom landmarks: place the 7 landmarks on open ground (after placement fixes).
   migrateLandmarks(s);
+  // Saves made before AI alliances: add alliance, diplomacy, allied garrisons and rallies.
+  migrateAlliances(s);
   return { state: s, offlineMs, fresh: false };
 }
 

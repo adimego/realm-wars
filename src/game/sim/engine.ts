@@ -19,8 +19,33 @@ import { ensureLandmarks, landmarkBuffs, landmarkDef, landmarkDefenders, landmar
 import type { Landmark } from './types';
 export * from './landmarks';
 export * from './heroesGear';
+export * from './alliances';
 
 export const MIN = 60_000;
+
+// ---------- alliance hooks (filled by alliances.ts; avoids a circular import at module init) ----------
+export interface AllianceHooks {
+  beginReturn: (s: GameState, m: March, x: number, y: number, now: number) => void;
+  defenderExtras: (s: GameState, town: Town) => Troops;
+  applyDefenderLosses: (s: GameState, town: Town, losses: Troops, defBefore: Troops, now: number) => string[];
+  embassyDefenseLines: (s: GameState, town: Town) => string[];
+  validate: (s: GameState, owner: string, kind: MarchKind, targetId: string) => string | null;
+  tagMarch: (s: GameState, owner: string, m: March) => void;
+  allowsBotTarget: (s: GameState, botId: string, targetOwner: string | null) => boolean;
+  onArrive: (s: GameState, m: March, now: number) => boolean;
+  onBattle: (s: GameState, attacker: string, defenderTownOwner: string | null, now: number, playerWon: boolean) => void;
+  onPlayerVictory: (s: GameState, enemy: string | null) => void;
+  onSiegeStart: (s: GameState, attacker: string, town: Town, now: number) => void;
+  onLandmarkAttack: (s: GameState, attacker: string, lm: Landmark, prevOwner: string | null, now: number) => void;
+  botTurn: (s: GameState, botId: string, now: number) => void;
+  process: (s: GameState, now: number) => void;
+  nextEvent: (s: GameState, from: number, to: number) => number;
+  heroBusy: (s: GameState, heroId: HeroId) => boolean;
+  landmarkExtraDefenders: (s: GameState, lm: Landmark) => Troops;
+  landmarkDefenderLosses: (s: GameState, lm: Landmark, losses: Troops, defendersBefore: Troops) => void;
+}
+export const allianceHooks: { current: AllianceHooks | null } = { current: null };
+const AH = () => allianceHooks.current;
 const RES_KEYS: (keyof Res)[] = ['food', 'wood', 'stone', 'gold'];
 
 // ---------- helpers ----------
@@ -885,7 +910,7 @@ export function heroBonus(h: Hero | undefined, s?: GameState): HeroBonus {
   };
 }
 export function heroBusy(s: GameState, owner: string, heroId: HeroId): boolean {
-  return s.marches.some((m) => m.owner === owner && m.heroId === heroId) || s.sieges.some((g) => g.attacker === owner && g.heroId === heroId);
+  return s.marches.some((m) => m.owner === owner && m.heroId === heroId) || s.sieges.some((g) => g.attacker === owner && g.heroId === heroId) || (owner === 'player' && !!AH()?.heroBusy(s, heroId));
 }
 function grantXp(h: Hero | undefined, xp: number, s?: GameState): string[] {
   if (!h) return [];
@@ -962,9 +987,11 @@ export function validateMarch(s: GameState, owner: string, req: MarchRequest): s
   }
   if (req.kind === 'reinforce' && tp.type === 'landmark') {
     const l = landmarksOf(s).find((l) => l.id === req.targetId)!;
-    if (l.owner !== owner) return 'You can only reinforce a landmark you hold.';
+    if (l.owner !== owner && !(owner === 'player' && l.owner !== null && s.alliance?.members.includes(l.owner))) return 'You can only reinforce a landmark you hold.';
   }
   if (req.kind === 'attack' && townById(s, req.targetId)!.owner === owner) return 'You cannot attack your own castle.';
+  const allyErr = AH()?.validate(s, owner, req.kind, req.targetId);
+  if (allyErr) return allyErr;
   return null;
 }
 
@@ -987,6 +1014,7 @@ export function startMarch(s: GameState, owner: string, req: MarchRequest, now: 
     sx: town.x, sy: town.y, tx: tp.x, ty: tp.y, departAt: now, arriveAt: now + travelMs(s, owner, dist(town.x, town.y, tp.x, tp.y), troops, hero, req.kind),
     troops, heroId: req.heroId, cargo: zeroRes(), gatherStartAt: null, gatherDoneAt: null, label: '',
   };
+  AH()?.tagMarch(s, owner, m);
   s.marches.push(m);
   return null;
 }
@@ -1012,7 +1040,7 @@ export function marchPosition(m: March, now: number): { x: number; y: number } {
   return { x: m.sx + (m.tx - m.sx) * f, y: m.sy + (m.ty - m.sy) * f };
 }
 
-function beginReturn(s: GameState, m: March, x: number, y: number, now: number) {
+export function beginReturn(s: GameState, m: March, x: number, y: number, now: number) {
   const home = townById(s, m.fromTownId)!;
   const hero = marchHero(s, m.owner, m.heroId);
   m.phase = 'returning';
@@ -1154,6 +1182,7 @@ function onArrive(s: GameState, m: March, now: number) {
     s.marches = s.marches.filter((x) => x.id !== m.id);
     return;
   }
+  if (AH()?.onArrive(s, m, now)) return;
   if (m.kind === 'gather') return arriveGather(s, m, now);
   if (m.kind === 'hunt') return arriveHunt(s, m, now);
   if (m.kind === 'attack' || m.kind === 'scout') return arriveAttack(s, m, now);
@@ -1377,6 +1406,8 @@ function defenderTroops(s: GameState, town: Town): Troops {
   const d: Troops = { ...town.troops };
   const siege = town.siegeId ? s.sieges.find((g) => g.id === town.siegeId) : undefined;
   if (siege) for (const r of siege.relief) addTroops(d, r.troops);
+  const extra = AH()?.defenderExtras(s, town);
+  if (extra) addTroops(d, extra);
   return d;
 }
 
@@ -1386,6 +1417,7 @@ function arriveAttack(s: GameState, m: March, now: number) {
   if (!town || town.owner === m.owner) { beginReturn(s, m, m.tx, m.ty, now); return; }
   const hero = marchHero(s, m.owner, m.heroId);
   const def = defenderTroops(s, town);
+  const defBefore = { ...def };
   const wallBonus = 0.04 * town.buildings.walls + researchCityDefenseBonus(town.research) + watchtowerDefenseBonus(town);
   const garrison = homeGarrisonBonus(s, town.owner);
   const res = fight(s, m.troops, def, heroBonus(hero, s).attack + landmarkBuffs(s, m.owner).armyAttack, wallBonus + garrison.bonus + landmarkBuffs(s, town.owner).armyDefense + landmarkBuffs(s, town.owner).garrisonDefense, siegeAttackBonus(home), home.research, town.research, { atk: heroBonus(hero, s), def: garrison.hero ? heroBonus(garrison.hero as Hero, s) : undefined });
@@ -1393,8 +1425,12 @@ function arriveAttack(s: GameState, m: March, now: number) {
   const garrisonLoss: Troops = {};
   for (const u of UNIT_IDS) garrisonLoss[u] = Math.min(town.troops[u] ?? 0, res.defLoss[u] ?? 0);
   const dl = applyLosses(s, town, town.troops, garrisonLoss, DEFENDER_WOUNDED_SHARE);
+  const allyLines = AH()?.applyDefenderLosses(s, town, res.defLoss, defBefore, now) ?? [];
   const al = applyLosses(s, home, m.troops, res.atkLoss, WOUNDED_SHARE);
+  AH()?.onBattle(s, m.owner, town.owner, now, res.win);
+  if (m.owner === 'player' && res.win) AH()?.onPlayerVictory(s, town.owner);
   const lines = [`${townName(s, m.owner)} attacked ${town.name}.`, `Attack power ${res.atkPower} vs defense ${res.defPower}.`];
+  lines.push(...allyLines, ...(AH()?.embassyDefenseLines(s, town) ?? []));
   lines.push(...rivalHeroLines(s, m.owner, m.heroId, town.owner, garrison.hero));
   lines.push(...tacticalCounterLines(m.troops, def, isPlayer(m.owner)));
   if (res.win) {
@@ -1442,15 +1478,20 @@ function arriveSiege(s: GameState, m: March, now: number) {
   const weightOnArrival = siegeWeight(m.troops, m.heroId);
   const popOnArrival = troopPop(m.troops);
   const garrison = homeGarrisonBonus(s, town.owner);
-  const res = fight(s, m.troops, town.troops, heroBonus(hero, s).attack + landmarkBuffs(s, m.owner).armyAttack, 0.04 * town.buildings.walls + researchCityDefenseBonus(town.research) + watchtowerDefenseBonus(town) + garrison.bonus + landmarkBuffs(s, town.owner).armyDefense + landmarkBuffs(s, town.owner).garrisonDefense, siegeAttackBonus(home), home.research, town.research, { atk: heroBonus(hero, s), def: garrison.hero ? heroBonus(garrison.hero as Hero, s) : undefined });
-  const dl = applyLosses(s, town, town.troops, res.defLoss, DEFENDER_WOUNDED_SHARE);
+  const siegeDef = defenderTroops(s, town);
+  const siegeDefBefore = { ...siegeDef };
+  const res = fight(s, m.troops, siegeDef, heroBonus(hero, s).attack + landmarkBuffs(s, m.owner).armyAttack, 0.04 * town.buildings.walls + researchCityDefenseBonus(town.research) + watchtowerDefenseBonus(town) + garrison.bonus + landmarkBuffs(s, town.owner).armyDefense + landmarkBuffs(s, town.owner).garrisonDefense, siegeAttackBonus(home), home.research, town.research, { atk: heroBonus(hero, s), def: garrison.hero ? heroBonus(garrison.hero as Hero, s) : undefined });
+  const siegeLoss: Troops = {};
+  for (const u of UNIT_IDS) siegeLoss[u] = Math.min(town.troops[u] ?? 0, res.defLoss[u] ?? 0);
+  const dl = applyLosses(s, town, town.troops, siegeLoss, DEFENDER_WOUNDED_SHARE);
+  const siegeAllyLines = AH()?.applyDefenderLosses(s, town, res.defLoss, siegeDefBefore, now) ?? [];
   const al = applyLosses(s, home, m.troops, res.atkLoss, WOUNDED_SHARE);
   // The assault only has to avoid being routed: a besieging army can settle in even if the garrison holds the walls.
   const canHold = res.atkPower >= res.defPower * 0.35 && troopCount(m.troops) > 0 && weightOnArrival >= SIEGE.minWeight && popOnArrival >= SIEGE.minPopulation;
   const enginesRemain = siegeWeight(m.troops, m.heroId) >= SIEGE.minWeight;
   void enginesRemain;
   if (!canHold) {
-    if (isPlayer(m.owner) || isPlayer(town.owner)) report(s, 'siege', `Siege of ${town.name} failed`, ['The assault was repelled before the siege could begin.', `Attack power ${res.atkPower} vs defense ${res.defPower}.`, ...rivalHeroLines(s, m.owner, m.heroId, town.owner, garrison.hero), ...tacticalCounterLines(m.troops, town.troops, isPlayer(m.owner)), isPlayer(m.owner) ? `Your losses: ${troopList(res.atkLoss)} (${al.wounded} wounded).` : `Your losses: ${troopList(res.defLoss)} (${dl.wounded} wounded).`], now, isPlayer(town.owner));
+    if (isPlayer(m.owner) || isPlayer(town.owner)) report(s, 'siege', `Siege of ${town.name} failed`, ['The assault was repelled before the siege could begin.', `Attack power ${res.atkPower} vs defense ${res.defPower}.`, ...rivalHeroLines(s, m.owner, m.heroId, town.owner, garrison.hero), ...siegeAllyLines, ...tacticalCounterLines(m.troops, town.troops, isPlayer(m.owner)), isPlayer(m.owner) ? `Your losses: ${troopList(res.atkLoss)} (${al.wounded} wounded).` : `Your losses: ${troopList(res.defLoss)} (${dl.wounded} wounded).`], now, isPlayer(town.owner));
     beginReturn(s, m, town.x, town.y, now); return;
   }
   const dur = siegeDurationMs(s, town, home);
@@ -1460,7 +1501,9 @@ function arriveSiege(s: GameState, m: March, now: number) {
   m.phase = 'besieging';
   m.troops = {};
   alertDefender(s, town, siege, now);
+  AH()?.onSiegeStart(s, m.owner, town, now);
   if (isPlayer(m.owner) || isPlayer(town.owner)) report(s, 'siege', `Siege begun: ${town.name}`, [`${townName(s, m.owner)} is besieging ${town.name}.`, ...rivalHeroLines(s, m.owner, m.heroId, town.owner, garrison.hero), `The siege will complete in about ${Math.round(dur / MIN)} minutes unless broken.`, isPlayer(town.owner) ? 'Your town produces less and builds slower while besieged. Sally out or call for aid!' : ''], now);
+  if (isPlayer(town.owner) && siegeAllyLines.length) report(s, 'siege', 'Allied reinforcements defended your castle', siegeAllyLines, now);
 }
 
 function arriveReinforce(s: GameState, m: March, now: number) {
@@ -1544,6 +1587,7 @@ export function sally(s: GameState, owner: string, now: number): string | null {
   const garrisonLoss: Troops = {};
   for (const u of UNIT_IDS) garrisonLoss[u] = Math.min(town.troops[u] ?? 0, res.atkLoss[u] ?? 0);
   const dl = applyLosses(s, town, town.troops, garrisonLoss, DEFENDER_WOUNDED_SHARE);
+  AH()?.applyDefenderLosses(s, town, res.atkLoss, def, now);
   const home = townOf(s, siege.attacker);
   const al = home ? applyLosses(s, home, siege.troops, res.defLoss, WOUNDED_SHARE) : { wounded: 0, dead: 0 };
   const broken = res.win || troopCount(siege.troops) === 0;
@@ -1778,6 +1822,7 @@ function botAct(s: GameState, b: BotMind, now: number) {
   const p = PERSONALITIES[b.personality];
   b.lastActionAt = now;
   progressBotHero(s, b.id);
+  AH()?.botTurn(s, b.id, now);
 
   // respond to alerts: own siege -> sally if strong enough
   const ownSiege = t.siegeId ? s.sieges.find((g) => g.id === t.siegeId) : undefined;
@@ -1854,7 +1899,7 @@ function botAct(s: GameState, b: BotMind, now: number) {
     } else {
       // raid or siege a rival (player or other bot); only once the world is older than 2 hours to give the player time
       if (now - s.createdAt < 2 * 60 * MIN) return;
-      const targets = s.towns.filter((o) => o.owner !== b.id && !o.siegeId && dist(o.x, o.y, t.x, t.y) < 1500);
+      const targets = s.towns.filter((o) => o.owner !== b.id && !o.siegeId && dist(o.x, o.y, t.x, t.y) < 1500 && (AH()?.allowsBotTarget(s, b.id, o.owner) ?? true));
       if (!targets.length) return;
       const target = pick(s, targets);
       const send: Troops = {};
@@ -1937,6 +1982,7 @@ function nextEventTime(s: GameState, from: number, to: number): number {
   for (const m of s.monsters) if (m.alive) consider(m.roamAt);
   for (const l of landmarksOf(s)) if (l.owner === null) consider(l.regenAt);
   for (const b of s.bots) { consider(b.nextLoginAt); consider(b.groggyWakeAt); }
+  if (AH()) next = AH()!.nextEvent(s, from, next);
   return next;
 }
 
@@ -1972,6 +2018,7 @@ function processEvents(s: GameState, now: number) {
   if (s.huntProgress) ensureProgressiveApexBosses(s, now);
   processNeutralLandmarkRegen(s, now);
   processBots(s, now);
+  AH()?.process(s, now);
   // After arrivals and bot decisions, so a hunt that lands exactly now resolves before its target wanders off.
   processMonsterRoaming(s, now);
 }
@@ -2083,6 +2130,8 @@ function captureAttackPower(s: GameState, owner: string, troops: Troops, heroId:
 /** Expected defense power of a landmark's defenders, including the holder's research, home hero and landmark buffs. */
 function landmarkDefensePower(s: GameState, lm: Landmark, attackers: Troops): number {
   const d = landmarkDefenders(lm);
+  const extra = AH()?.landmarkExtraDefenders(s, lm);
+  if (extra) { const merged: Troops = { ...d.troops }; for (const u of UNIT_IDS) if (extra[u]) merged[u] = (merged[u] ?? 0) + extra[u]!; d.troops = merged; if (troopCount(extra) > 0) d.watch = false; }
   if (lm.owner === null) return Math.max(1, armyPower(d.troops, 'defense', 0.05, 0, undefined, attackers));
   const t = townOf(s, lm.owner);
   const g = homeGarrisonBonus(s, lm.owner);
@@ -2164,6 +2213,10 @@ function arriveCapture(s: GameState, m: March, now: number) {
     return arriveLandmarkReinforce(s, m, now);
   }
   const def = landmarkDefenders(lm);
+  {
+    const extra = AH()?.landmarkExtraDefenders(s, lm);
+    if (extra && troopCount(extra) > 0) { const merged: Troops = { ...def.troops }; for (const u of UNIT_IDS) if (extra[u]) merged[u] = (merged[u] ?? 0) + extra[u]!; def.troops = merged; def.watch = false; }
+  }
   const prevOwner = lm.owner;
   const hero = marchHero(s, m.owner, m.heroId);
   const hb = heroBonus(hero, s);
@@ -2179,7 +2232,17 @@ function arriveCapture(s: GameState, m: March, now: number) {
   const al = applyLosses(s, home, m.troops, atkLoss, share);
   const name = landmarkDef(lm).name;
   const defTroopsBefore = { ...def.troops };
-  if (!win) applyDefenderGarrisonLosses(lm, defLoss);
+  // Losses are shared between the holder's garrison and any player troops stationed to help an ally.
+  const garrisonShare: Troops = { ...defLoss };
+  {
+    const extra = AH()?.landmarkExtraDefenders(s, lm);
+    if (extra) for (const u of UNIT_IDS) {
+      const t = defTroopsBefore[u] ?? 0;
+      if (t > 0 && extra[u]) garrisonShare[u] = Math.max(0, (defLoss[u] ?? 0) - Math.round((defLoss[u] ?? 0) * Math.min(1, extra[u]! / t)));
+    }
+  }
+  if (!win) applyDefenderGarrisonLosses(lm, garrisonShare);
+  AH()?.landmarkDefenderLosses(s, lm, defLoss, defTroopsBefore);
   // Defender wounded go to the holder's hospital.
   let dl = { wounded: 0, dead: 0 };
   if (prevOwner !== null) {
@@ -2190,6 +2253,8 @@ function arriveCapture(s: GameState, m: March, now: number) {
       void dl;
     }
   }
+  AH()?.onLandmarkAttack(s, m.owner, lm, prevOwner, now);
+  if (m.owner === 'player' && win && prevOwner) AH()?.onPlayerVictory(s, prevOwner);
   const lines: string[] = [
     `${townName(s, m.owner)} attacked ${ownerLabel(s, prevOwner)} at ${name}.`,
     `Attack power ${Math.round(ap)} vs defense ${Math.round(dp)}${def.watch ? ' (local watch)' : ''}.`,
@@ -2314,6 +2379,7 @@ function botConsiderLandmark(s: GameState, b: BotMind, now: number): boolean {
   let best: Landmark | null = null, bestScore = -Infinity;
   for (const lm of lms) {
     if (lm.owner === b.id) continue;
+    if (!(AH()?.allowsBotTarget(s, b.id, lm.owner) ?? true)) continue;
     const d = dist(t.x, t.y, lm.x, lm.y);
     if (d > 1500) continue;
     const def = landmarkDefenders(lm);
@@ -2328,3 +2394,7 @@ function botConsiderLandmark(s: GameState, b: BotMind, now: number): boolean {
   if (!best) return false;
   return startMarch(s, b.id, { kind: 'capture', targetId: best.id, troops: send, heroId }, now) === null;
 }
+
+// Install alliance hooks once the engine module is fully initialised.
+import { installAllianceHooks } from './alliances';
+installAllianceHooks(beginReturn);
