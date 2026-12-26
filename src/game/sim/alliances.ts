@@ -560,14 +560,37 @@ export function rallyBlockReason(s: GameState, targetId: string): string | null 
   return playerNapBlock(s, targetId);
 }
 
+/**
+ * Validate an exact per-unit troop selection against the player's home garrison.
+ * Rejects negative, fractional or non-numeric counts, unknown unit types, a zero total,
+ * and any unit count above what is available at home.
+ */
+export function validateExactTroops(troops: Troops, available: Troops): string | null {
+  if (!troops || typeof troops !== 'object') return 'Choose at least one troop.';
+  let total = 0;
+  for (const key of Object.keys(troops)) {
+    const n = (troops as Record<string, unknown>)[key];
+    if (n === undefined || n === null) continue;
+    if (!(UNIT_IDS as readonly string[]).includes(key)) return 'Unknown troop type.';
+    if (typeof n !== 'number' || !Number.isFinite(n)) return 'Troop counts must be whole numbers.';
+    if (n < 0) return 'Troop counts cannot be negative.';
+    if (!Number.isInteger(n)) return 'Troop counts must be whole numbers.';
+    const u = key as (typeof UNIT_IDS)[number];
+    if (n > (available[u] ?? 0)) return 'Not enough ' + UNITS[u].name + ' in your castle garrison (' + (available[u] ?? 0) + ' available).';
+    total += n;
+  }
+  if (total <= 0) return 'Choose at least one troop.';
+  return null;
+}
+
 export function launchRally(s: GameState, targetId: string, troops: Troops, heroId: HeroId | null, prepMin: number, now: number): string | null {
   now = Math.max(now, s.lastTick);
   const why = rallyBlockReason(s, targetId);
   if (why) return why;
   if (!(RALLY_PREP_OPTIONS as readonly number[]).includes(prepMin)) return 'Choose a 2m or 5m prep timer.';
   const p = playerTown(s);
-  if (troopCount(troops) <= 0) return 'Choose at least one troop.';
-  for (const u of UNIT_IDS) if ((troops[u] ?? 0) > (p.troops[u] ?? 0)) return 'Not enough troops.';
+  const bad = validateExactTroops(troops, p.troops);
+  if (bad) return bad;
   if (!heroId) return 'A rally needs a hero to lead it.';
   const h = s.heroes.find((x) => x.id === heroId);
   if (!h || !h.unlocked) return 'Hero not available.';

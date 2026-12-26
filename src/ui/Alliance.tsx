@@ -14,6 +14,7 @@ import {
 } from '../game/sim/alliances';
 import { dur, fmt } from './format';
 import { DiplomacyPanel, CastlePactActions } from './Diplomacy';
+import { RallyTroopPicker, cleanTroops, shareOfGarrison } from './RallyTroops';
 
 export type Act = (fn: (s: GameState, now: number) => string | null, okMsg?: string) => string | null;
 export type FocusMap = (x: number, y: number, id: string | null) => void;
@@ -237,21 +238,30 @@ export function CastleDiplomacy({ s, now, townId, act }: { s: GameState; now: nu
   );
 }
 
-/** Launch Rally controls for a rival castle, landmark or Lv 5+ monster. */
+/** Launch Rally controls for a rival castle, landmark or Lv 5+ monster, with exact per-unit troop inputs. */
 export function RallyLauncher({ s, targetId, troops, heroId, act, onLaunched }: { s: GameState; targetId: string; troops: Troops; heroId: HeroId | null; act: Act; onLaunched?: () => void }) {
   const [prep, setPrep] = useState<number>(2);
+  // Starts from the squad chosen in the panel above; the player can fine-tune exact counts here.
+  const [pick, setPick] = useState<Troops | null>(null);
   const a = allianceOf(s);
   const info = rallyTargetInfo(s, targetId);
   if (!info || !a.founded || a.members.length === 0) return null;
   if (info.type === 'monster' && !info.ok && info.why?.includes('Lv')) return null;
-  const why = rallyBlockReason(s, targetId) ?? info.why ?? (!heroId ? 'A rally needs a hero to lead it.' : troopCount(troops) <= 0 ? 'Choose troops for the rally.' : null);
+  const squad = cleanTroops(s, pick ?? troops);
+  const total = troopCount(squad);
+  const why = rallyBlockReason(s, targetId) ?? info.why ?? (!heroId ? 'A rally needs a hero to lead it.' : total <= 0 ? 'Choose troops for the rally.' : null);
   return (
     <div className="card rally-launch">
       <div className="row between"><b>⚔️ Launch Rally</b>
         <span className="row">Prep {[2, 5].map((m) => <button key={m} className={'btn small' + (prep === m ? '' : ' gold')} onClick={() => setPrep(m)}>{m}m</button>)}</span>
       </div>
-      <div className="muted" style={{ fontSize: 12 }}>Your chosen squad{heroId ? ' led by ' + HEROES[heroId].name : ''} gathers at your castle while allies march to join. The combined rally departs when the timer ends.</div>
-      <button className="btn blue small" style={{ marginTop: 4 }} disabled={!!why} onClick={() => { const err = act((st, t) => launchRally(st, targetId, troops, heroId, prep, t), '⚔️ Rally launched'); if (!err) { playHorn(); onLaunched?.(); } }}>⚔️ Launch Rally ({prep}m)</button>
+      <div className="muted" style={{ fontSize: 12 }}>Your rally squad{heroId ? ' led by ' + HEROES[heroId].name : ''} gathers at your castle while allies march to join. The combined rally departs when the timer ends.</div>
+      <RallyTroopPicker s={s} value={squad} onChange={setPick} label="Rally troops"
+        extra={<>
+          <button type="button" className="btn small best-squad" title="Send every troop in your castle garrison" onClick={() => setPick(shareOfGarrison(s, 1))}>⭐ Best Squad</button>
+          {pick !== null && <button type="button" className="btn small gold" title="Use the squad chosen above" onClick={() => setPick(null)}>↩ Panel squad</button>}
+        </>} />
+      <button className="btn blue small" style={{ marginTop: 4 }} disabled={!!why} onClick={() => { const err = act((st, t) => launchRally(st, targetId, squad, heroId, prep, t), '⚔️ Rally launched with ' + fmt(total) + ' troops'); if (!err) { playHorn(); onLaunched?.(); } }}>⚔️ Launch Rally ({fmt(total)} troops · {prep}m)</button>
       {why && <div className="muted" style={{ fontSize: 12 }}>{why}</div>}
     </div>
   );

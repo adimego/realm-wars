@@ -9,7 +9,7 @@ import type {
 import type { HeroId } from '../config/heroes';
 import { UNIT_IDS } from '../config/units';
 import {
-  allianceOf, isAlly, embassyLevel, diploOf, standingOf, rallyTargetInfo,
+  allianceOf, isAlly, embassyLevel, diploOf, standingOf, rallyTargetInfo, validateExactTroops,
 } from './alliances';
 import {
   allianceKeyOf, allianceNameOf, gatesOf, strongholdById, strongholdDefenders, strongholdDefensePower, heldBySameAlliance,
@@ -422,9 +422,10 @@ export function joinAlliedRally(s: GameState, rallyId: string, troops: Troops, h
   if (r.joined.some((j) => j.owner === 'player')) return 'You already joined this rally.';
   const lt = townOf(s, r.leaderId)!;
   if (s.marches.some((m) => m.owner === 'player' && m.allianceRole === 'alliedRallyJoin' && m.rallyId === r.id)) return 'Your contingent is already marching to this rally.';
+  const bad = validateExactTroops(troops, playerTown(s).troops);
+  if (bad) return bad;
   const committed: Troops = {};
-  for (const u of UNIT_IDS) if ((troops[u] ?? 0) > 0) committed[u] = Math.floor(troops[u]!);
-  if (troopCount(committed) <= 0) return 'Choose at least one troop.';
+  for (const u of UNIT_IDS) if ((troops[u] ?? 0) > 0) committed[u] = troops[u]!;
   if (heroId && heroBusy(s, 'player', heroId)) return 'That hero is already marching.';
   const err = startMarch(s, 'player', { kind: 'reinforce', targetId: lt.id, troops: committed, heroId }, now);
   if (err) return err;

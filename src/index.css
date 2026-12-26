@@ -1621,3 +1621,20 @@ button.res:active { transform: translateY(1px); }
   .diplo-feed-row { grid-template-columns: 18px 1fr; }
   .diplo-feed-time { grid-column: 2; }
 }
+
+/* Exact per-unit rally troop inputs (Launch Rally card and Embassy Join Rally) */
+.rally-troops { margin-top: 6px; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.rally-presets { gap: 4px; flex-wrap: wrap; align-items: center; }
+.rally-presets .btn { padding: 2px 8px; font-size: 12px; }
+.rally-presets-label { font-size: 12px; margin-right: 2px; }
+.rally-troop-row { display: grid; grid-template-columns: minmax(84px, 120px) minmax(40px, 1fr) 68px; gap: 6px; align-items: center; min-width: 0; }
+.rally-troop-row > * { min-width: 0; }
+.rally-troop-name { font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rally-troop-row input[type=range] { width: 100%; }
+.rally-count { width: 100%; box-sizing: border-box; padding: 2px 4px; text-align: right; font: inherit; font-size: 13px; }
+.rally-total { font-size: 12px; }
+.diplo-join { margin-top: 4px; }
+@media (max-width: 480px) {
+  .rally-troop-row { grid-template-columns: minmax(70px, 96px) minmax(30px, 1fr) 60px; gap: 4px; }
+  .rally-troop-name { font-size: 12px; }
+}
