@@ -10,6 +10,22 @@ export const NODE_ART: Record<'food' | 'wood' | 'stone' | 'gold', string> = {
   food: 'nodes/food.webp', wood: 'nodes/wood.webp', stone: 'nodes/stone.webp', gold: 'nodes/gold.webp',
 };
 
+/** Painted isometric world-map march sprites (all drawn facing right; flip horizontally when travelling left). */
+export const MARCH_ART = {
+  attack: 'map/marches/attack.webp',
+  gather: 'map/marches/gather.webp',
+  scout: 'map/marches/scout.webp',
+  reinforce: 'map/marches/reinforce.webp',
+} as const;
+
+/** March sprite for a march: returning columns and reinforcements carry the banner, gatherers the cart, scouts the rider, everything else the warband. */
+export function marchArt(m: { kind: string; phase: string }): string {
+  if (m.phase === 'returning' || m.kind === 'reinforce') return MARCH_ART.reinforce;
+  if (m.kind === 'gather' || m.phase === 'gathering') return MARCH_ART.gather;
+  if (m.kind === 'scout') return MARCH_ART.scout;
+  return MARCH_ART.attack;
+}
+
 export const PLAYER_CASTLE_ART = 'map/castle.webp';
 export const RIVAL_CASTLE_ART = 'map/rival.webp';
 

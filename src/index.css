@@ -1487,3 +1487,16 @@ button.res:active { transform: translateY(1px); }
 .ko-tier { font-size: 9px; font-weight: 800; letter-spacing: .02em; opacity: .85; text-transform: uppercase; }
 .ko-tier.tier-corner { text-shadow: 0 0 2px rgba(255,255,255,.6); }
 .ko-path { margin-top: 6px; text-align: center; font-size: 11px; font-weight: 800; color: #6b3f12; background: rgba(255, 246, 214, .7); border: 1px solid #d9a441; border-radius: 8px; padding: 2px 4px; }
+
+/* Painted march sprites on the world map (drawn facing right; .flip mirrors leftward travel). */
+.map-obj.marcher img.march-sprite {
+  width: 54px; height: auto; display: block;
+  filter: drop-shadow(0 3px 2px rgba(0, 0, 0, .45));
+}
+.map-obj.marcher img.march-sprite.flip { transform: scaleX(-1); }
+.map-obj.marcher img.march-sprite.foe { filter: drop-shadow(0 0 4px rgba(255, 70, 50, .95)) drop-shadow(0 3px 2px rgba(0, 0, 0, .45)); }
+.map-obj.marcher::before {
+  bottom: 18%; width: 90%; height: 26%;
+  background: radial-gradient(ellipse at center, rgba(34, 42, 4, .6) 0%, rgba(40, 48, 6, .36) 46%, rgba(48, 56, 8, 0) 74%);
+}
+.map-obj.marcher .tag { margin-top: -2px; font-size: 10px; }

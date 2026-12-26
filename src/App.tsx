@@ -30,7 +30,7 @@ import { researchCarryMult, rlvl } from './game/config/research';
 import { NODE_NAMES, SIEGE, MARCH, MAP_W, MAP_H, MONSTER_BY_KIND, MONSTER_TIER_NAMES, tierForLevel } from './game/config/world';
 import { HeroSkills, HeroGearSlots, GearBag, HeroPowerLine } from './ui/HeroGear';
 import { botHeroOf, botHeroSummary, cityHeroBonus } from './game/sim/engine';
-import { asset, RES_ICON, CREDITS, NODE_ART, LANDMARK_ART, monsterArt, castleTierArt } from './ui/assets';
+import { asset, RES_ICON, CREDITS, NODE_ART, LANDMARK_ART, monsterArt, castleTierArt, marchArt } from './ui/assets';
 import { fmt, dur, clock } from './ui/format';
 import { BattleBreakdown, reportHasDetail } from './ui/BattleReport';
 import { castleVisualTier, nextCastleTier } from './game/sim/castleTier';
@@ -1311,9 +1311,13 @@ function MapView({ s, now, openTarget, act, highlightId, focusReq }: { s: GameSt
             const mine = m.owner === 'player';
             return (
               <div key={m.id} className="map-obj marcher" style={{ left: x, top: y, pointerEvents: 'none', zIndex: 5000 }}>
-                <div className={'march-icon' + (mine ? '' : ' foe')}>
-                  {m.phase === 'gathering' ? '⛏' : m.kind === 'hunt' ? '🏹' : '🛡️'}
-                </div>
+                <img
+                  className={'march-sprite' + (mine ? '' : ' foe') + (m.tx < m.sx ? ' flip' : '')}
+                  src={asset(marchArt(m))}
+                  alt=""
+                  draggable={false}
+                  decoding="async"
+                />
                 {mine && <span className="tag">{m.phase === 'gathering' && m.gatherDoneAt ? dur(m.gatherDoneAt - now) : dur(m.arriveAt - now)}</span>}
               </div>
             );
