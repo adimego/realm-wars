@@ -5,7 +5,7 @@ import {
   tick, playerTown, upgradeBuilding, trainTroops, healWounded, startResearch, startMarch, recallMarch, sally, callForAid,
   unlockHero, craftGear, useSpeedup, claimQuest, buildingCost, buildingTimeMs, researchCost, healCost, storageCap, hospitalCap,
   marchSlots, energyMax, productionPerHour, travelMs, heroBusy, siegeWeight, MIN,
-  computeGatherCarryCapacity, gatherYield, unitCarry, selectTroopsForCarry, gatherDurationMs, troopCount, type SpeedupTarget, type MarchRequest,
+  computeGatherCarryCapacity, gatherYield, unitCarry, selectTroopsForCarry, gatherDurationMs, troopCount, estimateHuntOutcome, type SpeedupTarget, type MarchRequest,
   constructLockReason, researchLockReason,
 } from './game/sim/engine';
 import { unreadReports, markReportsSeen } from './game/sim/reports';
@@ -1251,6 +1251,22 @@ function TargetPanel({ s, now, targetId, targetType, close, act }: { s: GameStat
                   </div>
                 </div>
               );
+            })()}
+            {mon && (() => {
+            const est = estimateHuntOutcome(s, mon, chosen, hero);
+            const pw = (v: number) => Math.round(v).toLocaleString('en-US');
+            const sub = [
+              `Your hunt power: ${pw(est.playerPower)} vs Monster: ${pw(est.monsterPower)}`,
+              est.heroName ? `${est.heroName} adds +${pw(est.heroPowerAdded)}` : '',
+              !est.heroName && !est.noTroops ? 'No hero selected — hunts need a hero to lead' : '',
+              !est.noTroops ? 'luck can swing power ±8%' : '',
+            ].filter(Boolean).join(' · ');
+            return (
+              <div className={'hunt-odds tone-' + est.tone} aria-live="polite">
+                <div className="hunt-odds-head"><b>{est.label}</b></div>
+                <div className="hunt-odds-sub">{sub}</div>
+              </div>
+            );
             })()}
             <div className="row" style={{ marginTop: 6 }}>
               <button className="btn small gold" onClick={() => { const all: Troops = {}; for (const u of UNIT_IDS) if (p.troops[u]) all[u] = p.troops[u]; setTroops(all); }}>All</button>

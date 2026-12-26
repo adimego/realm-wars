@@ -1090,6 +1090,86 @@ function finishGathering(s: GameState, m: March, n: GameState['nodes'][number], 
   beginReturn(s, m, n.x, n.y, now);
 }
 
+
+// ---------- hunt odds (shared by hunt resolution and the Hunt panel readout) ----------
+/** Hunt power is rolled with a uniform multiplier in [HUNT_ROLL_MIN, HUNT_ROLL_MIN + HUNT_ROLL_SPAN). */
+export const HUNT_ROLL_MIN = 0.92;
+export const HUNT_ROLL_SPAN = 0.16;
+
+/**
+ * Expected hunt power of `owner`'s army before the random roll: troop attack power with unit attack research,
+ * the leading hero's attack + hunt bonuses (levels, weapon gear, Hero Monument aura) and Monster Tracking.
+ * Only the player brings a hero to a hunt, matching arriveHunt.
+ */
+export function huntBasePower(s: GameState, owner: string, troops: Troops, heroId: HeroId | null | undefined): number {
+  const hero = owner === 'player' ? heroById(s, heroId ?? null) : undefined;
+  const hb = heroBonus(hero, s);
+  const t = townOf(s, owner);
+  return armyPower(troops, 'attack', hb.attack + hb.hunt, 0, t?.research) * researchHuntDamageMult(t?.research);
+}
+
+/** Exact probability (0..1) that a hunt with expected power `base` beats `monsterPower` (win when rolled power > monster power). */
+export function huntWinProbability(base: number, monsterPower: number): number {
+  if (!(base > 0)) return 0 > monsterPower ? 1 : 0;
+  const need = monsterPower / base; // must roll above this multiplier
+  if (need < HUNT_ROLL_MIN) return 1;
+  if (need >= HUNT_ROLL_MIN + HUNT_ROLL_SPAN) return 0;
+  return Math.min(1, Math.max(0, (HUNT_ROLL_MIN + HUNT_ROLL_SPAN - need) / HUNT_ROLL_SPAN));
+}
+
+export type HuntTone = 'good' | 'warn' | 'danger' | 'neutral';
+export interface HuntEstimate {
+  /** Expected hunt power before the ±8% roll. */
+  playerPower: number;
+  monsterPower: number;
+  ratio: number;
+  /** Win probability, 0–100. */
+  winChance: number;
+  label: string;
+  tone: HuntTone;
+  /** Expected power the chosen hero adds over sending the same troops with no hero. */
+  heroPowerAdded: number;
+  heroName: string | null;
+  noTroops: boolean;
+  tip: string;
+}
+
+/** Live hunt outlook for the player's Hunt panel, using the same power math as hunt resolution. */
+export function estimateHuntOutcome(s: GameState, monster: Monster, troops: Troops, heroId: HeroId | null | undefined): HuntEstimate {
+  const base = huntBasePower(s, 'player', troops, heroId);
+  const noHeroBase = huntBasePower(s, 'player', troops, null);
+  const mp = monster.power;
+  const p = huntWinProbability(base, mp);
+  const winChance = p * 100;
+  const noTroops = troopCount(troops) === 0;
+  const hero = heroId ? heroById(s, heroId) : undefined;
+  const heroName = hero && hero.unlocked ? HEROES[hero.id].name : null;
+  let label: string;
+  let tone: HuntTone;
+  if (noTroops) { label = 'Select troops to see hunt odds'; tone = 'neutral'; }
+  else if (p >= 1) { label = 'Guaranteed Victory (100%)'; tone = 'good'; }
+  else if (p <= 0) { label = 'Defeat (0%)'; tone = 'danger'; }
+  else {
+    const shown = Math.min(99, Math.max(1, Math.round(winChance)));
+    if (p >= 0.8) { label = `Success likelihood: High (~${shown}%)`; tone = 'good'; }
+    else if (p >= 0.55) { label = `Success likelihood: Good (~${shown}%)`; tone = 'good'; }
+    else if (p >= 0.35) { label = `Close fight (~${shown}%)`; tone = 'warn'; }
+    else if (p >= 0.15) { label = `Risky (~${shown}%)`; tone = 'warn'; }
+    else { label = `Very Risky (~${shown}%)`; tone = 'danger'; }
+  }
+  if (!noTroops && !heroName) tone = 'neutral';
+  let tip = '';
+  if (noTroops) tip = 'Slide troops in to estimate your chances.';
+  else if (!heroName) tip = 'Hunts need a hero to lead the march.';
+  else if (p >= 1) tip = 'Even the worst luck roll (−8%) still wins.';
+  else if (p <= 0) tip = 'Even the best luck roll (+8%) falls short. Add troops, level your hero or research Monster Tracking.';
+  else tip = 'Luck swings hunt power by ±8%, so close fights can go either way.';
+  return {
+    playerPower: base, monsterPower: mp, ratio: mp > 0 ? base / mp : Infinity, winChance, label, tone,
+    heroPowerAdded: heroName ? base - noHeroBase : 0, heroName, noTroops, tip,
+  };
+}
+
 function arriveHunt(s: GameState, m: March, now: number) {
   const mon = s.monsters.find((x) => x.id === m.targetId);
   const home = townById(s, m.fromTownId)!;
@@ -1100,8 +1180,8 @@ function arriveHunt(s: GameState, m: March, now: number) {
   const hero = m.owner === 'player' ? heroById(s, m.heroId) : undefined;
   const hb = heroBonus(hero, s);
   const t = townOf(s, m.owner);
-  const atkBonus = hb.attack + hb.hunt;
-  const ap = armyPower(m.troops, 'attack', atkBonus, 0, t?.research) * researchHuntDamageMult(t?.research) * (0.92 + rand(s) * 0.16);
+  const base = huntBasePower(s, m.owner, m.troops, m.heroId);
+  const ap = base * (HUNT_ROLL_MIN + rand(s) * HUNT_ROLL_SPAN);
   const win = ap > mon.power;
   const ratio = ap / Math.max(1, mon.power);
   const lossFrac = win ? clamp(0.3 / Math.max(0.3, ratio), 0.02, 0.45) : clamp(0.4 + 0.15 / Math.max(0.2, ratio), 0.4, 0.8);
