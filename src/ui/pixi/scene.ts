@@ -9,6 +9,7 @@ import { castleVisualTier } from '../../game/sim/castleTier';
 import { ZONE_W, ZONE_H, MAP_W, MAP_H, NODE_NAMES } from '../../game/config/world';
 import { asset, NODE_ART, LANDMARK_ART, monsterArt, castleTierArt, marchArt, gateArt, STRONGHOLD_ART } from '../assets';
 import { dur } from '../format';
+import { ParticlePool, makeMotionTextures, mulberry, type MotionTextures } from './motion';
 
 export type MapTargetType = 'node' | 'monster' | 'town' | 'landmark' | 'gate' | 'tower';
 
@@ -143,7 +144,32 @@ interface Obj {
   pad: number;
   hit: Hit | null;
   ringR: number;
+  anim?: ObjAnim;
 }
+
+type ObjAnim =
+  | { kind: 'monster'; sp: Sprite; sh: Sprite; fly: boolean; baseY: number; shW: number; shH: number; shA: number; phase: number }
+  | { kind: 'landmark'; halo: Sprite; baseA: number; phase: number }
+  | { kind: 'castle'; glow: Sprite; friendly: boolean; phase: number }
+  | { kind: 'gate'; glow: Sprite; phase: number }
+  | { kind: 'tower'; glow: Sprite; phase: number };
+
+interface Brazier { x: number; y: number; glow: Sprite; phase: number }
+interface SiegeSpot { id: string; x: number; y: number; r: number; acc: number; volley: number }
+
+/** Grand Palace brazier flames, in palace-local coordinates (sprite 668px wide, top at -363). */
+const PALACE_BRAZIERS: [number, number][] = [
+  [-125, -63], [113, -59], [-301, 50], [298, 61], [-256, 111], [251, 109],
+  [-182, 162], [-100, 169], [87, 169], [171, 162],
+];
+
+/** Sunlit water spots sampled from the painted biome streams (world coordinates). */
+const WATER_GLINTS: [number, number][] = [
+  [75, 1725], [6525, 525], [5325, 1725], [6525, 1725], [6675, 1725], [7125, 2475],
+  [4875, 4425], [1575, 4275], [1725, 1875], [225, 2625], [1575, 2625], [675, 3225],
+];
+
+const FLYING = /harpy|gryphon|wyvern|dragon|skyfang/i;
 
 export interface SceneInput { s: GameState; now: number; highlightId: string | null }
 
@@ -159,20 +185,37 @@ export class WorldScene {
   private fx: Fx;
   private tex = new Map<string, Texture>();
   private objs = new Map<string, Obj>();
-  private marches = new Map<string, { root: Container; sprite: Sprite; tag: Container | null; tagText: string }>();
+  private marches = new Map<string, { root: Container; sprite: Sprite; tag: Container | null; tagText: string; baseY: number; phase: number; moving: boolean; dirX: number; dirY: number; gx: number; gy: number }>();
   private hits: Hit[] = [];
   private staticSig = '';
   private routeSig = '';
   private input: SceneInput | null = null;
-  private palaceFx: { siege: Container | null; dome: Container | null } = { siege: null, dome: null };
+  private palaceFx: { siege: Container | null; dome: Container | null; aura: Sprite | null; braziers: Brazier[] } = { siege: null, dome: null, aura: null, braziers: [] };
   private ring: Container;
   private ringGfx: Graphics;
   private highlightKey = '';
   reducedMotion = false;
   cull: { x0: number; y0: number; x1: number; y1: number } | null = null;
+  // Stage 3 motion
+  private mt: MotionTextures;
+  private pool: ParticlePool;
+  private clouds = new Container();
+  private siegeGlowLayer = new Container();
+  private cloudSprites: { sp: Sprite; speed: number; y: number; w: number }[] = [];
+  private glints: { sp: Sprite; phase: number; period: number; base: number }[] = [];
+  private siegeSpots: SiegeSpot[] = [];
+  private siegeGlows = new Map<string, Sprite>();
+  private lastFrameT = -1;
+  private prevMarches = new Map<string, { x: number; y: number; tx: number; ty: number; kind: string; phase: string; f: number }>();
+  private dustAcc = new Map<string, number>();
+  private bursts: { x: number; y: number; at: number }[] = [];
+  /** Debug counters (read by verification scripts). */
+  stats = { frames: 0, particles: 0, spawned: 0, animated: 0 };
 
   constructor(fx: Fx) {
     this.fx = fx;
+    this.mt = makeMotionTextures();
+    this.pool = new ParticlePool(this.mt);
     this.objects.sortableChildren = true;
     this.labels.sortableChildren = true;
     this.ring = new Container();
@@ -180,7 +223,10 @@ export class WorldScene {
     this.ring.addChild(this.ringGfx);
     this.highlight.addChild(this.ring);
     this.ring.visible = false;
-    this.world.addChild(this.ground, this.routeGlow, this.routes, this.objects, this.marchLayer, this.highlight, this.labels);
+    this.clouds.eventMode = 'none';
+    // Cloud shadows drift over the terrain but under every map object, so they never hide gameplay.
+    this.siegeGlowLayer.eventMode = 'none';
+    this.world.addChild(this.ground, this.clouds, this.routeGlow, this.routes, this.objects, this.marchLayer, this.siegeGlowLayer, this.pool.layer, this.highlight, this.labels);
   }
 
   texture(path: string): Texture {
@@ -221,6 +267,7 @@ export class WorldScene {
     const rs = routesSig(inp.s);
     if (rs !== this.routeSig) { this.routeSig = rs; this.drawRoutes(inp.s); }
     this.syncMarches(inp);
+    this.collectSieges(inp.s);
     this.syncHighlight(inp);
     this.applyCull();
   }
@@ -228,7 +275,7 @@ export class WorldScene {
   private clearObjects() {
     for (const o of this.objs.values()) { o.root.destroy({ children: true }); o.label?.destroy({ children: true }); }
     this.objs.clear();
-    this.palaceFx = { siege: null, dome: null };
+    this.palaceFx = { siege: null, dome: null, aura: null, braziers: [] };
   }
 
   private add(o: Obj, z: number) {
@@ -280,10 +327,12 @@ export class WorldScene {
       if (m.boss) { const glow = this.shadow(w * 1.35, w * 1.35, 0xffcc3c, 0.62); glow.y = top - h * 0.58 + 0; root.addChild(glow); }
       const sh = this.shadow(w * 1.12, w * 0.34, 0x222a04, 0.7); sh.y = top + 2;
       root.addChild(sh, sp);
+      const fly = FLYING.test(m.kind) || FLYING.test(m.art ?? '') || FLYING.test(monsterArt(m));
+      const anim: ObjAnim = { kind: 'monster', sp, sh, fly, baseY: sp.y, shW: sh.width, shH: sh.height, shA: sh.alpha, phase: hashPhase(m.id) };
       lb.position.set(m.x, m.y + top + 7 + ps.h / 2);
       const hit: Hit = { id: m.id, type: 'monster', x0: m.x - w * 0.55, x1: m.x + w * 0.55, y0: m.y + top - h - 4, y1: lb.y + ps.h / 2 + 2, depth: m.y };
       this.hits.push(hit);
-      this.add({ id: m.id, root, label: lb, x: m.x, y: m.y, pad: 140, hit, ringR: Math.max(w, h) * 0.78 }, m.y);
+      this.add({ id: m.id, root, label: lb, x: m.x, y: m.y, pad: 140, hit, ringR: Math.max(w, h) * 0.78, anim }, m.y);
     }
 
     // Towns / castles
@@ -314,10 +363,19 @@ export class WorldScene {
       }
       if (t.siegeId) { const glow = this.shadow(w * 1.4, w * 1.4, 0xff5020, 0.6); glow.y = top - h * 0.55; root.addChild(glow); }
       root.addChild(sp);
+      let anim: ObjAnim | undefined;
+      if (mine || ally) {
+        // warm torch glow at the castle gate / banner shimmer
+        const glow = new Sprite(this.mt.soft); glow.anchor.set(0.5);
+        glow.width = w * 0.42; glow.height = w * 0.42; glow.tint = 0xffc45a; glow.alpha = 0.45;
+        glow.blendMode = 'add'; glow.position.set(0, top - h * 0.2);
+        root.addChild(glow);
+        anim = { kind: 'castle', glow, friendly: true, phase: hashPhase(t.id) };
+      }
       lb.position.set(t.x, t.y + top - 6 + ps.h / 2);
       const hit: Hit = { id: t.id, type: 'town', x0: t.x - w * 0.52, x1: t.x + w * 0.52, y0: t.y + top - h - 4, y1: lb.y + ps.h / 2 + 2, depth: t.y };
       this.hits.push(hit);
-      this.add({ id: t.id, root, label: lb, x: t.x, y: t.y, pad: 160, hit, ringR: Math.max(w, h) * 0.75 }, t.y);
+      this.add({ id: t.id, root, label: lb, x: t.x, y: t.y, pad: 160, hit, ringR: Math.max(w, h) * 0.75, anim }, t.y);
     }
 
     // Landmarks
@@ -339,6 +397,14 @@ export class WorldScene {
         const shadow = this.shadow(690, 372, 0x1c2206, 0.42); shadow.position.set(0, 112);
         const aura = new Sprite(this.fx.aura[own]); aura.anchor.set(0.5); aura.width = 600; aura.height = 600;
         root.addChild(shadow, aura, sp);
+        this.palaceFx.aura = aura;
+        for (const [bx, by] of PALACE_BRAZIERS) {
+          const glow = new Sprite(this.mt.soft); glow.anchor.set(0.5);
+          glow.width = 62; glow.height = 54; glow.tint = 0xffb23c; glow.alpha = 0.55; glow.blendMode = 'add';
+          glow.position.set(bx, by - 4);
+          root.addChild(glow);
+          this.palaceFx.braziers.push({ x: bx, y: by - 8, glow, phase: hashPhase(bx + ':' + by) });
+        }
         const shielded = phase === 'locked' || phase === 'vanguard';
         const siege = phase === 'siege' || phase === 'final';
         if (shielded) {
@@ -372,10 +438,11 @@ export class WorldScene {
       const halo = this.shadow(hw, hh, haloCol, 0.9); halo.y = top + 6;
       const sh = this.shadow(hw * 0.8, hh * 0.8, 0x222a04, 0.5); sh.y = top + 4;
       root.addChild(halo, sh, sp);
+      const lmAnim: ObjAnim = { kind: 'landmark', halo, baseA: halo.alpha, phase: hashPhase(lm.id) };
       lb.position.set(lm.x, lm.y + top + 2 + ps.h / 2);
       const hit: Hit = { id: lm.id, type: 'landmark', x0: lm.x - Math.max(w, ps.w) * 0.55, x1: lm.x + Math.max(w, ps.w) * 0.55, y0: lm.y + top - h - 4, y1: lb.y + ps.h / 2 + 2, depth: lm.y };
       this.hits.push(hit);
-      this.add({ id: lm.id, root, label: lb, x: lm.x, y: lm.y, pad: 260, hit, ringR: Math.max(w, h) * 0.8 }, lm.y);
+      this.add({ id: lm.id, root, label: lb, x: lm.x, y: lm.y, pad: 260, hit, ringR: Math.max(w, h) * 0.8, anim: lmAnim }, lm.y);
     }
 
     // Gates
@@ -393,10 +460,18 @@ export class WorldScene {
       const halo = this.shadow(136, 48, haloCol, 0.9); halo.y = top + 6;
       const sh = this.shadow(110, 38, 0x222a04, 0.5); sh.y = top + 4;
       root.addChild(halo, sh, sp);
+      let gAnim: ObjAnim | undefined;
+      if (tone === 'mine' || tone === 'ally') {
+        const glow = new Sprite(this.mt.soft); glow.anchor.set(0.5);
+        glow.width = w * 0.5; glow.height = w * 0.42; glow.tint = 0xffbe55; glow.alpha = 0.4; glow.blendMode = 'add';
+        glow.position.set(0, top - h * 0.42);
+        root.addChild(glow);
+        gAnim = { kind: 'gate', glow, phase: hashPhase(g.id) };
+      }
       lb.position.set(g.x, g.y + top - 6 + ps.h / 2);
       const hit: Hit = { id: g.id, type: 'gate', x0: g.x - Math.max(w, ps.w) * 0.52, x1: g.x + Math.max(w, ps.w) * 0.52, y0: g.y + top - h - 4, y1: lb.y + ps.h / 2 + 2, depth: g.y };
       this.hits.push(hit);
-      this.add({ id: g.id, root, label: lb, x: g.x, y: g.y, pad: 200, hit, ringR: Math.max(w, h) * 0.75 }, g.y);
+      this.add({ id: g.id, root, label: lb, x: g.x, y: g.y, pad: 200, hit, ringR: Math.max(w, h) * 0.75, anim: gAnim }, g.y);
     }
 
     // Watch-towers
@@ -415,12 +490,42 @@ export class WorldScene {
       const halo = this.shadow(104, 40, haloCol, 0.9); halo.y = top + 6;
       const sh = this.shadow(84, 32, 0x222a04, 0.5); sh.y = top + 4;
       root.addChild(halo, sh, sp);
+      let tAnim: ObjAnim | undefined;
+      if (tone === 'mine' || tone === 'ally') {
+        const glow = new Sprite(this.mt.soft); glow.anchor.set(0.5);
+        glow.width = w * 0.55; glow.height = w * 0.5; glow.tint = 0xffb84a; glow.alpha = 0.38; glow.blendMode = 'add';
+        glow.position.set(0, top - h * 0.78);
+        root.addChild(glow);
+        tAnim = { kind: 'tower', glow, phase: hashPhase(t.id) };
+      }
       lb.position.set(t.x, t.y + top - 6 + ps.h / 2);
       const hit: Hit = { id: t.id, type: 'tower', x0: t.x - Math.max(w, ps.w) * 0.55, x1: t.x + Math.max(w, ps.w) * 0.55, y0: t.y + top - h - 4, y1: lb.y + ps.h / 2 + 2, depth: t.y };
       this.hits.push(hit);
-      this.add({ id: t.id, root, label: lb, x: t.x, y: t.y, pad: 200, hit, ringR: Math.max(w, h) * 0.7 }, t.y);
+      this.add({ id: t.id, root, label: lb, x: t.x, y: t.y, pad: 200, hit, ringR: Math.max(w, h) * 0.7, anim: tAnim }, t.y);
     }
     this.highlightKey = '';
+    this.collectSieges(s);
+  }
+
+  /** Siege / battle sites: besieged towns, plus landmarks, gates, towers and the palace during Open Siege / Final Stand. */
+  private collectSieges(s: GameState) {
+    const prev = new Map(this.siegeSpots.map((q) => [q.id, q]));
+    const out: SiegeSpot[] = [];
+    const keep = (id: string, x: number, y: number, r: number) => {
+      const old = prev.get(id);
+      out.push({ id, x, y, r, acc: old?.acc ?? Math.random() * 200, volley: old?.volley ?? Math.random() * 1500 });
+    };
+    for (const t of s.towns) if (t.siegeId) keep(t.id, t.x, t.y - 30, 60);
+    for (const m of s.marches) {
+      if (m.phase !== 'besieging') continue;
+      if (m.targetType === 'town') continue; // covered by town.siegeId
+      keep('b_' + m.targetId, m.tx, m.ty - 20, 50);
+    }
+    const phase = palaceStatus(s, s.lastTick).phase;
+    if (phase === 'siege' || phase === 'final') {
+      for (const lm of s.landmarks ?? []) if (lm.id === 'lm_citadel') keep('palace', lm.x, lm.y + 40, 250);
+    }
+    this.siegeSpots = out;
   }
 
   private buildGround() {
@@ -430,6 +535,33 @@ export class WorldScene {
       sp.width = ZONE_W + 0.5; sp.height = ZONE_H + 0.5;
       this.ground.addChild(sp);
     }
+    this.buildAtmosphere();
+  }
+
+  /** Slow drifting cloud shadows + sunlight glints on streams (built once). */
+  private buildAtmosphere() {
+    const rnd = mulberry(1337);
+    for (let i = 0; i < 7; i++) {
+      const sp = new Sprite(this.mt.cloud);
+      sp.anchor.set(0.5);
+      const w = 1500 + rnd() * 1400;
+      sp.width = w; sp.height = w * 0.55;
+      sp.tint = 0x1a2410;
+      sp.alpha = 0.13 + rnd() * 0.05;
+      const y = rnd() * MAP_H;
+      sp.position.set(rnd() * MAP_W, y);
+      this.clouds.addChild(sp);
+      this.cloudSprites.push({ sp, speed: 9 + rnd() * 8, y, w });
+    }
+    const addGlint = (x: number, y: number, size: number) => {
+      const sp = new Sprite(this.mt.glint);
+      sp.anchor.set(0.5); sp.width = size; sp.height = size;
+      sp.tint = 0xfffbe0; sp.alpha = 0; sp.blendMode = 'add';
+      sp.position.set(x, y);
+      this.clouds.addChild(sp);
+      this.glints.push({ sp, phase: rnd(), period: 2600 + rnd() * 2600, base: sp.scale.x });
+    };
+    for (const [x, y] of WATER_GLINTS) { addGlint(x, y, 26); addGlint(x + 38, y + 14, 16); }
   }
 
   // -------------------------------------------------------------- routes
@@ -488,7 +620,7 @@ export class WorldScene {
         const sh = this.shadow(50, 16, 0x222a04, 0.6);
         root.addChild(sh, sp);
         this.marchLayer.addChild(root);
-        e = { root, sprite: sp, tag: null, tagText: '' };
+        e = { root, sprite: sp, tag: null, tagText: '', baseY: 0, phase: hashPhase(m.id), moving: false, dirX: 1, dirY: 0, gx: 0, gy: 0 };
         this.marches.set(m.id, e);
         (root as Container & { art?: string }).art = art;
       }
@@ -525,6 +657,11 @@ export class WorldScene {
       const h = e.sprite.height + 16;
       e.root.position.set(x, y);
       e.sprite.y = -0.78 * h + e.sprite.height / 2;
+      e.baseY = e.sprite.y;
+      e.moving = !(m.phase === 'gathering' || m.phase === 'besieging');
+      const len = Math.hypot(m.tx - m.sx, m.ty - m.sy) || 1;
+      e.dirX = (m.tx - m.sx) / len; e.dirY = (m.ty - m.sy) / len;
+      e.gx = x - e.dirX * 18; e.gy = y - e.dirY * 10 - 0.78 * h + e.sprite.height - 4;
       for (const c of e.root.children) if (c !== e.sprite && c !== e.tag) (c as Sprite).y = -0.78 * h + e.sprite.height - 2;
       if (e.tag) e.tag.y = -0.78 * h + e.sprite.height + pillSize(e.tag).h / 2 - 2;
       const c = this.cull;
@@ -571,6 +708,8 @@ export class WorldScene {
 
   frame(time: number, extraMs: number) {
     const inp = this.input; if (!inp) return;
+    const dt = this.lastFrameT < 0 ? 16.7 : Math.max(0, Math.min(50, time - this.lastFrameT));
+    this.lastFrameT = time;
     this.animateRoutes(inp.s, time);
     this.positionMarches(inp, extraMs);
     if (this.ring.visible) {
@@ -583,6 +722,209 @@ export class WorldScene {
       const k = this.reducedMotion ? 0 : (Math.sin((time / 1600) * Math.PI * 2) + 1) / 2;
       sr.scale.set(1 + 0.045 * k);
       sr.alpha = 0.95 - 0.4 * k;
+    }
+    this.animateMotion(inp, time, dt, extraMs);
+  }
+
+  private inView(x: number, y: number, pad: number): boolean {
+    const c = this.cull;
+    return !c || (x >= c.x0 - pad && x <= c.x1 + pad && y >= c.y0 - pad && y <= c.y1 + pad);
+  }
+
+  private animateMotion(inp: SceneInput, time: number, dt: number, extraMs: number) {
+    this.stats.frames++;
+    const calm = this.reducedMotion;
+    const t = time / 1000;
+    let animated = 0;
+
+    // ---- atmosphere: cloud shadows + water glints
+    for (const c of this.cloudSprites) {
+      if (calm) continue;
+      let x = c.sp.x + c.speed * dt / 1000;
+      if (x - c.w / 2 > MAP_W + 200) x = -c.w / 2 - 200;
+      c.sp.x = x;
+      c.sp.y = c.y + Math.sin(t / 9 + c.y) * 18;
+    }
+    for (const g of this.glints) {
+      const vis = this.inView(g.sp.x, g.sp.y, 60);
+      g.sp.visible = vis;
+      if (!vis) continue;
+      if (calm) { g.sp.alpha = 0.25; continue; }
+      const k = ((t * 1000 / g.period) + g.phase) % 1;
+      const pulse = Math.max(0, Math.sin(k * Math.PI * 2));
+      g.sp.alpha = 0.75 * pulse * pulse * pulse;
+      g.sp.rotation = k * Math.PI * 0.5;
+      const sc = 0.55 + 0.55 * pulse;
+      g.sp.scale.set(g.base * sc);
+    }
+
+    // ---- per-object idle motion (skipped when culled)
+    for (const o of this.objs.values()) {
+      const a = o.anim;
+      if (!a || !o.root.visible) continue;
+      animated++;
+      if (a.kind === 'monster') {
+        if (calm) { a.sp.y = a.baseY; a.sp.rotation = 0; a.sp.scale.y = Math.abs(a.sp.scale.x); continue; }
+        if (a.fly) {
+          const w = Math.sin(t * 3.1 + a.phase);
+          const flap = Math.sin(t * 7.4 + a.phase);
+          a.sp.y = a.baseY - 5 + w * 4.5;
+          a.sp.scale.y = Math.abs(a.sp.scale.x) * (1 + flap * 0.035);
+          a.sp.rotation = Math.sin(t * 1.7 + a.phase) * 0.025;
+          const lift = (w + 1) / 2; // 0 low .. 1 high
+          a.sh.width = a.shW * (1 - 0.14 * lift);
+          a.sh.height = a.shH * (1 - 0.14 * lift);
+          a.sh.alpha = a.shA * (1 - 0.28 * lift);
+        } else {
+          const b = Math.sin(t * 1.9 + a.phase);
+          a.sp.scale.y = Math.abs(a.sp.scale.x) * (1 + b * 0.025);
+          a.sp.rotation = Math.sin(t * 1.1 + a.phase) * 0.018;
+          a.sh.width = a.shW * (1 + b * 0.02);
+        }
+      } else if (a.kind === 'landmark') {
+        if (calm) { a.halo.alpha = a.baseA; continue; }
+        const k = (Math.sin(t * 1.6 + a.phase) + 1) / 2;
+        a.halo.alpha = a.baseA * (0.62 + 0.38 * k);
+        const pulse = 1 + 0.06 * k;
+        (a.halo as Sprite & { baseSX?: number }).baseSX ??= a.halo.scale.x;
+        (a.halo as Sprite & { baseSY?: number }).baseSY ??= a.halo.scale.y;
+        a.halo.scale.set((a.halo as Sprite & { baseSX?: number }).baseSX! * pulse, (a.halo as Sprite & { baseSY?: number }).baseSY! * pulse);
+      } else {
+        if (calm) { a.glow.alpha = 0.35; continue; }
+        const fl = 0.5 + 0.25 * Math.sin(t * 5.3 + a.phase) + 0.15 * Math.sin(t * 11.7 + a.phase * 2.3);
+        a.glow.alpha = Math.max(0.12, Math.min(0.8, fl));
+      }
+    }
+    this.stats.animated = animated;
+
+    // ---- Grand Palace: brazier flicker, dome shimmer, aura shimmer
+    const palace = this.objs.get('lm_citadel');
+    if (palace && palace.root.visible) {
+      for (const b of this.palaceFx.braziers) {
+        if (calm) { b.glow.alpha = 0.5; continue; }
+        const fl = 0.55 + 0.25 * Math.sin(t * 8.1 + b.phase) + 0.18 * Math.sin(t * 17.3 + b.phase * 1.7) + 0.08 * Math.sin(t * 29 + b.phase);
+        b.glow.alpha = Math.max(0.2, Math.min(1, fl));
+        if (Math.random() < dt / 330) {
+          this.pool.spawn('ember', palace.x + b.x + (Math.random() - 0.5) * 6, palace.y + b.y, (Math.random() - 0.5) * 8, -26 - Math.random() * 18, 1300 + Math.random() * 800, 11, 4, 1, Math.random() < 0.5 ? 0xffc24a : 0xff8a2a, { sway: 4 });
+        }
+      }
+      const dome = this.palaceFx.dome;
+      if (dome) {
+        const wrap = dome.parent;
+        if (calm) { dome.alpha = 1; }
+        else {
+          const k = (Math.sin(t * 1.25) + 1) / 2;
+          dome.alpha = 0.72 + 0.28 * k;
+          if (wrap) wrap.alpha = 0.85 + 0.15 * Math.sin(t * 0.7 + 1);
+        }
+      }
+      const aura = this.palaceFx.aura;
+      if (aura && !calm) aura.alpha = 0.8 + 0.2 * Math.sin(t * 1.1);
+    }
+
+    // ---- marching armies: stride bob + dust puffs
+    for (const m of inp.s.marches) {
+      const e = this.marches.get(m.id); if (!e) continue;
+      if (!e.root.visible || calm) { e.sprite.y = e.baseY; e.sprite.rotation = 0; continue; }
+      if (!e.moving) continue;
+      const stride = t * 6.2 + e.phase;
+      e.sprite.y = e.baseY - Math.abs(Math.sin(stride)) * 3.2;
+      e.sprite.rotation = Math.sin(stride) * 0.045;
+      const acc = (this.dustAcc.get(m.id) ?? 0) + dt;
+      if (acc > 230) {
+        this.dustAcc.set(m.id, 0);
+        this.pool.spawn('dust', e.root.x + e.gx * 0 - e.dirX * 16 + (Math.random() - 0.5) * 6, e.root.y + (e.sprite.y + e.sprite.height * 0.42), -e.dirX * 10 + (Math.random() - 0.5) * 6, -6 - Math.random() * 5, 1000 + Math.random() * 400, 12, 30, 0.55, 0xefe3c4, { drag: 1.2 });
+      } else this.dustAcc.set(m.id, acc);
+    }
+
+    // ---- sieges & battles
+    if (!calm) {
+      const live = new Set<string>();
+      for (const q of this.siegeSpots) {
+        live.add(q.id);
+        let gl = this.siegeGlows.get(q.id);
+        if (!gl) {
+          gl = new Sprite(this.mt.soft); gl.anchor.set(0.5); gl.tint = 0xff6a22; gl.blendMode = 'add';
+          this.siegeGlowLayer.addChild(gl); this.siegeGlows.set(q.id, gl);
+        }
+        const gvis = this.inView(q.x, q.y, q.r + 160);
+        gl.visible = gvis;
+        if (gvis) {
+          const fl = 0.5 + 0.22 * Math.sin(t * 7.3 + q.r) + 0.16 * Math.sin(t * 13.1 + q.x);
+          gl.alpha = Math.max(0.2, Math.min(0.85, fl));
+          gl.position.set(q.x, q.y - q.r * 0.15);
+          gl.width = q.r * 2.3; gl.height = q.r * 1.7;
+        }
+        if (!gvis) continue;
+        q.acc += dt;
+        while (q.acc > 150) {
+          q.acc -= 150;
+          const ox = (Math.random() - 0.5) * q.r * 1.2, oy = (Math.random() - 0.5) * q.r * 0.5;
+          const roll = Math.random();
+          if (roll < 0.45) this.pool.spawn('smoke', q.x + ox, q.y + oy - 14, 6 + Math.random() * 8, -22 - Math.random() * 12, 2400 + Math.random() * 1200, q.r * 0.34, q.r * 0.95, 0.72, 0x4e4a46, { sway: 6, drag: 0.2 });
+          else if (roll < 0.85) this.pool.spawn('spark', q.x + ox, q.y + oy, (Math.random() - 0.5) * 14, -34 - Math.random() * 26, 800 + Math.random() * 500, 14, 5, 1, Math.random() < 0.5 ? 0xffb030 : 0xff6a1e, { sway: 3 });
+          else this.pool.spawn('flash', q.x + ox, q.y + oy - 4, 0, -4, 420, q.r * 0.4, q.r * 0.7, 0.7, 0xff8a2a);
+        }
+        q.volley += dt;
+        if (q.volley > 1300) {
+          q.volley = 0;
+          const side = Math.random() < 0.5 ? -1 : 1;
+          for (let i = 0; i < 4; i++) {
+            const sx = q.x + side * (q.r * 1.9 + 40 + i * 8), sy = q.y + 30 + (Math.random() - 0.5) * 30;
+            const ex = q.x + (Math.random() - 0.5) * q.r * 0.6, ey = q.y - 10 + (Math.random() - 0.5) * 20;
+            const life = 650 + i * 60;
+            this.pool.spawn('arrow', sx, sy, (ex - sx) / (life / 1000), (ey - sy) / (life / 1000) - 90, life, 13, 13, 1, 0xfff1c8, { grav: 260, rot: Math.atan2((ey - sy) - 60, ex - sx) });
+          }
+        }
+      }
+      // volley streaks should rotate along their velocity: handled in pool? update rotation below
+      // brief impact bursts
+      const now = time;
+      for (let i = this.bursts.length - 1; i >= 0; i--) {
+        const b = this.bursts[i];
+        this.bursts.splice(i, 1);
+        if (!this.inView(b.x, b.y, 160)) continue;
+        this.impactBurst(b.x, b.y);
+      }
+      void now;
+      for (const [id, gl] of this.siegeGlows) if (!live.has(id)) { gl.destroy(); this.siegeGlows.delete(id); }
+    } else {
+      this.bursts.length = 0;
+      for (const gl of this.siegeGlows.values()) gl.visible = false;
+    }
+
+    this.trackCombats(inp, extraMs);
+    this.pool.update(dt);
+    this.stats.particles = this.pool.active;
+    this.stats.spawned = this.pool.spawned;
+  }
+
+  private impactBurst(x: number, y: number) {
+    for (let i = 0; i < 7; i++) {
+      const a = Math.random() * Math.PI * 2, v = 30 + Math.random() * 50;
+      this.pool.spawn('spark', x, y - 10, Math.cos(a) * v, Math.sin(a) * v * 0.6 - 30, 600 + Math.random() * 300, 10, 3, 1, 0xffc040, { grav: 60 });
+    }
+    for (let i = 0; i < 3; i++) this.pool.spawn('smoke', x + (Math.random() - 0.5) * 20, y - 12, (Math.random() - 0.5) * 12, -16, 1600, 18, 52, 0.5, 0x777068);
+    this.pool.spawn('flash', x, y - 14, 0, 0, 320, 30, 80, 0.8, 0xffe0a0);
+  }
+
+  /** Detect marches that just finished a hunt/attack/capture (arrived) and queue a short impact burst. */
+  private trackCombats(inp: SceneInput, extraMs: number) {
+    const now = inp.now + extraMs;
+    const seen = new Set<string>();
+    for (const m of inp.s.marches) {
+      seen.add(m.id);
+      const f = m.phase === 'gathering' || m.phase === 'besieging' ? 1 : Math.max(0, Math.min(1, (now - m.departAt) / Math.max(1, m.arriveAt - m.departAt)));
+      this.prevMarches.set(m.id, { x: m.sx + (m.tx - m.sx) * f, y: m.sy + (m.ty - m.sy) * f, tx: m.tx, ty: m.ty, kind: m.kind, phase: m.phase, f });
+    }
+    for (const [id, pm] of this.prevMarches) {
+      if (seen.has(id)) continue;
+      this.prevMarches.delete(id);
+      this.dustAcc.delete(id);
+      // An outbound combat march that vanished at (or near) its target has struck.
+      if (pm.phase === 'outbound' && pm.f > 0.9 && (pm.kind === 'hunt' || pm.kind === 'attack' || pm.kind === 'siege' || pm.kind === 'capture')) {
+        this.bursts.push({ x: pm.tx, y: pm.ty, at: 0 });
+      }
     }
   }
 
@@ -604,10 +946,17 @@ export class WorldScene {
 
   destroy() {
     this.world.destroy({ children: true });
+    for (const t of Object.values(this.mt)) t.destroy(true);
     this.fx.soft.destroy(true);
     this.fx.dome.destroy(true);
     for (const t of Object.values(this.fx.aura)) t.destroy(true);
   }
+}
+
+function hashPhase(id: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < id.length; i++) { h ^= id.charCodeAt(i); h = Math.imul(h, 16777619); }
+  return ((h >>> 0) % 6283) / 1000;
 }
 
 function ownerTone(s: GameState, owner: string | null): Tone {

@@ -1504,3 +1504,39 @@ button.res:active { transform: translateY(1px); }
 /* PixiJS World Map canvas (Stage 2): fills the map viewport under the React HUD overlays. */
 .pixi-map-host { position: absolute; inset: 0; overflow: hidden; }
 .pixi-map { position: absolute; inset: 0; display: block; width: 100%; height: 100%; touch-action: none; }
+
+
+/* ---------- Stage 3: subtle ambient life in City View ---------- */
+.bldg .forge-smoke { position: absolute; left: 62%; top: 2%; width: 30%; height: 60%; pointer-events: none; z-index: 3; }
+.bldg .forge-smoke i {
+  position: absolute; left: 30%; bottom: 40%; width: 34%; aspect-ratio: 1; border-radius: 50%;
+  background: radial-gradient(circle, rgba(236, 232, 226, .62) 0%, rgba(210, 206, 200, .32) 45%, rgba(200, 196, 190, 0) 72%);
+  opacity: 0; animation: forgeSmoke 5.4s ease-out infinite;
+}
+.bldg .forge-smoke i:nth-child(2) { left: 48%; animation-delay: 1.8s; }
+.bldg .forge-smoke i:nth-child(3) { left: 18%; animation-delay: 3.6s; }
+@keyframes forgeSmoke {
+  0% { transform: translate(0, 0) scale(.45); opacity: 0; }
+  15% { opacity: .7; }
+  60% { opacity: .38; }
+  100% { transform: translate(38%, -150%) scale(1.5); opacity: 0; }
+}
+.bldg .gold-shimmer {
+  position: absolute; left: 50%; bottom: 6%; width: 96%; height: 70%; transform: translateX(-50%);
+  pointer-events: none; z-index: 2; border-radius: 50%;
+  background: radial-gradient(ellipse at 50% 60%, rgba(255, 226, 140, .34) 0%, rgba(255, 206, 90, .14) 42%, rgba(255, 206, 90, 0) 70%);
+  animation: goldShimmer 4.6s ease-in-out infinite;
+}
+.bldg .gold-shimmer.monument { width: 120%; height: 60%; bottom: 0; animation-duration: 3.8s; }
+@keyframes goldShimmer { 0%, 100% { opacity: .45; transform: translateX(-50%) scale(.96); } 50% { opacity: 1; transform: translateX(-50%) scale(1.05); } }
+/* Crisp gentle hover / tap lift on clickable buildings */
+.bldg img.sprite { transition: transform .16s cubic-bezier(.2, .8, .3, 1.2), filter .16s; }
+.bldg:not(.label-anchor):not(.gate):hover img.sprite, .bldg:not(.label-anchor):not(.gate):focus-visible img.sprite { transform: translateY(-4px) scale(1.05); }
+.bldg:not(.label-anchor):not(.gate):active img.sprite { transform: translateY(-1px) scale(.98); transition-duration: .08s; }
+@media (prefers-reduced-motion: reduce) {
+  .bldg .forge-smoke i, .bldg .gold-shimmer { animation: none; }
+  .bldg .forge-smoke i { opacity: .25; transform: translate(10%, -60%) scale(.9); }
+  .bldg .gold-shimmer { opacity: .6; }
+  .bldg img.sprite { transition: none; }
+  .bldg:not(.label-anchor):not(.gate):hover img.sprite, .bldg:not(.label-anchor):not(.gate):focus-visible img.sprite { transform: scale(1.04); }
+}

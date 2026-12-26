@@ -507,6 +507,8 @@ function CityView({ s, now, open, highlight, threat }: { s: GameState; now: numb
               {id === 'castle' && lvl > 0 && castleVisualTier(lvl).tier >= 2 && <span className={'castle-halo castle-tier-' + castleVisualTier(lvl).tier} aria-hidden="true" />}
               {id === 'castle' && lvl > 0 && castleVisualTier(lvl).tier >= 2 && <span className={'pennant pennant-' + castleVisualTier(lvl).tier} aria-hidden="true"><i className="pennant-flag" /></span>}
               {id === 'watchtower' && threat && <span className="threat-flag">⚠️</span>}
+              {id === 'smithy' && lvl > 0 && <span className="forge-smoke" aria-hidden="true"><i /><i /><i /></span>}
+              {(id === 'castle' || id === 'heroMonument') && lvl > 0 && <span className={'gold-shimmer' + (id === 'heroMonument' ? ' monument' : '')} aria-hidden="true" />}
             </button>
           );
         })}

@@ -126,7 +126,12 @@ export const PixiWorldMap = forwardRef<PixiWorldMapHandle, Props>(function PixiW
         applyCamera();
         const pr = props.current;
         scene.frame(t, Math.min(1000, t - pr.nowAt));
+        canvas.dataset.frames = String(scene.stats.frames);
+        canvas.dataset.particles = String(scene.stats.particles);
       });
+      const mq = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null;
+      const onMq = () => { if (mq) scene.reducedMotion = mq.matches; };
+      mq?.addEventListener?.('change', onMq);
 
       const ro = new ResizeObserver(() => {
         size.current = { w: host.clientWidth, h: host.clientHeight };
@@ -222,6 +227,7 @@ export const PixiWorldMap = forwardRef<PixiWorldMapHandle, Props>(function PixiW
       canvas.addEventListener('wheel', wheel, { passive: false });
 
       cleanup = () => {
+        mq?.removeEventListener?.('change', onMq);
         ro.disconnect();
         canvas.removeEventListener('pointerdown', down);
         canvas.removeEventListener('pointermove', move);
