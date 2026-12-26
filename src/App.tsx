@@ -4,7 +4,8 @@ import { loadGame, saveGame, clearSave } from './game/save/save';
 import {
   tick, playerTown, upgradeBuilding, trainTroops, healWounded, startResearch, startMarch, recallMarch, sally, callForAid,
   unlockHero, craftGear, useSpeedup, claimQuest, buildingCost, buildingTimeMs, researchCost, healCost, storageCap, hospitalCap,
-  marchSlots, energyMax, productionPerHour, travelMs, heroBusy, siegeWeight, MIN, type SpeedupTarget, type MarchRequest,
+  marchSlots, energyMax, productionPerHour, travelMs, heroBusy, siegeWeight, MIN,
+  computeGatherCarryCapacity, gatherYield, unitCarry, selectTroopsForCarry, gatherDurationMs, troopCount, type SpeedupTarget, type MarchRequest,
   constructLockReason, researchLockReason,
 } from './game/sim/engine';
 import {
@@ -21,6 +22,7 @@ import type { GameState, Troops, MarchKind } from './game/sim/types';
 import { BUILDINGS, BUILDING_IDS, type BuildingId } from './game/config/buildings';
 import { UNITS, UNIT_IDS, UNIT_CLASS_NAMES, unitsOfClass, type UnitId, type UnitClass } from './game/config/units';
 import { HEROES, RESEARCH, RESEARCH_BRANCHES, researchInBranch, GEAR_SLOTS, GEAR_NAMES, GEAR_ART, GEAR_MAX_TIER, heroXpForLevel, type HeroId, type GearSlot, type ResearchId, type ResearchBranch } from './game/config/heroes';
+import { researchCarryMult, rlvl } from './game/config/research';
 import { NODE_NAMES, SIEGE, MARCH, MAP_W, MAP_H, MONSTER_BY_KIND, MONSTER_TIER_NAMES, tierForLevel } from './game/config/world';
 import { asset, RES_ICON, CREDITS, NODE_ART, PLAYER_CASTLE_ART, RIVAL_CASTLE_ART, monsterArt } from './ui/assets';
 import { fmt, dur, clock } from './ui/format';
@@ -1145,6 +1147,10 @@ function MapView({ s, now, openTarget, act, highlightId, focusReq }: { s: GameSt
   );
 }
 
+
+/** Carry numbers: whole numbers as-is, otherwise one decimal (Logistics can make carry fractional). */
+const carryNum = (v: number) => (Math.abs(v - Math.round(v)) < 1e-6 ? Math.round(v) : Math.round(v * 10) / 10).toLocaleString('en-US');
+
 function TargetPanel({ s, now, targetId, targetType, close, act }: { s: GameState; now: number; targetId: string; targetType: 'node' | 'monster' | 'town'; close: () => void; act: Act }) {
   const p = playerTown(s);
   const [troops, setTroops] = useState<Troops>(() => ({ militia: p.troops.militia ?? 0 }));
@@ -1200,14 +1206,38 @@ function TargetPanel({ s, now, targetId, targetType, close, act }: { s: GameStat
             {!UNIT_IDS.some((u) => (p.troops[u] ?? 0) > 0) && <div className="muted" style={{ marginTop: 4 }}>You have no troops yet. Train some in the Barracks first.</div>}
             {UNIT_IDS.filter((u) => (p.troops[u] ?? 0) > 0).map((u) => (
               <div className="row troop-row" key={u} style={{ marginTop: 4 }}>
-                <span style={{ width: 110 }}>{UNITS[u].name} <span className="muted">/{p.troops[u]}</span></span>
+                <span style={{ width: 110 }}>{UNITS[u].name} <span className="muted">/{p.troops[u]}</span>{node && <span className="troop-carry" title="Carry per troop"> · carry {carryNum(unitCarry(u, p.research))}</span>}</span>
                 <input type="range" min={0} max={p.troops[u]} value={troops[u] ?? 0} onChange={(e) => setTroops({ ...troops, [u]: +e.target.value })} />
                 <input type="number" min={0} max={p.troops[u]} value={troops[u] ?? 0} onChange={(e) => setTroops({ ...troops, [u]: Math.max(0, Math.min(p.troops[u] ?? 0, Math.floor(+e.target.value || 0))) })} />
               </div>
             ))}
+            {node && (() => {
+              const cap = computeGatherCarryCapacity(p.research, chosen);
+              const left = node.amount;
+              const got = gatherYield(cap, left);
+              const resName = node.kind[0].toUpperCase() + node.kind.slice(1);
+              const n = carryNum;
+              const logi = rlvl(p.research, 'logistics');
+              const none = troopCount(chosen) === 0;
+              const clears = !none && cap >= left - 1e-9;
+              return (
+                <div className={'gather-carry' + (clears ? ' clears' : '')} aria-live="polite">
+                  <div>
+                    <b>Will collect: {got.toLocaleString('en-US')} / {Math.floor(left).toLocaleString('en-US')} {resName}</b>
+                    {none ? ' — select troops to gather'
+                      : clears ? <> — clears node{cap - left > 1e-6 ? ` (+${n(cap - left)} excess capacity)` : ''}</>
+                      : <> <span className="muted">(carry capacity: {n(cap)})</span></>}
+                  </div>
+                  <div className="gather-carry-sub">
+                    {[clears || none ? `Carry capacity: ${n(cap)}` : '', logi > 0 ? `Logistics Lv ${logi}: +${logi * 10}% carry` : '', !none && left > 0 ? `Gathering takes about ${dur(gatherDurationMs(s, 'player', node, chosen, hero))}` : '', !none && !clears && left > 0 ? 'add troops or tap Fill Node to take it all' : ''].filter(Boolean).join(' · ')}
+                  </div>
+                </div>
+              );
+            })()}
             <div className="row" style={{ marginTop: 6 }}>
               <button className="btn small gold" onClick={() => { const all: Troops = {}; for (const u of UNIT_IDS) if (p.troops[u]) all[u] = p.troops[u]; setTroops(all); }}>All</button>
               <button className="btn small gold" onClick={() => setTroops({})}>None</button>
+              {node && <button className="btn small" title="Send just enough of your best haulers to carry everything left in this node" onClick={() => setTroops(selectTroopsForCarry(p.troops, node.amount, researchCarryMult(p.research)))}>Fill Node</button>}
               {(targetType === 'town') && <span className="muted">Siege weight: {siegeWeight(chosen, hero)} (need {SIEGE.minWeight})</span>}
             </div>
           </div>

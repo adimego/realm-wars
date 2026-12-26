@@ -30,7 +30,7 @@ export function monsterArt(m: { kind: string; boss: boolean; art?: string }): st
 }
 
 export const CREDITS: { title: string; author: string; license: string; url?: string; used: string }[] = [
-  { title: 'Realm Wars custom art', author: 'Realm Wars project (AI-generated, guided by the approved style samples)', license: 'Original to this project', used: 'City buildings, rival castles, map resource nodes, monsters, hero portraits, city and world-map terrain' },
+  { title: 'Realm Wars custom art', author: 'Realm Wars project (AI-generated, guided by the approved style samples)', license: 'Original to this project', used: 'City buildings, rival castles, map resource nodes, monsters, hero portraits, city and world-map terrain, gold coin icon' },
   { title: 'Cute Cartoony Resource Icons Demo', author: 'Coffee Beans', license: 'CC-BY 3.0', url: 'https://opengameart.org/content/cute-cartoony-resource-icons-demo', used: 'Food, wood and stone icons (cut from the demo sheet)' },
-  { title: 'Pickaxe, shield, chest, hammer, bottle and knife cartoon', author: 'Anderson dos Santos', license: 'CC-BY 4.0', url: 'https://opengameart.org/content/pickaxe-shield-chest-hammer-bottle-and-knife-cartoon', used: 'Gold, gear, chest and material icons' },
+  { title: 'Pickaxe, shield, chest, hammer, bottle and knife cartoon', author: 'Anderson dos Santos', license: 'CC-BY 4.0', url: 'https://opengameart.org/content/pickaxe-shield-chest-hammer-bottle-and-knife-cartoon', used: 'Gear, chest and material icons' },
 ];

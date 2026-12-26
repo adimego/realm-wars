@@ -37,6 +37,58 @@ export function siegeWeight(t: Troops, hero: HeroId | null): number {
   return UNIT_IDS.reduce((a, u) => a + (t[u] ?? 0) * UNITS[u].siege, 0) + (hero ? HEROES[hero].siegeWeight : 0);
 }
 export function carryCapacity(t: Troops): number { return UNIT_IDS.reduce((a, u) => a + (t[u] ?? 0) * UNITS[u].carry, 0); }
+
+/**
+ * Carry capacity of a gathering march: sum of each troop's carry stat, times the Academy Logistics bonus
+ * (+10% per level). Heroes, skills and gear do not change carry (hero gather bonuses only speed gathering up).
+ */
+export function computeGatherCarryCapacity(research: ResearchLevels, troops: Troops): number {
+  return carryCapacity(troops) * researchCarryMult(research);
+}
+
+/** Resources a gathering march brings home when left undisturbed: floor(min(capacity, node remaining)). */
+export function gatherYield(capacity: number, remaining: number): number {
+  return Math.floor(Math.min(Math.min(capacity, remaining), remaining));
+}
+
+/** Effective carry of one troop of this type, including the Logistics bonus. */
+export function unitCarry(u: UnitId, research: ResearchLevels): number {
+  return UNITS[u].carry * researchCarryMult(research);
+}
+
+/**
+ * Pick the fewest available troops that can carry `targetAmount` (e.g. a node's remaining resources),
+ * preferring the best haulers (highest carry per troop). If the whole army cannot cover it, returns all of it.
+ * Returns {} when the target is empty or nothing is available.
+ */
+export function selectTroopsForCarry(available: Troops, targetAmount: number, carryMultiplier = 1): Troops {
+  const out: Troops = {};
+  if (!(targetAmount > 0)) return out;
+  const order = UNIT_IDS.filter((u) => (available[u] ?? 0) > 0 && UNITS[u].carry > 0)
+    .sort((a, b) => UNITS[b].carry - UNITS[a].carry || UNIT_IDS.indexOf(a) - UNIT_IDS.indexOf(b));
+  let cap = 0;
+  const eps = 1e-9;
+  for (const u of order) {
+    if (cap >= targetAmount - eps) break;
+    const per = UNITS[u].carry * carryMultiplier;
+    const need = Math.ceil((targetAmount - cap) / per - eps);
+    const take = Math.min(available[u] ?? 0, Math.max(0, need));
+    if (take > 0) { out[u] = take; cap += take * per; }
+  }
+  return out;
+}
+
+/**
+ * Real-time gathering duration for a march, matching arriveGather: the amount it can take (min(capacity, remaining))
+ * divided by the node rate, boosted by hero gather bonus, Logistics and game speed; minimum 15 s.
+ */
+export function gatherDurationMs(s: GameState, owner: string, node: { tier: number; amount: number }, troops: Troops, heroId: HeroId | null): number {
+  const t = townOf(s, owner);
+  const hero = owner === 'player' ? heroById(s, heroId) : undefined;
+  const want = Math.min(computeGatherCarryCapacity(t?.research, troops), node.amount);
+  const rate = NODE_GATHER_PER_MIN * NODE_TIER_RATE[node.tier - 1] * (1 + heroBonus(hero, s).gather) * researchGatherSpeedMult(t?.research) * (s.speed / STANDARD_SPEED);
+  return Math.max(MIN * 0.25, (want / rate) * MIN);
+}
 function addTroops(a: Troops, b: Troops, sign = 1) { for (const u of UNIT_IDS) { const v = (a[u] ?? 0) + sign * (b[u] ?? 0); if (v > 0) a[u] = v; else delete a[u]; } }
 function canAfford(have: Res, cost: Res | Partial<Res>, mult = 1) { return RES_KEYS.every((k) => have[k] >= (cost[k] ?? 0) * mult); }
 function pay(have: Res, cost: Res | Partial<Res>, mult = 1) { for (const k of RES_KEYS) have[k] -= (cost[k] ?? 0) * mult; }
@@ -1017,20 +1069,15 @@ function arriveGather(s: GameState, m: March, now: number) {
       beginReturn(s, m, m.tx, m.ty, now); return;
     }
   }
-  const hero = m.owner === 'player' ? heroById(s, m.heroId) : undefined;
-  const t = townOf(s, m.owner);
-  const cap = carryCapacity(m.troops) * researchCarryMult(t?.research);
-  const want = Math.min(cap, n.amount);
-  const rate = NODE_GATHER_PER_MIN * NODE_TIER_RATE[n.tier - 1] * (1 + heroBonus(hero, s).gather) * researchGatherSpeedMult(t?.research) * (s.speed / STANDARD_SPEED);
   m.phase = 'gathering';
   m.gatherStartAt = now;
-  m.gatherDoneAt = now + Math.max(MIN * 0.25, (want / rate) * MIN);
+  m.gatherDoneAt = now + gatherDurationMs(s, m.owner, n, m.troops, m.heroId);
   n.gathererMarchId = m.id;
 }
 
 function finishGathering(s: GameState, m: March, n: GameState['nodes'][number], now: number, interrupted: boolean) {
   const t = townOf(s, m.owner);
-  const cap = carryCapacity(m.troops) * researchCarryMult(t?.research);
+  const cap = computeGatherCarryCapacity(t?.research, m.troops);
   const start = m.gatherStartAt ?? now, done = m.gatherDoneAt ?? now;
   const frac = interrupted ? clamp((now - start) / Math.max(1, done - start), 0, 1) : 1;
   const want = Math.min(cap, n.amount) * frac;
