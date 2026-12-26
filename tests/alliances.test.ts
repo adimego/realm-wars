@@ -231,6 +231,8 @@ describe('reinforcements', () => {
     const s = setup();
     foundWithAllies(s, ['bot1']);
     const lm = s.landmarks![0];
+    const pt = playerTown(s);
+    lm.x = pt.x + 260; lm.y = pt.y + 40;
     lm.owner = 'bot1'; lm.garrison = { militia: 20 };
     expect(startMarch(s, 'player', { kind: 'reinforce', targetId: lm.id, troops: { militia: 30 }, heroId: null }, T0)).toBeNull();
     // Check soon after arrival: later on, a rival lord may capture the landmark and send the aid home.
@@ -294,7 +296,8 @@ describe('rallies', () => {
   it('rally can target a landmark', () => {
     const s = setup();
     foundWithAllies(s, ['bot1']);
-    const lm = s.landmarks!.find((l) => l.owner === null)!;
+    // a landmark the player's troops can reach without crossing an alliance-held gate
+    const lm = s.landmarks!.find((l) => l.owner === null && l.x >= 2400 && l.x < 4800 && l.y >= 3600)!;
     expect(launchRally(s, lm.id, { militia: 500, spearman: 200 }, 'warrior', 2, T0)).toBeNull();
     advance(s, 120 * MIN);
     expect(s.reports.some((r) => /Rally/.test(r.title))).toBe(true);

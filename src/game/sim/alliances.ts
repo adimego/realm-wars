@@ -11,6 +11,7 @@ import type { HeroId } from '../config/heroes';
 import { embassyGarrisonCap, watchtowerDefenseBonus } from './city';
 import { researchCityDefenseBonus } from '../config/research';
 import { landmarksOf, landmarkDef, landmarkDefenders } from './landmarks';
+import { strongholdById, strongholdDefenders, strongholdDefensePower, heldBySameAlliance, holderLabelOf, crossZoneBlock, palaceLockReason, rallyPrepMult, accruePoints, palaceTowerBonus, GRAND_PALACE_ID } from './kingdom';
 import {
   rand, playerTown, townOf, townById, troopCount, troopPop, startMarch, travelMs, marchHero, heroBonus, heroBusy, makeBattleDetail, heroBattleImpact,
   armyAttackPower, armyDefensePower, cityDefenseBonus, huntBasePower, HUNT_ROLL_MIN, HUNT_ROLL_SPAN,
@@ -518,7 +519,22 @@ export function rallyTargetInfo(s: GameState, targetId: string): { type: RallyTa
     const name = landmarkDef(lm).name;
     if (lm.owner === 'player') return { type: 'landmark', name, x: lm.x, y: lm.y, ok: false, why: 'You already hold this landmark.' };
     if (landmarkHeldByAlly(s, lm)) return { type: 'landmark', name, x: lm.x, y: lm.y, ok: false, why: 'Your ally holds this landmark.' };
+    const plock = palaceLockReason(s, lm.id, s.lastTick);
+    if (plock) return { type: 'landmark', name, x: lm.x, y: lm.y, ok: false, why: plock };
+    const pblock = crossZoneBlock(s, 'player', lm.x, lm.y, lm.id);
+    if (pblock) return { type: 'landmark', name, x: lm.x, y: lm.y, ok: false, why: pblock.message };
     return { type: 'landmark', name, x: lm.x, y: lm.y, ok: true, why: null };
+  }
+  const shf = strongholdById(s, targetId);
+  if (shf) {
+    const { sh, kind } = shf;
+    const noun = kind === 'gate' ? 'Gate' : 'Watch-Tower';
+    if (heldBySameAlliance(s, sh.owner, 'player')) return { type: kind, name: sh.name, x: sh.x, y: sh.y, ok: false, why: 'Your alliance already holds this ' + noun + '.' };
+    const lock = palaceLockReason(s, sh.id, s.lastTick);
+    if (lock) return { type: kind, name: sh.name, x: sh.x, y: sh.y, ok: false, why: lock };
+    const block = crossZoneBlock(s, 'player', sh.x, sh.y, sh.id);
+    if (block) return { type: kind, name: sh.name, x: sh.x, y: sh.y, ok: false, why: block.message };
+    return { type: kind, name: sh.name, x: sh.x, y: sh.y, ok: true, why: null };
   }
   const mon = s.monsters.find((x) => x.id === targetId);
   if (mon) {
@@ -560,7 +576,7 @@ export function launchRally(s: GameState, targetId: string, troops: Troops, hero
   addT(p.troops, committed, -1);
   const a = allianceOf(s);
   const r: Rally = {
-    id: uid(s, 'y'), targetId, targetType: info.type, prepMin, startedAt: now, departsAt: now + prepMin * MIN,
+    id: uid(s, 'y'), targetId, targetType: info.type, prepMin, startedAt: now, departsAt: now + prepMin * MIN * rallyPrepMult(s, now),
     troops: committed, heroId, joined: [], handled: [], phase: 'prep', marchId: null,
   };
   a.rallies.push(r);
@@ -663,10 +679,10 @@ function departRally(s: GameState, r: Rally, now: number) {
   }
   const combined = rallyCombinedTroops(r);
   const hero = marchHero(s, 'player', r.heroId);
-  const kind = info.type === 'monster' ? 'hunt' : info.type === 'landmark' ? 'capture' : 'attack';
+  const kind = info.type === 'monster' ? 'hunt' : info.type === 'landmark' || info.type === 'gate' || info.type === 'tower' ? 'capture' : 'attack';
   const m: March = {
     id: uid(s, 'x'), owner: 'player', kind, phase: 'outbound', fromTownId: p.id, targetId: r.targetId,
-    targetType: info.type === 'monster' ? 'monster' : info.type === 'landmark' ? 'landmark' : 'town',
+    targetType: info.type === 'monster' ? 'monster' : info.type === 'landmark' ? 'landmark' : info.type === 'gate' || info.type === 'tower' ? info.type : 'town',
     sx: p.x, sy: p.y, tx: info.x, ty: info.y, departAt: now,
     arriveAt: now + travelMs(s, 'player', dist(p.x, p.y, info.x, info.y), combined, hero, kind),
     troops: copyT(r.troops), heroId: r.heroId, cargo: zeroRes(), gatherStartAt: null, gatherDoneAt: null,
@@ -780,15 +796,63 @@ function resolveRally(s: GameState, m: March, now: number) {
         onPlayerAggression(s, victim, now);
         if (win) onCommonEnemy(s, victim);
       }
+    } else if (info.type === 'gate' || info.type === 'tower') {
+      const f = strongholdById(s, m.targetId)!;
+      const sh = f.sh;
+      const prevOwner = sh.owner;
+      const noun = f.kind === 'gate' ? 'Gate' : 'Watch-Tower';
+      const lock = palaceLockReason(s, sh.id, now);
+      if (heldBySameAlliance(s, prevOwner, 'player') || lock) {
+        title = 'Rally called off'; lines.push(lock ?? ('The ' + noun + ' is now held by your alliance. Everyone marched home.'));
+      } else {
+        const d = strongholdDefenders(s, sh, f.kind);
+        const ap0 = armyAttackPower(combined, p) * (1 + heroBonus(hero, s).attack + landmarkBuffs(s, 'player').armyAttack);
+        const dp0 = strongholdDefensePower(s, sh, f.kind);
+        const ap = ap0 * (0.92 + rand(s) * 0.16);
+        const dpr = dp0 * (0.92 + rand(s) * 0.16);
+        win = ap > dpr;
+        const ratio = ap / dpr;
+        lossFrac = win ? clamp(0.35 / Math.max(0.2, ratio), 0.03, 0.6) : clamp(0.45 + 0.2 / Math.max(0.2, ratio), 0.45, 0.9);
+        lines.push('Combined attack power ' + Math.round(ap) + ' vs garrison ' + Math.round(dpr) + '.');
+        rd = { battle: 'rally', defName: holderLabelOf(s, prevOwner) + ' at ' + sh.name, ap, dp: dpr, defTroops: { ...d.troops }, defLoss: splitLosses(d.troops, win ? clamp(0.5 * ratio, 0.3, 1) : clamp(0.3 * ratio, 0.05, 0.5)), vsMonster: false, defense: {
+          landmarkAttackPct: Math.round(landmarkBuffs(s, 'player').armyAttack * 1000) / 10,
+        }, notes: ['Rally power is resolved without class-counter multipliers.'] };
+        title = win ? 'Rally Captured: ' + sh.name : 'Rally Battle at ' + sh.name;
+        if (win) {
+          if (prevOwner !== null && !d.watch) {
+            const dt = townOf(s, prevOwner);
+            if (dt) { const back: Troops = {}; for (const u of UNIT_IDS) { const n = Math.floor((sh.garrison[u] ?? 0) * 0.5); if (n > 0) back[u] = n; } addT(dt.troops, back); }
+          }
+          const survivors = copyT(leader);
+          addT(survivors, splitLosses(leader, lossFrac), -1);
+          sh.owner = 'player'; sh.capturedAt = now; sh.regenAt = null; sh.scouted = false;
+          sh.garrison = survivors;
+          leaderStationed = true;
+          lines.push('Victory! Your rally captured ' + sh.name + '. Your surviving troops hold it as the garrison.');
+          if (f.kind === 'tower') lines.push('Each Palace Watch-Tower held grants your alliance +6% Palace Attack & Defense during the Siege Day.');
+          else lines.push('Your alliance can now march troops through this gate.');
+        } else {
+          const defLoss = splitLosses(d.troops, clamp(0.3 * ratio, 0.05, 0.5));
+          if (troopCount(sh.garrison) > 0) addT(sh.garrison, defLoss, -1);
+          lines.push(sh.name + ' held.');
+        }
+        if (prevOwner) { onPlayerAggression(s, prevOwner, now); if (win) onCommonEnemy(s, prevOwner); }
+      }
     } else {
       const lm = landmarksOf(s).find((l) => l.id === m.targetId)!;
+      if (lm.id === GRAND_PALACE_ID) accruePoints(s, now);
       const prevOwner = lm.owner;
-      if (prevOwner === 'player' || (prevOwner && isAlly(s, prevOwner))) {
+      const palaceLocked = palaceLockReason(s, lm.id, now);
+      if (palaceLocked) {
+        title = 'Rally called off'; lines.push(palaceLocked);
+      } else if (prevOwner === 'player' || (prevOwner && isAlly(s, prevOwner))) {
         title = 'Rally called off'; lines.push('The landmark is now held by you or an ally. Everyone marched home.');
       } else {
         const d = landmarkDefenders(lm);
-        const ap0 = armyAttackPower(combined, p) * (1 + heroBonus(hero, s).attack + landmarkBuffs(s, 'player').armyAttack);
-        const dp0 = Math.max(1, armyDefensePower(d.troops, p) * 1.05);
+        const towerB = lm.id === GRAND_PALACE_ID ? palaceTowerBonus(s, 'player', now) : 0;
+        const towerD = lm.id === GRAND_PALACE_ID && prevOwner ? palaceTowerBonus(s, prevOwner, now) : 0;
+        const ap0 = armyAttackPower(combined, p) * (1 + heroBonus(hero, s).attack + landmarkBuffs(s, 'player').armyAttack + towerB);
+        const dp0 = Math.max(1, armyDefensePower(d.troops, p) * 1.05 * (1 + towerD));
         const ap = ap0 * (0.92 + rand(s) * 0.16);
         const dpr = dp0 * (0.92 + rand(s) * 0.16);
         win = ap > dpr;

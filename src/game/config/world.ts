@@ -3,8 +3,30 @@ import type { Res } from '../sim/types';
 /** Standard speed: 1 real minute = 20 game minutes. */
 export const STANDARD_SPEED = 20;
 
-export const MAP_W = 2400;
-export const MAP_H = 1800;
+/** Each kingdom zone is the size of the original world map. */
+export const ZONE_W = 2400;
+export const ZONE_H = 1800;
+/** The 9-zone kingdom: a 3x3 grid of zones. */
+export const MAP_W = ZONE_W * 3;
+export const MAP_H = ZONE_H * 3;
+
+/**
+ * Map a kingdom point into the painted ground tile of its zone. Neighbouring zones mirror the
+ * ground image, so the terrain (and the river) continues seamlessly across every zone border.
+ */
+export function zoneLocal(x: number, y: number): { x: number; y: number } {
+  const gx = Math.max(0, Math.min(2, Math.floor(x / ZONE_W)));
+  const gy = Math.max(0, Math.min(2, Math.floor(y / ZONE_H)));
+  let lx = x - gx * ZONE_W, ly = y - gy * ZONE_H;
+  if (gx % 2 === 1) lx = ZONE_W - lx;
+  if (gy % 2 === 1) ly = ZONE_H - ly;
+  return { x: lx, y: ly };
+}
+/** Terrain cell (of the painted 120x90 tile) under a kingdom point. */
+function localCell(x: number, y: number): { i: number; j: number } {
+  const l = zoneLocal(x, y);
+  return { i: Math.floor(l.x / CELL_W), j: Math.floor(l.y / CELL_H) };
+}
 
 export const SIEGE = {
   /** Minimum siege weight (ram 1, catapult 2, commander hero 4). */
@@ -122,6 +144,7 @@ export const DEFENDER_WOUNDED_SHARE = 0.5;
  */
 export const WATER_GRID_W = 120;
 export const WATER_GRID_H = 90;
+const CELL_W = ZONE_W / WATER_GRID_W, CELL_H = ZONE_H / WATER_GRID_H;
 const WATER_BITS_B64 =
   'AA////wAAAAAAAAAAAAAAA////wAAAAAAAAAAAAAAAf///8AAAAAAAAAAAAAAAf///8AAAAAAAAAAAAAAAf////wAAAAAAAAAAAAAAP////4AAAAAAAAAAAAAAAP///4AAAAAAAAAAAAAAAH////AAAAAAAAAAAAAAAA////4AAAAAAAAAAAAAAAH///+AAAAAAAAAAAAAAAA////AAAAAAAAAAAAAAAA////+AAAAAAAAAAAAAAAf////wAAAAAAAAAAAAAAH////wAAAAAAAAAAAAAAD////8AAAAAAAAAAAAAAA////+AAAAAAAAAAAAAAAH///+AAAAAAAAAAAAAAAD////+AAAAAAAAAAAAAAA/////AAAAAAAAAAAAAAAf////wAAAAAAAAAAAAAAD////wAAAAAAAAAAAAAAAf///4AAAAAAAAAAAAAAAP////AAAAAAAAAAAAAAAP////gAAAAAAAAAAAAAAH////gAAAAAAAAAAAAAAH////gAAAAAAAAAAAAAAB////wAAAAAAAAAAAAAAA////4AAAAAAAAAAAAAAAf///+AAAAAAAAAAAAAAAf////4AAAAAAAAAAAAAAP////4AAAAAAAAAAAAAAB////8AAAAAAAAAAAAAAA/////AAAAAAAAAAAAAAAf////+AAAAAAAAAAAAAAH////+AAAAAAAAAAAAAAH/////gAAAAAAAAAAAAAB/////+AAAAAAAAAAAAAB//////+AAAAAAAAAAAAAf//////AAAAAAAAAAAAAP///////gAAAAAAAAAAAH///////4AAAAAAAAAAAAf///////AAAAAAAAAAAAf///////AAAAAAAAAAAAD///////AAAAAAAAAAAAAB//////AAAAAAAAAAAAAB//////AAAAAAAAAAAAAAD/////AAAAAAAAAAAAAAAP////AAAAAAAAAAAAAAAD////AAAAAAAAAAAAAAAA////AAAAAAAAAAAAAAAAH///AAAAAAAAAAAAAAAAD///AAAAAAAAAAAAAAAAAD//AAAAAAAAAAAAAAAAAA//AAAAAAAAAAAAAAAAAAP/AAAAAAAAAAAAAAAAAAD/AAAAAAAAAAAAAAAAAAB/AAAAAAAAAAAAAAAAAAB8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
 
@@ -142,12 +165,13 @@ function cellBlocked(cx: number, cy: number): boolean {
 
 /** True if map point (x, y) lies in the river / riverbank exclusion zone (optionally expanded by extraMargin map px). */
 export function isWaterAt(x: number, y: number, extraMargin = 0): boolean {
-  const cw = MAP_W / WATER_GRID_W, ch = MAP_H / WATER_GRID_H;
-  if (extraMargin <= 0) return cellBlocked(Math.floor(x / cw), Math.floor(y / ch));
+  const cw = CELL_W, ch = CELL_H;
+  if (extraMargin <= 0) { const c = localCell(x, y); return cellBlocked(c.i, c.j); }
   const i0 = Math.floor((x - extraMargin) / cw), i1 = Math.floor((x + extraMargin) / cw);
   const j0 = Math.floor((y - extraMargin) / ch), j1 = Math.floor((y + extraMargin) / ch);
   for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
-    if (!cellBlocked(i, j)) continue;
+    const c = localCell((i + 0.5) * cw, (j + 0.5) * ch);
+    if (!cellBlocked(c.i, c.j)) continue;
     // distance from point to this cell's rectangle
     const dx = Math.max(i * cw - x, 0, x - (i + 1) * cw);
     const dy = Math.max(j * ch - y, 0, y - (j + 1) * ch);
@@ -201,8 +225,8 @@ function cellFlags(cx: number, cy: number): number {
 
 /** Bitflags (TERRAIN_WATER | TERRAIN_ROCK | TERRAIN_TREE) of the terrain cell under map point (x, y). */
 export function terrainAt(x: number, y: number): number {
-  const cw = MAP_W / WATER_GRID_W, ch = MAP_H / WATER_GRID_H;
-  return cellFlags(Math.floor(x / cw), Math.floor(y / ch));
+  const c = localCell(x, y);
+  return cellFlags(c.i, c.j);
 }
 
 /** True if map point (x, y) is on the river, a boulder/rock cluster, or a tree/forest. */
@@ -232,12 +256,34 @@ export const MAP_GROUND_FOOTPRINT: Record<MapPlaceKind, { halfW: number; up: num
   other: { halfW: 58, up: 40, down: 30 },
 };
 
-function rectHits(x: number, y: number, f: { halfW: number; up: number; down: number }, mask: number): boolean {
-  const cw = MAP_W / WATER_GRID_W, ch = MAP_H / WATER_GRID_H;
-  const i0 = Math.floor((x - f.halfW) / cw), i1 = Math.floor((x + f.halfW) / cw);
-  const j0 = Math.floor((y - f.up) / ch), j1 = Math.floor((y + f.down) / ch);
-  for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) if (cellFlags(i, j) & mask) return true;
+
+/** Fold a painted-tile coordinate that runs past a tile edge back into the tile (mirrored neighbours). */
+function foldTile(v: number, size: number): number {
+  const period = size * 2;
+  let m = v % period;
+  if (m < 0) m += period;
+  if (m >= size) m = period - m - 1e-6;
+  return m;
+}
+
+/**
+ * Terrain flags under the rectangle of a footprint, evaluated in the painted tile's own coordinates
+ * around the anchor, so mirrored zones test exactly the same cells as the original map.
+ */
+function footprintFlags(x: number, y: number, f: { halfW: number; up: number; down: number }, test: (i: number, j: number) => boolean): boolean {
+  const l = zoneLocal(x, y);
+  const i0 = Math.floor((l.x - f.halfW) / CELL_W), i1 = Math.floor((l.x + f.halfW) / CELL_W);
+  const j0 = Math.floor((l.y - f.up) / CELL_H), j1 = Math.floor((l.y + f.down) / CELL_H);
+  for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+    const li = Math.floor(foldTile((i + 0.5) * CELL_W, ZONE_W) / CELL_W);
+    const lj = Math.floor(foldTile((j + 0.5) * CELL_H, ZONE_H) / CELL_H);
+    if (test(li, lj)) return true;
+  }
   return false;
+}
+
+function rectHits(x: number, y: number, f: { halfW: number; up: number; down: number }, mask: number): boolean {
+  return footprintFlags(x, y, f, (i, j) => (cellFlags(i, j) & mask) !== 0);
 }
 
 /**
@@ -256,12 +302,7 @@ export function footprintOnBlocked(x: number, y: number, kind: MapPlaceKind): bo
 /** True if the sprite drawn at (x, y) would overlap the river exclusion zone. */
 export function footprintInWater(x: number, y: number, kind: MapPlaceKind): boolean {
   if (isWaterAt(x, y)) return true;
-  const f = MAP_FOOTPRINT[kind];
-  const cw = MAP_W / WATER_GRID_W, ch = MAP_H / WATER_GRID_H;
-  const i0 = Math.floor((x - f.halfW) / cw), i1 = Math.floor((x + f.halfW) / cw);
-  const j0 = Math.floor((y - f.up) / ch), j1 = Math.floor((y + f.down) / ch);
-  for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) if (cellBlocked(i, j)) return true;
-  return false;
+  return footprintFlags(x, y, MAP_FOOTPRINT[kind], (i, j) => cellBlocked(i, j));
 }
 
 /** Minimum centre-to-centre distance (map px) between map entities. */

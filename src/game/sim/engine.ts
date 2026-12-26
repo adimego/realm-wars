@@ -9,7 +9,7 @@ import {
   researchCityDefenseBonus, researchMarchSlotBonus, researchUnitAttackMult, researchUnitDefenseMult, isCavalry, type ResearchLevels,
 } from '../config/research';
 import { PERSONALITIES, WAKE_SPREAD, GROGGY_MIN_REAL_MIN, GROGGY_MAX_REAL_MIN, type Personality } from '../config/ai';
-import { STANDARD_SPEED, MAP_W, MAP_H, SIEGE, NODE_KINDS, NODE_NAMES, NODE_TIER_RATE, NODE_BASE_AMOUNT, NODE_GATHER_PER_MIN, NODE_RESPAWN_REAL_MIN, MONSTERS, MONSTER_POWER, BOSS_POWER_MULT, APEX_BOSSES, MONSTER_BY_KIND, monsterPool, regularLevels, tierForLevel, type MonsterTier, MONSTER_RESPAWN_REAL_MIN, BOSS_RESPAWN_REAL_MIN, MARCH, ENERGY, WOUNDED_SHARE, DEFENDER_WOUNDED_SHARE, footprintOnBlocked, minSpacing, MAP_EDGE_MARGIN, type MapPlaceKind } from '../config/world';
+import { STANDARD_SPEED, MAP_W, MAP_H, SIEGE, NODE_KINDS, NODE_NAMES, NODE_TIER_RATE, NODE_BASE_AMOUNT, NODE_GATHER_PER_MIN, NODE_RESPAWN_REAL_MIN, MONSTERS, MONSTER_POWER, BOSS_POWER_MULT, APEX_BOSSES, MONSTER_BY_KIND, monsterPool, regularLevels, tierForLevel, type MonsterTier, MONSTER_RESPAWN_REAL_MIN, BOSS_RESPAWN_REAL_MIN, MARCH, ENERGY, WOUNDED_SHARE, DEFENDER_WOUNDED_SHARE, footprintOnBlocked, minSpacing, MAP_EDGE_MARGIN, ZONE_W, ZONE_H, type MapPlaceKind } from '../config/world';
 import { freshTutorial } from './tutorial';
 import { freshCityFeatures, warehouseProtection, watchtowerDefenseBonus, gearCosts, siegeAttackBonus, siegeTrainSpeedBonus, unitUnlocked, unitLockText, isSiegeUnit, monumentXpBonus, monumentPowerBonus, embassyGarrisonCap } from './city';
 import type { GameState, Town, Res, Troops, March, MarchKind, Hero, Report, BotMind, Siege, Quest, Monster, HuntProgress, BotHero } from './types';
@@ -19,9 +19,17 @@ import type { ResearchLevels as RL } from '../config/research';
 import { ensureLandmarks, landmarkBuffs, landmarkDef, landmarkDefenders, landmarksOf, troopCountOf, NEUTRAL_REGEN_MIN, LANDMARK_DEFS } from './landmarks';
 import type { Landmark, BattleDetail, BattleHeroImpact } from './types';
 import { casualtyRows, counterSwingText, spreadWounded } from './battleDetail';
+import {
+  ensureKingdom, palaceStatus, zoneLabel, processPalaceEvent, processStrongholdRegen, crossZoneBlock, strongholdById, strongholdDefenders, strongholdDefensePower,
+  palaceLockReason, palaceTowerBonus, heldBySameAlliance, allianceKeyOf, holderLabelOf, gatesOf, zoneAt, reachableZones, accruePoints,
+  GRAND_PALACE_ID, countT as kCount, type StrongholdLike,
+} from './kingdom';
+import { setPalaceAlliance } from './landmarks';
+setPalaceAlliance(allianceKeyOf);
 export * from './landmarks';
 export * from './heroesGear';
 export * from './alliances';
+export * from './kingdom';
 
 export const MIN = 60_000;
 
@@ -200,8 +208,9 @@ export function buildingTimeMs(s: GameState, t: Town, b: BuildingId, toLevel: nu
   if (t.siegeId) ms *= SIEGE.besiegedSlowdown;
   return ms;
 }
+const PRODUCER_OF: Partial<Record<keyof Res, BuildingId>> = Object.fromEntries(BUILDING_IDS.filter((id) => BUILDINGS[id].produces).map((id) => [BUILDINGS[id].produces, id]));
 export function productionPerHour(t: Town, res: keyof Res): number {
-  const b = BUILDING_IDS.find((id) => BUILDINGS[id].produces === res);
+  const b = PRODUCER_OF[res];
   if (!b) return 0;
   const lvl = t.buildings[b];
   if (lvl <= 0) return 0;
@@ -243,6 +252,8 @@ function placedEntities(s: GameState, skip?: object): Placed[] {
   for (const n of s.nodes) if (n !== skip && n.respawnAt === null) out.push({ x: n.x, y: n.y, kind: 'other', ref: n });
   for (const m of s.monsters) if (m !== skip && m.alive) out.push({ x: m.x, y: m.y, kind: 'other', ref: m });
   for (const l of landmarksOf(s)) if ((l as object) !== skip) out.push({ x: l.x, y: l.y, kind: 'other', ref: l });
+  for (const g of s.kingdom?.gates ?? []) if ((g as object) !== skip) out.push({ x: g.x, y: g.y, kind: 'other', ref: g });
+  for (const g of s.kingdom?.towers ?? []) if ((g as object) !== skip) out.push({ x: g.x, y: g.y, kind: 'other', ref: g });
   return out;
 }
 
@@ -266,15 +277,34 @@ function canPlaceAt(s: GameState, x: number, y: number, kind: MapPlaceKind, skip
 
 /** Terrain-valid lattice points (step 10) per kind, computed once. */
 const candidateCache: Partial<Record<MapPlaceKind, { x: number; y: number }[]>> = {};
+const zoneCandidateCache: Partial<Record<MapPlaceKind, { x: number; y: number }[]>> = {};
+/** While true, placement stays inside the original top-left zone (used while a new realm is generated, before the kingdom is laid out). */
+let legacyZoneOnly = false;
 function terrainCandidates(kind: MapPlaceKind): { x: number; y: number }[] {
-  let pts = candidateCache[kind];
+  const cache = legacyZoneOnly ? zoneCandidateCache : candidateCache;
+  let pts = cache[kind];
   if (!pts) {
     pts = [];
     const edge = MAP_EDGE_MARGIN[kind];
-    for (let y = edge; y <= MAP_H - edge; y += 10) for (let x = edge; x <= MAP_W - edge; x += 10) {
-      if (!footprintOnBlocked(x, y, kind)) pts.push({ x, y });
+    const maxX = legacyZoneOnly ? ZONE_W : MAP_W, maxY = legacyZoneOnly ? ZONE_H : MAP_H;
+    if (legacyZoneOnly) {
+      for (let y = edge; y <= maxY - edge; y += 20) for (let x = edge; x <= maxX - edge; x += 20) {
+        if (!footprintOnBlocked(x, y, kind)) pts.push({ x, y });
+      }
+    } else {
+      // Every zone repeats the painted tile (mirrored), so test one tile and mirror it into the 3x3 kingdom.
+      const tile: { x: number; y: number }[] = [];
+      for (let y = edge; y <= ZONE_H - edge; y += 20) for (let x = edge; x <= ZONE_W - edge; x += 20) {
+        if (!footprintOnBlocked(x, y, kind)) tile.push({ x, y });
+      }
+      for (let gy = 0; gy < 3; gy++) for (let gx = 0; gx < 3; gx++) for (const p of tile) {
+        const x = gx * ZONE_W + (gx % 2 === 1 ? ZONE_W - p.x : p.x);
+        const y = gy * ZONE_H + (gy % 2 === 1 ? ZONE_H - p.y : p.y);
+        if (x < edge || y < edge || x > MAP_W - edge || y > MAP_H - edge) continue;
+        pts.push({ x, y });
+      }
     }
-    candidateCache[kind] = pts;
+    cache[kind] = pts;
   }
   return pts;
 }
@@ -394,7 +424,8 @@ export function newGame(now: number, seed = Math.floor(Math.random() * 1e9)): Ga
   // Bots keep fully built starting cities; the player starts with only the Castle and resource buildings.
   const buildings = () => ({ castle: 1, farm: 1, lumber: 1, quarry: 1, goldmine: 1, barracks: 1, hospital: 1, academy: 1, herohall: 1, walls: 1, warehouse: 0, watchtower: 0, marketplace: 0, smithy: 0, tavern: 0, embassy: 0, siegeWorkshop: 0, heroMonument: 0 });
   const playerBuildings = () => ({ castle: 1, farm: 1, lumber: 1, quarry: 1, goldmine: 1, barracks: 0, hospital: 0, academy: 0, herohall: 0, walls: 0, warehouse: 0, watchtower: 0, marketplace: 0, smithy: 0, tavern: 0, embassy: 0, siegeWorkshop: 0, heroMonument: 0 });
-  let px = MAP_W * 0.5 + rint(s, -150, 150), py = MAP_H * 0.52 + rint(s, -120, 120);
+  legacyZoneOnly = true;
+  let px = ZONE_W * 0.5 + rint(s, -150, 150), py = ZONE_H * 0.52 + rint(s, -120, 120);
   if (!canPlaceAt(s, px, py, 'castle')) ({ x: px, y: py } = randomValidSpot(s, 'castle'));
   s.towns.push({ id: 'town_player', owner: 'player', name: 'My Castle', x: px, y: py, buildings: playerBuildings(),
     resources: { food: 1500, wood: 1500, stone: 1200, gold: 600 }, troops: { militia: 40, archer: 10 }, wounded: {},
@@ -404,8 +435,8 @@ export function newGame(now: number, seed = Math.floor(Math.random() * 1e9)): Ga
   for (let i = 0; i < botCount; i++) {
     const ang = (i / botCount) * Math.PI * 2 + rand(s) * 0.5;
     const rad = 520 + rand(s) * 380;
-    let x = clamp(px + Math.cos(ang) * rad * 1.25, 120, MAP_W - 120);
-    let y = clamp(py + Math.sin(ang) * rad * 0.95, 120, MAP_H - 120);
+    let x = clamp(px + Math.cos(ang) * rad * 1.25, 120, ZONE_W - 120);
+    let y = clamp(py + Math.sin(ang) * rad * 0.95, 120, ZONE_H - 120);
     // Prefer the ring position around the player; if it is blocked by terrain or spacing,
     // use the well-spaced open-meadow candidate farthest from every castle already placed.
     // Placing stubborn castles this way keeps all 8 castles at full spacing on every seed,
@@ -435,13 +466,13 @@ export function newGame(now: number, seed = Math.floor(Math.random() * 1e9)): Ga
   s.energy = energyMax(s);
 
   // nodes: spread across the map, tiers rise toward the center
-  const cx = MAP_W / 2, cy = MAP_H / 2;
+  const cx = ZONE_W / 2, cy = ZONE_H / 2;
   for (let i = 0; i < INITIAL_NODES; i++) {
-    let x = rint(s, 80, MAP_W - 80), y = rint(s, 80, MAP_H - 80);
+    let x = rint(s, 80, ZONE_W - 80), y = rint(s, 80, ZONE_H - 80);
     if (!canPlaceAt(s, x, y, 'other')) {
       let found = false;
       for (let tries = 0; tries < 300 && !found; tries++) {
-        x = rint(s, 80, MAP_W - 80); y = rint(s, 80, MAP_H - 80);
+        x = rint(s, 80, ZONE_W - 80); y = rint(s, 80, ZONE_H - 80);
         if (canPlaceAt(s, x, y, 'other')) found = true;
       }
       if (!found) ({ x, y } = randomValidSpot(s, 'other'));
@@ -462,6 +493,9 @@ export function newGame(now: number, seed = Math.floor(Math.random() * 1e9)): Ga
   ensureTierSpread(s);
   // Landmarks go down after nodes and monsters so they take open ground between them.
   ensureLandmarks(s);
+  legacyZoneOnly = false;
+  // Lay out the 9-zone kingdom: the starting realm moves into Southreach, gates, landmarks and rival zones are added.
+  ensureKingdom(s, now);
   s.quests = makeQuests();
   report(s, 'info', 'Welcome to Realm Wars', ['Build up your castle, gather from resource nodes, hunt monsters with your hero, and lay siege to rival castles.', 'Speedups are earned only through play: hunts, quests and victories.'], now);
   s.reportsSeenIds = s.reports.map((r) => r.id);
@@ -892,6 +926,8 @@ export interface MarchRequest { kind: MarchKind; targetId: string; troops: Troop
 function targetPos(s: GameState, kind: MarchKind, targetId: string): { x: number; y: number; type: March['targetType'] } | null {
   if (kind === 'gather') { const n = s.nodes.find((n) => n.id === targetId); return n ? { x: n.x, y: n.y, type: 'node' } : null; }
   if (kind === 'hunt') { const m = s.monsters.find((m) => m.id === targetId); return m ? { x: m.x, y: m.y, type: 'monster' } : null; }
+  const sh = strongholdById(s, targetId);
+  if (sh) return { x: sh.sh.x, y: sh.sh.y, type: sh.kind };
   if (kind === 'capture' || (kind === 'reinforce' && LANDMARK_DEFS.some((d) => d.id === targetId))) {
     const l = landmarksOf(s).find((l) => l.id === targetId);
     return l ? { x: l.x, y: l.y, type: 'landmark' } : null;
@@ -933,7 +969,15 @@ export function validateMarch(s: GameState, owner: string, req: MarchRequest): s
     if (troopPop(req.troops) < SIEGE.minPopulation) return `A siege needs at least ${SIEGE.minPopulation} population of troops.`;
     if (t.siegeId) return 'That castle is already under siege.';
   }
-  if (req.kind === 'capture') {
+  if (tp.type === 'gate' || tp.type === 'tower') {
+    const sh = strongholdById(s, req.targetId)!.sh;
+    const held = heldBySameAlliance(s, sh.owner, owner);
+    if (req.kind === 'capture' && sh.owner === owner) return 'You already hold this ' + tp.type + '. Reinforce its garrison instead.';
+    if (req.kind === 'capture' && held) return 'Your alliance already holds this ' + tp.type + '. Reinforce it instead.';
+    if (req.kind === 'reinforce' && !held) return 'You can only reinforce a ' + tp.type + ' held by your alliance.';
+    if (req.kind !== 'capture' && req.kind !== 'reinforce' && req.kind !== 'scout') return 'Send a capture or reinforce march here.';
+  }
+  if (req.kind === 'capture' && tp.type === 'landmark') {
     const l = landmarksOf(s).find((l) => l.id === req.targetId)!;
     if (l.owner === owner) return 'You already hold this landmark. Reinforce its garrison instead.';
   }
@@ -941,6 +985,10 @@ export function validateMarch(s: GameState, owner: string, req: MarchRequest): s
     const l = landmarksOf(s).find((l) => l.id === req.targetId)!;
     if (l.owner !== owner && !(owner === 'player' && l.owner !== null && s.alliance?.members.includes(l.owner))) return 'You can only reinforce a landmark you hold.';
   }
+  const lock = palaceLockReason(s, req.targetId, s.lastTick);
+  if (lock && req.kind !== 'scout') return lock;
+  const xb = crossZoneBlock(s, owner, tp.x, tp.y, req.targetId);
+  if (xb) return xb.message;
   if (req.kind === 'attack' && townById(s, req.targetId)!.owner === owner) return 'You cannot attack your own castle.';
   const allyErr = AH()?.validate(s, owner, req.kind, req.targetId);
   if (allyErr) return allyErr;
@@ -1296,6 +1344,7 @@ function onArrive(s: GameState, m: March, now: number) {
   if (m.kind === 'attack' || m.kind === 'scout') return arriveAttack(s, m, now);
   if (m.kind === 'siege') return arriveSiege(s, m, now);
   if (m.kind === 'reinforce') return arriveReinforce(s, m, now);
+  if (m.targetType === 'gate' || m.targetType === 'tower') return arriveStronghold(s, m, now);
   if (m.kind === 'capture') return arriveCapture(s, m, now);
 }
 
@@ -2018,6 +2067,8 @@ function botAct(s: GameState, b: BotMind, now: number) {
 
   // landmarks: sometimes march to capture a nearby neutral or weakly held landmark
   if (botConsiderLandmark(s, b, now)) { /* marched on a landmark this visit */ }
+  // gates / palace: awake rivals push on gates and the Sunday siege
+  botConsiderKingdom(s, b, now);
 
   // build
   if (t.buildQueue.length === 0 && rand(s) < 0.35 + p.build * 0.1) {
@@ -2122,6 +2173,8 @@ function completeQueues(s: GameState, t: Town, now: number) {
   }
 }
 
+
+
 function produce(s: GameState, t: Town, dtMs: number) {
   const hours = (dtMs / 3_600_000) * s.speed; // game hours
   const cap = storageCap(t);
@@ -2185,6 +2238,8 @@ function processEvents(s: GameState, now: number) {
   }
   if (s.huntProgress) ensureProgressiveApexBosses(s, now);
   processNeutralLandmarkRegen(s, now);
+  processStrongholdRegen(s, now);
+  processPalaceEvent(s, now);
   processBots(s, now);
   AH()?.process(s, now);
   // After arrivals and bot decisions, so a hunt that lands exactly now resolves before its target wanders off.
@@ -2286,24 +2341,24 @@ function returnFromLandmark(s: GameState, m: March, lm: Landmark, now: number) {
 function addInto(dst: Troops, src: Troops) { addTroops(dst, src, 1); }
 
 /** Expected (unrolled) attack power of a capture march, including hero, research and landmark buffs. */
-function captureAttackPower(s: GameState, owner: string, troops: Troops, heroId: HeroId | null | undefined, defenders: Troops): number {
+function captureAttackPower(s: GameState, owner: string, troops: Troops, heroId: HeroId | null | undefined, defenders: Troops, extraBonus = 0): number {
   const hero = marchHero(s, owner, heroId ?? null);
   const hb = heroBonus(hero, s);
   const t = townOf(s, owner);
-  return armyPower(troops, 'attack', hb.attack + landmarkBuffs(s, owner).armyAttack, 0, t?.research, defenders, hb.classAttack);
+  return armyPower(troops, 'attack', hb.attack + landmarkBuffs(s, owner).armyAttack + extraBonus, 0, t?.research, defenders, hb.classAttack);
 }
 
 /** Expected defense power of a landmark's defenders, including the holder's research, home hero and landmark buffs. */
-function landmarkDefensePower(s: GameState, lm: Landmark, attackers: Troops): number {
+function landmarkDefensePower(s: GameState, lm: Landmark, attackers: Troops, extraBonus = 0): number {
   const d = landmarkDefenders(lm);
   const extra = AH()?.landmarkExtraDefenders(s, lm);
   if (extra) { const merged: Troops = { ...d.troops }; for (const u of UNIT_IDS) if (extra[u]) merged[u] = (merged[u] ?? 0) + extra[u]!; d.troops = merged; if (troopCount(extra) > 0) d.watch = false; }
-  if (lm.owner === null) return Math.max(1, armyPower(d.troops, 'defense', 0.05, 0, undefined, attackers));
+  if (lm.owner === null) return Math.max(1, armyPower(d.troops, 'defense', 0.05 + extraBonus, 0, undefined, attackers));
   const t = townOf(s, lm.owner);
   const g = homeGarrisonBonus(s, lm.owner);
   const lb = landmarkBuffs(s, lm.owner);
   const heroDef = g.hero ? heroBonus(g.hero as Hero, s).defense * 0.5 : 0;
-  return Math.max(1, armyPower(d.troops, 'defense', g.bonus + heroDef + lb.armyDefense + (d.watch ? 0 : 0.05), 0, t?.research, attackers, g.hero ? heroBonus(g.hero as Hero, s).classDefense : undefined));
+  return Math.max(1, armyPower(d.troops, 'defense', g.bonus + heroDef + lb.armyDefense + extraBonus + (d.watch ? 0 : 0.05), 0, t?.research, attackers, g.hero ? heroBonus(g.hero as Hero, s).classDefense : undefined));
 }
 
 /**
@@ -2340,8 +2395,9 @@ export interface LandmarkEstimate {
 /** Live capture outlook for the player's Landmark panel, using the same combat math as capture resolution. */
 export function estimateLandmarkCapture(s: GameState, lm: Landmark, troops: Troops, heroId: HeroId | null | undefined): LandmarkEstimate {
   const d = landmarkDefenders(lm);
-  const ap = captureAttackPower(s, 'player', troops, heroId, d.troops);
-  const dp = landmarkDefensePower(s, lm, troops);
+  const tb = lm.id === GRAND_PALACE_ID ? palaceTowerBonus(s, 'player', s.lastTick) : 0;
+  const ap = captureAttackPower(s, 'player', troops, heroId, d.troops, tb);
+  const dp = landmarkDefensePower(s, lm, troops, lm.id === GRAND_PALACE_ID && lm.owner ? palaceTowerBonus(s, lm.owner, s.lastTick) : 0);
   const p = fieldWinProbability(ap, dp);
   const noTroops = troopCount(troops) === 0;
   const hero = heroId ? heroById(s, heroId) : undefined;
@@ -2374,6 +2430,7 @@ function arriveCapture(s: GameState, m: March, now: number) {
   const lm = landmarkById(s, m.targetId);
   const home = townById(s, m.fromTownId)!;
   if (!lm) { beginReturn(s, m, m.tx, m.ty, now); return; }
+  if (lm.id === GRAND_PALACE_ID && palaceLockReason(s, lm.id, now)) { beginReturn(s, m, lm.x, lm.y, now); return; }
   if (lm.owner === m.owner) {
     // Became ours while marching: join the garrison instead.
     return arriveLandmarkReinforce(s, m, now);
@@ -2386,8 +2443,10 @@ function arriveCapture(s: GameState, m: March, now: number) {
   const prevOwner = lm.owner;
   const hero = marchHero(s, m.owner, m.heroId);
   const hb = heroBonus(hero, s);
-  const ap = captureAttackPower(s, m.owner, m.troops, m.heroId, def.troops) * (0.92 + rand(s) * 0.16);
-  const dp = landmarkDefensePower(s, lm, m.troops) * (0.92 + rand(s) * 0.16);
+  const isPalace = lm.id === GRAND_PALACE_ID;
+  if (isPalace) accruePoints(s, now);
+  const ap = captureAttackPower(s, m.owner, m.troops, m.heroId, def.troops, isPalace ? palaceTowerBonus(s, m.owner, now) : 0) * (0.92 + rand(s) * 0.16);
+  const dp = landmarkDefensePower(s, lm, m.troops, isPalace && prevOwner ? palaceTowerBonus(s, prevOwner, now) : 0) * (0.92 + rand(s) * 0.16);
   const win = ap > dp;
   const ratio = ap / Math.max(1, dp);
   const atkFrac = win ? clamp(0.35 / Math.max(0.2, ratio), 0.03, 0.6) : clamp(0.45 + 0.2 / Math.max(0.2, ratio), 0.45, 0.9);
@@ -2584,6 +2643,171 @@ function botConsiderLandmark(s: GameState, b: BotMind, now: number): boolean {
   }
   if (!best) return false;
   return startMarch(s, b.id, { kind: 'capture', targetId: best.id, troops: send, heroId }, now) === null;
+}
+
+
+// ---------- gates & Palace Watch-Towers ----------
+function strongholdAttackPower(s: GameState, owner: string, troops: Troops, heroId: HeroId | null | undefined, defenders: Troops): number {
+  return captureAttackPower(s, owner, troops, heroId, defenders);
+}
+
+function arriveStrongholdReinforce(s: GameState, m: March, sh: StrongholdLike, now: number) {
+  if (!heldBySameAlliance(s, sh.owner, m.owner)) { beginReturn(s, m, sh.x, sh.y, now); return; }
+  if (sh.owner === null) sh.owner = m.owner;
+  for (const u of UNIT_IDS) if (m.troops[u]) sh.garrison[u] = (sh.garrison[u] ?? 0) + m.troops[u]!;
+  if (m.owner === 'player') report(s, 'info', 'Reinforced: ' + sh.name, ['Your troops joined the garrison (' + troopList(sh.garrison) + ').'], now);
+  m.troops = {};
+  beginReturn(s, m, sh.x, sh.y, now);
+}
+
+function arriveStronghold(s: GameState, m: March, now: number) {
+  const found = strongholdById(s, m.targetId);
+  if (!found) { beginReturn(s, m, m.tx, m.ty, now); return; }
+  const { sh, kind } = found;
+  const home = townById(s, m.fromTownId);
+  if (!home) { beginReturn(s, m, sh.x, sh.y, now); return; }
+  if (kind === 'tower' && palaceLockReason(s, sh.id, now)) { beginReturn(s, m, sh.x, sh.y, now); return; }
+  if (m.kind === 'scout') {
+    sh.scouted = true;
+    if (m.owner === 'player') report(s, 'info', 'Scout report: ' + sh.name, ['Garrison: ' + troopList(strongholdDefenders(s, sh, kind).troops) + '.', 'Held by: ' + holderLabelOf(s, sh.owner) + '.'], now);
+    beginReturn(s, m, sh.x, sh.y, now);
+    return;
+  }
+  if (m.kind === 'reinforce' || heldBySameAlliance(s, sh.owner, m.owner)) return arriveStrongholdReinforce(s, m, sh, now);
+  const def = strongholdDefenders(s, sh, kind);
+  const prevOwner = sh.owner;
+  const hero = marchHero(s, m.owner, m.heroId);
+  const hb = heroBonus(hero, s);
+  const ap = strongholdAttackPower(s, m.owner, m.troops, m.heroId, def.troops) * (0.92 + rand(s) * 0.16);
+  const dp = strongholdDefensePower(s, sh, kind) * (0.92 + rand(s) * 0.16);
+  const win = ap > dp;
+  const ratio = ap / Math.max(1, dp);
+  const atkFrac = win ? clamp(0.35 / Math.max(0.2, ratio), 0.03, 0.6) : clamp(0.45 + 0.2 / Math.max(0.2, ratio), 0.45, 0.9);
+  const defFrac = win ? clamp(0.5 * ratio, 0.3, 1) : clamp(0.3 * ratio, 0.05, 0.5);
+  const atkLoss = splitLosses(m.troops, atkFrac);
+  const defLoss = splitLosses(def.troops, defFrac);
+  const share = clamp(WOUNDED_SHARE - hb.woundReduce, 0.2, 0.9);
+  const al = applyLosses(s, home, m.troops, atkLoss, share);
+  const noun = kind === 'gate' ? 'Gate' : 'Watch-Tower';
+  const lines: string[] = [
+    `${townName(s, m.owner)} attacked ${holderLabelOf(s, prevOwner)} at ${sh.name}.`,
+    `Attack power ${Math.round(ap)} vs defense ${Math.round(dp)}${def.watch ? ' (local watch)' : ''}.`,
+  ];
+  if (win) {
+    if (prevOwner !== null && !def.watch) {
+      const dt = townOf(s, prevOwner);
+      if (dt) {
+        const back: Troops = {};
+        for (const u of UNIT_IDS) { const n = Math.floor(((sh.garrison[u] ?? 0) - (defLoss[u] ?? 0)) * 0.5); if (n > 0) back[u] = n; }
+        addTroops(dt.troops, back, 1);
+      }
+    }
+    sh.owner = m.owner;
+    sh.capturedAt = now;
+    sh.regenAt = null;
+    sh.scouted = false;
+    sh.garrison = {};
+    addTroops(sh.garrison, m.troops, 1);
+    m.troops = {};
+    lines.push(`Victory! ${townName(s, m.owner)} captured ${sh.name}.`);
+    if (kind === 'gate') {
+      const g = gateByIdSafe(s, sh.id);
+      if (g) lines.push(`Members of ${holderLabelOf(s, m.owner) === 'You' ? 'your alliance' : 'the holding alliance'} can now march between ${zoneLabelSafe(g.a)} and ${zoneLabelSafe(g.b)}.`);
+    } else lines.push('Each Palace Watch-Tower held grants the alliance +6% Palace Attack & Defense during the Siege Day.');
+    if (isPlayer(m.owner)) lines.push(`Your losses: ${troopList(atkLoss)} (${al.wounded} wounded).`);
+    if (isPlayer(m.owner) || isPlayer(prevOwner ?? '')) report(s, 'battle', `Captured: ${sh.name}`, lines, now, isPlayer(m.owner));
+    if (!isPlayer(m.owner)) progressBotHero(s, m.owner);
+  } else {
+    for (const u of UNIT_IDS) if (defLoss[u]) sh.garrison[u] = Math.max(0, (sh.garrison[u] ?? 0) - defLoss[u]!);
+    if (sh.owner === null && sh.regenAt === null) sh.regenAt = now + 10 * MIN;
+    lines.push(`${holderLabelOf(s, prevOwner)} held ${sh.name}.`);
+    lines.push(`Defenders lost: ${troopList(defLoss)}.`);
+    if (isPlayer(m.owner)) lines.push(`Your losses: ${troopList(atkLoss)} (${al.wounded} wounded).`);
+    if (isPlayer(m.owner) || isPlayer(prevOwner ?? '')) report(s, 'battle', `${noun} battle at ${sh.name}`, lines, now, isPlayer(prevOwner ?? ''));
+  }
+  beginReturn(s, m, sh.x, sh.y, now);
+}
+
+const gateByIdSafe = (s: GameState, id: string) => gatesOf(s).find((g) => g.id === id);
+const zoneLabelSafe = (z: number) => zoneLabel(z);
+
+export function recallStronghold(s: GameState, owner: string, id: string, now: number): string | null {
+  const f = strongholdById(s, id);
+  if (!f) return 'Not found.';
+  const sh = f.sh;
+  if (sh.owner !== owner) return 'Only the lord who stationed the garrison can recall it.';
+  if (kCount(sh.garrison) === 0) return 'No troops are stationed here.';
+  const home = townOf(s, owner);
+  if (!home) return 'No town.';
+  const troops = { ...sh.garrison };
+  sh.garrison = {};
+  s.marches.push({
+    id: uid(s, 'x'), owner, kind: 'reinforce', phase: 'returning', fromTownId: home.id, targetId: sh.id, targetType: f.kind,
+    sx: sh.x, sy: sh.y, tx: home.x, ty: home.y, departAt: now, arriveAt: now + travelMs(s, owner, dist(sh.x, sh.y, home.x, home.y), troops, undefined),
+    troops, heroId: null, cargo: zeroRes(), gatherStartAt: null, gatherDoneAt: null, label: 'Garrison returning',
+  });
+  return null;
+}
+
+/** Live capture outlook for a gate or Watch-Tower panel. */
+export function estimateStrongholdCapture(s: GameState, id: string, troops: Troops, heroId: HeroId | null) {
+  const f = strongholdById(s, id);
+  if (!f) return null;
+  const d = strongholdDefenders(s, f.sh, f.kind);
+  const ap = strongholdAttackPower(s, 'player', troops, heroId, d.troops);
+  const dp = strongholdDefensePower(s, f.sh, f.kind);
+  return { playerPower: ap, defenderPower: dp, winChance: fieldWinProbability(ap, dp), watch: d.watch, troops: d.troops };
+}
+
+/**
+ * Awake rival bots work toward capturing gates next to their zone and pushing into the Promised Land,
+ * and contest Palace Watch-Towers / the Grand Palace while the Sunday Siege is open.
+ * Called only from botAct, which only runs on an awake bot's login.
+ */
+function botConsiderKingdom(s: GameState, b: BotMind, now: number): boolean {
+  if (!s.kingdom) return false;
+  const t = townOf(s, b.id);
+  if (!t) return false;
+  if (rand(s) >= 0.35) return false;
+  const busy = s.marches.filter((m) => m.owner === b.id && m.phase !== 'returning').length + s.sieges.filter((g) => g.attacker === b.id).length;
+  if (busy >= marchSlots(s, b.id)) return false;
+  const send: Troops = {};
+  for (const u of UNIT_IDS) { const c = Math.floor((t.troops[u] ?? 0) * 0.6); if (c > 0) send[u] = c; }
+  if (troopCount(send) < 12) return false;
+  const heroId = botMarchHeroId(s, b.id);
+  const myZone = zoneAt(t.x, t.y);
+  const reach = reachableZones(s, b.id, myZone);
+  type Cand = { id: string; x: number; y: number; score: number; troops: Troops };
+  const cands: Cand[] = [];
+  for (const g of gatesOf(s)) {
+    if (heldBySameAlliance(s, g.owner, b.id)) continue;
+    if (!reach.has(g.a) && !reach.has(g.b)) continue;
+    const opens = (!reach.has(g.a) ? 1 : 0) + (!reach.has(g.b) ? 1 : 0);
+    if (opens === 0) continue;
+    const towardCenter = g.b === 8 || g.a === 8 ? 0.8 : 0;
+    cands.push({ id: g.id, x: g.x, y: g.y, score: 2 + opens + towardCenter + (g.owner === null ? 0.5 : 0), troops: strongholdDefenders(s, g, 'gate').troops });
+  }
+  const phase = palaceStatus(s, now).phase;
+  if (phase !== 'locked') {
+    for (const tw of s.kingdom.towers) {
+      if (heldBySameAlliance(s, tw.owner, b.id)) continue;
+      if (!reach.has(zoneAt(tw.x, tw.y))) continue;
+      cands.push({ id: tw.id, x: tw.x, y: tw.y, score: phase === 'vanguard' ? 5 : 2.5, troops: strongholdDefenders(s, tw, 'tower').troops });
+    }
+    const palace = landmarksOf(s).find((l) => l.id === GRAND_PALACE_ID);
+    if (palace && (phase === 'siege' || phase === 'final') && !heldBySameAlliance(s, palace.owner, b.id) && reach.has(zoneAt(palace.x, palace.y))) {
+      cands.push({ id: palace.id, x: palace.x, y: palace.y, score: 6, troops: landmarkDefenders(palace).troops });
+    }
+  }
+  cands.sort((a, c) => c.score - a.score);
+  for (const c of cands) {
+    const ap = captureAttackPower(s, b.id, send, heroId, c.troops);
+    const dp = Math.max(1, UNIT_IDS.reduce((a, u) => a + (c.troops[u] ?? 0) * UNITS[u].defense, 0));
+    if (ap < dp * 1.1) continue;
+    if (s.marches.some((m) => m.owner === b.id && m.targetId === c.id && m.phase === 'outbound')) continue;
+    return startMarch(s, b.id, { kind: 'capture', targetId: c.id, troops: send, heroId }, now) === null;
+  }
+  return false;
 }
 
 // Install alliance hooks once the engine module is fully initialised.

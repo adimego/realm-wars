@@ -1,6 +1,6 @@
 // Kingdom landmarks: capturable Shrines, Sanctums and the Sovereign Citadel, plus the realm-wide buffs they grant.
 // Pure TypeScript, no React. Must not import engine.ts (engine imports this module).
-import { MAP_W, MAP_H, footprintOnBlocked, minSpacing, MAP_EDGE_MARGIN, type MapPlaceKind } from '../config/world';
+import { MAP_W, MAP_H, ZONE_W, ZONE_H, footprintOnBlocked, minSpacing, MAP_EDGE_MARGIN, type MapPlaceKind } from '../config/world';
 import { UNIT_IDS, UNITS, type UnitId } from '../config/units';
 import type { GameState, Landmark, LandmarkKey, LandmarkTier, Troops } from './types';
 
@@ -56,7 +56,9 @@ export const LANDMARK_DEFS: LandmarkDef[] = [
   { key: 'wisdom', id: 'lm_wisdom', name: 'Shrine of Wisdom', tier: 'shrine', icon: '📖', buffText: '+12% Academy Research Speed', buffs: { research: 0.12 }, px: 1560, py: 1120, region: (x, y) => midBand(x, y) && x >= MAP_W / 2 && y >= MAP_H / 2 },
   { key: 'iron', id: 'lm_iron', name: 'Bastion of Iron', tier: 'sanctum', icon: '🏰', buffText: '+10% Army Defense & Garrison Defense', buffs: { armyDefense: 0.10, garrisonDefense: 0.10 }, px: 1000, py: 960, region: (x, y) => nearCentre(x, y) && x < MAP_W / 2 },
   { key: 'fury', id: 'lm_fury', name: 'Sanctum of Fury', tier: 'sanctum', icon: '🔥', buffText: '+10% Army Attack & Hunt Power', buffs: { armyAttack: 0.10, hunt: 0.10 }, px: 1420, py: 940, region: (x, y) => nearCentre(x, y) && x >= MAP_W / 2 },
-  { key: 'citadel', id: 'lm_citadel', name: 'The Sovereign Citadel', tier: 'citadel', icon: '👑', buffText: '+12% All Combat Stats, +10% March Speed, +15% Resource Production', buffs: { armyAttack: 0.12, armyDefense: 0.12, garrisonDefense: 0.12, hunt: 0.12, march: 0.10, production: 0.15 }, px: 1200, py: 900, region: (x, y) => nearCentre(x, y) },
+  { key: 'citadel', id: 'lm_citadel', name: 'The Grand Palace', tier: 'citadel', icon: '👑', buffText: '+20% All Combat Stats, +20% Resource Production, +15% Construction / Research / Training Speed, +15% March Speed, plus the weekly Monarch Chest', buffs: { armyAttack: 0.20, armyDefense: 0.20, garrisonDefense: 0.20, hunt: 0.20, march: 0.15, production: 0.20, build: 0.15, research: 0.15, train: 0.15 }, px: 1200, py: 900, region: (x, y) => nearCentre(x, y) },
+  { key: 'march', id: 'lm_march', name: 'Shrine of the March', tier: 'shrine', icon: '🐎', buffText: '+10% March Speed', buffs: { march: 0.10 }, px: 400, py: 900, region: () => true },
+  { key: 'plenty', id: 'lm_plenty', name: 'Shrine of Plenty', tier: 'shrine', icon: '🍇', buffText: '+10% Resource Production & Gathering Speed', buffs: { production: 0.10, gather: 0.10 }, px: 2000, py: 900, region: () => true },
 ];
 export const LANDMARK_BY_ID: Record<string, LandmarkDef> = Object.fromEntries(LANDMARK_DEFS.map((d) => [d.id, d]));
 export const LANDMARK_TIER_NAMES: Record<LandmarkTier, string> = { shrine: 'Shrine', sanctum: 'Sanctum', citadel: 'Citadel' };
@@ -103,10 +105,17 @@ export function troopsAttackPower(t: Troops): number {
 }
 
 // ---------- buffs ----------
+/** Set by the kingdom module: alliance key of a lord (palace buffs are shared by the alliance). */
+export let palaceAlliance: ((s: GameState, owner: string) => string | null) | null = null;
+export function setPalaceAlliance(fn: (s: GameState, owner: string) => string | null) { palaceAlliance = fn; }
 export function landmarkBuffs(s: GameState, owner: string): LandmarkBuffs {
   const out = noBuffs();
   for (const lm of landmarksOf(s)) {
-    if (lm.owner !== owner) continue;
+    if (lm.id === 'lm_citadel') {
+      // The Grand Palace benefits the whole alliance that holds it.
+      if (lm.owner === null) continue;
+      if (lm.owner !== owner && !(palaceAlliance && palaceAlliance(s, lm.owner) === palaceAlliance(s, owner))) continue;
+    } else if (lm.owner !== owner) continue;
     const b = landmarkDef(lm).buffs;
     for (const k of Object.keys(b) as (keyof LandmarkBuffs)[]) out[k] += b[k] ?? 0;
   }
@@ -131,7 +140,7 @@ function occupants(s: GameState, skip?: object): Occ[] {
 
 function landmarkFits(x: number, y: number, others: Occ[], spacingScale = 1): boolean {
   const edge = MAP_EDGE_MARGIN.other;
-  if (x < edge || y < edge || x > MAP_W - edge || y > MAP_H - edge) return false;
+  if (x < edge || y < edge || x > ZONE_W - edge || y > ZONE_H - edge) return false;
   if (footprintOnBlocked(x, y, 'other')) return false;
   for (const o of others) if (Math.hypot(o.x - x, o.y - y) < minSpacing('other', o.kind) * spacingScale) return false;
   return true;
@@ -142,7 +151,8 @@ function candidates(): { x: number; y: number }[] {
   if (!landmarkCandidates) {
     landmarkCandidates = [];
     const edge = MAP_EDGE_MARGIN.other;
-    for (let y = edge; y <= MAP_H - edge; y += 10) for (let x = edge; x <= MAP_W - edge; x += 10) {
+    // Before the kingdom is laid out, landmarks are placed on the original single-zone map.
+    for (let y = edge; y <= ZONE_H - edge; y += 20) for (let x = edge; x <= ZONE_W - edge; x += 20) {
       if (!footprintOnBlocked(x, y, 'other')) landmarkCandidates.push({ x, y });
     }
   }
@@ -206,6 +216,8 @@ function freshLandmark(def: LandmarkDef, x: number, y: number): Landmark {
  * if they sit on blocked terrain or overlap another entity. Used for new games and save migration.
  */
 export function ensureLandmarks(s: GameState): number {
+  // In the 9-zone kingdom the kingdom module owns landmark placement (1 per outer zone + the Grand Palace).
+  if (s.kingdom) return 0;
   if (!Array.isArray(s.towns) || !Array.isArray(s.nodes) || !Array.isArray(s.monsters)) return 0;
   if (!Array.isArray(s.landmarks)) s.landmarks = [];
   candidates(); // build the open-ground lattice once

@@ -373,7 +373,7 @@ describe('sieges', () => {
 describe('secret human-like bot behavior', () => {
   it('creates 7 bot rivals with the four personalities and hidden habits', () => {
     const s = fresh();
-    expect(s.bots.length).toBe(7);
+    expect(s.bots.length).toBe(28);
     const ps = new Set(s.bots.map((b) => b.personality));
     for (const p of ['steward', 'raider', 'castellan', 'claimant']) expect(ps.has(p as never)).toBe(true);
     for (const b of s.bots) {

@@ -1,3 +1,4 @@
+import { toPreKingdom } from './prekingdom';
 import { describe, it, expect } from 'vitest';
 import { newGame, tick, startMarch, playerTown, pickNextMonsterLevel, monsterLevelWeights, ensureProgressiveApexBosses, MIN } from '../src/game/sim/engine';
 import { loadGame, saveGame, type StorageLike } from '../src/game/save/save';
@@ -38,7 +39,11 @@ function distribution(p: HuntProgress, existing: Monster[] = easyMap(), n = 4000
 
 const mean = (d: Record<number, number>) => Object.entries(d).reduce((a, [k, v]) => a + Number(k) * v, 0);
 
+const homeZone = (e: { x: number; y: number }) => e.x >= 2400 && e.x < 4800 && e.y >= 3600;
+
 function hunt(s: GameState, mon: Monster) {
+  const pt = playerTown(s);
+  mon.x = pt.x + 240; mon.y = pt.y + 60; // hunt inside the player's zone (gates guard the others)
   playerTown(s).troops = { militia: 40000, archer: 40000 };
   s.energy = 100;
   const err = startMarch(s, 'player', { kind: 'hunt', targetId: mon.id, troops: { militia: 40000, archer: 40000 }, heroId: 'warrior' }, s.lastTick);
@@ -53,11 +58,11 @@ describe('monster levels scale with hunting progress', () => {
   it('fresh map is mostly Lv 1 with some Lv 2 and only the Tier 1 Apex Boss', () => {
     for (const seed of [1, 5, 42, 777]) {
       const s = newGame(T0, seed);
-      const levels = s.monsters.filter((m) => !m.boss).map((m) => m.level);
+      const levels = s.monsters.filter((m) => !m.boss && homeZone(m)).map((m) => m.level);
       expect(levels.filter((l) => l === 1).length).toBeGreaterThan(levels.length / 2);
       expect(Math.max(...levels)).toBeLessThanOrEqual(2);
-      expect(s.monsters.some((m) => m.level >= 6)).toBe(false);
-      expect(s.monsters.filter((m) => m.boss).map((m) => m.name)).toEqual(['Skarr the Skyfang']);
+      expect(s.monsters.some((m) => m.level >= 6 && homeZone(m))).toBe(false);
+      expect(s.monsters.filter((m) => m.boss && homeZone(m)).map((m) => m.name)).toEqual(['Skarr the Skyfang']);
     }
     const d = distribution(progressOf([]));
     expect(d[1]).toBeCloseTo(0.7, 1);
@@ -204,7 +209,7 @@ describe('monster levels scale with hunting progress', () => {
   });
 
   it('migrates saves without huntProgress and keeps their existing monsters and bosses', () => {
-    const s = newGame(T0, 21);
+    const s = toPreKingdom(newGame(T0, 21));
     // simulate a save from before this change: full three-tier map, no huntProgress, some past hunts
     const base = s.monsters[0];
     const extra: [string, number, boolean][] = [['dire_lion', 6, false], ['stone_golem', 9, false], ['apex_ironback', 10, true], ['emerald_wyvern', 11, false], ['crimson_dragon', 14, false], ['apex_cinderlord', 15, true]];
@@ -221,7 +226,8 @@ describe('monster levels scale with hunting progress', () => {
     expect(loaded.huntProgress).toBeTruthy();
     expect(loaded.huntProgress!.totalKills).toBe(6);
     expect(loaded.huntProgress!.highestDefeatedLevel).toBeGreaterThanOrEqual(1);
-    const after = loaded.monsters.map((m) => m.id + ':' + m.kind + ':' + m.level).sort();
+    const ids = new Set(before.map((x) => x.split(':')[0]));
+    const after = loaded.monsters.filter((m) => ids.has(m.id)).map((m) => m.id + ':' + m.kind + ':' + m.level).sort();
     expect(after).toEqual(before);
     // idempotent
     const again = loadGame(st, T0 + 2 * MIN).state;
@@ -233,8 +239,8 @@ describe('monster levels scale with hunting progress', () => {
     const st = memStorage();
     saveGame(st, s);
     const loaded = loadGame(st, T0 + MIN).state;
-    expect(loaded.monsters.length).toBe(7);
-    expect(loaded.monsters.every((m) => m.tier === 1)).toBe(true);
+    expect(loaded.monsters.length).toBe(48);
+    expect(loaded.monsters.filter(homeZone).every((m) => m.tier === 1)).toBe(true);
     expect(loaded.huntProgress).toEqual({ totalKills: 0, killsByLevel: {}, highestDefeatedLevel: 0 });
   });
 });

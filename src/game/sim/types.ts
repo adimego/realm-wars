@@ -120,7 +120,7 @@ export interface March {
   phase: MarchPhase;
   fromTownId: string;
   targetId: string;
-  targetType: 'node' | 'monster' | 'town' | 'landmark';
+  targetType: 'node' | 'monster' | 'town' | 'landmark' | 'gate' | 'tower';
   sx: number; sy: number; // start
   tx: number; ty: number; // end
   departAt: number;
@@ -271,7 +271,7 @@ export interface CityFeatures {
   trialDailyAt: number[];
 }
 
-export type LandmarkKey = 'harvest' | 'forge' | 'valor' | 'wisdom' | 'iron' | 'fury' | 'citadel';
+export type LandmarkKey = 'harvest' | 'forge' | 'valor' | 'wisdom' | 'iron' | 'fury' | 'citadel' | 'march' | 'plenty';
 export type LandmarkTier = 'shrine' | 'sanctum' | 'citadel';
 
 /** A capturable neutral landmark (Shrine, Sanctum or the Sovereign Citadel). */
@@ -293,7 +293,11 @@ export interface Landmark {
   scouted?: boolean;
 }
 
+import type { KingdomState } from './kingdom';
+
 export interface GameState {
+  /** 9-zone kingdom: gates, Palace Watch-Towers, rival AI alliances and the Grand Palace event (absent in older saves). */
+  kingdom?: KingdomState;
   /** AI alliance, diplomacy, allied garrisons and rallies (absent in saves made before alliances). */
   alliance?: AllianceState;
   /** Capturable landmarks (absent in saves made before kingdom landmarks). */

@@ -1,5 +1,5 @@
 import type { GameState } from '../sim/types';
-import { newGame, tick, sanitizeMapPlacement, migrateMonsterRoster, migrateResearchTree, migrateHuntProgress, ensureProgressiveApexBosses, migrateMonsterRoam, migrateHeroesGear, migrateLandmarks, migrateAlliances } from '../sim/engine';
+import { newGame, tick, sanitizeMapPlacement, migrateMonsterRoster, migrateResearchTree, migrateHuntProgress, ensureProgressiveApexBosses, migrateMonsterRoam, migrateHeroesGear, migrateLandmarks, migrateAlliances, migrateKingdom } from '../sim/engine';
 import { migrateTutorial } from '../sim/tutorial';
 import { migrateCityBuildings } from '../sim/city';
 import { migrateReportsSeen } from '../sim/reports';
@@ -53,6 +53,11 @@ export function loadGame(storage: StorageLike, now: number): { state: GameState;
   migrateLandmarks(s);
   // Saves made before AI alliances: add alliance, diplomacy, allied garrisons and rallies.
   migrateAlliances(s);
+  // Saves made before the 9-zone kingdom: move the realm into Southreach and lay out zones, gates, landmarks and the Grand Palace.
+  migrateKingdom(s, now);
+  // Anything the roster top-up placed before the kingdom existed is re-checked against the new layout.
+  sanitizeMapPlacement(s);
+  migrateHeroesGear(s);
   return { state: s, offlineMs, fresh: false };
 }
 

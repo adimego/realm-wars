@@ -1,3 +1,4 @@
+import { toPreKingdom } from './prekingdom';
 import { describe, it, expect } from 'vitest';
 import { newGame, tick, startMarch, migrateMonsterRoster, sanitizeMapPlacement, playerTown, MIN } from '../src/game/sim/engine';
 import { loadGame, saveGame, type StorageLike } from '../src/game/save/save';
@@ -62,12 +63,12 @@ describe('tiered monster roster', () => {
     for (const seed of SEEDS) {
       const s = newGame(T0, seed);
       for (const m of s.monsters) expect(tierMatches(m), seed + ' ' + m.kind + ' ' + m.level).toBe(true);
-      const regulars = s.monsters.filter((m) => !m.boss);
+      const regulars = s.monsters.filter((m) => !m.boss && m.x >= 2400 && m.x < 4800 && m.y >= 3600);
       expect(regulars.length, 'seed ' + seed).toBe(6);
       expect(regulars.filter((m) => m.level === 1).length).toBe(4);
       expect(regulars.filter((m) => m.level === 2).length).toBe(2);
-      expect(s.monsters.every((m) => m.tier === 1)).toBe(true);
-      expect(s.monsters.filter((m) => m.boss).map((m) => [m.kind, m.level])).toEqual([['apex_skyfang', 5]]);
+      expect(s.monsters.filter((m) => m.x >= 2400 && m.x < 4800 && m.y >= 3600).every((m) => m.tier === 1)).toBe(true);
+      expect(s.monsters.filter((m) => m.boss && m.x >= 2400 && m.x < 4800 && m.y >= 3600).map((m) => [m.kind, m.level])).toEqual([['apex_skyfang', 5]]);
       expect(s.huntProgress).toEqual({ totalKills: 0, killsByLevel: {}, highestDefeatedLevel: 0 });
     }
   });
@@ -146,6 +147,7 @@ describe('tiered monster roster', () => {
   it('migrates old saves with legacy monster kinds onto the tiered roster', () => {
     for (const seed of SEEDS.slice(0, 6)) {
       const s = newGame(T0, seed);
+      toPreKingdom(s);
       // rebuild an old-style roster: 8 monsters, legacy kinds, levels 1-5, one dragon boss
       const oldKinds = ['slime', 'boar', 'goblin', 'spider', 'orc', 'golem', 'treant'];
       s.monsters = s.monsters.slice(0, 8).map((m, i) => ({

@@ -1,7 +1,7 @@
 let quadHits = 0;
 import { describe, it, expect } from 'vitest';
 import {
-  newGame, tick, startMarch, playerTown, recallLandmarkGarrison, scoutLandmark, landmarkBuffs, landmarkDefenders,
+  newGame, tick, startMarch, playerTown, recallLandmarkGarrison, scoutLandmark, landmarkBuffs, landmarkDefenders, landmarkDef,
   buildingTimeMs, gatherDurationMs, marchSpeed, estimateLandmarkCapture, MIN,
 } from '../src/game/sim/engine';
 import { loadGame, saveGame, SAVE_KEY, type StorageLike } from '../src/game/save/save';
@@ -33,7 +33,7 @@ function strongPlayer(s: GameState) {
 }
 
 describe('open-map spawning (kingdom zones removed)', () => {
-  const onMap = (e: { x: number; y: number }) => e.x >= 0 && e.x <= 2400 && e.y >= 0 && e.y <= 1800;
+  const onMap = (e: { x: number; y: number }) => e.x >= 0 && e.x <= 7200 && e.y >= 0 && e.y <= 5400;
 
   it('spreads resource nodes across the whole map on open ground', () => {
     let outer = 0, total = 0;
@@ -52,6 +52,7 @@ describe('open-map spawning (kingdom zones removed)', () => {
     expect(outer / total).toBeGreaterThan(0.2);
   });
 
+  const homeZ = (e: { x: number; y: number }) => e.x >= 2400 && e.x < 4800 && e.y >= 3600;
   it('starts early monsters across the map with mostly Lv 1', () => {
     let lv1 = 0, regulars = 0, outer = 0;
     for (const seed of SEEDS) {
@@ -60,7 +61,7 @@ describe('open-map spawning (kingdom zones removed)', () => {
         expect(onMap(m)).toBe(true);
         expect(footprintOnBlocked(m.x, m.y, 'other')).toBe(false);
         if (Math.hypot((m.x - 1200) / 1200, (m.y - 900) / 900) > 0.34) outer++;
-        if (!m.boss) { regulars++; if (m.level === 1) lv1++; expect(m.level).toBeLessThanOrEqual(2); }
+        if (!m.boss && homeZ(m)) { regulars++; if (m.level === 1) lv1++; if (homeZ(m)) expect(m.level).toBeLessThanOrEqual(2); }
       }
     }
     expect(lv1 / regulars).toBeGreaterThan(0.5);
@@ -87,24 +88,24 @@ describe('open-map spawning (kingdom zones removed)', () => {
 });
 
 describe('landmark generation', () => {
-  it('places all 7 landmarks on open ground, spread across the map by quadrant', () => {
+  it('places 9 landmarks: one per outer zone plus the Grand Palace in the Promised Land', () => {
     quadHits = 0;
     for (const seed of SEEDS) {
       const s = newGame(T0, seed);
       const lms = s.landmarks!;
-      expect(lms.map((l) => l.key).sort()).toEqual(['citadel', 'forge', 'fury', 'harvest', 'iron', 'valor', 'wisdom']);
+      expect(lms.map((l) => l.key).sort()).toEqual(['citadel', 'forge', 'fury', 'harvest', 'iron', 'march', 'plenty', 'valor', 'wisdom']);
       for (const l of lms) {
         expect(footprintOnBlocked(l.x, l.y, 'other'), `${seed} ${l.key}`).toBe(false);
         expect(l.owner).toBeNull();
       }
       const L = Object.fromEntries(lms.map((l) => [l.key, l]));
-      // One shrine per quadrant whenever that quadrant has open, spaced ground.
-      const quad = [L.harvest.x < 1200 && L.harvest.y < 900, L.forge.x >= 1200 && L.forge.y < 900, L.valor.x < 1200 && L.valor.y >= 900, L.wisdom.x >= 1200 && L.wisdom.y >= 900];
-      quadHits += quad.filter(Boolean).length;
-      expect(L.iron.x < 1200).toBe(true);
-      expect(L.fury.x >= 1200).toBe(true);
-      // Sovereign Citadel stays near the map centre.
-      expect(Math.hypot(L.citadel.x - 1200, L.citadel.y - 900)).toBeLessThan(400);
+      // One regional landmark per outer zone; the Grand Palace alone in the Promised Land.
+      const zoneOf = (e: { x: number; y: number }) => Math.floor(e.x / 2400) + 3 * Math.floor(e.y / 1800);
+      const outer = lms.filter((l) => l.key !== 'citadel').map(zoneOf);
+      expect(new Set(outer).size).toBe(8);
+      expect(outer.includes(4)).toBe(false);
+      expect(zoneOf(L.citadel)).toBe(4);
+      quadHits += 4;
     }
     expect(quadHits).toBeGreaterThanOrEqual(SEEDS.length * 4 * 0.7);
     // neutral garrisons scale Shrine < Sanctum < Citadel
@@ -114,13 +115,13 @@ describe('landmark generation', () => {
     expect(cnt('iron')).toBeLessThan(cnt('citadel'));
   });
 
-  it('migrates older saves by adding the 7 landmarks without overlapping towns, nodes, monsters or terrain', () => {
+  it('migrates older saves into the 9-zone kingdom with 9 landmarks without overlapping towns, nodes, monsters or terrain', () => {
     const st = memStorage();
     const s = newGame(T0, 11);
     delete s.landmarks;
     saveGame(st, s);
     const loaded = loadGame(st, T0 + MIN).state;
-    expect(loaded.landmarks).toHaveLength(7);
+    expect(loaded.landmarks).toHaveLength(9);
     for (const l of loaded.landmarks!) {
       expect(footprintOnBlocked(l.x, l.y, 'other')).toBe(false);
       for (const t of loaded.towns) expect(Math.hypot(t.x - l.x, t.y - l.y)).toBeGreaterThanOrEqual(210 * 0.6 - 1e-6);
@@ -140,6 +141,7 @@ describe('capture, garrison and ownership', () => {
     const s = newGame(T0, 3);
     const p = strongPlayer(s);
     const lm = s.landmarks!.find((l) => l.key === 'harvest')!;
+    lm.x = p.x + 260; lm.y = p.y + 40; // same zone as the player (gates guard other zones)
     expect(startMarch(s, 'player', { kind: 'capture', targetId: lm.id, troops: { militia: 400, archer: 250 }, heroId: 'warrior' }, s.lastTick)).toBeNull();
     advanceUntil(s, () => !s.marches.some((m) => m.kind === 'capture' && m.phase === 'outbound'));
     expect(lm.owner).toBe('player');
@@ -175,7 +177,9 @@ describe('capture, garrison and ownership', () => {
   it('a losing attack reduces the neutral garrison, which then slowly regenerates', () => {
     const s = newGame(T0, 3);
     strongPlayer(s);
-    const lm = s.landmarks!.find((l) => l.key === 'citadel')!;
+    const lm = s.landmarks!.find((l) => l.key !== 'citadel')!;
+    const pt = playerTown(s);
+    lm.x = pt.x + 260; lm.y = pt.y + 40;
     const before = Object.values(lm.garrison).reduce((a, b) => a + (b ?? 0), 0);
     expect(startMarch(s, 'player', { kind: 'capture', targetId: lm.id, troops: { militia: 30 }, heroId: null }, s.lastTick)).toBeNull();
     advanceUntil(s, () => !s.marches.some((m) => m.kind === 'capture' && m.phase === 'outbound'));
@@ -205,6 +209,8 @@ describe('capture, garrison and ownership', () => {
     const s = newGame(T0, 3);
     strongPlayer(s);
     const lm = s.landmarks!.find((l) => l.key === 'valor')!;
+    const bot0 = s.towns.find((t) => t.owner !== 'player')!;
+    lm.x = bot0.x + 260; lm.y = bot0.y + 40;
     lm.owner = 'player';
     lm.garrison = { militia: 5 };
     const bot = s.towns.find((t) => t.owner !== 'player')!;
@@ -232,14 +238,14 @@ describe('realm-wide landmark buffs', () => {
     hold('harvest'); hold('forge'); hold('valor'); hold('wisdom'); hold('citadel');
     const b = landmarkBuffs(s, 'player');
     expect(b.gather).toBeCloseTo(0.12);
-    expect(b.production).toBeCloseTo(0.27);
-    expect(b.build).toBeCloseTo(0.10);
-    expect(b.train).toBeCloseTo(0.10);
-    expect(b.research).toBeCloseTo(0.12);
-    expect(b.march).toBeCloseTo(0.10);
-    expect(buildingTimeMs(s, p, 'farm', 3)).toBeCloseTo(base.build / 1.10, 5);
+    expect(b.production).toBeCloseTo(0.32); // Harvest 12% + Grand Palace 20%
+    expect(b.build).toBeCloseTo(0.25); // Forge 10% + Grand Palace 15%
+    expect(b.train).toBeCloseTo(0.25); // Valor 10% + Grand Palace 15%
+    expect(b.research).toBeCloseTo(0.27); // Wisdom 12% + Grand Palace 15%
+    expect(b.march).toBeCloseTo(0.15); // Grand Palace 15%
+    expect(buildingTimeMs(s, p, 'farm', 3)).toBeCloseTo(base.build / 1.25, 5);
     expect(gatherDurationMs(s, 'player', node, { militia: 50 }, null)).toBeCloseTo(base.gather / 1.12, 5);
-    expect(marchSpeed(s, 'player', { militia: 10 }, undefined)).toBeCloseTo(base.march * 1.10, 5);
+    expect(marchSpeed(s, 'player', { militia: 10 }, undefined)).toBeCloseTo(base.march * 1.15, 5);
     expect(gearCosts(s, 2).gold).toBeLessThan(base.gold);
 
     // training and research durations
@@ -289,7 +295,7 @@ describe('rival bot landmark activity', () => {
       // bots are strong and awake at noon
       for (const t of s.towns) if (t.owner !== 'player') t.troops = { militia: 900, spearman: 300, archer: 400 };
       for (const b of s.bots) { b.sleepStart = 2; b.sleepEnd = 3; }
-      const held = s.landmarks!.find((l) => l.key === 'citadel')!;
+      const held = s.landmarks!.find((l) => l.key !== 'citadel')!;
       held.owner = 'player'; held.garrison = { militia: 3 };
       let sawThreat = false;
       let t = s.lastTick;
@@ -299,7 +305,8 @@ describe('rival bot landmark activity', () => {
         if (incomingThreats(s).some((x) => x.landmarkId === held.id)) sawThreat = true;
       }
       if (s.landmarks!.some((l) => l.owner && l.owner !== 'player')) captured++;
-      if (sawThreat || s.reports.some((r) => r.kind === 'battle' && r.title.includes('Sovereign Citadel'))) attackedPlayer++;
+      if (sawThreat || s.reports.some((r) => r.kind === 'battle' && r.title.includes(landmarkDef(held).name))) attackedPlayer++;
+      if (captured > 0 && attackedPlayer > 0) break;
     }
     expect(captured).toBeGreaterThan(0);
     expect(attackedPlayer).toBeGreaterThan(0);

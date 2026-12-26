@@ -12,7 +12,7 @@ export const PLAYER_CASTLE_ART = 'map/castle.webp';
 export const RIVAL_CASTLE_ART = 'map/rival.webp';
 
 /** Painted isometric landmark sprites (transparent WebP), keyed by landmark key. */
-export const LANDMARK_ART: Record<'harvest' | 'forge' | 'valor' | 'wisdom' | 'iron' | 'fury' | 'citadel', string> = {
+export const LANDMARK_ART: Record<'harvest' | 'forge' | 'valor' | 'wisdom' | 'iron' | 'fury' | 'citadel' | 'march' | 'plenty', string> = {
   harvest: 'map/landmarks/shrine_harvest.webp',
   forge: 'map/landmarks/shrine_forge.webp',
   valor: 'map/landmarks/shrine_valor.webp',
@@ -20,6 +20,8 @@ export const LANDMARK_ART: Record<'harvest' | 'forge' | 'valor' | 'wisdom' | 'ir
   iron: 'map/landmarks/sanctum_iron.webp',
   fury: 'map/landmarks/sanctum_fury.webp',
   citadel: 'map/landmarks/citadel.webp',
+  march: 'map/landmarks/sanctum_iron.webp',
+  plenty: 'map/landmarks/shrine_harvest.webp',
 };
 
 /** Sprite for a map monster: its saved art if it is on the tiered roster, else mapped from older kinds. */
