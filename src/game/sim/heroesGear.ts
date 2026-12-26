@@ -70,7 +70,26 @@ export function upgradeHeroSkill(s: GameState, heroId: HeroId, skillId: string):
 export type BonusMap = Partial<Record<SkillEffect | 'carry' | 'garrison', number>>;
 
 /** All skill + gear stat bonuses of a hero (player or rival). */
-export function heroStatBonuses(h: { id?: HeroId; archetype?: HeroId; skills?: Record<string, number>; gear: Partial<Record<GearSlot, number>> }): BonusMap {
+const heroBonusCache = new WeakMap<object, { stamp: number; arch: HeroId; bonus: BonusMap }>();
+function heroBonusStamp(h: { level?: number; skills?: Record<string, number>; gear?: Partial<Record<GearSlot, number>> }): number {
+  let st = (h.level ?? 0) + 1;
+  if (h.skills) for (const k in h.skills) st = st * 17 + h.skills[k] + k.length;
+  if (h.gear) for (const k in h.gear) st = st * 13 + (h.gear[k as GearSlot] ?? 0) + k.length;
+  return st;
+}
+
+/** All skill + gear stat bonuses of a hero (player or rival). Cached until the hero's level, skills or gear change. */
+export function heroStatBonuses(h: { id?: HeroId; archetype?: HeroId; level?: number; skills?: Record<string, number>; gear: Partial<Record<GearSlot, number>> }): BonusMap {
+  const arch = (h.archetype ?? h.id)!;
+  const stamp = heroBonusStamp(h);
+  const hit = heroBonusCache.get(h);
+  if (hit && hit.stamp === stamp && hit.arch === arch) return hit.bonus;
+  const bonus = computeHeroStatBonuses(h);
+  heroBonusCache.set(h, { stamp, arch, bonus });
+  return bonus;
+}
+
+function computeHeroStatBonuses(h: { id?: HeroId; archetype?: HeroId; skills?: Record<string, number>; gear: Partial<Record<GearSlot, number>> }): BonusMap {
   const arch = (h.archetype ?? h.id)!;
   const out: BonusMap = {};
   const add = (k: keyof BonusMap, v: number) => { out[k] = (out[k] ?? 0) + v; };

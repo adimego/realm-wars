@@ -16,7 +16,7 @@ import type { GameState, Town, Res, Troops, March, MarchKind, Hero, Report, BotM
 import { migrateHeroesGear, heroStatBonuses, classBonusOf, skillLevel, cityHeroBonus, homeGarrisonBonus, botHeroOf, progressBotHero, botHeroSummary, emptyGear, type BonusMap } from './heroesGear';
 import { HERO_SKILLS, SLOT_STATS } from '../config/heroSkills';
 import type { ResearchLevels as RL } from '../config/research';
-import { ensureLandmarks, landmarkBuffs, landmarkDef, landmarkDefenders, landmarksOf, troopCountOf, NEUTRAL_REGEN_MIN, LANDMARK_DEFS } from './landmarks';
+import { landmarkBuffs, landmarkDef, landmarkDefenders, landmarksOf, troopCountOf, NEUTRAL_REGEN_MIN, LANDMARK_DEFS } from './landmarks';
 import type { Landmark, BattleDetail, BattleHeroImpact } from './types';
 import { casualtyRows, counterSwingText, spreadWounded } from './battleDetail';
 import {
@@ -491,8 +491,7 @@ export function newGame(now: number, seed = Math.floor(Math.random() * 1e9)): Ga
     m.roamAt = now + Math.round((15 + 15 * frac) * MIN);
   });
   ensureTierSpread(s);
-  // Landmarks go down after nodes and monsters so they take open ground between them.
-  ensureLandmarks(s);
+  // Landmarks are placed by the kingdom layout below (1 per outer zone + the Grand Palace).
   legacyZoneOnly = false;
   // Lay out the 9-zone kingdom: the starting realm moves into Southreach, gates, landmarks and rival zones are added.
   ensureKingdom(s, now);
@@ -2175,18 +2174,137 @@ function completeQueues(s: GameState, t: Town, now: number) {
 
 
 
+
+interface ProdCache {
+  mult: number; heroStamp: number; busy: number;
+  lmOwners: (string | null)[]; members: string[] | undefined; memLen: number; aiLens: number[];
+  rates: number[]; upkeep: number; cap: number;
+  b: number[]; r: number[]; siege: string | null; troopsSig: number;
+}
+const prodCache = new WeakMap<Town, ProdCache>();
+let prodStep = 0;
+const PROD_BUILDINGS: BuildingId[] = RES_KEYS.map((k) => PRODUCER_OF[k]).filter((b): b is BuildingId => !!b);
+const PROD_RESEARCH = ['farming', 'forestry', 'masonry'] as const;
+const rlvlOf = (t: Town, r: (typeof PROD_RESEARCH)[number]) => Math.max(0, Math.floor((t.research as Record<string, number> | undefined)?.[r] ?? 0));
+
+const botHeroIndex = new WeakMap<GameState, { list: BotHero[] | undefined; len: number; map: Map<string, BotHero> }>();
+function botHeroLookup(s: GameState, owner: string): BotHero | undefined {
+  const list = s.botHeroes;
+  let idx = botHeroIndex.get(s);
+  if (!idx || idx.list !== list || idx.len !== (list?.length ?? 0)) {
+    const map = new Map<string, BotHero>();
+    if (list) for (const bh of list) map.set(bh.owner, bh);
+    idx = { list, len: list?.length ?? 0, map };
+    botHeroIndex.set(s, idx);
+  }
+  return idx.map.get(owner);
+}
+
+let busyStep = -1;
+let busyState: GameState | null = null;
+const busyCounts = new Map<string, number>();
+/** Heroes of `owner` that are marching or sieging, counted once per time step. */
+function busyHeroCount(s: GameState, owner: string): number {
+  if (busyStep !== prodStep || busyState !== s) {
+    busyStep = prodStep; busyState = s;
+    busyCounts.clear();
+    const ms = s.marches;
+    for (let i = 0; i < ms.length; i++) if (ms[i].heroId) busyCounts.set(ms[i].owner, (busyCounts.get(ms[i].owner) ?? 0) + 1);
+    const gs = s.sieges;
+    for (let i = 0; i < gs.length; i++) if (gs[i].heroId) busyCounts.set(gs[i].attacker, (busyCounts.get(gs[i].attacker) ?? 0) + 1);
+  }
+  return busyCounts.get(owner) ?? 0;
+}
+
+let lmStep = -1;
+let lmState: GameState | null = null;
+let lmVersion = 0;
+let lmSnap: { owners: (string | null)[]; members: string[] | undefined; memLen: number; aiLens: number[] } = { owners: [], members: undefined, memLen: -1, aiLens: [] };
+/** True if landmark holders and alliance membership are unchanged since this town last refreshed its multiplier. */
+function landmarkDepsSame(s: GameState, c: ProdCache): boolean {
+  if (lmStep !== prodStep || lmState !== s) {
+    lmStep = prodStep; lmState = s;
+    let same = true;
+    const lms = s.landmarks;
+    const n = lms?.length ?? 0;
+    if (n !== lmSnap.owners.length) same = false;
+    else if (lms) for (let i = 0; i < n; i++) if (lms[i].owner !== lmSnap.owners[i]) { same = false; break; }
+    const members = s.alliance?.members;
+    if (members !== lmSnap.members || (members?.length ?? 0) !== lmSnap.memLen) same = false;
+    if (same && s.kingdom) {
+      const ais = s.kingdom.aiAlliances;
+      if (ais.length !== lmSnap.aiLens.length) same = false;
+      else for (let i = 0; i < ais.length; i++) if (ais[i].members.length !== lmSnap.aiLens[i]) { same = false; break; }
+    }
+    if (!same) {
+      lmVersion++;
+      lmSnap = { owners: lms ? lms.map((l) => l.owner) : [], members, memLen: members?.length ?? 0, aiLens: s.kingdom ? s.kingdom.aiAlliances.map((a) => a.members.length) : [] };
+    }
+  }
+  return (c as ProdCache & { lmVer?: number }).lmVer === lmVersion;
+}
+
 function produce(s: GameState, t: Town, dtMs: number) {
   const hours = (dtMs / 3_600_000) * s.speed; // game hours
-  const cap = storageCap(t);
-  const heroProd = (1 + cityHeroBonus(s, t.owner).production) * (1 + landmarkBuffs(s, t.owner).production);
-  for (const k of RES_KEYS) {
-    const add = productionPerHour(t, k) * heroProd * hours;
+  let c = prodCache.get(t);
+  if (!c) {
+    c = { mult: 1, heroStamp: NaN, busy: -1, lmOwners: [], members: undefined, memLen: -1, aiLens: [], rates: [0, 0, 0, 0], upkeep: 0, cap: 0, b: [], r: [], siege: null, troopsSig: NaN };
+    prodCache.set(t, c);
+  }
+  // Hero + landmark multiplier: recompute only when heroes, marching heroes, landmark holders or alliances change.
+  let heroStamp = 0;
+  if (t.owner === 'player') {
+    const hs = s.heroes;
+    for (let i = 0; i < hs.length; i++) {
+      const h = hs[i];
+      heroStamp = heroStamp * 31 + (h.unlocked ? 1 : 0) + h.level;
+      const sk = h.skills; if (sk) for (const k in sk) heroStamp = heroStamp * 7 + sk[k];
+      const gr = h.gear; if (gr) for (const k in gr) heroStamp = heroStamp * 5 + (gr[k as GearSlot] ?? 0);
+    }
+  } else if (s.botHeroes) {
+    const bh = botHeroLookup(s, t.owner);
+    if (bh) {
+      heroStamp = bh.level;
+      for (const k in bh.skills) heroStamp = heroStamp * 7 + bh.skills[k];
+      for (const k in bh.gear) heroStamp = heroStamp * 5 + (bh.gear[k as GearSlot] ?? 0);
+    }
+  }
+  const busy = busyHeroCount(s, t.owner);
+  const lmSame = landmarkDepsSame(s, c);
+  if (c.heroStamp !== heroStamp || c.busy !== busy || !lmSame) {
+    c.mult = (1 + cityHeroBonus(s, t.owner).production) * (1 + landmarkBuffs(s, t.owner).production);
+    c.heroStamp = heroStamp; c.busy = busy;
+    (c as ProdCache & { lmVer?: number }).lmVer = lmVersion;
+  }
+  // Base rates, storage cap and upkeep: recompute only when buildings, research, siege state or troops change.
+  let dirty = c.b.length !== PROD_BUILDINGS.length + 1;
+  if (!dirty) {
+    for (let i = 0; i < PROD_BUILDINGS.length; i++) if (c.b[i] !== t.buildings[PROD_BUILDINGS[i]]) { dirty = true; break; }
+    if (c.b[PROD_BUILDINGS.length] !== t.buildings.castle) dirty = true;
+  }
+  if (!dirty) for (let i = 0; i < PROD_RESEARCH.length; i++) if (c.r[i] !== rlvlOf(t, PROD_RESEARCH[i])) { dirty = true; break; }
+  if (!dirty && c.siege !== t.siegeId) dirty = true;
+  let troopsSig = 0;
+  for (const u of UNIT_IDS) troopsSig = troopsSig * 1000003 + (t.troops[u] ?? 0);
+  if (dirty || c.troopsSig !== troopsSig) {
+    for (let i = 0; i < RES_KEYS.length; i++) c.rates[i] = productionPerHour(t, RES_KEYS[i]);
+    c.cap = storageCap(t);
+    let upkeep = 0;
+    for (const u of UNIT_IDS) upkeep += (t.troops[u] ?? 0) * UNITS[u].foodUpkeepPerHour;
+    c.upkeep = upkeep;
+    c.b = PROD_BUILDINGS.map((b) => t.buildings[b]);
+    c.b.push(t.buildings.castle);
+    c.r = PROD_RESEARCH.map((r) => rlvlOf(t, r));
+    c.siege = t.siegeId;
+    c.troopsSig = troopsSig;
+  }
+  const cap = c.cap;
+  for (let i = 0; i < RES_KEYS.length; i++) {
+    const k = RES_KEYS[i];
+    const add = c.rates[i] * c.mult * hours;
     if (t.resources[k] < cap) t.resources[k] = Math.min(cap, t.resources[k] + add);
   }
-  // upkeep
-  let upkeep = 0;
-  for (const u of UNIT_IDS) upkeep += (t.troops[u] ?? 0) * UNITS[u].foodUpkeepPerHour;
-  t.resources.food = Math.max(0, t.resources.food - upkeep * hours * 0.25);
+  t.resources.food = Math.max(0, t.resources.food - c.upkeep * hours * 0.25);
 }
 
 function nextEventTime(s: GameState, from: number, to: number): number {
@@ -2319,6 +2437,7 @@ export function tick(s: GameState, now: number): void {
     nt = Math.min(nt, t + 10 * MIN, now);
     if (nt <= t) nt = Math.min(now, t + 1000);
     const dt = nt - t;
+    prodStep++;
     for (const town of s.towns) produce(s, town, dt);
     // energy regen
     const emax = energyMax(s);

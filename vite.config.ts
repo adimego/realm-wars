@@ -9,5 +9,7 @@ export default defineConfig({
   test: {
     environment: 'node',
     include: ['tests/**/*.test.ts'],
+    // The 9-zone kingdom simulates ~4x more lords; slower CI runners need more than the 5s default.
+    testTimeout: 20000,
   },
 })

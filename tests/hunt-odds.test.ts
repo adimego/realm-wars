@@ -42,7 +42,11 @@ function simulate(base: GameState, mon: Monster, troops: Troops, heroId: HeroId 
     march.heroId = null;
   }
   let t = s.lastTick;
-  for (let i = 0; i < 3000 && s.marches.some((x) => x.owner === 'player' && x.kind === 'hunt' && x.phase === 'outbound'); i++) { t += 15_000; tick(s, t); }
+  for (let i = 0; i < 3000 && s.marches.some((x) => x.owner === 'player' && x.kind === 'hunt' && x.phase === 'outbound'); i++) {
+    const hunt = s.marches.find((x) => x.owner === 'player' && x.kind === 'hunt' && x.phase === 'outbound')!;
+    t = Math.max(t + 15_000, hunt.arriveAt);
+    tick(s, t);
+  }
   const rep = s.reports.slice(before).find((r) => /^(Victory|Defeat): /.test(r.title)) ?? s.reports.find((r) => /^(Victory|Defeat): /.test(r.title));
   expect(rep, 'hunt report').toBeTruthy();
   return rep!.title.startsWith('Victory');
