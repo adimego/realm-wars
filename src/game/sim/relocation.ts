@@ -1,0 +1,186 @@
+// Castle Relocation & Forward Staging.
+// Free (no items, no paywall): move your castle to an open spot in your current zone, or into a higher zone
+// your alliance has opened by holding the connecting gates. A 4 game-hour cooldown applies.
+import type { GameState, Town } from './types';
+import {
+  MAP_W, MAP_H, MAP_EDGE_MARGIN, MAP_SPACING, footprintOnBlocked, footprintInWater, inStreamWater, isWaterAt, inBarrierCorridor,
+  type MapPlaceKind,
+} from '../config/world';
+import { STANDARD_SPEED } from '../config/world';
+import {
+  zoneAt, zoneLabel, zoneById, reachableZones, crossZoneBlock, gatesOf, towersOf, openSpotNear, zoneBounds,
+} from './kingdom';
+import { landmarksOf } from './landmarks';
+
+const MIN = 60_000;
+/** Relocation cooldown in game minutes (4 game hours = 12 real minutes at Standard speed). */
+export const RELOCATION_COOLDOWN_GAME_MIN = 240;
+
+export function relocationCooldownMs(s: GameState): number {
+  return (RELOCATION_COOLDOWN_GAME_MIN / Math.max(1, s.speed || STANDARD_SPEED)) * MIN;
+}
+
+/** Milliseconds until `owner` may relocate again (0 = ready). */
+export function relocationCooldownLeft(s: GameState, owner: string, now: number): number {
+  const t = s.towns.find((x) => x.owner === owner);
+  if (!t || typeof t.lastRelocatedAt !== 'number') return 0;
+  return Math.max(0, t.lastRelocatedAt + relocationCooldownMs(s) - now);
+}
+
+function fmtLeft(ms: number): string {
+  const total = Math.ceil(ms / 1000);
+  const h = Math.floor(total / 3600), m = Math.floor((total % 3600) / 60), sec = total % 60;
+  if (h > 0) return h + 'h ' + m + 'm';
+  if (m > 0) return m + 'm ' + sec + 's';
+  return sec + 's';
+}
+
+/** Why `owner` cannot relocate right now regardless of destination, or null if relocation is available. */
+export function relocationBlockReason(s: GameState, owner: string, now: number): string | null {
+  const t = s.towns.find((x) => x.owner === owner);
+  if (!t) return 'Castle not found.';
+  if (t.siegeId && s.sieges.some((g) => g.id === t.siegeId)) return 'Your castle is under siege — it cannot be relocated during a siege.';
+  if (s.sieges.some((g) => g.attacker === owner)) return 'Your army is besieging an enemy castle — wait for the siege to end.';
+  const out = s.marches.filter((m) => m.owner === owner);
+  if (out.length) {
+    const gathering = out.some((m) => m.phase === 'gathering');
+    return gathering && out.every((m) => m.phase === 'gathering')
+      ? 'Your gatherers are still out — recall them or wait for them to return before relocating.'
+      : 'Your armies are still in the field — recall them or wait for them to return before relocating.';
+  }
+  if (owner === 'player' && s.alliance?.rallies?.some((r) => r.phase === 'prep')) return 'A rally is gathering at your castle — wait for it to depart and return.';
+  // Allied contingents riding to join a rally at the player's castle.
+  if (owner === 'player' && s.marches.some((m) => m.allianceRole === 'rallyJoin' && m.phase !== 'returning')) return 'Allies are riding to join your rally — wait for the rally to finish.';
+  const left = relocationCooldownLeft(s, owner, now);
+  if (left > 0) return 'Relocation cooldown: ready in ' + fmtLeft(left) + '.';
+  return null;
+}
+
+export type RelocateCheck = { ok: true; zone: number } | { ok: false; reason: string };
+
+interface Occ { x: number; y: number; kind: MapPlaceKind; what: string }
+
+function occupantsExcept(s: GameState, townId: string): Occ[] {
+  const out: Occ[] = [];
+  for (const t of s.towns) if (t.id !== townId) out.push({ x: t.x, y: t.y, kind: 'castle', what: 'another castle' });
+  for (const n of s.nodes) if (n.respawnAt === null) out.push({ x: n.x, y: n.y, kind: 'other', what: 'a resource node' });
+  for (const m of s.monsters) if (m.alive) out.push({ x: m.x, y: m.y, kind: 'other', what: 'a monster' });
+  for (const l of landmarksOf(s)) out.push({ x: l.x, y: l.y, kind: 'other', what: 'a landmark' });
+  for (const g of gatesOf(s)) out.push({ x: g.x, y: g.y, kind: 'other', what: 'a gate' });
+  for (const t of towersOf(s)) out.push({ x: t.x, y: t.y, kind: 'other', what: 'a Watch-Tower' });
+  return out;
+}
+
+/** Terrain-only reason a castle cannot stand at (x, y), or null. */
+export function relocationTerrainReason(x: number, y: number): string | null {
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return 'Pick a spot on the map.';
+  const e = MAP_EDGE_MARGIN.castle;
+  if (x < e || y < e || x > MAP_W - e || y > MAP_H - e) return 'Too close to the edge of the kingdom.';
+  if (isWaterAt(x, y) || inStreamWater(x, y) || footprintInWater(x, y, 'castle')) return 'Castles cannot be placed in water.';
+  if (footprintOnBlocked(x, y, 'castle')) {
+    if (inBarrierCorridor(x, y)) return 'That spot is on a zone barrier or the regal walls.';
+    return 'That spot is blocked by terrain, a barrier, or the Grand Palace plaza.';
+  }
+  return null;
+}
+
+/** Full validation for relocating `owner`'s castle to (x, y). */
+export function canRelocateTo(s: GameState, owner: string, x: number, y: number, now: number): RelocateCheck {
+  const why = relocationBlockReason(s, owner, now);
+  if (why) return { ok: false, reason: why };
+  const t = s.towns.find((o) => o.owner === owner)!;
+  const terr = relocationTerrainReason(x, y);
+  if (terr) return { ok: false, reason: terr };
+  const zone = zoneAt(x, y);
+  if (s.kingdom) {
+    const from = zoneAt(t.x, t.y);
+    if (zone !== from && !reachableZones(s, owner, from).has(zone)) {
+      const blk = crossZoneBlock(s, owner, x, y);
+      return { ok: false, reason: blk ? blk.message.replace('closed to your troops', 'closed to your castle') : zoneLabel(zone) + ' is closed: your alliance must hold the connecting gate.' };
+    }
+  }
+  if (Math.hypot(t.x - x, t.y - y) < 40) return { ok: false, reason: 'Your castle already stands here.' };
+  for (const o of occupantsExcept(s, t.id)) {
+    const need = o.kind === 'castle' ? MAP_SPACING.castleCastle : MAP_SPACING.castleOther;
+    if (Math.hypot(o.x - x, o.y - y) < need) return { ok: false, reason: 'Too close to ' + o.what + ' — pick a more open spot.' };
+  }
+  return { ok: true, zone };
+}
+
+/** Zones `owner` may relocate into right now (current zone first), ignoring cooldowns. */
+export function relocationZones(s: GameState, owner: string): number[] {
+  const t = s.towns.find((o) => o.owner === owner);
+  if (!t) return [];
+  const from = zoneAt(t.x, t.y);
+  if (!s.kingdom) return [from];
+  return [...reachableZones(s, owner, from)];
+}
+
+function retargetMarches(s: GameState, t: Town, ox: number, oy: number) {
+  for (const m of s.marches) {
+    if (m.targetId === t.id && m.phase !== 'returning') { m.tx = t.x; m.ty = t.y; }
+    if (m.phase === 'returning' && m.fromTownId === t.id && m.tx === ox && m.ty === oy) { m.tx = t.x; m.ty = t.y; }
+  }
+}
+
+export function relocateTown(s: GameState, owner: string, x: number, y: number, now: number): { ok: true } | { ok: false; reason: string } {
+  const chk = canRelocateTo(s, owner, x, y, now);
+  if (!chk.ok) return chk;
+  const t = s.towns.find((o) => o.owner === owner)!;
+  const ox = t.x, oy = t.y;
+  const fromZone = zoneAt(ox, oy);
+  t.x = Math.round(x); t.y = Math.round(y);
+  t.lastRelocatedAt = now;
+  retargetMarches(s, t, ox, oy);
+  if (owner === 'player') {
+    s.reports.push({
+      id: 'r' + (s.nextId++).toString(36), at: now, kind: 'info', title: 'Castle relocated',
+      lines: ['Your castle moved from ' + zoneLabel(fromZone) + ' to ' + zoneLabel(chk.zone) + '.', 'Relocation is free; the next relocation is available after a 4 game-hour cooldown.'],
+    });
+    if (s.reports.length > 200) s.reports.splice(0, s.reports.length - 200);
+  }
+  return { ok: true };
+}
+
+const RING_RANK = { corner: 0, middle: 1, center: 2 } as const;
+
+/** Higher-tier zones a bot's alliance has opened that the bot could stage forward into. */
+export function forwardZonesFor(s: GameState, owner: string): number[] {
+  const t = s.towns.find((o) => o.owner === owner);
+  if (!t || !s.kingdom) return [];
+  const from = zoneAt(t.x, t.y);
+  const rank = RING_RANK[zoneById(from).ring];
+  return [...reachableZones(s, owner, from)].filter((z) => z !== from && RING_RANK[zoneById(z).ring] > rank)
+    .sort((a, b) => RING_RANK[zoneById(b).ring] - RING_RANK[zoneById(a).ring]);
+}
+
+/** Find a valid open relocation spot for `owner` in `zone`, or null. */
+export function findRelocationSpot(s: GameState, owner: string, zone: number, now: number, rng: () => number): { x: number; y: number } | null {
+  const b = zoneBounds(zone);
+  for (let i = 0; i < 40; i++) {
+    const px = b.x0 + 200 + rng() * (b.x1 - b.x0 - 400), py = b.y0 + 200 + rng() * (b.y1 - b.y0 - 400);
+    const spot = openSpotNear(s, px, py, 'castle', zone);
+    if (zoneAt(spot.x, spot.y) !== zone) continue;
+    if (canRelocateTo(s, owner, spot.x, spot.y, now).ok) return spot;
+  }
+  return null;
+}
+
+export const BOT_FORWARD_STAGE_CHANCE = 0.12;
+
+/**
+ * AI Forward Staging: an awake bot whose alliance opened a higher-tier zone sometimes moves its castle
+ * forward into a valid open spot there, under exactly the same rules and cooldown as the player.
+ */
+export function botConsiderRelocation(s: GameState, owner: string, now: number, rng: () => number): boolean {
+  if (!s.kingdom) return false;
+  if (relocationBlockReason(s, owner, now)) return false;
+  const zones = forwardZonesFor(s, owner);
+  if (!zones.length) return false;
+  if (rng() >= BOT_FORWARD_STAGE_CHANCE) return false;
+  for (const z of zones) {
+    const spot = findRelocationSpot(s, owner, z, now, rng);
+    if (spot) return relocateTown(s, owner, spot.x, spot.y, now).ok;
+  }
+  return false;
+}

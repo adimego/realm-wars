@@ -6,7 +6,7 @@ import {
   allianceKeyOf, holderLabelOf, heldBySameAlliance, crossZoneBlock,
   palaceStatus, crownLeaderboard, claimMonarchChest, startPalacePreview, advancePalacePreview,
   strongholdById, strongholdDefenders, estimateStrongholdCapture, recallStronghold, scoutStronghold,
-  palaceLockReason, towersHeldByAlliance, PHASE_NAMES, PALACE_BUFF_TEXT, GRAND_PALACE_ID,
+  palaceLockReason, towersHeldByAlliance, relocationZones, relocationBlockReason, PHASE_NAMES, PALACE_BUFF_TEXT, GRAND_PALACE_ID,
   landmarkDef, barrierTypeOf, BARRIER_GATE_LABEL, ZONE_RING_LABEL,
 } from '../game/sim/engine';
 import { ZONE_W, ZONE_H } from '../game/config/world';
@@ -78,10 +78,12 @@ export function MapStrongholds({ s, cull, highlightId, open }: { s: GameState; c
 const toneColor = (tone: string) => tone === 'mine' ? '#3f6fa8' : tone === 'ally' ? '#2f8f8a' : tone === 'rival' ? '#a8432f' : '#b89a62';
 
 /** 3x3 Kingdom Overview: zones, gate holders, the Grand Palace holder; tap a zone to pan there. */
-export function KingdomOverview({ s, onGo, close }: { s: GameState; onGo: (x: number, y: number) => void; close: () => void }) {
+export function KingdomOverview({ s, now, onGo, close, onRelocate }: { s: GameState; now?: number; onGo: (x: number, y: number) => void; close: () => void; onRelocate?: (zone: number) => void }) {
   const palace = grandPalace(s);
   const p = playerTown(s);
   const home = zoneAt(p.x, p.y);
+  const relocZones = onRelocate ? relocationZones(s, 'player') : [];
+  const relocWhy = onRelocate ? relocationBlockReason(s, 'player', now ?? s.lastTick) : null;
   const cell = (gx: number, gy: number) => ZONES.find((z) => z.gx === gx && z.gy === gy)!;
   return (
     <div className="kingdom-overview" role="dialog" aria-label="Kingdom Overview">
@@ -93,13 +95,16 @@ export function KingdomOverview({ s, onGo, close }: { s: GameState; onGo: (x: nu
           const lm = (s.landmarks ?? []).find((l) => zoneAt(l.x, l.y) === z.id);
           const c = zoneCenter(z.id);
           return (
-            <button type="button" key={z.id} className={'ko-zone biome-' + z.key + (z.center ? ' center' : '') + (home === z.id ? ' home' : '')} onClick={() => { onGo(c.x, c.y); close(); }} aria-label={'Go to ' + z.name}>
+            <div key={z.id} className={'ko-zone biome-' + z.key + (z.center ? ' center' : '') + (home === z.id ? ' home' : '')}>
+            <button type="button" className="ko-zone-go" onClick={() => { onGo(c.x, c.y); close(); }} aria-label={'Go to ' + z.name}>
               <b>{z.name}</b>
               <small className={'ko-tier tier-' + z.ring}>{z.ring === 'corner' ? '① ' : z.ring === 'middle' ? '② ' : '③ '}{ZONE_RING_LABEL[z.ring]}</small>
               <small>{z.center ? '👑 ' : '⚑ '}{lm ? landmarkDef(lm).name : '—'}</small>
               <small className="ko-holder">{lm ? holderLabelOf(s, lm.owner) : ''}</small>
               {home === z.id && <span className="ko-you">🏰 You</span>}
             </button>
+            {onRelocate && relocZones.includes(z.id) && <button type="button" className="ko-reloc" disabled={!!relocWhy} title={relocWhy ?? 'Relocate your castle to ' + z.name} onClick={() => onRelocate(z.id)}>🏰 Relocate Here</button>}
+            </div>
           );
         }))}
         {gatesOf(s).map((g) => {
@@ -111,7 +116,7 @@ export function KingdomOverview({ s, onGo, close }: { s: GameState; onGo: (x: nu
       </div>
       <div className="ko-path" aria-label="Kingdom progression">① Corner Start → ② Middle Zone → ③ Promised Land</div>
       <div className="ko-legend"><span><i style={{ background: '#3f6fa8' }} />Your alliance</span><span><i style={{ background: '#2f8f8a' }} />Ally</span><span><i style={{ background: '#a8432f' }} />Rival</span><span><i style={{ background: '#b89a62' }} />Neutral</span></div>
-      <div className="muted ko-palace">👑 Grand Palace: <b>{palace ? holderLabelOf(s, palace.owner) : 'Neutral'}</b> · dots are gates, colored by holder. Tap a zone to travel there.</div>
+      <div className="muted ko-palace">👑 Grand Palace: <b>{palace ? holderLabelOf(s, palace.owner) : 'Neutral'}</b> · dots are gates, colored by holder. Tap a zone to travel there. <b>Relocate Here</b> moves your castle into a zone you can reach.</div>
     </div>
   );
 }

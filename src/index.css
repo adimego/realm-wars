@@ -1540,3 +1540,26 @@ button.res:active { transform: translateY(1px); }
   .bldg img.sprite { transition: none; }
   .bldg:not(.label-anchor):not(.gate):hover img.sprite, .bldg:not(.label-anchor):not(.gate):focus-visible img.sprite { transform: scale(1.04); }
 }
+
+/* Castle relocation */
+.reloc-banner { position: absolute; left: 50%; top: 8px; transform: translateX(-50%); z-index: 45; width: min(460px, calc(100% - 16px)); background: linear-gradient(#fff7e2, #f3dca8); border: 3px solid #d9a441; outline: 2px solid #8a5414; border-radius: 14px; padding: 8px 10px; color: #3b2614; box-shadow: 0 6px 18px rgba(40,22,8,.45); text-align: center; }
+.reloc-title { font-size: 15px; }
+.reloc-status { font-size: 13px; margin-top: 2px; font-weight: 700; }
+.reloc-status.good { color: #1f7a33; }
+.reloc-status.bad { color: #a3261a; }
+.reloc-actions { display: flex; gap: 8px; justify-content: center; margin-top: 6px; }
+.reloc-note { font-size: 11px; margin-top: 4px; }
+.map.relocating .palace-hud, .map.relocating .landmark-buff-pill, .map.relocating .lm-buff-pill { display: none; }
+.map.relocating .pixi-map { cursor: crosshair; }
+.map.relocating .activity-panel { display: none; }
+.reloc-card { margin-top: 8px; }
+.reloc-why { color: #a3261a; font-weight: 700; }
+.ko-zone { padding: 0; }
+.ko-zone-go { flex: 1; width: 100%; border: 0; background: transparent; color: inherit; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; padding: 4px 2px 2px; font: inherit; cursor: pointer; }
+.ko-reloc { border: 1px solid #8a5414; border-radius: 6px; background: linear-gradient(#ffe08a, #e9b94a); color: #3b2614; font-size: 9px; font-weight: 800; padding: 2px 4px; margin: 0 2px 3px; cursor: pointer; white-space: nowrap; }
+.ko-reloc:disabled { opacity: .5; cursor: not-allowed; }
+@media (max-width: 640px) {
+  .reloc-banner { top: 40px; padding: 6px 8px; }
+  .reloc-title { font-size: 14px; }
+  .reloc-status { font-size: 12px; }
+}

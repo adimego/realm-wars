@@ -209,6 +209,11 @@ export class WorldScene {
   private prevMarches = new Map<string, { x: number; y: number; tx: number; ty: number; kind: string; phase: string; f: number }>();
   private dustAcc = new Map<string, number>();
   private bursts: { x: number; y: number; at: number }[] = [];
+  // Castle relocation placement ghost
+  private ghost = new Container();
+  private ghostRing = new Graphics();
+  private ghostBody = new Container();
+  private ghostKey = '';
   /** Debug counters (read by verification scripts). */
   stats = { frames: 0, particles: 0, spawned: 0, animated: 0 };
 
@@ -226,7 +231,9 @@ export class WorldScene {
     this.clouds.eventMode = 'none';
     // Cloud shadows drift over the terrain but under every map object, so they never hide gameplay.
     this.siegeGlowLayer.eventMode = 'none';
-    this.world.addChild(this.ground, this.clouds, this.routeGlow, this.routes, this.objects, this.marchLayer, this.siegeGlowLayer, this.pool.layer, this.highlight, this.labels);
+    this.ghost.eventMode = 'none'; this.ghost.visible = false;
+    this.ghost.addChild(this.ghostRing, this.ghostBody);
+    this.world.addChild(this.ground, this.clouds, this.routeGlow, this.routes, this.objects, this.marchLayer, this.siegeGlowLayer, this.pool.layer, this.highlight, this.ghost, this.labels);
   }
 
   texture(path: string): Texture {
@@ -934,6 +941,31 @@ export class WorldScene {
   hitCenter(id: string): { x: number; y: number } | null {
     const h = this.hits.find((h) => h.id === id);
     return h ? { x: (h.x0 + h.x1) / 2, y: (h.y0 + h.y1) / 2 } : null;
+  }
+
+  /** Show (or hide with null) the translucent relocation ghost castle and its green/red placement ring. */
+  setRelocationGhost(g: { x: number; y: number; valid: boolean; art: string; level: number } | null) {
+    if (!g) { this.ghost.visible = false; this.ghostKey = ''; return; }
+    this.ghost.visible = true;
+    this.ghost.position.set(g.x, g.y);
+    const key = [g.valid ? 1 : 0, g.art, g.level].join('|');
+    if (key === this.ghostKey) return;
+    this.ghostKey = key;
+    this.ghostBody.removeChildren().forEach((c) => c.destroy({ children: true }));
+    const w = 96 + g.level * 4;
+    const sp = this.sprite(g.art, w);
+    const h = sp.height;
+    const top = -0.78 * (h - 6 + 18) + h;
+    sp.y = top - h / 2;
+    sp.alpha = 0.82;
+    sp.tint = g.valid ? 0xd8ffd8 : 0xffb0a8;
+    this.ghostBody.addChild(sp);
+    const col = g.valid ? 0x3ddc5a : 0xff3b30;
+    const r = Math.max(w, h) * 0.72;
+    this.ghostRing.clear();
+    this.ghostRing.ellipse(0, -6, r * 1.25, r * 0.62).fill({ color: col, alpha: 0.2 });
+    this.ghostRing.ellipse(0, -6, r * 1.25, r * 0.62).stroke({ color: col, width: 6, alpha: 0.95 });
+    this.ghostRing.ellipse(0, -6, r * 1.45, r * 0.74).stroke({ color: col, width: 10, alpha: 0.3 });
   }
 
   destroy() {

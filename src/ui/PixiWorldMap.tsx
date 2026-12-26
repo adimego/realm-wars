@@ -22,13 +22,26 @@ interface Props {
   highlightId?: string | null;
   focusReq?: { x: number; y: number; n: number } | null;
   open: (id: string, type: MapTargetType) => void;
+  /** Relocation placement mode: taps pick a spot instead of opening panels. */
+  relocate?: RelocateView | null;
+  onRelocatePick?: (x: number, y: number) => void;
+}
+
+export interface RelocateView {
+  active: boolean;
+  /** Spot picked by tap/click (ghost shown here unless the mouse is hovering elsewhere). */
+  pick: { x: number; y: number } | null;
+  /** Whether a world spot is a valid placement (drives the green/red ring). */
+  valid: (x: number, y: number) => boolean;
+  art: string;
+  level: number;
 }
 
 /**
  * PixiJS (WebGL, Canvas fallback) World Map renderer. The camera lives in refs and is applied
  * straight to the Pixi world container every animation frame, so panning never re-renders React.
  */
-export const PixiWorldMap = forwardRef<PixiWorldMapHandle, Props>(function PixiWorldMap({ s, now, highlightId, focusReq, open }, ref) {
+export const PixiWorldMap = forwardRef<PixiWorldMapHandle, Props>(function PixiWorldMap({ s, now, highlightId, focusReq, open, relocate, onRelocatePick }, ref) {
   const hostRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const p0 = playerTown(s);
@@ -38,9 +51,9 @@ export const PixiWorldMap = forwardRef<PixiWorldMapHandle, Props>(function PixiW
   const appRef = useRef<Awaited<ReturnType<typeof createApp>>['app'] | null>(null);
   const dirty = useRef(true);
   const inertia = useRef({ vx: 0, vy: 0, active: false });
-  const props = useRef({ s, now, highlightId: highlightId ?? null, open, nowAt: performance.now() });
+  const props = useRef({ s, now, highlightId: highlightId ?? null, open, nowAt: performance.now(), relocate: relocate ?? null, onRelocatePick });
   if (now !== props.current.now) props.current.nowAt = performance.now();
-  props.current = { ...props.current, s, now, highlightId: highlightId ?? null, open };
+  props.current = { ...props.current, s, now, highlightId: highlightId ?? null, open, relocate: relocate ?? null, onRelocatePick };
   const stateDirty = useRef(true);
   stateDirty.current = true;
 
@@ -94,6 +107,16 @@ export const PixiWorldMap = forwardRef<PixiWorldMapHandle, Props>(function PixiW
       stateDirty.current = true;
       canvas.dataset.ready = '1';
 
+      const hover = { x: 0, y: 0, on: false };
+      const updateGhost = () => {
+        const rl = props.current.relocate;
+        if (!rl || !rl.active) { scene.setRelocationGhost(null); canvas.dataset.reloc = ''; return; }
+        const at = hover.on ? hover : rl.pick;
+        if (!at) { scene.setRelocationGhost(null); canvas.dataset.reloc = 'none'; return; }
+        const valid = rl.valid(at.x, at.y);
+        scene.setRelocationGhost({ x: at.x, y: at.y, valid, art: rl.art, level: rl.level });
+        canvas.dataset.reloc = (valid ? 'valid' : 'blocked') + ',' + Math.round(at.x) + ',' + Math.round(at.y);
+      };
       let lastCull = '';
       const applyCamera = () => {
         const v = view.current, sz = size.current;
@@ -126,6 +149,7 @@ export const PixiWorldMap = forwardRef<PixiWorldMapHandle, Props>(function PixiW
         applyCamera();
         const pr = props.current;
         scene.frame(t, Math.min(1000, t - pr.nowAt));
+        updateGhost();
         canvas.dataset.frames = String(scene.stats.frames);
         canvas.dataset.particles = String(scene.stats.particles);
       });
@@ -163,7 +187,19 @@ export const PixiWorldMap = forwardRef<PixiWorldMapHandle, Props>(function PixiW
         drag = { x: e.clientX, y: e.clientY, vx: v.x, vy: v.y };
         lastMove = { x: e.clientX, y: e.clientY, t: performance.now() };
       };
+      const worldAt = (e: { clientX: number; clientY: number }) => {
+        const pt = local(e);
+        const v = view.current, sz = size.current;
+        return { x: v.x + (pt.x - sz.w / 2) / v.z, y: v.y + (pt.y - sz.h / 2) / v.z };
+      };
+      const hoverMove = (e: PointerEvent) => {
+        if (e.pointerType !== 'mouse' || pointers.size > 0) return;
+        const w = worldAt(e);
+        hover.x = w.x; hover.y = w.y; hover.on = true;
+      };
+      const hoverLeave = () => { hover.on = false; };
       const move = (e: PointerEvent) => {
+        if (pointers.has(e.pointerId) && props.current.relocate?.active) hover.on = false;
         if (!pointers.has(e.pointerId)) return;
         pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
         const v = view.current;
@@ -204,9 +240,12 @@ export const PixiWorldMap = forwardRef<PixiWorldMapHandle, Props>(function PixiW
           }
         }
         if (wasTap) {
-          const pt = local(e);
-          const v = view.current, sz = size.current;
-          const wx = v.x + (pt.x - sz.w / 2) / v.z, wy = v.y + (pt.y - sz.h / 2) / v.z;
+          const { x: wx, y: wy } = worldAt(e);
+          if (props.current.relocate?.active) {
+            hover.on = false;
+            props.current.onRelocatePick?.(Math.round(wx), Math.round(wy));
+            return;
+          }
           const hit = scene.hitTest(wx, wy);
           if (hit) props.current.open(hit.id, hit.type);
         }
@@ -225,6 +264,8 @@ export const PixiWorldMap = forwardRef<PixiWorldMapHandle, Props>(function PixiW
       canvas.addEventListener('pointerup', up);
       canvas.addEventListener('pointercancel', up);
       canvas.addEventListener('wheel', wheel, { passive: false });
+      canvas.addEventListener('pointermove', hoverMove);
+      canvas.addEventListener('pointerleave', hoverLeave);
 
       cleanup = () => {
         mq?.removeEventListener?.('change', onMq);
@@ -234,6 +275,8 @@ export const PixiWorldMap = forwardRef<PixiWorldMapHandle, Props>(function PixiW
         canvas.removeEventListener('pointerup', up);
         canvas.removeEventListener('pointercancel', up);
         canvas.removeEventListener('wheel', wheel);
+        canvas.removeEventListener('pointermove', hoverMove);
+        canvas.removeEventListener('pointerleave', hoverLeave);
         sceneRef.current = null;
         appRef.current = null;
         try { app.destroy(true, { children: true }); } catch { /* ignore */ }

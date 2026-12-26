@@ -30,6 +30,7 @@ export * from './landmarks';
 export * from './heroesGear';
 export * from './alliances';
 export * from './kingdom';
+export * from './relocation';
 
 export const MIN = 60_000;
 
@@ -2061,6 +2062,8 @@ function botAct(s: GameState, b: BotMind, now: number) {
   if (botConsiderLandmark(s, b, now)) { /* marched on a landmark this visit */ }
   // gates / palace: awake rivals push on gates and the Sunday siege
   botConsiderKingdom(s, b, now);
+  // forward staging: sometimes move the castle into a higher zone the alliance opened
+  botConsiderRelocation(s, b.id, now, () => rand(s));
 
   // build
   if (t.buildQueue.length === 0 && rand(s) < 0.35 + p.build * 0.1) {
@@ -2921,6 +2924,8 @@ function botConsiderKingdom(s: GameState, b: BotMind, now: number): boolean {
   }
   return false;
 }
+
+import { botConsiderRelocation } from './relocation';
 
 // Install alliance hooks once the engine module is fully initialised.
 import { installAllianceHooks } from './alliances';

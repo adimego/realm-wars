@@ -8,3 +8,4 @@ export * from './reports';
 export * from './qol';
 export * from './battleDetail';
 export * from './castleTier';
+export * from './relocation';

@@ -32,6 +32,8 @@ export interface Town {
   research: Partial<Record<ResearchId, number>>;
   /** Siege currently underway against this town, if any. */
   siegeId: string | null;
+  /** When this castle last relocated (absent if it never relocated). */
+  lastRelocatedAt?: number;
 }
 
 /** SECRET bot mind. Never expose to the UI. */
