@@ -1029,6 +1029,7 @@ const MapRoutes = memo(function MapRoutes({ s }: { s: GameState }) {
   return (
     <svg className="map-svg" width={MAP_W} height={MAP_H}>
       {s.marches.map((m) => {
+        if (m.phase === 'gathering' || m.phase === 'besieging') return null;
         const mine = m.owner === 'player';
         const color = mine ? (m.phase === 'returning' ? '#8fd3ff' : '#ffd23a') : '#ff9a80';
         return (
@@ -1048,7 +1049,7 @@ const MapRoutes = memo(function MapRoutes({ s }: { s: GameState }) {
 
 function routesSig(s: GameState) {
   let out = '';
-  for (const m of s.marches) out += '+' + m.id + ',' + m.owner + ',' + (m.phase === 'returning' ? 1 : 0) + ',' + m.sx + ',' + m.sy + ',' + m.tx + ',' + m.ty;
+  for (const m of s.marches) { if (m.phase === 'gathering' || m.phase === 'besieging') continue; out += '+' + m.id + ',' + m.owner + ',' + m.phase + ',' + m.sx + ',' + m.sy + ',' + m.tx + ',' + m.ty; }
   for (const g of s.sieges) { const t = s.towns.find((t) => t.id === g.targetTownId); out += '+s' + g.id + ',' + (t ? t.x + ',' + t.y : ''); }
   return out;
 }
