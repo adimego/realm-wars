@@ -84,6 +84,8 @@ export interface Monster {
   power: number;
   alive: boolean;
   respawnAt: number | null;
+  /** When this living monster next wanders off to a new spot on the map (absent in saves made before roaming). */
+  roamAt?: number;
 }
 
 export type MarchKind = 'gather' | 'hunt' | 'attack' | 'siege' | 'reinforce' | 'scout';

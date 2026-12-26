@@ -412,6 +412,11 @@ export function newGame(now: number, seed = Math.floor(Math.random() * 1e9)): Ga
     s.nodes.push({ id: uid(s, 'n'), kind, tier, x, y, amount: amt, maxAmount: amt, gathererMarchId: null, respawnAt: null });
   }
   for (let i = 0; i < INITIAL_MONSTERS; i++) spawnMonster(s, i);
+  // Stagger the first wander so the starting monsters don't all move on the same second.
+  s.monsters.forEach((m, i) => {
+    const frac = s.monsters.length > 1 ? i / (s.monsters.length - 1) : 0.5;
+    m.roamAt = now + Math.round((15 + 15 * frac) * MIN);
+  });
   ensureTierSpread(s);
   s.quests = makeQuests();
   report(s, 'info', 'Welcome to Realm Wars', ['Build up your castle, gather from resource nodes, hunt monsters with your hero, and lay siege to rival castles.', 'Speedups are earned only through play: hunts, quests and victories.'], now);
@@ -577,9 +582,9 @@ export function apexUnlocked(s: GameState, tier: MonsterTier): boolean {
   return h >= 9;
 }
 
-function addApexBoss(s: GameState, def: (typeof MONSTERS)[number]) {
+function addApexBoss(s: GameState, def: (typeof MONSTERS)[number], now: number) {
   const spot = randomValidSpot(s, 'other');
-  const m: Monster = { id: uid(s, 'm'), kind: '', name: '', art: '', level: 1, boss: false, x: spot.x, y: spot.y, power: 0, alive: true, respawnAt: null };
+  const m: Monster = { id: uid(s, 'm'), kind: '', name: '', art: '', level: 1, boss: false, x: spot.x, y: spot.y, power: 0, alive: true, respawnAt: null, roamAt: now + MONSTER_ROAM_MS };
   setApexBoss(s, m, def);
   s.monsters.push(m);
 }
@@ -594,7 +599,7 @@ export function ensureProgressiveApexBosses(s: GameState, now: number, announce 
   for (const def of APEX_BOSSES) {
     if (s.monsters.some((m) => m.kind === def.kind)) continue;
     if (!apexUnlocked(s, def.tier)) continue;
-    addApexBoss(s, def);
+    addApexBoss(s, def, now);
     added++;
     if (announce && def.tier !== 1) {
       const hero = def.unlocksHero ? HEROES[def.unlocksHero].name : 'a new hero';
@@ -1776,6 +1781,7 @@ function nextEventTime(s: GameState, from: number, to: number): number {
   for (const g of s.sieges) consider(g.endsAt);
   for (const n of s.nodes) consider(n.respawnAt);
   for (const m of s.monsters) consider(m.respawnAt);
+  for (const m of s.monsters) if (m.alive) consider(m.roamAt);
   for (const b of s.bots) { consider(b.nextLoginAt); consider(b.groggyWakeAt); }
   return next;
 }
@@ -1803,11 +1809,71 @@ function processEvents(s: GameState, now: number) {
   for (const m of s.monsters) if (!m.alive && m.respawnAt !== null && m.respawnAt <= now) {
     m.alive = true; m.respawnAt = null;
     respawnMonsterKind(s, m);
+    m.roamAt = now + MONSTER_ROAM_MS;
     const spot = randomValidSpot(s, 'other', m);
     m.x = spot.x; m.y = spot.y;
   }
   if (s.huntProgress) ensureProgressiveApexBosses(s, now);
   processBots(s, now);
+  // After arrivals and bot decisions, so a hunt that lands exactly now resolves before its target wanders off.
+  processMonsterRoaming(s, now);
+}
+
+// ---------- monster roaming: living monsters wander to a new spot every 30 real minutes ----------
+/** How long a monster stays in one spot before wandering off. */
+export const MONSTER_ROAM_MS = 30 * MIN;
+/** How long a due wander is postponed while a hunt march is on its way to the monster. */
+const MONSTER_ROAM_DEFER_MS = MIN;
+
+/** True while any hunt march (player or bot) is still travelling to this monster. */
+function monsterHasInboundHunt(s: GameState, id: string): boolean {
+  return s.marches.some((m) => m.targetId === id && m.kind === 'hunt' && m.phase === 'outbound');
+}
+
+/** Move a living monster to a new terrain-valid, well-spaced spot (different from where it stands). */
+function roamMonster(s: GameState, m: Monster) {
+  const ox = m.x, oy = m.y;
+  let spot = randomValidSpot(s, 'other', m);
+  for (let i = 0; i < 6 && spot.x === ox && spot.y === oy; i++) spot = randomValidSpot(s, 'other', m);
+  if (spot.x === ox && spot.y === oy) {
+    const others = placedEntities(s, m);
+    let best: { x: number; y: number } | null = null, bestD = Infinity;
+    for (const p of terrainCandidates('other')) {
+      if (p.x === ox && p.y === oy) continue;
+      const d = dist(p.x, p.y, ox, oy);
+      if (d < bestD && spacingOk(p.x, p.y, 'other', others)) { best = p; bestD = d; }
+    }
+    if (best) spot = best;
+  }
+  m.x = spot.x; m.y = spot.y;
+}
+
+function processMonsterRoaming(s: GameState, now: number) {
+  if (!Array.isArray(s.monsters)) return;
+  for (const m of s.monsters) {
+    if (!m.alive || typeof m.roamAt !== 'number' || !Number.isFinite(m.roamAt) || m.roamAt > now) continue;
+    if (monsterHasInboundHunt(s, m.id)) { m.roamAt = now + MONSTER_ROAM_DEFER_MS; continue; }
+    roamMonster(s, m);
+    // Keep the 30-minute cadence; after a long offline gap, catch up to the next slot after now.
+    let next = m.roamAt + MONSTER_ROAM_MS;
+    while (next <= now) next += MONSTER_ROAM_MS;
+    m.roamAt = next;
+  }
+}
+
+/**
+ * Saves made before monster roaming: give every monster a staggered first wander 10-30 minutes
+ * after loading, so existing monsters start roaming naturally without all moving at once.
+ */
+export function migrateMonsterRoam(s: GameState, now: number): number {
+  if (!Array.isArray(s.monsters)) return 0;
+  let changed = 0;
+  s.monsters.forEach((m, i) => {
+    if (typeof m.roamAt === 'number' && Number.isFinite(m.roamAt)) return;
+    m.roamAt = now + (10 + (i % 5) * 5) * MIN;
+    changed++;
+  });
+  return changed;
 }
 
 /** Advance the simulation to `now` (real timestamp ms). Handles offline catch-up. */

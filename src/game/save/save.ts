@@ -1,5 +1,5 @@
 import type { GameState } from '../sim/types';
-import { newGame, tick, sanitizeMapPlacement, migrateMonsterRoster, migrateResearchTree, migrateHuntProgress, ensureProgressiveApexBosses } from '../sim/engine';
+import { newGame, tick, sanitizeMapPlacement, migrateMonsterRoster, migrateResearchTree, migrateHuntProgress, ensureProgressiveApexBosses, migrateMonsterRoam } from '../sim/engine';
 import { migrateTutorial } from '../sim/tutorial';
 import { migrateCityBuildings } from '../sim/city';
 import { migrateReportsSeen } from '../sim/reports';
@@ -45,6 +45,8 @@ export function loadGame(storage: StorageLike, now: number): { state: GameState;
   // Saves made before the 4-branch research tree keep their old Crop Rotation / Monster Tracking bonuses.
   migrateResearchTree(s);
   sanitizeMapPlacement(s);
+  // Saves made before monster roaming: stagger first wanders 10-30 minutes from now.
+  migrateMonsterRoam(s, now);
   return { state: s, offlineMs, fresh: false };
 }
 
