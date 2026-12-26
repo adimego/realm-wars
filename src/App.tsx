@@ -10,7 +10,6 @@ import {
   landmarkBuffs, landmarkDef, landmarkDefenders, estimateLandmarkCapture, recallLandmarkGarrison, scoutLandmark,
   troopCountOf, LANDMARK_TIER_NAMES,
 } from './game/sim/engine';
-import { zoneAt, ZONE_NAMES, ZONE_CORE_EDGE, ZONE_HEARTLAND_EDGE } from './game/config/world';
 import { unreadReports, markReportsSeen } from './game/sim/reports';
 import { claimableQuestCount, bestHuntSquad, bestAttackSquad, findNearestNode, findNearestMonster, energyTiming } from './game/sim/qol';
 import {
@@ -1041,28 +1040,6 @@ function townsSig(s: GameState) {
   return out;
 }
 
-/** Subtle painted parchment-gold dashed zone rings and labels (static, no filters). */
-const ZoneRings = memo(function ZoneRings() {
-  const cx = MAP_W / 2, cy = MAP_H / 2;
-  const ring = (edge: number) => ({ rx: (MAP_W / 2) * edge, ry: (MAP_H / 2) * edge });
-  const core = ring(ZONE_CORE_EDGE), heart = ring(ZONE_HEARTLAND_EDGE);
-  const label = (x: number, y: number, text: string) => (
-    <g>
-      <text x={x} y={y} textAnchor="middle" className="zone-label-halo">{text}</text>
-      <text x={x} y={y} textAnchor="middle" className="zone-label">{text}</text>
-    </g>
-  );
-  return (
-    <g className="zone-rings" pointerEvents="none">
-      <ellipse cx={cx} cy={cy} rx={heart.rx} ry={heart.ry} className="zone-ring" />
-      <ellipse cx={cx} cy={cy} rx={core.rx} ry={core.ry} className="zone-ring core" />
-      {label(cx, cy - core.ry + 46, 'ROYAL CORE')}
-      {label(cx, cy - heart.ry + 44, 'HEARTLAND')}
-      {label(cx, 64, 'FRONTIER RIM')}
-    </g>
-  );
-});
-
 /** Painted landmark sprite on the World Map: shrines near castle scale, sanctums larger, the Citadel grandest. */
 const LANDMARK_MAP_W = { shrine: 88, sanctum: 108, citadel: 140 } as const;
 
@@ -1097,7 +1074,6 @@ function landmarksSig(s: GameState, highlightId?: string | null) {
 const MapRoutes = memo(function MapRoutes({ s }: { s: GameState }) {
   return (
     <svg className="map-svg" width={MAP_W} height={MAP_H}>
-      <ZoneRings />
       {s.marches.map((m) => {
         if (m.phase === 'gathering' || m.phase === 'besieging') return null;
         const mine = m.owner === 'player';
@@ -1298,7 +1274,6 @@ function TargetPanel({ s, now, targetId, targetType, close, act }: { s: GameStat
   const townSiege = town?.siegeId ? s.sieges.find((g) => g.id === town.siegeId) : undefined;
   return (
     <Modal title={title} close={close} icon={icon} className="target-sheet">
-      <div className="mon-meta row"><span className={'pill zone-pill zone-' + zoneAt(pos.x, pos.y)}>🗺️ {ZONE_NAMES[zoneAt(pos.x, pos.y)]}</span></div>
       {node && <p>Resources left: <b>{fmt(node.amount)}</b> / {fmt(node.maxAmount)}. {node.gathererMarchId ? 'Someone is gathering here.' : 'Unoccupied.'}</p>}
       {mon && (() => {
         const tier = mon.tier ?? tierForLevel(mon.level);
@@ -1437,7 +1412,6 @@ function LandmarkPanel({ s, now, id, close, act }: { s: GameState; now: number; 
   for (const u of UNIT_IDS) if ((troops[u] ?? 0) > 0) chosen[u] = troops[u];
   const dist = Math.hypot(lm.x - p.x, lm.y - p.y);
   const travel = travelMs(s, 'player', dist, chosen, hero ? s.heroes.find((h) => h.id === hero) : undefined);
-  const z = zoneAt(lm.x, lm.y);
   const hidden = own === 'rival' && !lm.scouted;
   const action: 'capture' | 'reinforce' = mine || allyHeld ? 'reinforce' : 'capture';
   const send = () => {
@@ -1450,7 +1424,6 @@ function LandmarkPanel({ s, now, id, close, act }: { s: GameState; now: number; 
   return (
     <Modal title={def.name} icon={LANDMARK_ART[lm.key]} close={close} className="target-sheet landmark-sheet">
       <div className="mon-meta row">
-        <span className={'pill zone-pill zone-' + z}>🗺️ {ZONE_NAMES[z]}</span>
         <span className="pill lm-tier">{LANDMARK_TIER_NAMES[def.tier]}</span>
         <span className={'pill holder-' + own}>Holder: {allyHeld ? (allianceTag(s) ? '[' + allianceTag(s) + '] ' : '') + 'Ally · ' + (s.towns.find((t) => t.owner === lm.owner)?.name ?? 'Ally') : holderLabel(lm)}</span>
       </div>

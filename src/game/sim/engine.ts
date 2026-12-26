@@ -9,7 +9,7 @@ import {
   researchCityDefenseBonus, researchMarchSlotBonus, researchUnitAttackMult, researchUnitDefenseMult, isCavalry, type ResearchLevels,
 } from '../config/research';
 import { PERSONALITIES, WAKE_SPREAD, GROGGY_MIN_REAL_MIN, GROGGY_MAX_REAL_MIN, type Personality } from '../config/ai';
-import { ZONE_MONSTER_LEVELS, STANDARD_SPEED, MAP_W, MAP_H, SIEGE, NODE_KINDS, NODE_NAMES, NODE_TIER_RATE, NODE_BASE_AMOUNT, NODE_GATHER_PER_MIN, NODE_RESPAWN_REAL_MIN, MONSTERS, MONSTER_POWER, BOSS_POWER_MULT, APEX_BOSSES, MONSTER_BY_KIND, monsterPool, regularLevels, tierForLevel, type MonsterTier, MONSTER_RESPAWN_REAL_MIN, BOSS_RESPAWN_REAL_MIN, MARCH, ENERGY, WOUNDED_SHARE, DEFENDER_WOUNDED_SHARE, footprintOnBlocked, minSpacing, MAP_EDGE_MARGIN, type MapPlaceKind, zoneAt, ZONE_NODE_TIERS, zonesForMonsterLevel, type ZoneId } from '../config/world';
+import { STANDARD_SPEED, MAP_W, MAP_H, SIEGE, NODE_KINDS, NODE_NAMES, NODE_TIER_RATE, NODE_BASE_AMOUNT, NODE_GATHER_PER_MIN, NODE_RESPAWN_REAL_MIN, MONSTERS, MONSTER_POWER, BOSS_POWER_MULT, APEX_BOSSES, MONSTER_BY_KIND, monsterPool, regularLevels, tierForLevel, type MonsterTier, MONSTER_RESPAWN_REAL_MIN, BOSS_RESPAWN_REAL_MIN, MARCH, ENERGY, WOUNDED_SHARE, DEFENDER_WOUNDED_SHARE, footprintOnBlocked, minSpacing, MAP_EDGE_MARGIN, type MapPlaceKind } from '../config/world';
 import { freshTutorial } from './tutorial';
 import { freshCityFeatures, warehouseProtection, watchtowerDefenseBonus, gearCosts, siegeAttackBonus, siegeTrainSpeedBonus, unitUnlocked, unitLockText, isSiegeUnit, monumentXpBonus, monumentPowerBonus, embassyGarrisonCap } from './city';
 import type { GameState, Town, Res, Troops, March, MarchKind, Hero, Report, BotMind, Siege, Quest, Monster, HuntProgress, BotHero } from './types';
@@ -335,36 +335,6 @@ function randomValidSpot(s: GameState, kind: MapPlaceKind, skip?: object): { x: 
   return nearestValidSpot(kind, MAP_W / 2, MAP_H / 2, others) ?? { x: pts[0].x, y: pts[0].y };
 }
 
-/**
- * Random terrain-valid, well-spaced spot inside one of the given kingdom zones.
- * Falls back to any valid spot if the zones are crowded.
- */
-function randomValidSpotInZones(s: GameState, kind: MapPlaceKind, zones: ZoneId[], skip?: object): { x: number; y: number } {
-  const others = placedEntities(s, skip);
-  const pts = terrainCandidates(kind);
-  const n = pts.length;
-  if (n === 0) return { x: MAP_W / 2, y: MAP_H / 2 };
-  const start = Math.floor(rand(s) * n);
-  const stride = 1 + Math.floor(rand(s) * Math.max(1, n - 1));
-  let idx = start;
-  for (let k = 0; k < n; k++) {
-    const p = pts[idx];
-    if (zones.includes(zoneAt(p.x, p.y)) && spacingOk(p.x, p.y, kind, others)) return { x: p.x, y: p.y };
-    idx = (idx + stride) % n;
-  }
-  for (let k = 0; k < n; k++) {
-    const p = pts[(start + k) % n];
-    if (zones.includes(zoneAt(p.x, p.y)) && spacingOk(p.x, p.y, kind, others)) return { x: p.x, y: p.y };
-  }
-  return randomValidSpot(s, kind, skip);
-}
-
-/** Node tier for a spot: drawn from the zone's tier range (Frontier 1-2, Heartland 2-4, Royal Core 4-5). */
-function nodeTierForZone(s: GameState, x: number, y: number): number {
-  const [lo, hi] = ZONE_NODE_TIERS[zoneAt(x, y)];
-  return rint(s, lo, hi);
-}
-
 /** Move a map entity and keep any marches tied to it pointing at the new spot. */
 function relocateEntity(s: GameState, ref: { id: string; x: number; y: number }, kind: MapPlaceKind, x: number, y: number) {
   const ox = ref.x, oy = ref.y;
@@ -468,9 +438,9 @@ export function newGame(now: number, seed = Math.floor(Math.random() * 1e9)): Ga
       }
       if (!found) ({ x, y } = randomValidSpot(s, 'other'));
     }
-    void cx; void cy;
-    // Kingdom zones: Frontier Rim Lv 1-2, Heartland Lv 2-4, Royal Core Lv 4-5.
-    const tier = nodeTierForZone(s, x, y);
+    const dc = dist(cx, cy, x, y) / 1400;
+    let tier = dc < 0.18 ? 5 : dc < 0.32 ? 4 : dc < 0.48 ? 3 : dc < 0.66 ? 2 : 1;
+    if (rand(s) < 0.25) tier = clamp(tier + (rand(s) < 0.5 ? -1 : 1), 1, 5);
     const kind = NODE_KINDS[i % 4];
     const amt = NODE_BASE_AMOUNT[tier - 1];
     s.nodes.push({ id: uid(s, 'n'), kind, tier, x, y, amount: amt, maxAmount: amt, gathererMarchId: null, respawnAt: null });
@@ -506,27 +476,17 @@ function makeQuests(): Quest[] {
 }
 
 
-/** With fewer nodes, make sure every node tier still appears at least once, without breaking zone tier ranges. */
+/** With fewer nodes, make sure every node tier still appears at least once. */
 function ensureTierSpread(s: GameState) {
   for (let tier = 1; tier <= 5; tier++) {
     if (s.nodes.some((n) => n.tier === tier)) continue;
-    const fits = (n: GameState['nodes'][number]) => { const [lo, hi] = ZONE_NODE_TIERS[zoneAt(n.x, n.y)]; return tier >= lo && tier <= hi; };
     const counts = [0, 0, 0, 0, 0, 0];
     for (const n of s.nodes) counts[n.tier]++;
-    let best: GameState['nodes'][number] | undefined, bestScore = Infinity;
+    let best = s.nodes[0], bestScore = Infinity;
     for (const n of s.nodes) {
-      if (!fits(n) || counts[n.tier] < 2) continue;
+      if (counts[n.tier] < 2) continue;
       const score = Math.abs(n.tier - tier);
       if (score < bestScore) { best = n; bestScore = score; }
-    }
-    if (!best) best = s.nodes.find((n) => fits(n));
-    if (!best) {
-      // No node sits in a zone that allows this tier: move one into such a zone.
-      const zones = ([1, 2, 3] as ZoneId[]).filter((z) => tier >= ZONE_NODE_TIERS[z][0] && tier <= ZONE_NODE_TIERS[z][1]);
-      best = s.nodes.find((n) => counts[n.tier] >= 2) ?? s.nodes[0];
-      if (!best) continue;
-      const spot = randomValidSpotInZones(s, 'other', zones, best);
-      best.x = spot.x; best.y = spot.y;
     }
     best.tier = tier;
     best.maxAmount = NODE_BASE_AMOUNT[tier - 1];
@@ -660,7 +620,7 @@ export function apexUnlocked(s: GameState, tier: MonsterTier): boolean {
 }
 
 function addApexBoss(s: GameState, def: (typeof MONSTERS)[number], now: number) {
-  const spot = randomValidSpotInZones(s, 'other', zonesForMonsterLevel(def.minLevel, true));
+  const spot = randomValidSpot(s, 'other');
   const m: Monster = { id: uid(s, 'm'), kind: '', name: '', art: '', level: 1, boss: false, x: spot.x, y: spot.y, power: 0, alive: true, respawnAt: null, roamAt: now + MONSTER_ROAM_MS };
   setApexBoss(s, m, def);
   s.monsters.push(m);
@@ -721,9 +681,7 @@ const MONSTER_LINEUP: { level?: number; apex?: boolean }[] = [
 ];
 
 function spawnMonster(s: GameState, i: number) {
-  const slot0 = MONSTER_LINEUP[i % MONSTER_LINEUP.length];
-  // Early lineup stays approachable: Lv 1-2 on the Frontier Rim, the Lv 5 Apex in the Heartland.
-  const spot = randomValidSpotInZones(s, 'other', slot0.apex ? [2] : [1]);
+  const spot = randomValidSpot(s, 'other');
   const slot = MONSTER_LINEUP[i % MONSTER_LINEUP.length];
   const m: Monster = { id: uid(s, 'm'), kind: '', name: '', art: '', level: 1, boss: false, x: spot.x, y: spot.y, power: 0, alive: true, respawnAt: null };
   if (slot.apex) setApexBoss(s, m, APEX_BOSSES.find((b) => b.tier === 1)!);
@@ -745,20 +703,6 @@ function respawnMonsterKind(s: GameState, m: Monster) {
   }
   const progress = s.huntProgress ?? freshHuntProgress();
   const level = pickNextMonsterLevel(progress, s.monsters.filter((o) => o.alive), () => rand(s), m);
-  setRegularMonster(s, m, tierForLevel(level), level);
-}
-
-/**
- * If a respawned regular monster ended up outside the zones suited to its level (its zones were crowded),
- * adapt its level to the zone it landed in, staying as close as possible to the level it rolled.
- */
-function fitMonsterLevelToZone(s: GameState, m: Monster) {
-  if (m.boss) return;
-  const z = zoneAt(m.x, m.y);
-  if (zonesForMonsterLevel(m.level, false).includes(z)) return;
-  const [lo, hi] = ZONE_MONSTER_LEVELS[z];
-  let level = Math.max(lo, Math.min(hi, m.level));
-  if (level === 5 || level === 10 || level === 15) level -= 1; // apex levels are bosses only
   setRegularMonster(s, m, tierForLevel(level), level);
 }
 
@@ -1999,21 +1943,19 @@ function processEvents(s: GameState, now: number) {
   for (const g of [...s.sieges]) if (g.endsAt <= now) endSiege(s, g, g.endsAt, 'conquered');
   for (const n of s.nodes) if (n.respawnAt !== null && n.respawnAt <= now) {
     n.respawnAt = null;
+    n.tier = clamp(n.tier + rint(s, -1, 1), 1, 5);
     n.kind = pick(s, NODE_KINDS);
-    const spot = randomValidSpot(s, 'other', n);
-    n.x = spot.x; n.y = spot.y;
-    // Tier follows the kingdom zone of the new spot.
-    n.tier = nodeTierForZone(s, n.x, n.y);
     n.maxAmount = NODE_BASE_AMOUNT[n.tier - 1];
     n.amount = n.maxAmount;
+    const spot = randomValidSpot(s, 'other', n);
+    n.x = spot.x; n.y = spot.y;
   }
   for (const m of s.monsters) if (!m.alive && m.respawnAt !== null && m.respawnAt <= now) {
     m.alive = true; m.respawnAt = null;
     respawnMonsterKind(s, m);
     m.roamAt = now + MONSTER_ROAM_MS;
-    const spot = randomValidSpotInZones(s, 'other', zonesForMonsterLevel(m.level, m.boss), m);
+    const spot = randomValidSpot(s, 'other', m);
     m.x = spot.x; m.y = spot.y;
-    fitMonsterLevelToZone(s, m);
   }
   if (s.huntProgress) ensureProgressiveApexBosses(s, now);
   processNeutralLandmarkRegen(s, now);
@@ -2037,8 +1979,7 @@ function monsterHasInboundHunt(s: GameState, id: string): boolean {
 /** Move a living monster to a new terrain-valid, well-spaced spot (different from where it stands). */
 function roamMonster(s: GameState, m: Monster) {
   const ox = m.x, oy = m.y;
-  // Monsters wander within the kingdom zones that suit their level.
-  let spot = randomValidSpotInZones(s, 'other', zonesForMonsterLevel(m.level, m.boss), m);
+  let spot = randomValidSpot(s, 'other', m);
   for (let i = 0; i < 6 && spot.x === ox && spot.y === oy; i++) spot = randomValidSpot(s, 'other', m);
   if (spot.x === ox && spot.y === oy) {
     const others = placedEntities(s, m);
@@ -2051,7 +1992,6 @@ function roamMonster(s: GameState, m: Monster) {
     if (best) spot = best;
   }
   m.x = spot.x; m.y = spot.y;
-  fitMonsterLevelToZone(s, m);
 }
 
 function processMonsterRoaming(s: GameState, now: number) {

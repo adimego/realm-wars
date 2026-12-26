@@ -1,6 +1,6 @@
 // Kingdom landmarks: capturable Shrines, Sanctums and the Sovereign Citadel, plus the realm-wide buffs they grant.
 // Pure TypeScript, no React. Must not import engine.ts (engine imports this module).
-import { MAP_W, MAP_H, footprintOnBlocked, minSpacing, MAP_EDGE_MARGIN, zoneAt, type MapPlaceKind } from '../config/world';
+import { MAP_W, MAP_H, footprintOnBlocked, minSpacing, MAP_EDGE_MARGIN, type MapPlaceKind } from '../config/world';
 import { UNIT_IDS, UNITS, type UnitId } from '../config/units';
 import type { GameState, Landmark, LandmarkKey, LandmarkTier, Troops } from './types';
 
@@ -36,23 +36,30 @@ export interface LandmarkDef {
   /** Preferred spot (deterministic fallback search finds the nearest open ground). */
   px: number;
   py: number;
-  /** Region the landmark belongs in (zone + quadrant / side). */
+  /** Region the landmark belongs in (distance band from the centre + quadrant / side). */
   region: (x: number, y: number) => boolean;
 }
+
+/** Elliptical distance from the map centre (edge midpoints = 1), used only to keep landmarks spread out. */
+const centreDist = (x: number, y: number) => Math.hypot((x - MAP_W / 2) / (MAP_W / 2), (y - MAP_H / 2) / (MAP_H / 2));
+/** Shrines sit in the middle band of the map, one per quadrant. */
+const midBand = (x: number, y: number) => { const d = centreDist(x, y); return d >= 0.34 && d < 0.66; };
+/** Sanctums and the Sovereign Citadel sit toward the centre. */
+const nearCentre = (x: number, y: number) => centreDist(x, y) < 0.34;
 
 const noBuffs = (): LandmarkBuffs => ({ gather: 0, production: 0, build: 0, forgeDiscount: 0, train: 0, research: 0, armyAttack: 0, armyDefense: 0, garrisonDefense: 0, hunt: 0, march: 0 });
 
 export const LANDMARK_DEFS: LandmarkDef[] = [
-  { key: 'harvest', id: 'lm_harvest', name: 'Shrine of Harvest', tier: 'shrine', icon: '🌾', buffText: '+12% Gathering Speed & Resource Production', buffs: { gather: 0.12, production: 0.12 }, px: 560, py: 520, region: (x, y) => zoneAt(x, y) === 2 && x < MAP_W / 2 && y < MAP_H / 2 },
-  { key: 'forge', id: 'lm_forge', name: 'Shrine of the Forge', tier: 'shrine', icon: '🔨', buffText: '+10% Construction Speed & −8% Gear Forge Gold Cost', buffs: { build: 0.10, forgeDiscount: 0.08 }, px: 1840, py: 520, region: (x, y) => zoneAt(x, y) === 2 && x >= MAP_W / 2 && y < MAP_H / 2 },
-  { key: 'valor', id: 'lm_valor', name: 'Shrine of Valor', tier: 'shrine', icon: '🛡️', buffText: '+10% Troop Training Speed', buffs: { train: 0.10 }, px: 900, py: 1340, region: (x, y) => zoneAt(x, y) === 2 && x < MAP_W / 2 && y >= MAP_H / 2 },
-  { key: 'wisdom', id: 'lm_wisdom', name: 'Shrine of Wisdom', tier: 'shrine', icon: '📖', buffText: '+12% Academy Research Speed', buffs: { research: 0.12 }, px: 1560, py: 1120, region: (x, y) => zoneAt(x, y) === 2 && x >= MAP_W / 2 && y >= MAP_H / 2 },
-  { key: 'iron', id: 'lm_iron', name: 'Bastion of Iron', tier: 'sanctum', icon: '🏰', buffText: '+10% Army Defense & Garrison Defense', buffs: { armyDefense: 0.10, garrisonDefense: 0.10 }, px: 1000, py: 960, region: (x, y) => zoneAt(x, y) === 3 && x < MAP_W / 2 },
-  { key: 'fury', id: 'lm_fury', name: 'Sanctum of Fury', tier: 'sanctum', icon: '🔥', buffText: '+10% Army Attack & Hunt Power', buffs: { armyAttack: 0.10, hunt: 0.10 }, px: 1420, py: 940, region: (x, y) => zoneAt(x, y) === 3 && x >= MAP_W / 2 },
-  { key: 'citadel', id: 'lm_citadel', name: 'The Sovereign Citadel', tier: 'citadel', icon: '👑', buffText: '+12% All Combat Stats, +10% March Speed, +15% Resource Production', buffs: { armyAttack: 0.12, armyDefense: 0.12, garrisonDefense: 0.12, hunt: 0.12, march: 0.10, production: 0.15 }, px: 1200, py: 900, region: (x, y) => zoneAt(x, y) === 3 },
+  { key: 'harvest', id: 'lm_harvest', name: 'Shrine of Harvest', tier: 'shrine', icon: '🌾', buffText: '+12% Gathering Speed & Resource Production', buffs: { gather: 0.12, production: 0.12 }, px: 560, py: 520, region: (x, y) => midBand(x, y) && x < MAP_W / 2 && y < MAP_H / 2 },
+  { key: 'forge', id: 'lm_forge', name: 'Shrine of the Forge', tier: 'shrine', icon: '🔨', buffText: '+10% Construction Speed & −8% Gear Forge Gold Cost', buffs: { build: 0.10, forgeDiscount: 0.08 }, px: 1840, py: 520, region: (x, y) => midBand(x, y) && x >= MAP_W / 2 && y < MAP_H / 2 },
+  { key: 'valor', id: 'lm_valor', name: 'Shrine of Valor', tier: 'shrine', icon: '🛡️', buffText: '+10% Troop Training Speed', buffs: { train: 0.10 }, px: 900, py: 1340, region: (x, y) => midBand(x, y) && x < MAP_W / 2 && y >= MAP_H / 2 },
+  { key: 'wisdom', id: 'lm_wisdom', name: 'Shrine of Wisdom', tier: 'shrine', icon: '📖', buffText: '+12% Academy Research Speed', buffs: { research: 0.12 }, px: 1560, py: 1120, region: (x, y) => midBand(x, y) && x >= MAP_W / 2 && y >= MAP_H / 2 },
+  { key: 'iron', id: 'lm_iron', name: 'Bastion of Iron', tier: 'sanctum', icon: '🏰', buffText: '+10% Army Defense & Garrison Defense', buffs: { armyDefense: 0.10, garrisonDefense: 0.10 }, px: 1000, py: 960, region: (x, y) => nearCentre(x, y) && x < MAP_W / 2 },
+  { key: 'fury', id: 'lm_fury', name: 'Sanctum of Fury', tier: 'sanctum', icon: '🔥', buffText: '+10% Army Attack & Hunt Power', buffs: { armyAttack: 0.10, hunt: 0.10 }, px: 1420, py: 940, region: (x, y) => nearCentre(x, y) && x >= MAP_W / 2 },
+  { key: 'citadel', id: 'lm_citadel', name: 'The Sovereign Citadel', tier: 'citadel', icon: '👑', buffText: '+12% All Combat Stats, +10% March Speed, +15% Resource Production', buffs: { armyAttack: 0.12, armyDefense: 0.12, garrisonDefense: 0.12, hunt: 0.12, march: 0.10, production: 0.15 }, px: 1200, py: 900, region: (x, y) => nearCentre(x, y) },
 ];
 export const LANDMARK_BY_ID: Record<string, LandmarkDef> = Object.fromEntries(LANDMARK_DEFS.map((d) => [d.id, d]));
-export const LANDMARK_TIER_NAMES: Record<LandmarkTier, string> = { shrine: 'Heartland Shrine', sanctum: 'Inner Sanctum', citadel: 'Royal Core Citadel' };
+export const LANDMARK_TIER_NAMES: Record<LandmarkTier, string> = { shrine: 'Shrine', sanctum: 'Sanctum', citadel: 'Citadel' };
 
 /** Neutral garrisons, scaled Shrine < Sanctum < Citadel. */
 export const NEUTRAL_GARRISON: Record<LandmarkTier, Troops> = {
@@ -163,13 +170,10 @@ function spotForLandmark(s: GameState, def: LandmarkDef, current?: Landmark): { 
     for (const o of others) if (Math.hypot(o.x - p.x, o.y - p.y) < minSpacing('other', o.kind) * scale) return false;
     return true;
   };
-  // Prefer open ground inside the landmark's own region (its zone and quadrant / side) at full spacing.
+  // Prefer open ground inside the landmark's own region (its quadrant / side) at full spacing.
   for (const p of pts) if (def.region(p.x, p.y) && spaced(p, 1)) return { x: p.x, y: p.y };
   // If the region has no fully spaced spot, allow slightly reduced spacing inside the region before leaving it.
   for (const p of pts) if (def.region(p.x, p.y) && spaced(p, 0.8)) return { x: p.x, y: p.y };
-  // Then full spacing anywhere in the landmark's zone.
-  const zone = def.tier === 'shrine' ? 2 : 3;
-  for (const p of pts) if (zoneAt(p.x, p.y) === zone && spaced(p, 1)) return { x: p.x, y: p.y };
   // Crowded maps: relax spacing inside the region, then anywhere.
   for (const scale of [0.8, 0.6]) {
     for (const p of pts) {
@@ -242,11 +246,5 @@ export function ensureLandmarks(s: GameState): number {
 }
 
 export function migrateLandmarks(s: GameState): number { return ensureLandmarks(s); }
-
-/** Landmark zone helper for UI. */
-export function landmarkZoneName(lm: Landmark): string {
-  const z = zoneAt(lm.x, lm.y);
-  return z === 1 ? 'Frontier Rim' : z === 2 ? 'Heartland' : 'Royal Core';
-}
 
 export type { UnitId };

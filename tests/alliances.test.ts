@@ -233,7 +233,8 @@ describe('reinforcements', () => {
     const lm = s.landmarks![0];
     lm.owner = 'bot1'; lm.garrison = { militia: 20 };
     expect(startMarch(s, 'player', { kind: 'reinforce', targetId: lm.id, troops: { militia: 30 }, heroId: null }, T0)).toBeNull();
-    advance(s, 90 * MIN);
+    // Check soon after arrival: later on, a rival lord may capture the landmark and send the aid home.
+    advance(s, 30 * MIN);
     expect(playerAidAt(s, lm.id).length).toBe(1);
   });
 });

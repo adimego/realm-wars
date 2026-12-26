@@ -7,7 +7,7 @@ import {
 import { loadGame, saveGame, SAVE_KEY, type StorageLike } from '../src/game/save/save';
 import { incomingThreats, gearCosts } from '../src/game/sim/city';
 import { trainTroops, startResearch } from '../src/game/sim/engine';
-import { zoneAt, zoneDistance, footprintOnBlocked, ZONE_NODE_TIERS, ZONE_MONSTER_LEVELS, zonesForMonsterLevel } from '../src/game/config/world';
+import { footprintOnBlocked } from '../src/game/config/world';
 import type { GameState } from '../src/game/sim/types';
 
 const T0 = new Date(2026, 5, 1, 12, 0, 0).getTime();
@@ -32,77 +32,62 @@ function strongPlayer(s: GameState) {
   return p;
 }
 
-describe('kingdom zones', () => {
-  it('splits the map into Frontier Rim, Heartland and Royal Core by elliptical distance from the centre', () => {
-    expect(zoneDistance(1200, 900)).toBe(0);
-    expect(zoneAt(1200, 900)).toBe(3);
-    expect(zoneAt(1200 + 1200 * 0.2, 900)).toBe(3);
-    expect(zoneAt(1200, 900 + 900 * 0.5)).toBe(2);
-    expect(zoneAt(1200 + 1200 * 0.5, 900)).toBe(2);
-    expect(zoneAt(1200 + 1200 * 0.9, 900)).toBe(1);
-    expect(zoneAt(100, 100)).toBe(1);
-    // elliptical: the same pixel offset counts more vertically on the 4:3 map
-    expect(zoneDistance(1200, 900 + 450)).toBeCloseTo(zoneDistance(1200 + 600, 900), 9);
-  });
+describe('open-map spawning (kingdom zones removed)', () => {
+  const onMap = (e: { x: number; y: number }) => e.x >= 0 && e.x <= 2400 && e.y >= 0 && e.y <= 1800;
 
-  it('defines zone level ranges: Frontier 1-2 nodes / 1-3 monsters, Heartland 2-4 / 3-7, Core 4-5 / 6-12+', () => {
-    expect(ZONE_NODE_TIERS).toEqual({ 1: [1, 2], 2: [2, 4], 3: [4, 5] });
-    expect(ZONE_MONSTER_LEVELS[1]).toEqual([1, 3]);
-    expect(ZONE_MONSTER_LEVELS[2]).toEqual([3, 7]);
-    expect(ZONE_MONSTER_LEVELS[3][0]).toBe(6);
-    expect(zonesForMonsterLevel(1)).toEqual([1]);
-    expect(zonesForMonsterLevel(5, true)).toEqual([2]);
-    expect(zonesForMonsterLevel(12)).toEqual([3]);
-  });
-
-  it('generates resource nodes whose tiers follow their zone', () => {
+  it('spreads resource nodes across the whole map on open ground', () => {
+    let outer = 0, total = 0;
     for (const seed of SEEDS) {
       const s = newGame(T0, seed);
       for (const n of s.nodes) {
-        const [lo, hi] = ZONE_NODE_TIERS[zoneAt(n.x, n.y)];
-        expect(n.tier, `seed ${seed} node at ${n.x},${n.y}`).toBeGreaterThanOrEqual(lo);
-        expect(n.tier).toBeLessThanOrEqual(hi);
+        expect(onMap(n)).toBe(true);
+        expect(footprintOnBlocked(n.x, n.y, 'other'), `seed ${seed} node at ${n.x},${n.y}`).toBe(false);
+        expect(n.tier).toBeGreaterThanOrEqual(1);
+        expect(n.tier).toBeLessThanOrEqual(5);
+        total++;
+        if (Math.hypot((n.x - 1200) / 1200, (n.y - 900) / 900) > 0.66) outer++;
       }
     }
+    // nodes are not confined to the old inner zones: many sit on the outer rim
+    expect(outer / total).toBeGreaterThan(0.2);
   });
 
-  it('starts early monsters on the Frontier Rim (Lv 1-2) with the Lv 5 Apex in the Heartland', () => {
+  it('starts early monsters across the map with mostly Lv 1', () => {
+    let lv1 = 0, regulars = 0, outer = 0;
     for (const seed of SEEDS) {
       const s = newGame(T0, seed);
       for (const m of s.monsters) {
-        if (m.boss) expect(zoneAt(m.x, m.y)).toBe(2);
-        else { expect(zoneAt(m.x, m.y)).toBe(1); expect(m.level).toBeLessThanOrEqual(2); }
+        expect(onMap(m)).toBe(true);
+        expect(footprintOnBlocked(m.x, m.y, 'other')).toBe(false);
+        if (Math.hypot((m.x - 1200) / 1200, (m.y - 900) / 900) > 0.34) outer++;
+        if (!m.boss) { regulars++; if (m.level === 1) lv1++; expect(m.level).toBeLessThanOrEqual(2); }
       }
     }
+    expect(lv1 / regulars).toBeGreaterThan(0.5);
+    // monsters are no longer restricted to the old Frontier Rim
+    expect(outer).toBeGreaterThan(0);
   });
 
-  it('keeps respawned nodes and monsters inside the level range of their zone', () => {
+  it('respawns and roams nodes and monsters anywhere on open ground, with levels rising as hunts progress', () => {
     const s = newGame(T0, 5);
-    // veteran hunter so higher monster levels appear
     s.huntProgress = { totalKills: 30, killsByLevel: { 9: 3 }, highestDefeatedLevel: 9 };
     let t = s.lastTick;
     for (const n of s.nodes) { n.amount = 0; n.respawnAt = t + MIN; }
     for (const m of s.monsters) { m.alive = false; m.respawnAt = t + MIN; }
     t += 2 * MIN;
     tick(s, t);
-    for (const n of s.nodes) {
-      const [lo, hi] = ZONE_NODE_TIERS[zoneAt(n.x, n.y)];
-      expect(n.tier).toBeGreaterThanOrEqual(lo);
-      expect(n.tier).toBeLessThanOrEqual(hi);
-    }
-    for (const m of s.monsters.filter((m) => m.alive && !m.boss)) {
-      expect(zonesForMonsterLevel(m.level, m.boss), `${m.name} Lv ${m.level} in zone ${zoneAt(m.x, m.y)}`).toContain(zoneAt(m.x, m.y));
-    }
-    // roaming keeps monsters in zones suited to their level
-    for (let i = 0; i < 6; i++) { t += 31 * MIN; tick(s, t); }
-    for (const m of s.monsters.filter((m) => m.alive && !m.boss)) {
-      expect(zonesForMonsterLevel(m.level, m.boss)).toContain(zoneAt(m.x, m.y));
-    }
+    const checkOpen = () => {
+      for (const n of s.nodes) if (n.respawnAt === null) { expect(onMap(n)).toBe(true); expect(footprintOnBlocked(n.x, n.y, 'other')).toBe(false); expect(n.tier).toBeGreaterThanOrEqual(1); expect(n.tier).toBeLessThanOrEqual(5); }
+      for (const m of s.monsters) if (m.alive) { expect(onMap(m)).toBe(true); expect(footprintOnBlocked(m.x, m.y, 'other')).toBe(false); }
+    };
+    checkOpen();
+    expect(s.monsters.some((m) => m.alive && !m.boss && m.level > 2)).toBe(true);
+    for (let i = 0; i < 6; i++) { t += 31 * MIN; tick(s, t); checkOpen(); }
   });
 });
 
 describe('landmark generation', () => {
-  it('places all 7 landmarks on open ground in their zones and quadrants', () => {
+  it('places all 7 landmarks on open ground, spread across the map by quadrant', () => {
     quadHits = 0;
     for (const seed of SEEDS) {
       const s = newGame(T0, seed);
@@ -111,15 +96,15 @@ describe('landmark generation', () => {
       for (const l of lms) {
         expect(footprintOnBlocked(l.x, l.y, 'other'), `${seed} ${l.key}`).toBe(false);
         expect(l.owner).toBeNull();
-        const shrine = ['harvest', 'forge', 'valor', 'wisdom'].includes(l.key);
-        expect(zoneAt(l.x, l.y)).toBe(shrine ? 2 : 3);
       }
       const L = Object.fromEntries(lms.map((l) => [l.key, l]));
-      // One shrine per quadrant whenever that quadrant's Heartland has open, spaced ground.
+      // One shrine per quadrant whenever that quadrant has open, spaced ground.
       const quad = [L.harvest.x < 1200 && L.harvest.y < 900, L.forge.x >= 1200 && L.forge.y < 900, L.valor.x < 1200 && L.valor.y >= 900, L.wisdom.x >= 1200 && L.wisdom.y >= 900];
       quadHits += quad.filter(Boolean).length;
       expect(L.iron.x < 1200).toBe(true);
       expect(L.fury.x >= 1200).toBe(true);
+      // Sovereign Citadel stays near the map centre.
+      expect(Math.hypot(L.citadel.x - 1200, L.citadel.y - 900)).toBeLessThan(400);
     }
     expect(quadHits).toBeGreaterThanOrEqual(SEEDS.length * 4 * 0.7);
     // neutral garrisons scale Shrine < Sanctum < Citadel

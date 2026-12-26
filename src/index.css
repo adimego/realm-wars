@@ -1117,11 +1117,7 @@ button.res:active { transform: translateY(1px); }
   .skill-desc { display: none; }
 }
 
-/* ===================== Kingdom zones & capturable landmarks ===================== */
-.zone-ring { fill: none; stroke: rgba(255, 226, 150, .55); stroke-width: 7; stroke-dasharray: 34 22; stroke-linecap: round; }
-.zone-ring.core { stroke: rgba(255, 214, 110, .7); stroke-width: 8; stroke-dasharray: 26 18; }
-.zone-label { font: 900 34px Georgia, 'Times New Roman', serif; letter-spacing: 6px; fill: rgba(255, 236, 184, .78); }
-.zone-label-halo { font: 900 34px Georgia, 'Times New Roman', serif; letter-spacing: 6px; fill: none; stroke: rgba(58, 34, 12, .55); stroke-width: 7; stroke-linejoin: round; }
+/* ===================== Capturable landmarks ===================== */
 .map-obj.landmark { z-index: 90; }
 .map-obj.landmark img.landmark-art { position: relative; z-index: 1; display: block; height: auto; }
 /* Ownership ground halo under the painted landmark: neutral warm gold, player royal blue, ally teal, rival crimson (radial gradient only, no filters). */
@@ -1156,9 +1152,6 @@ button.res:active { transform: translateY(1px); }
 .map-obj.landmark.lm-mine .tag.landmark-tag { background: #2f6fc0; color: #fff; border-color: #f0c860; }
 .map-obj.landmark.lm-rival .tag.landmark-tag { background: #c8392a; color: #fff; border-color: #f0c860; }
 .map-obj.landmark.lm-neutral .tag.landmark-tag { background: #efe3c6; color: #3a2410; border-color: #b08a3e; }
-.pill.zone-pill { background: #f6e7bf; border-color: #a67c2e; color: #4a2e0a; }
-.pill.zone-pill.zone-2 { background: #f1dca6; border-color: #8f6520; }
-.pill.zone-pill.zone-3 { background: linear-gradient(180deg, #fff1b8, #f0c24a); border-color: #8a5a10; color: #4a2a00; }
 .pill.lm-tier { background: #e8dcc4; border-color: #7a5a30; color: #3a2410; }
 .pill.holder-neutral { background: #e6e0d2; border-color: #6e6048; color: #2e2618; }
 .pill.holder-mine { background: #2f6fc0; border-color: #1b4f80; color: #fff; }
@@ -1190,7 +1183,7 @@ button.res:active { transform: translateY(1px); }
   .map-obj .tag.landmark-tag small { display: none; }
 }
 @media (max-height: 520px) and (orientation: landscape) {
-  /* Landmark sheet: tighten cards so zone, buff, garrison, troops, odds and hero fit above the pinned action row. */
+  /* Landmark sheet: tighten cards so buff, garrison, troops, odds and hero fit above the pinned action row. */
   .panel.landmark-sheet .panel-body > .card { padding: 3px 8px; margin: 3px 0; }
   .panel.landmark-sheet .mon-meta { margin: 0; }
   .panel.landmark-sheet .troop-card { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 14px; }
@@ -1206,7 +1199,7 @@ button.res:active { transform: translateY(1px); }
   .panel.landmark-sheet .panel-body > p { margin: 2px 0; font-size: 12px; }
 }
 @media (max-height: 520px) and (orientation: landscape) {
-  /* Landmark sheet, landscape phone: info on the left, troops/odds/hero on the right, so zone, buff, garrison and Capture are all visible at once. */
+  /* Landmark sheet, landscape phone: info on the left, troops/odds/hero on the right, so buff, garrison and Capture are all visible at once. */
   .panel.landmark-sheet .panel-body { display: grid; grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.25fr); column-gap: 10px; align-content: start; align-items: start; }
   .panel.landmark-sheet .panel-body > .mon-meta,
   .panel.landmark-sheet .panel-body > .lm-buff,
