@@ -1,3 +1,5 @@
+import { castleVisualTier } from '../game/sim/castleTier';
+
 export const asset = (p: string) => import.meta.env.BASE_URL + 'assets/' + p;
 
 export const RES_ICON: Record<'food' | 'wood' | 'stone' | 'gold', string> = {
@@ -20,9 +22,29 @@ export const LANDMARK_ART: Record<'harvest' | 'forge' | 'valor' | 'wisdom' | 'ir
   iron: 'map/landmarks/sanctum_iron.webp',
   fury: 'map/landmarks/sanctum_fury.webp',
   citadel: 'map/landmarks/citadel.webp',
-  march: 'map/landmarks/sanctum_iron.webp',
-  plenty: 'map/landmarks/shrine_harvest.webp',
+  march: 'map/landmarks/shrine_march.webp',
+  plenty: 'map/landmarks/shrine_plenty.webp',
 };
+
+/** Painted isometric Castle prestige-tier sprites (Outpost Keep, Stone Stronghold, Royal Fortress, Imperial Citadel). */
+export const CASTLE_TIER_ART: Record<1 | 2 | 3 | 4, string> = {
+  1: 'city/castle_t1.webp',
+  2: 'city/castle_t2.webp',
+  3: 'city/castle_t3.webp',
+  4: 'city/castle_t4.webp',
+};
+
+/** Sprite path (relative to assets/) for the Castle tier matching a Castle level: Lv 1–3, 4–6, 7–9, 10+. */
+export function castleTierArt(level: number): string {
+  return CASTLE_TIER_ART[castleVisualTier(level).tier];
+}
+
+/** Painted isometric gate and Palace Watch-Tower sprites, keyed like landmark art. */
+export const STRONGHOLD_ART = {
+  gate_outer: 'map/landmarks/gate_outer.webp',
+  gate_promised: 'map/landmarks/gate_promised.webp',
+  watch_tower: 'map/landmarks/watch_tower.webp',
+} as const;
 
 /** Sprite for a map monster: its saved art if it is on the tiered roster, else mapped from older kinds. */
 const MONSTER_SPRITE: Record<string, string> = {

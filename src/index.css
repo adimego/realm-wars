@@ -1386,3 +1386,33 @@ button.res:active { transform: translateY(1px); }
   .palace-hud { top: 4px; max-width: calc(100% - 120px); }
   .palace-hud-main b { font-size: 11px; }
 }
+
+/* Painted gate & Palace Watch-Tower sprites with owner-tinted radial-gradient ground halos (no filters). */
+.map-obj.stronghold img.stronghold-art { position: relative; z-index: 1; display: block; height: auto; }
+.map-obj.stronghold img.gate-outer-art { width: 118px; }
+.map-obj.stronghold img.gate-promised-art { width: 132px; }
+.map-obj.stronghold img.tower-painted-art { width: 84px; }
+.map-obj.stronghold::before {
+  bottom: 40px; width: 136px; height: 48px;
+  background:
+    radial-gradient(ellipse at 50% 58%, rgba(34, 42, 4, .5) 0%, rgba(40, 48, 6, .28) 42%, rgba(48, 56, 8, 0) 70%),
+    radial-gradient(ellipse at center, rgba(250, 214, 112, .95) 0%, rgba(232, 188, 84, .7) 50%, rgba(226, 182, 80, 0) 78%);
+}
+.map-obj.stronghold.gate-mine::before {
+  background:
+    radial-gradient(ellipse at 50% 58%, rgba(10, 30, 70, .45) 0%, rgba(10, 30, 70, .22) 42%, rgba(10, 30, 70, 0) 70%),
+    radial-gradient(ellipse at center, rgba(70, 140, 230, .85) 0%, rgba(47, 111, 192, .55) 48%, rgba(47, 111, 192, 0) 76%);
+}
+.map-obj.stronghold.gate-ally::before {
+  background:
+    radial-gradient(ellipse at 50% 58%, rgba(4, 40, 36, .45) 0%, rgba(4, 40, 36, .22) 42%, rgba(4, 40, 36, 0) 70%),
+    radial-gradient(ellipse at center, rgba(60, 200, 180, .85) 0%, rgba(31, 154, 138, .55) 48%, rgba(31, 154, 138, 0) 76%);
+}
+.map-obj.stronghold.gate-rival::before {
+  background:
+    radial-gradient(ellipse at 50% 58%, rgba(60, 10, 4, .45) 0%, rgba(60, 10, 4, .22) 42%, rgba(60, 10, 4, 0) 70%),
+    radial-gradient(ellipse at center, rgba(235, 90, 70, .85) 0%, rgba(200, 57, 42, .55) 48%, rgba(200, 57, 42, 0) 76%);
+}
+.map-obj.stronghold.tower::before { width: 104px; height: 40px; }
+.map-obj.tutorial-target img.stronghold-art { outline: 3px solid #f2c14e; border-radius: 12px; }
+.panel.stronghold-sheet .panel-head img.stronghold-thumb { width: 58px; height: 58px; object-fit: contain; }

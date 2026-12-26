@@ -30,7 +30,7 @@ import { researchCarryMult, rlvl } from './game/config/research';
 import { NODE_NAMES, SIEGE, MARCH, MAP_W, MAP_H, MONSTER_BY_KIND, MONSTER_TIER_NAMES, tierForLevel } from './game/config/world';
 import { HeroSkills, HeroGearSlots, GearBag, HeroPowerLine } from './ui/HeroGear';
 import { botHeroOf, botHeroSummary, cityHeroBonus } from './game/sim/engine';
-import { asset, RES_ICON, CREDITS, NODE_ART, PLAYER_CASTLE_ART, RIVAL_CASTLE_ART, LANDMARK_ART, monsterArt } from './ui/assets';
+import { asset, RES_ICON, CREDITS, NODE_ART, LANDMARK_ART, monsterArt, castleTierArt } from './ui/assets';
 import { fmt, dur, clock } from './ui/format';
 import { BattleBreakdown, reportHasDetail } from './ui/BattleReport';
 import { castleVisualTier, nextCastleTier } from './game/sim/castleTier';
@@ -497,7 +497,7 @@ function CityView({ s, now, open, highlight, threat }: { s: GameState; now: numb
               ) : (
                 <>
                   <span className="shadow" />
-                  <img className="sprite" src={asset(CITY_ART[id] ?? def.art)} alt="" draggable={false} />
+                  <img className="sprite" src={asset(id === 'castle' ? castleTierArt(lvl) : (CITY_ART[id] ?? def.art))} alt="" draggable={false} />
                 </>
               )}
               {lvl === 0 && !working && <span className="plot-badge">{constructLockReason(p, id) ? '🔒' : '🔨'}</span>}
@@ -520,7 +520,7 @@ function CityView({ s, now, open, highlight, threat }: { s: GameState; now: numb
           if (lvl === 0) return null;
           return (
             <div key={'lbl-' + id} className={'bldg label-anchor' + (id === 'walls' ? ' gate' : '') + (lvl === 0 ? ' unbuilt' : '')} aria-hidden="true" style={{ left: pos.x + '%', top: pos.y + '%', width: w + '%', zIndex: 2000 }}>
-              <img className="sprite" src={asset(CITY_ART[id] ?? def.art)} alt="" draggable={false} />
+              <img className="sprite" src={asset(id === 'castle' ? castleTierArt(lvl) : (CITY_ART[id] ?? def.art))} alt="" draggable={false} />
               <span className="label" style={LABEL_NUDGE[id]}><span className="nm">{def.name}</span><span className="lvl">{lvl}</span>{id === 'castle' && <CrestBadge level={lvl} />}{nudge[id] && <span className="label-dot" title={nudge[id]} />}</span>
             </div>
           );
@@ -579,7 +579,7 @@ function BuildingPanel({ s, now, id, close, act, focusMap }: { s: GameState; now
     <div className="panel-back" onClick={close}>
       <div className="panel" onClick={(e) => e.stopPropagation()}>
         <div className="panel-head">
-          <img src={asset(def.art)} alt="" />
+          <img src={asset(id === 'castle' && lvl > 0 ? castleTierArt(lvl) : def.art)} alt="" />
           <div><h2>{id === 'castle' && lvl > 0 ? <>Castle · Lv {lvl} · {castleVisualTier(lvl).title} <CrestBadge level={lvl} /></> : def.name}</h2>{!(id === 'castle' && lvl > 0) && <div className="muted" style={{ color: '#ffe9b8' }}>{lvl === 0 ? 'Not built yet' : `Level ${lvl}`}</div>}</div>
           <button className="close" onClick={close}>✕</button>
         </div>
@@ -1106,7 +1106,7 @@ const MapTowns = memo(function MapTowns({ s, open, cull }: { s: GameState; open:
         return (
           <button key={t.id} className={'map-obj ' + (mine ? 'mine' : ally ? 'ally' : 'rival') + (t.siegeId ? ' besieged' : '') + ' castle-tier-' + castleVisualTier(t.buildings.castle).tier} style={{ left: t.x, top: t.y, zIndex: 100 + Math.round(t.y) }} onClick={() => open(t.id, 'town')} aria-label={t.name + ', castle level ' + t.buildings.castle + (ally ? ', ally' : '')}>
             {castleVisualTier(t.buildings.castle).tier >= 2 && <span className={'castle-halo castle-tier-' + castleVisualTier(t.buildings.castle).tier} aria-hidden="true" />}
-            <img src={asset(mine ? PLAYER_CASTLE_ART : RIVAL_CASTLE_ART)} alt="" style={{ width: 96 + t.buildings.castle * 4 }} draggable={false} decoding="async" />
+            <img src={asset(castleTierArt(t.buildings.castle))} alt="" style={{ width: 96 + t.buildings.castle * 4 }} draggable={false} decoding="async" />
             <span className="tag">{mine ? (tag ? '[' + tag + '] ★ ' : '★ ') : ally && tag ? '[' + tag + '] 🤝 ' : ''}{t.buildings.castle}{t.siegeId ? ' 🔥' : ''}<CrestBadge level={t.buildings.castle} /></span>
           </button>
         );
@@ -1374,7 +1374,7 @@ function TargetPanel({ s, now, targetId, targetType, close, act, showGate }: { s
     if (!err) close();
   };
   const title = node ? `${NODE_NAMES[node.kind]} · Level ${node.tier}` : mon ? `${mon.name} · Level ${mon.level}` : town!.name;
-  const icon = node ? NODE_ART[node.kind] : mon ? monsterArt(mon) : town!.owner === 'player' ? PLAYER_CASTLE_ART : RIVAL_CASTLE_ART;
+  const icon = node ? NODE_ART[node.kind] : mon ? monsterArt(mon) : castleTierArt(town!.buildings.castle);
   const mine = town?.owner === 'player';
   const townSiege = town?.siegeId ? s.sieges.find((g) => g.id === town.siegeId) : undefined;
   return (

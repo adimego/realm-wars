@@ -12,7 +12,7 @@ import {
 import { ZONE_W, ZONE_H, MAP_W, MAP_H } from '../game/config/world';
 import { UNITS, UNIT_IDS, type UnitId } from '../game/config/units';
 import { HEROES, type HeroId } from '../game/config/heroes';
-import { asset } from './assets';
+import { asset, STRONGHOLD_ART } from './assets';
 import { fmt, dur } from './format';
 import { RallyLauncher, type Act } from './Alliance';
 import { playHorn } from './sfx';
@@ -60,39 +60,6 @@ export function ZoneBorders({ s }: { s: GameState }) {
   );
 }
 
-function GateArt({ tone, promised }: { tone: string; promised: boolean }) {
-  const stone = promised ? '#b9a98c' : '#a89880';
-  const tint = tone === 'mine' ? '#3f6fa8' : tone === 'ally' ? '#2f8f8a' : tone === 'rival' ? '#a8432f' : '#8a6a3a';
-  return (
-    <svg className="gate-art" viewBox="0 0 120 100" width={promised ? 128 : 112} height={promised ? 106 : 93} aria-hidden="true">
-      <ellipse cx="60" cy="90" rx="52" ry="9" fill={tint} opacity="0.45" />
-      <rect x="8" y="30" width="26" height="58" rx="3" fill={stone} stroke="#4e3b28" strokeWidth="3" />
-      <rect x="86" y="30" width="26" height="58" rx="3" fill={stone} stroke="#4e3b28" strokeWidth="3" />
-      <rect x="6" y="22" width="30" height="10" fill="#cdbf9f" stroke="#4e3b28" strokeWidth="3" />
-      <rect x="84" y="22" width="30" height="10" fill="#cdbf9f" stroke="#4e3b28" strokeWidth="3" />
-      <path d="M30 40 V26 Q60 4 90 26 V40 Z" fill="#c9b896" stroke="#4e3b28" strokeWidth="3" />
-      <path d="M40 88 V58 Q60 36 80 58 V88 Z" fill="#3a2a1c" stroke="#4e3b28" strokeWidth="3" />
-      <path d="M46 88 V60 M54 88 V54 M66 88 V54 M74 88 V60 M40 68 H80 M40 78 H80" stroke="#8a6a3a" strokeWidth="2.5" />
-      <rect x="50" y="14" width="20" height="14" rx="2" fill={tint} stroke="#4e3b28" strokeWidth="2.5" />
-      {promised && <path d="M60 2 l4 7 8 1 -6 5 2 8 -8 -4 -8 4 2 -8 -6 -5 8 -1 z" fill="#e8c25a" stroke="#7a5410" strokeWidth="1.5" />}
-    </svg>
-  );
-}
-
-function TowerArt({ tone }: { tone: string }) {
-  const tint = tone === 'mine' ? '#3f6fa8' : tone === 'ally' ? '#2f8f8a' : tone === 'rival' ? '#a8432f' : '#8a6a3a';
-  return (
-    <svg className="tower-art" viewBox="0 0 80 110" width={78} height={107} aria-hidden="true">
-      <ellipse cx="40" cy="102" rx="32" ry="7" fill={tint} opacity="0.45" />
-      <path d="M22 100 L26 34 H54 L58 100 Z" fill="#b3a48a" stroke="#4e3b28" strokeWidth="3" />
-      <path d="M20 36 V22 H28 V28 H36 V22 H44 V28 H52 V22 H60 V36 Z" fill="#cbbd9e" stroke="#4e3b28" strokeWidth="3" />
-      <rect x="34" y="52" width="12" height="18" rx="6" fill="#3a2a1c" />
-      <path d="M40 22 V4" stroke="#4e3b28" strokeWidth="3" />
-      <path d="M40 5 L60 11 L40 17 Z" fill={tint} stroke="#4e3b28" strokeWidth="2" />
-    </svg>
-  );
-}
-
 export function MapStrongholds({ s, cull, highlightId, open }: { s: GameState; cull: CullRect | null; highlightId?: string | null; open: (id: string, type: 'gate' | 'tower') => void }) {
   return (
     <>
@@ -101,7 +68,7 @@ export function MapStrongholds({ s, cull, highlightId, open }: { s: GameState; c
         const tone = ownerTone(s, g.owner);
         return (
           <button key={g.id} className={'map-obj stronghold gate gate-' + tone + (highlightId === g.id ? ' tutorial-target' : '')} style={{ left: g.x, top: g.y, zIndex: 100 + Math.round(g.y) }} onClick={() => open(g.id, 'gate')} aria-label={g.name + ', held by ' + holderLabelOf(s, g.owner)}>
-            <GateArt tone={tone} promised={g.kind === 'promised'} />
+            <img className={'stronghold-art ' + (g.kind === 'promised' ? 'gate-promised-art' : 'gate-outer-art')} src={asset(g.kind === 'promised' ? STRONGHOLD_ART.gate_promised : STRONGHOLD_ART.gate_outer)} alt="" draggable={false} decoding="async" />
             <span className="tag stronghold-tag"><b>⛩ {g.kind === 'promised' ? 'Promised Land Gate' : 'Border Gate'}</b><small>{holderLabelOf(s, g.owner)}</small></span>
           </button>
         );
@@ -112,7 +79,7 @@ export function MapStrongholds({ s, cull, highlightId, open }: { s: GameState; c
         const locked = palaceStatus(s, s.lastTick).phase === 'locked';
         return (
           <button key={t.id} className={'map-obj stronghold tower gate-' + tone + (highlightId === t.id ? ' tutorial-target' : '')} style={{ left: t.x, top: t.y, zIndex: 100 + Math.round(t.y) }} onClick={() => open(t.id, 'tower')} aria-label={t.name + ', held by ' + holderLabelOf(s, t.owner)}>
-            <TowerArt tone={tone} />
+            <img className="stronghold-art tower-painted-art" src={asset(STRONGHOLD_ART.watch_tower)} alt="" draggable={false} decoding="async" />
             <span className="tag stronghold-tag"><b>{locked ? '🛡️ ' : '🗼 '}{t.name}</b><small>{holderLabelOf(s, t.owner)}</small></span>
           </button>
         );
@@ -262,7 +229,7 @@ export function StrongholdPanel({ s, now, id, close, act, onShowGate }: { s: Gam
   return (
     <div className="panel-back target-sheet-back" onClick={close}>
       <div className="panel target-sheet stronghold-sheet" onClick={(e) => e.stopPropagation()}>
-        <div className="panel-head"><h2>{kind === 'gate' ? '⛩ ' : '🗼 '}{sh.name}</h2><button className="close" onClick={close}>✕</button></div>
+        <div className="panel-head"><img className="stronghold-thumb" src={asset(kind === 'tower' ? STRONGHOLD_ART.watch_tower : gate?.kind === 'promised' ? STRONGHOLD_ART.gate_promised : STRONGHOLD_ART.gate_outer)} alt="" /><h2>{kind === 'gate' ? '⛩ ' : '🗼 '}{sh.name}</h2><button className="close" onClick={close}>✕</button></div>
         <div className="panel-body">
           <div className="mon-meta row">
             <span className="pill lm-tier">{gate ? (gate.kind === 'promised' ? 'Promised Land Gate' : 'Outer-Border Gate') : 'Palace Watch-Tower'}</span>
