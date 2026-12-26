@@ -1,0 +1,898 @@
+// Deeper AI Alliance Diplomacy: Non-Aggression Pacts, allied joint rallies, rival Defense Coalitions
+// and counter-rallies, plus the Embassy Diplomacy feed.
+// Pure TypeScript. Bot sleep schedules and personalities are consulted only to decide WHEN a lord acts;
+// nothing here writes them into feed entries, reports, alerts or UI text.
+import type { GameState, March, Troops, Town } from './types';
+import type {
+  AllianceState, NapPact, NapProposal, DiplomacyFeedEntry, AlliedRally, DefenseCoalition, CounterRally, RallyTargetType, RallyJoin,
+} from './allianceTypes';
+import type { HeroId } from '../config/heroes';
+import { UNIT_IDS } from '../config/units';
+import {
+  allianceOf, isAlly, embassyLevel, diploOf, standingOf, rallyTargetInfo,
+} from './alliances';
+import {
+  allianceKeyOf, allianceNameOf, gatesOf, strongholdById, strongholdDefenders, strongholdDefensePower, heldBySameAlliance,
+  crossZoneBlock, palaceLockReason, zoneAt, GRAND_PALACE_ID,
+} from './kingdom';
+import { landmarksOf, landmarkDef, landmarkDefenders } from './landmarks';
+import { gameHoursMs } from './royal';
+import {
+  rand, playerTown, townOf, townById, troopCount, startMarch, travelMs, marchHero, heroBonus, heroBusy, botIsAsleep,
+  armyAttackPower, armyDefensePower, zeroRes, landmarkBuffs, allianceHooks,
+} from './engine';
+import { holdForJoiners } from './alliances';
+import { royalBuffsFor } from './royal';
+
+const MIN = 60_000;
+export const NAP_DURATION_GAME_HOURS = 24;
+export const NAP_PROPOSAL_GAME_HOURS = 8;
+export const NAP_BREAK_COOLDOWN_GAME_HOURS = 8;
+export const NAP_BREAK_TRUST_PENALTY = 15;
+export const COALITION_GAME_HOURS = 12;
+export const DIPLOMACY_FEED_CAP = 25;
+export const ALLIED_RALLY_PREP_MIN = 6;
+export const COUNTER_RALLY_PREP_MIN = 5;
+
+const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
+const uid = (s: GameState, p: string) => p + (s.nextId++).toString(36);
+const dist = (ax: number, ay: number, bx: number, by: number) => Math.hypot(ax - bx, ay - by);
+const lordName = (s: GameState, owner: string) => (owner === 'player' ? 'You' : townOf(s, owner)?.name ?? 'A lord');
+
+function copyT(t: Troops): Troops { const o: Troops = {}; for (const u of UNIT_IDS) if ((t[u] ?? 0) > 0) o[u] = t[u]; return o; }
+function addT(a: Troops, b: Troops, sign = 1) {
+  for (const u of UNIT_IDS) { const v = (a[u] ?? 0) + sign * (b[u] ?? 0); if (v > 0) a[u] = v; else delete a[u]; }
+}
+function splitLosses(t: Troops, frac: number): Troops {
+  const out: Troops = {};
+  for (const u of UNIT_IDS) { const l = Math.min(t[u] ?? 0, Math.round((t[u] ?? 0) * frac)); if (l > 0) out[u] = l; }
+  return out;
+}
+function report(s: GameState, title: string, lines: string[], at: number, win?: boolean) {
+  s.reports.unshift({ id: uid(s, 'r'), at, kind: 'info', title, lines: lines.filter((l) => l !== ''), win });
+  if (s.reports.length > 80) s.reports.length = 80;
+}
+
+// ---------- state ----------
+export function ensureDiplomacy(s: GameState): AllianceState {
+  const a = allianceOf(s);
+  if (!Array.isArray(a.pacts)) a.pacts = [];
+  if (!Array.isArray(a.pactProposals)) a.pactProposals = [];
+  if (!a.napCooldowns || typeof a.napCooldowns !== 'object') a.napCooldowns = {};
+  if (!Array.isArray(a.diplomacyFeed)) a.diplomacyFeed = [];
+  if (!Array.isArray(a.alliedRallies)) a.alliedRallies = [];
+  if (!Array.isArray(a.coalitions)) a.coalitions = [];
+  if (!Array.isArray(a.counterRallies)) a.counterRallies = [];
+  return a;
+}
+
+/** Old saves: add the diplomacy fields (empty) without touching anything else. */
+export function migrateDiplomacy(s: GameState): boolean {
+  const a = s.alliance;
+  const before = a ? ['pacts', 'pactProposals', 'napCooldowns', 'diplomacyFeed', 'alliedRallies', 'coalitions', 'counterRallies'].every((k) => (a as unknown as Record<string, unknown>)[k] !== undefined) : false;
+  const st = ensureDiplomacy(s);
+  const keys = new Set(rivalAllianceKeys(s));
+  st.pacts = st.pacts!.filter((p) => p && typeof p.otherKey === 'string' && typeof p.expiresAt === 'number');
+  st.pactProposals = st.pactProposals!.filter((p) => p && typeof p.otherKey === 'string');
+  for (const r of [...st.alliedRallies!, ...st.counterRallies!]) { if (!Array.isArray(r.joined)) r.joined = []; if (!Array.isArray(r.handled)) r.handled = []; }
+  void keys;
+  return !before;
+}
+
+export function pushFeed(s: GameState, kind: DiplomacyFeedEntry['kind'], text: string, now: number) {
+  const a = ensureDiplomacy(s);
+  a.diplomacyFeed!.unshift({ id: uid(s, 'd'), at: now, kind, text });
+  if (a.diplomacyFeed!.length > DIPLOMACY_FEED_CAP) a.diplomacyFeed!.length = DIPLOMACY_FEED_CAP;
+}
+export function diplomacyFeed(s: GameState): DiplomacyFeedEntry[] { return s.alliance?.diplomacyFeed ?? []; }
+
+// ---------- alliance keys ----------
+/** Rival alliance keys: every AI alliance with at least one non-allied member, plus lone non-allied lords. */
+export function rivalAllianceKeys(s: GameState): string[] {
+  const out: string[] = [];
+  for (const b of s.bots) {
+    if (isAlly(s, b.id)) continue;
+    if (!townOf(s, b.id)) continue;
+    const k = allianceKeyOf(s, b.id);
+    if (k && k !== 'player' && !out.includes(k)) out.push(k);
+  }
+  return out;
+}
+export function membersOfAllianceKey(s: GameState, key: string): string[] {
+  if (key === 'player') return ['player', ...(s.alliance?.members ?? [])];
+  return s.bots.filter((b) => !isAlly(s, b.id) && allianceKeyOf(s, b.id) === key && !!townOf(s, b.id)).map((b) => b.id);
+}
+export function rivalAllianceName(s: GameState, key: string): string {
+  const ai = s.kingdom?.aiAlliances.find((a) => a.id === key);
+  if (ai) return '[' + ai.tag + '] ' + ai.name;
+  return townOf(s, key)?.name ?? 'A rival lord';
+}
+
+function avgTrust(s: GameState, key: string): number {
+  const m = membersOfAllianceKey(s, key);
+  if (!m.length) return 40;
+  return m.reduce((x, id) => x + diploOf(s, id).trust, 0) / m.length;
+}
+function powerOf(s: GameState, ids: string[]): number {
+  let p = 0;
+  for (const id of ids) { const t = townOf(s, id); if (t) p += troopCount(t.troops) + t.buildings.castle * 40; }
+  return p;
+}
+function sharesBorder(s: GameState, key: string): boolean {
+  const pz = zoneAt(playerTown(s).x, playerTown(s).y);
+  return membersOfAllianceKey(s, key).some((id) => { const t = townOf(s, id); return !!t && Math.abs(zoneAt(t.x, t.y) - pz) <= 3 && dist(t.x, t.y, playerTown(s).x, playerTown(s).y) < 2600; });
+}
+
+// ---------- NAP queries ----------
+export function activePactWith(s: GameState, key: string, now = s.lastTick): NapPact | undefined {
+  return s.alliance?.pacts?.find((p) => p.otherKey === key && p.expiresAt > now);
+}
+/** True when two lords belong to different sides that share an active Non-Aggression Pact. */
+export function napProtects(s: GameState, a: string | null | undefined, b: string | null | undefined, now = s.lastTick): boolean {
+  if (!a || !b || !s.alliance?.pacts?.length) return false;
+  const ka = allianceKeyOf(s, a), kb = allianceKeyOf(s, b);
+  if (!ka || !kb || ka === kb) return false;
+  if (ka === 'player') return !!activePactWith(s, kb, now);
+  if (kb === 'player') return !!activePactWith(s, ka, now);
+  return false;
+}
+
+/** Owner of whatever a march/rally targets (null for neutral or monsters). */
+export function targetOwnerOf(s: GameState, targetId: string): string | null {
+  const t = townById(s, targetId);
+  if (t) return t.owner;
+  const lm = landmarksOf(s).find((l) => l.id === targetId);
+  if (lm) return lm.owner;
+  const sh = strongholdById(s, targetId);
+  if (sh) return sh.sh.owner;
+  return null;
+}
+function targetNameOf(s: GameState, targetId: string): string {
+  const t = townById(s, targetId);
+  if (t) return t.name;
+  const lm = landmarksOf(s).find((l) => l.id === targetId);
+  if (lm) return landmarkDef(lm).name;
+  const sh = strongholdById(s, targetId);
+  if (sh) return sh.sh.name;
+  return 'the target';
+}
+
+/** Player-facing block when an action would violate a NAP. */
+export function playerNapBlock(s: GameState, targetId: string, now = s.lastTick): string | null {
+  const owner = targetOwnerOf(s, targetId);
+  if (!owner || !napProtects(s, 'player', owner, now)) return null;
+  const key = allianceKeyOf(s, owner)!;
+  return 'A Non-Aggression Pact with ' + rivalAllianceName(s, key) + ' protects ' + targetNameOf(s, targetId) + '. Break the pact in the Embassy before attacking.';
+}
+
+// ---------- NAP commands ----------
+function napDuration(s: GameState) { return gameHoursMs(s, NAP_DURATION_GAME_HOURS); }
+
+function signPact(s: GameState, key: string, by: 'player' | 'ai', now: number) {
+  const a = ensureDiplomacy(s);
+  const ex = a.pacts!.find((p) => p.otherKey === key);
+  if (ex) { ex.expiresAt = now + napDuration(s); ex.startedAt = now; }
+  else a.pacts!.push({ id: uid(s, 'n'), otherKey: key, startedAt: now, expiresAt: now + napDuration(s), by });
+  a.pactProposals = a.pactProposals!.filter((p) => p.otherKey !== key);
+  const name = rivalAllianceName(s, key);
+  pushFeed(s, 'pact', (ex ? 'Non-Aggression Pact renewed with ' : 'Non-Aggression Pact signed with ') + name + ' for 24 game hours. Neither side will attack the other.', now);
+  report(s, ex ? 'Pact renewed: ' + name : 'Non-Aggression Pact: ' + name, ['Neither side will attack, raid or siege the other while the pact holds (24 game hours, renewable).'], now);
+  recallHostileMarches(s, key, now);
+}
+
+/** Marches already on the road between pact partners turn back rather than break the treaty. */
+function recallHostileMarches(s: GameState, key: string, now: number) {
+  for (const m of s.marches) {
+    if (m.phase !== 'outbound') continue;
+    if (!['attack', 'siege', 'capture'].includes(m.kind)) continue;
+    const owner = targetOwnerOf(s, m.targetId);
+    if (!owner) continue;
+    if (allianceKeyOf(s, m.owner) === allianceKeyOf(s, owner)) continue;
+    if (!napProtects(s, m.owner, owner, now)) continue;
+    if (allianceKeyOf(s, key) !== allianceKeyOf(s, m.owner) && allianceKeyOf(s, key) !== allianceKeyOf(s, owner)) continue;
+    const f = clamp((now - m.departAt) / Math.max(1, m.arriveAt - m.departAt), 0, 1);
+    allianceHooks.current?.beginReturn(s, m, m.sx + (m.tx - m.sx) * f, m.sy + (m.ty - m.sy) * f, now);
+  }
+}
+
+/** Would the rival alliance accept a pact offered by the player? Based on standing and relative power. */
+export function rivalAcceptsNap(s: GameState, key: string): { accept: boolean; message: string } {
+  const name = rivalAllianceName(s, key);
+  const trust = avgTrust(s, key);
+  const mine = powerOf(s, membersOfAllianceKey(s, 'player'));
+  const theirs = Math.max(1, powerOf(s, membersOfAllianceKey(s, key)));
+  const ratio = mine / theirs;
+  const coalitionAgainstUs = (s.alliance?.coalitions ?? []).some((c) => c.againstKey === 'player' && c.members.includes(key) && c.expiresAt > s.lastTick);
+  if (coalitionAgainstUs && trust < 60) return { accept: false, message: name + ' declines: "Our banners stand with the coalition against your advance. No pact today."' };
+  if (trust < 30 && ratio < 1.5) return { accept: false, message: name + ' declines: "We do not sign with those we do not trust. Earn our regard first."' };
+  if (trust < 40 && ratio < 0.8) return { accept: false, message: name + ' declines: "Your realm is not yet worth our seal."' };
+  if (trust >= 60) return { accept: true, message: name + ' accepts: "Friends keep their swords sheathed. Let the pact stand."' };
+  if (ratio >= 1.5) return { accept: true, message: name + ' accepts: "A strong neighbour makes a wise partner. We agree."' };
+  return { accept: true, message: name + ' accepts: "Peace serves us both. The pact is sealed."' };
+}
+
+export function proposeNap(s: GameState, actorId: string, targetAllianceId: string, now: number): string | null {
+  now = Math.max(now, s.lastTick);
+  const a = ensureDiplomacy(s);
+  if (actorId !== 'player') return 'Only your realm can send this proposal.';
+  if (embassyLevel(s) < 1) return 'Construct the Embassy to conduct diplomacy.';
+  if (!rivalAllianceKeys(s).includes(targetAllianceId)) return 'That alliance is not a rival you can treat with.';
+  const cd = a.napCooldowns![targetAllianceId] ?? 0;
+  if (cd > now) return 'Envoys from ' + rivalAllianceName(s, targetAllianceId) + ' refuse to meet after the broken pact. Try again later.';
+  if (a.pactProposals!.some((p) => p.otherKey === targetAllianceId)) return 'A proposal with ' + rivalAllianceName(s, targetAllianceId) + ' is already pending.';
+  const renew = !!activePactWith(s, targetAllianceId, now);
+  const prop: NapProposal = {
+    id: uid(s, 'p'), otherKey: targetAllianceId, direction: 'outgoing', createdAt: now,
+    expiresAt: now + gameHoursMs(s, NAP_PROPOSAL_GAME_HOURS), renew,
+    message: renew ? 'You offered to renew the Non-Aggression Pact.' : 'You offered a Non-Aggression Pact.',
+  };
+  a.pactProposals!.push(prop);
+  pushFeed(s, 'proposal', 'You sent ' + (renew ? 'a pact renewal' : 'a Non-Aggression Pact proposal') + ' to ' + rivalAllianceName(s, targetAllianceId) + '.', now);
+  // The rival court answers once one of its lords next holds audience (on their own turn).
+  return null;
+}
+
+function answerOutgoing(s: GameState, botId: string, now: number) {
+  const a = ensureDiplomacy(s);
+  const key = allianceKeyOf(s, botId);
+  if (!key) return;
+  const prop = a.pactProposals!.find((p) => p.direction === 'outgoing' && p.otherKey === key);
+  if (!prop || now - prop.createdAt < 20_000) return;
+  a.pactProposals = a.pactProposals!.filter((p) => p.id !== prop.id);
+  const res = rivalAcceptsNap(s, key);
+  if (res.accept) signPact(s, key, 'player', now);
+  else pushFeed(s, 'proposal', res.message, now);
+  report(s, res.accept ? 'Pact proposal accepted' : 'Pact proposal declined', [res.message], now);
+}
+
+/** AI alliance offers the player a pact (only while one of its lords is acting). */
+function aiOfferNap(s: GameState, botId: string, now: number) {
+  const a = ensureDiplomacy(s);
+  if (embassyLevel(s) < 1) return;
+  const key = allianceKeyOf(s, botId);
+  if (!key || key === 'player' || isAlly(s, botId)) return;
+  if (activePactWith(s, key, now)) return;
+  if (a.pactProposals!.some((p) => p.otherKey === key)) return;
+  if ((a.napCooldowns![key] ?? 0) > now) return;
+  if ((a.coalitions ?? []).some((c) => c.againstKey === 'player' && c.members.includes(key) && c.expiresAt > now)) return;
+  const trust = avgTrust(s, key);
+  if (trust < 40 && !sharesBorder(s, key)) return;
+  if (trust < 30) return;
+  if (rand(s) > 0.12) return;
+  const name = rivalAllianceName(s, key);
+  const msg = trust >= 60
+    ? name + ' sends envoys: "Let us keep peace between our banners."'
+    : name + ' sends envoys: "Our borders touch. Let neither side strike the other."';
+  a.pactProposals!.push({ id: uid(s, 'p'), otherKey: key, direction: 'incoming', createdAt: now, expiresAt: now + gameHoursMs(s, NAP_PROPOSAL_GAME_HOURS), renew: false, message: msg });
+  pushFeed(s, 'proposal', msg, now);
+  report(s, 'Pact offered by ' + name, [msg, 'Answer from the Embassy.'], now);
+}
+
+export function respondNapProposal(s: GameState, proposalId: string, accept: boolean, now: number): string | null {
+  now = Math.max(now, s.lastTick);
+  const a = ensureDiplomacy(s);
+  const p = a.pactProposals!.find((x) => x.id === proposalId);
+  if (!p) return 'That proposal is no longer open.';
+  if (p.direction !== 'incoming') return 'You cannot answer your own proposal.';
+  a.pactProposals = a.pactProposals!.filter((x) => x.id !== p.id);
+  const name = rivalAllianceName(s, p.otherKey);
+  if (accept) signPact(s, p.otherKey, 'ai', now);
+  else {
+    pushFeed(s, 'proposal', 'You declined the Non-Aggression Pact offered by ' + name + '.', now);
+    for (const id of membersOfAllianceKey(s, p.otherKey)) { const d = diploOf(s, id); d.trust = clamp(d.trust - 2, 0, 100); }
+  }
+  return null;
+}
+
+export function withdrawNapProposal(s: GameState, proposalId: string, now: number): string | null {
+  const a = ensureDiplomacy(s);
+  const p = a.pactProposals!.find((x) => x.id === proposalId && x.direction === 'outgoing');
+  if (!p) return 'That proposal is no longer open.';
+  a.pactProposals = a.pactProposals!.filter((x) => x.id !== p.id);
+  pushFeed(s, 'proposal', 'You withdrew your pact proposal to ' + rivalAllianceName(s, p.otherKey) + '.', now);
+  return null;
+}
+
+export function breakNap(s: GameState, actorId: string, pactId: string, now: number): string | null {
+  now = Math.max(now, s.lastTick);
+  const a = ensureDiplomacy(s);
+  const p = a.pacts!.find((x) => x.id === pactId);
+  if (!p) return 'That pact is no longer active.';
+  a.pacts = a.pacts!.filter((x) => x.id !== p.id);
+  const name = rivalAllianceName(s, p.otherKey);
+  if (actorId === 'player') {
+    for (const id of membersOfAllianceKey(s, p.otherKey)) { const d = diploOf(s, id); d.trust = clamp(d.trust - NAP_BREAK_TRUST_PENALTY, 0, 100); }
+    a.napCooldowns![p.otherKey] = now + gameHoursMs(s, NAP_BREAK_COOLDOWN_GAME_HOURS);
+    pushFeed(s, 'pact', 'You broke the Non-Aggression Pact with ' + name + '. Their trust in you fell, and they will not treat with you for a while.', now);
+    report(s, 'Pact broken: ' + name, ['You broke the Non-Aggression Pact. Trust with ' + name + ' fell by ' + NAP_BREAK_TRUST_PENALTY + '.'], now);
+  } else {
+    pushFeed(s, 'pact', name + ' broke the Non-Aggression Pact with your alliance.', now);
+  }
+  return null;
+}
+
+// ---------- joint rallies: allied bots lead, player joins ----------
+function spare(t: Town, share: number): Troops {
+  const out: Troops = {};
+  const total = troopCount(t.troops);
+  const avail = Math.max(0, total - Math.min(total, 15));
+  if (avail <= 0) return out;
+  const want = Math.min(avail, Math.max(1, Math.floor(total * share)));
+  for (const u of UNIT_IDS) { const c = Math.floor((t.troops[u] ?? 0) * (want / total)); if (c > 0) out[u] = c; }
+  return out;
+}
+function busyMarches(s: GameState, owner: string) {
+  return s.marches.filter((m) => m.owner === owner && m.phase !== 'returning').length + s.sieges.filter((g) => g.attacker === owner).length;
+}
+
+export function alliedRallyTargetInfo(s: GameState, targetId: string, leaderId: string): { type: RallyTargetType; name: string; x: number; y: number; ok: boolean } | null {
+  const info = rallyTargetInfo(s, targetId);
+  if (!info) return null;
+  const owner = targetOwnerOf(s, targetId);
+  if (owner && (allianceKeyOf(s, owner) === 'player')) return { ...info, ok: false };
+  if (owner && napProtects(s, leaderId, owner)) return { ...info, ok: false };
+  return { type: info.type, name: info.name, x: info.x, y: info.y, ok: info.ok || info.type !== 'monster' };
+}
+
+function pickAlliedRallyTarget(s: GameState, leaderId: string): { id: string } | null {
+  const lt = townOf(s, leaderId)!;
+  const cands: { id: string; score: number }[] = [];
+  for (const g of gatesOf(s)) {
+    if (heldBySameAlliance(s, g.owner, leaderId)) continue;
+    if (g.owner && napProtects(s, leaderId, g.owner)) continue;
+    if (crossZoneBlock(s, leaderId, g.x, g.y, g.id)) continue;
+    cands.push({ id: g.id, score: 3 + (g.owner === null ? 0.5 : 0) - dist(lt.x, lt.y, g.x, g.y) / 3000 });
+  }
+  for (const lm of landmarksOf(s)) {
+    if (lm.owner && allianceKeyOf(s, lm.owner) === 'player') continue;
+    if (lm.owner && napProtects(s, leaderId, lm.owner)) continue;
+    if (palaceLockReason(s, lm.id, s.lastTick)) continue;
+    if (crossZoneBlock(s, leaderId, lm.x, lm.y, lm.id)) continue;
+    cands.push({ id: lm.id, score: (lm.id === GRAND_PALACE_ID ? 4 : 2) - dist(lt.x, lt.y, lm.x, lm.y) / 3000 });
+  }
+  for (const t of s.towns) {
+    if (t.owner === leaderId || allianceKeyOf(s, t.owner) === 'player' || t.siegeId) continue;
+    if (napProtects(s, leaderId, t.owner)) continue;
+    if (allianceKeyOf(s, t.owner) === allianceKeyOf(s, leaderId)) continue;
+    if (dist(lt.x, lt.y, t.x, t.y) > 2200) continue;
+    cands.push({ id: t.id, score: 1.2 - dist(lt.x, lt.y, t.x, t.y) / 3000 });
+  }
+  cands.sort((a, b) => b.score - a.score);
+  return cands[0] ?? null;
+}
+
+/** Start an allied rally led by an allied bot (used by the AI and by tests). */
+export function startAlliedRally(s: GameState, leaderId: string, targetId: string | null, now: number): string | null {
+  const a = ensureDiplomacy(s);
+  if (!isAlly(s, leaderId)) return 'Only allied lords lead allied rallies.';
+  if (a.alliedRallies!.some((r) => r.phase === 'prep')) return 'An allied rally is already gathering.';
+  const lt = townOf(s, leaderId);
+  if (!lt) return 'Leader not found.';
+  const tid = targetId ?? pickAlliedRallyTarget(s, leaderId)?.id ?? null;
+  if (!tid) return 'No suitable target.';
+  const info = alliedRallyTargetInfo(s, tid, leaderId);
+  if (!info || !info.ok) return 'Invalid target.';
+  const send = spare(lt, 0.5);
+  if (troopCount(send) < 10) return 'Not enough troops.';
+  addT(lt.troops, send, -1);
+  const r: AlliedRally = {
+    id: uid(s, 'q'), leaderId, targetId: tid, targetType: info.type, startedAt: now,
+    departsAt: now + ALLIED_RALLY_PREP_MIN * MIN, troops: send, heroId: null, joined: [], handled: [], phase: 'prep', marchId: null,
+  };
+  a.alliedRallies!.push(r);
+  const text = lordName(s, leaderId) + ' called an Allied Rally against ' + info.name + '. Join from the Embassy before it departs.';
+  pushFeed(s, 'rally', text, now);
+  a.alerts.unshift({ id: uid(s, 'a'), at: now, targetId: tid, targetType: info.type === 'landmark' ? 'landmark' : 'town', x: info.x, y: info.y, title: 'Allied Rally: ' + info.name, text });
+  if (a.alerts.length > 12) a.alerts.length = 12;
+  report(s, 'Allied Rally called: ' + info.name, [text], now);
+  return null;
+}
+
+function allyMaybeStartRally(s: GameState, botId: string, now: number) {
+  const a = ensureDiplomacy(s);
+  if (!a.founded || !isAlly(s, botId)) return;
+  if (a.alliedRallies!.some((r) => r.phase === 'prep')) return;
+  if ((a.alliedRallyNextAt ?? 0) > now) return;
+  if (a.rallies.some((r) => r.phase === 'prep')) return;
+  if (rand(s) > 0.18) return;
+  const err = startAlliedRally(s, botId, null, now);
+  a.alliedRallyNextAt = now + (err ? 10 : 45) * MIN;
+}
+
+function allyJoinAlliedRally(s: GameState, r: AlliedRally, botId: string, now: number) {
+  if (botId === r.leaderId || r.handled.includes(botId) || !isAlly(s, botId)) return;
+  const bt = townOf(s, botId);
+  const lt = townOf(s, r.leaderId);
+  if (!bt || !lt) return;
+  r.handled.push(botId);
+  const send = spare(bt, 0.4);
+  if (troopCount(send) < 3) return;
+  if (startMarch(s, botId, { kind: 'reinforce', targetId: lt.id, troops: send, heroId: null }, now) !== null) return;
+  const m = [...s.marches].reverse().find((x) => x.owner === botId && x.kind === 'reinforce' && x.targetId === lt.id && x.phase === 'outbound' && !x.allianceRole);
+  if (m) { m.allianceRole = 'alliedRallyJoin'; m.rallyId = r.id; }
+}
+
+export function joinAlliedRally(s: GameState, rallyId: string, troops: Troops, heroId: HeroId | null, now: number): string | null {
+  now = Math.max(now, s.lastTick);
+  const a = ensureDiplomacy(s);
+  const r = a.alliedRallies!.find((x) => x.id === rallyId);
+  if (!r) return 'That rally is no longer gathering.';
+  if (r.phase !== 'prep' || now >= r.departsAt) return 'That rally has already departed.';
+  if (!isAlly(s, r.leaderId)) return 'That lord is no longer your ally.';
+  if (r.joined.some((j) => j.owner === 'player')) return 'You already joined this rally.';
+  const lt = townOf(s, r.leaderId)!;
+  if (s.marches.some((m) => m.owner === 'player' && m.allianceRole === 'alliedRallyJoin' && m.rallyId === r.id)) return 'Your contingent is already marching to this rally.';
+  const committed: Troops = {};
+  for (const u of UNIT_IDS) if ((troops[u] ?? 0) > 0) committed[u] = Math.floor(troops[u]!);
+  if (troopCount(committed) <= 0) return 'Choose at least one troop.';
+  if (heroId && heroBusy(s, 'player', heroId)) return 'That hero is already marching.';
+  const err = startMarch(s, 'player', { kind: 'reinforce', targetId: lt.id, troops: committed, heroId }, now);
+  if (err) return err;
+  const m = [...s.marches].reverse().find((x) => x.owner === 'player' && x.kind === 'reinforce' && x.targetId === lt.id && x.phase === 'outbound' && (!x.allianceRole || x.allianceRole === 'allyHelp'));
+  if (m) { m.allianceRole = 'alliedRallyJoin'; m.rallyId = r.id; m.label = 'Joining Allied Rally'; }
+  report(s, 'Joining Allied Rally', ['Your contingent is marching to ' + lordName(s, r.leaderId) + "'s castle to join the rally."], now);
+  return null;
+}
+
+function sendHome(s: GameState, owner: string, from: { x: number; y: number }, troops: Troops, now: number, label: string) {
+  const home = townOf(s, owner);
+  if (!home || troopCount(troops) === 0) return;
+  s.marches.push({
+    id: uid(s, 'x'), owner, kind: 'reinforce', phase: 'returning', fromTownId: home.id, targetId: home.id, targetType: 'town',
+    sx: from.x, sy: from.y, tx: home.x, ty: home.y, departAt: now,
+    arriveAt: now + travelMs(s, owner, dist(from.x, from.y, home.x, home.y), troops, undefined),
+    troops: copyT(troops), heroId: null, cargo: zeroRes(), gatherStartAt: null, gatherDoneAt: null, label,
+  });
+}
+
+function arriveJoin(s: GameState, m: March, now: number) {
+  const a = ensureDiplomacy(s);
+  s.marches = s.marches.filter((x) => x.id !== m.id);
+  const list: (AlliedRally | CounterRally)[] = m.allianceRole === 'counterJoin' ? a.counterRallies! : a.alliedRallies!;
+  const r = list.find((x) => x.id === m.rallyId);
+  const lt = townOf(s, r?.leaderId ?? '');
+  const at = lt ?? { x: m.tx, y: m.ty };
+  const okAlly = m.allianceRole === 'counterJoin' ? true : (m.owner === 'player' || isAlly(s, m.owner));
+  if (!r || r.phase !== 'prep' || !okAlly || (m.owner === 'player' && !isAlly(s, r.leaderId))) {
+    sendHome(s, m.owner, at, m.troops, now, 'Rally contingent returning');
+    if (m.owner === 'player') report(s, 'Allied Rally missed', ['The rally had already departed or ended. Your contingent is marching home.'], now);
+    return;
+  }
+  const ex = r.joined.find((j) => j.owner === m.owner);
+  if (ex) { addT(ex.troops, m.troops); if (m.heroId) ex.heroId = m.heroId; }
+  else r.joined.push({ owner: m.owner, troops: copyT(m.troops), heroId: m.heroId });
+  if (m.allianceRole === 'alliedRallyJoin') {
+    if (m.owner === 'player') {
+      pushFeed(s, 'rally', 'You joined ' + lordName(s, r.leaderId) + "'s Allied Rally.", now);
+      report(s, 'You joined the Allied Rally', ['Your contingent reached ' + lordName(s, r.leaderId) + "'s castle and joined the rally."], now);
+    } else report(s, lordName(s, m.owner) + ' joined the Allied Rally', [lordName(s, m.owner) + ' reinforced ' + lordName(s, r.leaderId) + "'s rally."], now);
+  }
+}
+
+function turnBackJoiners(s: GameState, role: March['allianceRole'], rallyId: string, now: number) {
+  for (const m of s.marches) if (m.allianceRole === role && m.rallyId === rallyId && m.phase === 'outbound') {
+    const f = clamp((now - m.departAt) / Math.max(1, m.arriveAt - m.departAt), 0, 1);
+    allianceHooks.current?.beginReturn(s, m, m.sx + (m.tx - m.sx) * f, m.sy + (m.ty - m.sy) * f, now);
+  }
+}
+
+interface FightOutcome { win: boolean; title: string; lines: string[]; captured: boolean; calledOff: boolean }
+
+/** Resolve a bot-led combined rally against its target. Leader survivors garrison a captured holding. */
+function fightCombined(s: GameState, leaderId: string, targetId: string, leader: Troops, joined: RallyJoin[], heroId: HeroId | null, now: number, label: string): FightOutcome & { leaderBack: Troops; joinerBack: RallyJoin[] } {
+  const combined = copyT(leader);
+  for (const j of joined) addT(combined, j.troops);
+  const lt = townOf(s, leaderId)!;
+  const lines: string[] = [];
+  let win = false, lossFrac = 0, captured = false, calledOff = false;
+  const hero = marchHero(s, leaderId, heroId);
+  const atkBonus = 1 + heroBonus(hero, s).attack + landmarkBuffs(s, leaderId).armyAttack + royalBuffsFor(s, leaderId).armyAttack;
+  const town = townById(s, targetId);
+  const shf = strongholdById(s, targetId);
+  const lm = landmarksOf(s).find((l) => l.id === targetId);
+  let title = label;
+  const owner = targetOwnerOf(s, targetId);
+  if (owner && (allianceKeyOf(s, owner) === allianceKeyOf(s, leaderId) || napProtects(s, leaderId, owner))) {
+    calledOff = true;
+    lines.push('The target is no longer hostile. Everyone marched home.');
+  } else if (town) {
+    if (town.owner === leaderId) { calledOff = true; lines.push('The target is gone.'); }
+    else {
+      const def = { ...town.troops };
+      const ap = armyAttackPower(combined, lt) * atkBonus * (0.92 + rand(s) * 0.16);
+      const dp = Math.max(1, armyDefensePower(def, town)) * (0.92 + rand(s) * 0.16);
+      win = ap > dp;
+      const ratio = ap / dp;
+      lossFrac = win ? clamp(0.35 / Math.max(0.2, ratio), 0.03, 0.6) : clamp(0.45 + 0.2 / Math.max(0.2, ratio), 0.45, 0.9);
+      const defLoss = splitLosses(def, win ? clamp(0.5 * ratio, 0.3, 1) : clamp(0.3 * ratio, 0.05, 0.5));
+      addT(town.troops, defLoss, -1);
+      lines.push(lordName(s, leaderId) + "'s rally struck " + town.name + '. Combined power ' + Math.round(ap) + ' vs defense ' + Math.round(dp) + '.');
+      lines.push(win ? 'The rally broke the defenders.' : 'The defenders held.');
+      title = label + (win ? ' Victory: ' : ' Defeat: ') + town.name;
+    }
+  } else if (shf) {
+    const { sh, kind } = shf;
+    const d = strongholdDefenders(s, sh, kind);
+    const ap = armyAttackPower(combined, lt) * atkBonus * (0.92 + rand(s) * 0.16);
+    const dp = strongholdDefensePower(s, sh, kind) * (0.92 + rand(s) * 0.16);
+    win = ap > dp;
+    const ratio = ap / dp;
+    lossFrac = win ? clamp(0.35 / Math.max(0.2, ratio), 0.03, 0.6) : clamp(0.45 + 0.2 / Math.max(0.2, ratio), 0.45, 0.9);
+    lines.push(lordName(s, leaderId) + "'s rally attacked " + sh.name + '. Combined power ' + Math.round(ap) + ' vs garrison ' + Math.round(dp) + '.');
+    if (win) {
+      sh.owner = leaderId; sh.capturedAt = now; sh.regenAt = null; sh.scouted = false;
+      sh.garrison = {};
+      captured = true;
+      lines.push('Victory! ' + lordName(s, leaderId) + "'s rally captured " + sh.name + '.');
+    } else {
+      addT(sh.garrison, splitLosses(d.troops, clamp(0.3 * ratio, 0.05, 0.5)), -1);
+      lines.push(sh.name + ' held.');
+    }
+    title = label + (win ? ' Captured: ' : ' Repelled: ') + sh.name;
+  } else if (lm) {
+    const lock = palaceLockReason(s, lm.id, now);
+    if (lock) { calledOff = true; lines.push(lock); }
+    else {
+      const d = landmarkDefenders(lm);
+      const ap = armyAttackPower(combined, lt) * atkBonus * (0.92 + rand(s) * 0.16);
+      const dp = Math.max(1, armyDefensePower(d.troops, lt) * 1.05) * (0.92 + rand(s) * 0.16);
+      win = ap > dp;
+      const ratio = ap / dp;
+      lossFrac = win ? clamp(0.35 / Math.max(0.2, ratio), 0.03, 0.6) : clamp(0.45 + 0.2 / Math.max(0.2, ratio), 0.45, 0.9);
+      const name = landmarkDef(lm).name;
+      lines.push(lordName(s, leaderId) + "'s rally attacked " + name + '. Combined power ' + Math.round(ap) + ' vs garrison ' + Math.round(dp) + '.');
+      if (win) {
+        lm.owner = leaderId; lm.capturedAt = now; lm.regenAt = null; lm.scouted = false;
+        lm.garrison = {};
+        captured = true;
+        lines.push('Victory! ' + lordName(s, leaderId) + "'s rally captured " + name + '.');
+      } else {
+        addT(lm.garrison, splitLosses(d.troops, clamp(0.3 * ratio, 0.05, 0.5)), -1);
+        lines.push(name + ' held.');
+      }
+      title = label + (win ? ' Captured: ' : ' Repelled: ') + name;
+    }
+  } else { calledOff = true; lines.push('The target was gone.'); }
+
+  const losses = calledOff ? {} : splitLosses(combined, lossFrac);
+  const share = (g: Troops): Troops => {
+    const o: Troops = {};
+    for (const u of UNIT_IDS) { const n = combined[u] ?? 0; if (n) { const l = Math.min(g[u] ?? 0, Math.round((losses[u] ?? 0) * (g[u] ?? 0) / n)); if (l > 0) o[u] = l; } }
+    return o;
+  };
+  const leaderBack = copyT(leader);
+  addT(leaderBack, share(leader), -1);
+  const joinerBack = joined.map((j) => { const b = copyT(j.troops); addT(b, share(j.troops), -1); return { owner: j.owner, troops: b, heroId: j.heroId }; });
+  if (captured) {
+    const sh = strongholdById(s, targetId);
+    const lmk = landmarksOf(s).find((l) => l.id === targetId);
+    if (sh) sh.sh.garrison = copyT(leaderBack);
+    if (lmk) lmk.garrison = copyT(leaderBack);
+  }
+  const pj = joined.find((j) => j.owner === 'player');
+  if (pj) lines.push('Your losses: ' + (troopCount(share(pj.troops)) ? UNIT_IDS.filter((u) => share(pj.troops)[u]).map((u) => share(pj.troops)[u] + ' ' + u).join(', ') : 'none') + '.');
+  if (joined.length) lines.push('Rally members: ' + lordName(s, leaderId) + ' (leader), ' + joined.map((j) => lordName(s, j.owner)).join(', ') + '.');
+  return { win, title, lines, captured, calledOff, leaderBack: captured ? {} : leaderBack, joinerBack };
+}
+
+function departBotRally(s: GameState, r: AlliedRally | CounterRally, now: number, role: 'alliedRally' | 'counterRally', joinRole: 'alliedRallyJoin' | 'counterJoin') {
+  if (holdForJoiners(s, r, joinRole, now)) return;
+  const lt = townOf(s, r.leaderId);
+  turnBackJoiners(s, joinRole, r.id, now);
+  if (!lt) { r.phase = 'marching'; return; }
+  const info = rallyTargetInfo(s, r.targetId);
+  const combined = copyT(r.troops);
+  for (const j of r.joined) addT(combined, j.troops);
+  const isTown = !!townById(s, r.targetId);
+  const m: March = {
+    id: uid(s, 'x'), owner: r.leaderId, kind: isTown ? 'attack' : 'capture', phase: 'outbound', fromTownId: lt.id, targetId: r.targetId,
+    targetType: info?.type === 'landmark' ? 'landmark' : info?.type === 'gate' || info?.type === 'tower' ? info.type : 'town',
+    sx: lt.x, sy: lt.y, tx: info?.x ?? lt.x, ty: info?.y ?? lt.y, departAt: now,
+    arriveAt: now + travelMs(s, r.leaderId, dist(lt.x, lt.y, info?.x ?? lt.x, info?.y ?? lt.y), combined, marchHero(s, r.leaderId, r.heroId), 'capture'),
+    troops: copyT(r.troops), heroId: r.heroId, cargo: zeroRes(), gatherStartAt: null, gatherDoneAt: null,
+    label: role === 'alliedRally' ? 'Allied Rally' : 'Counter-Rally', allianceRole: role, rallyId: r.id,
+    rallyAllies: r.joined.map((j) => ({ owner: j.owner, troops: copyT(j.troops) })),
+  };
+  if (!info) {
+    addT(lt.troops, r.troops);
+    for (const j of r.joined) sendHome(s, j.owner, lt, j.troops, now, 'Rally contingent returning');
+    r.phase = 'marching'; r.marchId = null;
+    return;
+  }
+  s.marches.push(m);
+  r.phase = 'marching';
+  r.marchId = m.id;
+  if (role === 'alliedRally') pushFeed(s, 'rally', lordName(s, r.leaderId) + "'s Allied Rally departed for " + info.name + ' with ' + troopCount(combined) + ' troops.', now);
+  else pushFeed(s, 'counter', 'Counter-rally by ' + allianceNameOf(s, allianceKeyOf(s, r.leaderId)) + ' departed for ' + info.name + '.', now);
+}
+
+function resolveBotRally(s: GameState, m: March, now: number) {
+  const a = ensureDiplomacy(s);
+  const counter = m.allianceRole === 'counterRally';
+  const joined: RallyJoin[] = (m.rallyAllies ?? []).map((j) => ({ owner: j.owner, troops: copyT(j.troops), heroId: null }));
+  const res = fightCombined(s, m.owner, m.targetId, copyT(m.troops), joined, m.heroId, now, counter ? 'Counter-Rally' : 'Allied Rally');
+  const playerInvolved = joined.some((j) => j.owner === 'player') || allianceKeyOf(s, targetOwnerOf(s, m.targetId)) === 'player' || !counter;
+  if (playerInvolved) report(s, res.title, res.lines, now, counter ? !res.win : res.win);
+  if (counter) pushFeed(s, 'counter', res.title + '.', now);
+  else pushFeed(s, 'rally', res.title + '.', now);
+  const pos = { x: m.tx, y: m.ty };
+  m.troops = res.leaderBack;
+  m.allianceRole = undefined;
+  allianceHooks.current?.beginReturn(s, m, m.tx, m.ty, now);
+  for (const j of res.joinerBack) sendHome(s, j.owner, pos, j.troops, now, 'Rally contingent returning');
+  if (counter) a.counterRallies = a.counterRallies!.filter((x) => x.id !== m.rallyId);
+  else a.alliedRallies = a.alliedRallies!.filter((x) => x.id !== m.rallyId);
+  if (res.captured) noteHoldingCaptured(s, m.owner, m.targetId, now);
+}
+
+// ---------- rival coalitions & counter-rallies ----------
+function coalitionMembersAgainst(s: GameState, againstKey: string): string[] {
+  const keys = new Set<string>();
+  for (const ai of s.kingdom?.aiAlliances ?? []) if (ai.id !== againstKey && ai.members.some((m) => !isAlly(s, m))) keys.add(ai.id);
+  if (againstKey !== 'player') {
+    // Lone rival lords not in the surging alliance may join too.
+    for (const k of rivalAllianceKeys(s)) if (k !== againstKey) keys.add(k);
+  }
+  // Alliances bound by a NAP with the surging side stay out.
+  return [...keys].filter((k) => !(againstKey === 'player' && activePactWith(s, k)));
+}
+
+export function activeCoalitionAgainst(s: GameState, key: string, now = s.lastTick): DefenseCoalition | undefined {
+  return s.alliance?.coalitions?.find((c) => c.againstKey === key && c.expiresAt > now);
+}
+
+/** Called whenever a gate, watch-tower or landmark changes hands. */
+export function noteHoldingCaptured(s: GameState, attacker: string, targetId: string, now: number) {
+  if (!s.kingdom) return;
+  const a = ensureDiplomacy(s);
+  const key = allianceKeyOf(s, attacker);
+  if (!key) return;
+  const gate = gatesOf(s).find((g) => g.id === targetId);
+  const lm = landmarksOf(s).find((l) => l.id === targetId);
+  let reason = '';
+  let name = '';
+  if (gate) {
+    name = gate.name;
+    reason = gate.kind === 'promised' ? 'seized a Promised Land gate' : 'opened a Middle Zone gate';
+  } else if (lm && (lm.id === GRAND_PALACE_ID || zoneAt(lm.x, lm.y) === 8)) {
+    name = landmarkDef(lm).name;
+    reason = 'pushed toward the Grand Palace';
+  } else return;
+  const members = coalitionMembersAgainst(s, key);
+  if (members.length < 1) return;
+  const existing = a.coalitions!.find((c) => c.againstKey === key && c.expiresAt > now);
+  const who = key === 'player' ? 'Your alliance' : allianceNameOf(s, key);
+  if (existing) {
+    existing.expiresAt = now + gameHoursMs(s, COALITION_GAME_HOURS);
+    existing.targetId = targetId; existing.targetName = name;
+    for (const m of members) if (!existing.members.includes(m)) existing.members.push(m);
+    return;
+  }
+  a.coalitions!.push({ id: uid(s, 'c'), againstKey: key, members, formedAt: now, expiresAt: now + gameHoursMs(s, COALITION_GAME_HOURS), targetId, targetName: name, reason });
+  const names = members.map((k) => rivalAllianceName(s, k)).join(', ');
+  pushFeed(s, 'coalition', who + ' ' + reason + ' (' + name + '). Rival alliances formed a Defense Coalition: ' + names + '.', now);
+  if (key === 'player' || members.length) report(s, 'Defense Coalition formed', [who + ' ' + reason + ' (' + name + ').', 'Rival alliances (' + names + ') are banding together and may launch counter-rallies.'], now);
+}
+
+function coalitionSideKey(s: GameState, owner: string | null | undefined): string | null {
+  return owner ? allianceKeyOf(s, owner) : null;
+}
+
+/** Coalition partners cooperate: they do not attack each other while the coalition stands. */
+export function coalitionPartners(s: GameState, a: string | null | undefined, b: string | null | undefined, now = s.lastTick): boolean {
+  if (!a || !b || !s.alliance?.coalitions?.length) return false;
+  const ka = allianceKeyOf(s, a), kb = allianceKeyOf(s, b);
+  if (!ka || !kb || ka === kb) return false;
+  return s.alliance.coalitions.some((c) => c.expiresAt > now && c.members.includes(ka) && c.members.includes(kb));
+}
+
+function counterTargetFor(s: GameState, c: DefenseCoalition, leaderId: string): string | null {
+  const held = (owner: string | null) => owner !== null && allianceKeyOf(s, owner) === c.againstKey;
+  const opts: { id: string; x: number; y: number }[] = [];
+  const t0 = strongholdById(s, c.targetId);
+  if (t0 && held(t0.sh.owner)) opts.push({ id: t0.sh.id, x: t0.sh.x, y: t0.sh.y });
+  const l0 = landmarksOf(s).find((l) => l.id === c.targetId);
+  if (l0 && held(l0.owner)) opts.push({ id: l0.id, x: l0.x, y: l0.y });
+  for (const g of gatesOf(s)) if (held(g.owner)) opts.push({ id: g.id, x: g.x, y: g.y });
+  for (const lm of landmarksOf(s)) if (held(lm.owner) && !palaceLockReason(s, lm.id, s.lastTick)) opts.push({ id: lm.id, x: lm.x, y: lm.y });
+  const lt = townOf(s, leaderId)!;
+  const ok = opts.filter((o) => !crossZoneBlock(s, leaderId, o.x, o.y, o.id) && !s.alliance?.counterRallies?.some((r) => r.targetId === o.id && r.phase === 'prep'));
+  ok.sort((a, b) => dist(lt.x, lt.y, a.x, a.y) - dist(lt.x, lt.y, b.x, b.y));
+  return ok[0]?.id ?? null;
+}
+
+export function startCounterRally(s: GameState, c: DefenseCoalition, leaderId: string, now: number): string | null {
+  const a = ensureDiplomacy(s);
+  const lt = townOf(s, leaderId);
+  if (!lt) return 'Leader not found.';
+  const tid = counterTargetFor(s, c, leaderId);
+  if (!tid) return 'No target.';
+  const send = spare(lt, 0.55);
+  if (troopCount(send) < 10) return 'Not enough troops.';
+  const info = rallyTargetInfo(s, tid);
+  addT(lt.troops, send, -1);
+  const r: CounterRally = {
+    id: uid(s, 'k'), coalitionId: c.id, leaderId, targetId: tid, targetType: info?.type ?? 'gate', startedAt: now,
+    departsAt: now + COUNTER_RALLY_PREP_MIN * MIN, troops: send, heroId: null, joined: [], handled: [], phase: 'prep', marchId: null,
+  };
+  a.counterRallies!.push(r);
+  const text = 'Counter-rally spotted: ' + allianceNameOf(s, allianceKeyOf(s, leaderId)) + ' is gathering against ' + (info?.name ?? 'a holding') + ' held by ' + (c.againstKey === 'player' ? 'your alliance' : allianceNameOf(s, c.againstKey)) + '.';
+  pushFeed(s, 'counter', text, now);
+  if (c.againstKey === 'player' && info) {
+    a.alerts.unshift({ id: uid(s, 'a'), at: now, targetId: tid, targetType: info.type === 'landmark' ? 'landmark' : 'town', x: info.x, y: info.y, title: 'Counter-rally spotted', text });
+    if (a.alerts.length > 12) a.alerts.length = 12;
+  }
+  return null;
+}
+
+function coalitionBotTurn(s: GameState, botId: string, now: number) {
+  const a = ensureDiplomacy(s);
+  const key = allianceKeyOf(s, botId);
+  if (!key || key === 'player') return;
+  for (const c of a.coalitions!) {
+    if (c.expiresAt <= now || !c.members.includes(key)) continue;
+    // Join an existing counter-rally of the coalition.
+    const open = a.counterRallies!.find((r) => r.phase === 'prep' && r.coalitionId === c.id && r.leaderId !== botId && !r.handled.includes(botId) && now < r.departsAt);
+    if (open) {
+      open.handled.push(botId);
+      const bt = townOf(s, botId), lt = townOf(s, open.leaderId);
+      const send = bt ? spare(bt, 0.4) : {};
+      if (bt && lt && troopCount(send) >= 3 && startMarch(s, botId, { kind: 'attack', targetId: lt.id, troops: send, heroId: null }, now) === null) {
+        const m = [...s.marches].reverse().find((x) => x.owner === botId && x.targetId === lt.id && x.phase === 'outbound' && !x.allianceRole);
+        if (m) { m.allianceRole = 'counterJoin'; m.rallyId = open.id; m.kind = 'reinforce'; }
+      }
+      continue;
+    }
+    if ((a.counterNextAt ?? 0) > now) continue;
+    if (a.counterRallies!.some((r) => r.coalitionId === c.id && r.phase === 'prep')) continue;
+    if (rand(s) > 0.25) continue;
+    const err = startCounterRally(s, c, botId, now);
+    a.counterNextAt = now + (err ? 8 : 30) * MIN;
+  }
+}
+
+// ---------- hooks used by alliances.ts ----------
+export function diplomacyValidatePlayer(s: GameState, kind: string, targetId: string): string | null {
+  if (kind !== 'attack' && kind !== 'siege' && kind !== 'capture') return null;
+  return playerNapBlock(s, targetId);
+}
+
+export function diplomacyAllowsBotTarget(s: GameState, botId: string, targetOwner: string | null): boolean {
+  if (!targetOwner) return true;
+  if (napProtects(s, botId, targetOwner)) return false;
+  if (coalitionPartners(s, botId, targetOwner)) return false;
+  return true;
+}
+
+/** Arrival guard: a hostile march that would break a pact turns back. */
+export function diplomacyBlocksArrival(s: GameState, m: March, now: number): boolean {
+  if (m.phase !== 'outbound') return false;
+  if (!['attack', 'siege', 'capture'].includes(m.kind)) return false;
+  if (m.allianceRole === 'alliedRally' || m.allianceRole === 'counterRally') return false;
+  const owner = targetOwnerOf(s, m.targetId);
+  if (!owner || allianceKeyOf(s, owner) === allianceKeyOf(s, m.owner)) return false;
+  if (!napProtects(s, m.owner, owner, now) && !(m.owner !== 'player' && coalitionPartners(s, m.owner, owner, now))) return false;
+  allianceHooks.current?.beginReturn(s, m, m.tx, m.ty, now);
+  return true;
+}
+
+export function diplomacyOnArrive(s: GameState, m: March, now: number): boolean {
+  if (m.phase !== 'outbound') return false;
+  if (m.allianceRole === 'alliedRallyJoin' || m.allianceRole === 'counterJoin') { arriveJoin(s, m, now); return true; }
+  if (m.allianceRole === 'alliedRally' || m.allianceRole === 'counterRally') { resolveBotRally(s, m, now); return true; }
+  return false;
+}
+
+export function diplomacyBotTurn(s: GameState, botId: string, now: number) {
+  const b = s.bots.find((x) => x.id === botId);
+  if (!b || botIsAsleep(b, now)) return;
+  ensureDiplomacy(s);
+  if (isAlly(s, botId)) {
+    const a = s.alliance!;
+    for (const r of a.alliedRallies ?? []) if (r.phase === 'prep' && now < r.departsAt) allyJoinAlliedRally(s, r, botId, now);
+    allyMaybeStartRally(s, botId, now);
+    return;
+  }
+  answerOutgoing(s, botId, now);
+  aiOfferNap(s, botId, now);
+  coalitionBotTurn(s, botId, now);
+}
+
+export function diplomacyProcess(s: GameState, now: number) {
+  if (!s.alliance) return;
+  const a = ensureDiplomacy(s);
+  for (const p of [...a.pacts!]) if (p.expiresAt <= now) {
+    a.pacts = a.pacts!.filter((x) => x.id !== p.id);
+    pushFeed(s, 'pact', 'The Non-Aggression Pact with ' + rivalAllianceName(s, p.otherKey) + ' expired.', now);
+  }
+  for (const p of [...a.pactProposals!]) if (p.expiresAt <= now) {
+    a.pactProposals = a.pactProposals!.filter((x) => x.id !== p.id);
+    pushFeed(s, 'proposal', (p.direction === 'incoming' ? 'The pact offer from ' : 'Your pact proposal to ') + rivalAllianceName(s, p.otherKey) + ' lapsed without an answer.', now);
+  }
+  for (const c of [...a.coalitions!]) if (c.expiresAt <= now) {
+    a.coalitions = a.coalitions!.filter((x) => x.id !== c.id);
+    pushFeed(s, 'coalition', 'The Defense Coalition against ' + (c.againstKey === 'player' ? 'your alliance' : allianceNameOf(s, c.againstKey)) + ' dissolved.', now);
+  }
+  for (const r of [...a.alliedRallies!]) {
+    if (r.phase === 'prep' && r.departsAt <= now) departBotRally(s, r, now, 'alliedRally', 'alliedRallyJoin');
+    if (r.phase === 'marching' && (!r.marchId || !s.marches.some((m) => m.id === r.marchId))) {
+      // Leader's march vanished: return any joined contingents.
+      const lt = townOf(s, r.leaderId);
+      if (lt) for (const j of r.joined) sendHome(s, j.owner, lt, j.troops, now, 'Rally contingent returning');
+      a.alliedRallies = a.alliedRallies!.filter((x) => x.id !== r.id);
+    }
+    if (r.phase === 'prep' && !isAlly(s, r.leaderId)) {
+      const lt = townOf(s, r.leaderId);
+      if (lt) { addT(lt.troops, r.troops); for (const j of r.joined) sendHome(s, j.owner, lt, j.troops, now, 'Rally contingent returning'); }
+      turnBackJoiners(s, 'alliedRallyJoin', r.id, now);
+      a.alliedRallies = a.alliedRallies!.filter((x) => x.id !== r.id);
+    }
+  }
+  for (const r of [...a.counterRallies!]) {
+    if (r.phase === 'prep' && r.departsAt <= now) departBotRally(s, r, now, 'counterRally', 'counterJoin');
+    else if (r.phase === 'marching' && (!r.marchId || !s.marches.some((m) => m.id === r.marchId))) a.counterRallies = a.counterRallies!.filter((x) => x.id !== r.id);
+  }
+}
+
+export function diplomacyNextEvent(s: GameState, from: number, to: number): number {
+  let next = to;
+  const c = (x: number | null | undefined) => { if (x !== null && x !== undefined && x > from && x < next) next = x; };
+  const a = s.alliance;
+  if (!a) return next;
+  for (const p of a.pacts ?? []) c(p.expiresAt);
+  for (const p of a.pactProposals ?? []) c(p.expiresAt);
+  for (const k of a.coalitions ?? []) c(k.expiresAt);
+  for (const r of a.alliedRallies ?? []) if (r.phase === 'prep') c(r.departsAt);
+  for (const r of a.counterRallies ?? []) if (r.phase === 'prep') c(r.departsAt);
+  return next;
+}
+
+// ---------- UI helpers (public info only) ----------
+export interface RivalAllianceRow {
+  key: string;
+  name: string;
+  members: string[];
+  trust: number;
+  standing: string;
+  pact: NapPact | null;
+  outgoing: NapProposal | null;
+  incoming: NapProposal | null;
+  cooldownUntil: number;
+  inCoalitionAgainstYou: boolean;
+}
+
+export function rivalAllianceRows(s: GameState, now: number): RivalAllianceRow[] {
+  const a = ensureDiplomacy(s);
+  return rivalAllianceKeys(s).map((key) => {
+    const trust = Math.round(avgTrust(s, key));
+    return {
+      key, name: rivalAllianceName(s, key), members: membersOfAllianceKey(s, key), trust, standing: standingOf(trust),
+      pact: activePactWith(s, key, now) ?? null,
+      outgoing: a.pactProposals!.find((p) => p.otherKey === key && p.direction === 'outgoing') ?? null,
+      incoming: a.pactProposals!.find((p) => p.otherKey === key && p.direction === 'incoming') ?? null,
+      cooldownUntil: a.napCooldowns![key] ?? 0,
+      inCoalitionAgainstYou: (a.coalitions ?? []).some((c) => c.againstKey === 'player' && c.members.includes(key) && c.expiresAt > now),
+    };
+  });
+}
+
+export function diplomacyVisibleText(s: GameState, now: number): string {
+  const a = ensureDiplomacy(s);
+  const parts: string[] = [];
+  for (const f of a.diplomacyFeed!) parts.push(f.text);
+  for (const p of a.pactProposals!) parts.push(p.message);
+  for (const r of rivalAllianceRows(s, now)) parts.push(r.name, r.standing);
+  for (const c of a.coalitions ?? []) parts.push(c.reason, c.targetName);
+  return parts.join('\n');
+}
+
+export function activeAlliedRallies(s: GameState): AlliedRally[] { return s.alliance?.alliedRallies ?? []; }
+export function activeCoalitions(s: GameState, now: number): DefenseCoalition[] { return (s.alliance?.coalitions ?? []).filter((c) => c.expiresAt > now); }
+export function activeCounterRallies(s: GameState): CounterRally[] { return s.alliance?.counterRallies ?? []; }
+export function alliedRallyCombined(r: AlliedRally | CounterRally): Troops {
+  const out = copyT(r.troops);
+  for (const j of r.joined) addT(out, j.troops);
+  return out;
+}
+void coalitionSideKey;
+void busyMarches;

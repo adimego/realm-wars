@@ -12,6 +12,10 @@ import { embassyGarrisonCap, watchtowerDefenseBonus } from './city';
 import { researchCityDefenseBonus } from '../config/research';
 import { landmarksOf, landmarkDef, landmarkDefenders } from './landmarks';
 import { royalBuffsFor } from './royal';
+import {
+  diplomacyValidatePlayer, diplomacyAllowsBotTarget, diplomacyBlocksArrival, diplomacyOnArrive, diplomacyBotTurn,
+  diplomacyProcess, diplomacyNextEvent, playerNapBlock, noteHoldingCaptured, migrateDiplomacy,
+} from './diplomacy';
 import { strongholdById, strongholdDefenders, strongholdDefensePower, heldBySameAlliance, holderLabelOf, crossZoneBlock, palaceLockReason, rallyPrepMult, accruePoints, palaceTowerBonus, GRAND_PALACE_ID } from './kingdom';
 import {
   rand, playerTown, townOf, townById, troopCount, troopPop, startMarch, travelMs, marchHero, heroBonus, heroBusy, makeBattleDetail, heroBattleImpact,
@@ -100,6 +104,7 @@ export function migrateAlliances(s: GameState): boolean {
   a.members = a.members.filter((m) => botIds.has(m));
   if (a.members.length !== before) changed = true;
   for (const r of a.rallies) { if (!Array.isArray(r.joined)) r.joined = []; if (!Array.isArray(r.handled)) r.handled = []; }
+  if (migrateDiplomacy(s)) changed = true;
   return changed;
 }
 
@@ -551,7 +556,8 @@ export function rallyBlockReason(s: GameState, targetId: string): string | null 
   if (a.rallies.some((r) => r.phase === 'prep')) return 'A rally is already gathering.';
   const info = rallyTargetInfo(s, targetId);
   if (!info) return 'Target not found.';
-  return info.why;
+  if (info.why) return info.why;
+  return playerNapBlock(s, targetId);
 }
 
 export function launchRally(s: GameState, targetId: string, troops: Troops, heroId: HeroId | null, prepMin: number, now: number): string | null {
@@ -598,9 +604,7 @@ function allyJoinRally(s: GameState, r: Rally, botId: string, now: number) {
   const m = [...s.marches].reverse().find((x) => x.owner === botId && x.kind === 'reinforce' && x.targetId === p.id && x.phase === 'outbound' && !x.allianceRole);
   if (m) {
     m.allianceRole = 'rallyJoin'; m.rallyId = r.id;
-    // Allied contingents ride hard to reach the rally before it departs (arrive with a little time to spare).
-    const latest = r.departsAt - 10_000;
-    if (m.arriveAt > latest) m.arriveAt = Math.max(now + 8_000, latest);
+    // Allied contingents travel at their real march speed; late arrivals turn back when the rally departs.
   }
 }
 
@@ -668,7 +672,19 @@ function turnBackJoiners(s: GameState, r: Rally, now: number) {
   }
 }
 
+/** Allied contingents march at real speed; a rally holds its departure (up to the wait cap) while joiners are still on the road. */
+export const RALLY_JOIN_WAIT_CAP_MIN = 90;
+function holdForJoiners(s: GameState, r: { id: string; startedAt: number; departsAt: number }, role: string, now: number): boolean {
+  const inbound = s.marches.filter((m) => m.allianceRole === role && m.rallyId === r.id && m.phase === 'outbound');
+  if (!inbound.length) return false;
+  const latest = Math.max(...inbound.map((m) => m.arriveAt));
+  if (latest > r.startedAt + RALLY_JOIN_WAIT_CAP_MIN * MIN) return false;
+  r.departsAt = Math.max(now + 1000, latest + 1000);
+  return true;
+}
+
 function departRally(s: GameState, r: Rally, now: number) {
+  if (holdForJoiners(s, r, 'rallyJoin', now)) return;
   const p = playerTown(s);
   const info = rallyTargetInfo(s, r.targetId);
   turnBackJoiners(s, r, now);
@@ -826,7 +842,7 @@ function resolveRally(s: GameState, m: March, now: number) {
           }
           const survivors = copyT(leader);
           addT(survivors, splitLosses(leader, lossFrac), -1);
-          sh.owner = 'player'; sh.capturedAt = now; sh.regenAt = null; sh.scouted = false;
+          sh.owner = 'player'; noteHoldingCaptured(s, 'player', sh.id, now); sh.capturedAt = now; sh.regenAt = null; sh.scouted = false;
           sh.garrison = survivors;
           leaderStationed = true;
           lines.push('Victory! Your rally captured ' + sh.name + '. Your surviving troops hold it as the garrison.');
@@ -872,7 +888,7 @@ function resolveRally(s: GameState, m: March, now: number) {
           }
           const survivors = copyT(leader);
           addT(survivors, splitLosses(leader, lossFrac), -1);
-          lm.owner = 'player'; lm.capturedAt = now; lm.regenAt = null; lm.scouted = false;
+          lm.owner = 'player'; noteHoldingCaptured(s, 'player', lm.id, now); lm.capturedAt = now; lm.regenAt = null; lm.scouted = false;
           lm.garrison = survivors;
           leaderStationed = true;
           loot.gold += 200;
@@ -967,6 +983,8 @@ const hooks: AllianceHooks = {
         const lm = landmarksOf(s).find((l) => l.id === targetId);
         if (lm && landmarkHeldByAlly(s, lm)) return 'Your ally holds this landmark.';
       }
+      const nap = diplomacyValidatePlayer(s, kind, targetId);
+      if (nap) return nap;
       return null;
     }
     if (isAlly(s, owner)) {
@@ -984,10 +1002,13 @@ const hooks: AllianceHooks = {
     if ((town && isAlly(s, town.owner)) || (lm && landmarkHeldByAlly(s, lm))) m.allianceRole = 'allyHelp';
   },
   allowsBotTarget(s, botId, targetOwner) {
-    return !(isAlly(s, botId) && targetOwner === 'player');
+    if (isAlly(s, botId) && targetOwner === 'player') return false;
+    return diplomacyAllowsBotTarget(s, botId, targetOwner);
   },
   onArrive(s, m, now) {
     if (m.phase !== 'outbound') return false;
+    if (diplomacyOnArrive(s, m, now)) return true;
+    if (diplomacyBlocksArrival(s, m, now)) return true;
     if (m.allianceRole === 'rally') { resolveRally(s, m, now); return true; }
     if (m.allianceRole === 'rallyJoin') { arriveRallyJoin(s, m, now); return true; }
     if (m.allianceRole === 'embassy') { arriveEmbassyReinforcement(s, m, now); return true; }
@@ -1027,9 +1048,10 @@ const hooks: AllianceHooks = {
   },
   botTurn(s, botId, now) {
     const a = s.alliance;
-    if (!a || !a.members.includes(botId)) return;
+    if (!a || !a.members.includes(botId)) { diplomacyBotTurn(s, botId, now); return; }
     if (a.call && now <= a.call.expiresAt) allyDispatchReinforce(s, botId, now);
     for (const r of a.rallies) if (r.phase === 'prep' && now < r.departsAt) allyJoinRally(s, r, botId, now);
+    diplomacyBotTurn(s, botId, now);
   },
   process(s, now) {
     const a = s.alliance;
@@ -1040,6 +1062,7 @@ const hooks: AllianceHooks = {
       report(s, 'info', 'Allied reinforcements returned home', [lordName(s, g.from) + "'s " + troopList(g.troops) + ' finished their stay at your Embassy and marched home.'], now);
     }
     for (const r of [...a.rallies]) if (r.phase === 'prep' && r.departsAt <= now) departRally(s, r, now);
+    diplomacyProcess(s, now);
   },
   nextEvent(s, from, to) {
     let next = to;
@@ -1049,7 +1072,7 @@ const hooks: AllianceHooks = {
     for (const g of a.embassyGarrison) c(g.leavesAt);
     for (const r of a.rallies) if (r.phase === 'prep') c(r.departsAt);
     if (a.call) c(a.call.expiresAt);
-    return next;
+    return diplomacyNextEvent(s, from, next);
   },
   heroBusy(s, heroId) {
     return !!s.alliance?.rallies.some((r) => r.phase === 'prep' && r.heroId === heroId);
@@ -1118,3 +1141,6 @@ export function allianceVisibleText(s: GameState, now: number): string {
   for (const r of a.rallies) parts.push(...contributorLines(s, r.troops, r.joined));
   return parts.join('\n');
 }
+
+export * from './diplomacy';
+export { holdForJoiners };

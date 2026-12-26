@@ -1591,3 +1591,33 @@ button.res:active { transform: translateY(1px); }
 .royal-court-back { padding-bottom: 12px; }
 @media (max-width: 420px) { .royal-decree-grid { grid-template-columns: 1fr; } .royal-court-back { padding-bottom: 12px; } .royal-court { max-height: calc(100% - 64px); align-self: flex-start; margin-top: 2px; } .palace-decree-badge { white-space: normal; } }
 @media (max-height: 480px) {  }
+
+/* Deeper diplomacy: NAPs, joint rallies, coalitions, feed */
+.diplo-panel { margin-top: 4px; }
+.diplo-note { font-size: 12px; margin: 2px 0 6px; }
+.diplo-sub { font-weight: 800; font-size: 13px; color: #5a3a08; margin: 6px 0 4px; }
+.diplo-card { overflow-wrap: anywhere; }
+.diplo-card.pact { border-color: #3f9a8a; background: rgba(232,248,242,.85); }
+.diplo-card.incoming { border-color: #d9a441; background: rgba(255,246,214,.9); }
+.diplo-card.allied-rally { border-color: #3f7fbf; background: rgba(232,242,252,.85); }
+.diplo-card.coalition, .diplo-card.counter { border-color: #c0573a; background: rgba(255,238,230,.85); }
+.diplo-line { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; justify-content: space-between; }
+.diplo-line b { min-width: 0; }
+.diplo-timer { font-size: 12px; font-weight: 800; color: #7a4a12; white-space: nowrap; }
+.diplo-msg { font-size: 12px; margin-top: 2px; }
+.diplo-actions { margin-top: 6px; gap: 6px; }
+.diplo-actions .btn { flex: 0 1 auto; }
+.diplo-share { display: inline-flex; gap: 4px; }
+.diplo-coalition-tag { color: #a3321c; font-weight: 800; }
+.diplo-pact-badge { font-size: 12px; font-weight: 800; color: #0f5f57; background: #e3f3ea; border: 1.5px solid #3f9a8a; border-radius: 999px; padding: 2px 8px; }
+.castle-pact { margin-top: 6px; }
+.diplo-feed { max-height: 220px; overflow-y: auto; border: 2px solid #e0bd72; border-radius: 10px; background: rgba(255,252,242,.8); padding: 4px 8px; }
+.diplo-feed-row { display: grid; grid-template-columns: 20px 1fr auto; gap: 6px; align-items: start; padding: 4px 0; border-bottom: 1px solid rgba(168,116,47,.25); font-size: 12.5px; }
+.diplo-feed-row:last-child { border-bottom: none; }
+.diplo-feed-text { min-width: 0; overflow-wrap: anywhere; }
+.diplo-feed-time { font-size: 11px; white-space: nowrap; }
+@media (max-width: 420px) {
+  .diplo-actions .btn { flex: 1 1 auto; }
+  .diplo-feed-row { grid-template-columns: 18px 1fr; }
+  .diplo-feed-time { grid-column: 2; }
+}

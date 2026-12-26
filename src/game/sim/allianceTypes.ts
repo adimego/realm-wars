@@ -87,10 +87,99 @@ export interface AllianceState {
   call: ReinforceCall | null;
   rallies: Rally[];
   alerts: AllianceAlert[];
+  /** Deeper diplomacy (all absent in saves made before it). */
+  pacts?: NapPact[];
+  pactProposals?: NapProposal[];
+  /** Rival alliance key -> time until which new NAP proposals are refused after a broken pact. */
+  napCooldowns?: Record<string, number>;
+  diplomacyFeed?: DiplomacyFeedEntry[];
+  alliedRallies?: AlliedRally[];
+  coalitions?: DefenseCoalition[];
+  counterRallies?: CounterRally[];
+  /** Internal cadence timers (never shown to the player). */
+  diploAiNextAt?: number;
+  alliedRallyNextAt?: number;
+  counterNextAt?: number;
 }
 
-export type MarchAllianceRole = 'embassy' | 'rallyJoin' | 'rally' | 'allyHelp';
+export type MarchAllianceRole = 'embassy' | 'rallyJoin' | 'rally' | 'allyHelp' | 'alliedRallyJoin' | 'alliedRally' | 'counterJoin' | 'counterRally';
 
 export interface RallyContributor { owner: string; name: string; troops: number; share: number }
 
 export type { Res, Troops };
+
+// ---------- deeper diplomacy: NAPs, allied rallies, rival coalitions ----------
+
+/** An active Non-Aggression Pact between the player's alliance and a rival alliance. */
+export interface NapPact {
+  id: string;
+  /** Rival alliance key (AI alliance id or lone lord id). */
+  otherKey: string;
+  startedAt: number;
+  expiresAt: number;
+  /** Who offered the pact. */
+  by: 'player' | 'ai';
+}
+
+export interface NapProposal {
+  id: string;
+  otherKey: string;
+  direction: 'incoming' | 'outgoing';
+  createdAt: number;
+  expiresAt: number;
+  /** True when this renews an already active pact. */
+  renew: boolean;
+  message: string;
+}
+
+export interface DiplomacyFeedEntry {
+  id: string;
+  at: number;
+  kind: 'pact' | 'proposal' | 'rally' | 'coalition' | 'counter';
+  text: string;
+}
+
+/** A rally led by an allied lord that the player (and other allies) can join. */
+export interface AlliedRally {
+  id: string;
+  leaderId: string;
+  targetId: string;
+  targetType: RallyTargetType;
+  startedAt: number;
+  departsAt: number;
+  troops: Troops;
+  heroId: HeroId | null;
+  joined: RallyJoin[];
+  handled: string[];
+  phase: 'prep' | 'marching';
+  marchId: string | null;
+}
+
+/** Temporary Defense Coalition of rival AI alliances against a surging alliance. */
+export interface DefenseCoalition {
+  id: string;
+  againstKey: string;
+  members: string[];
+  formedAt: number;
+  expiresAt: number;
+  targetId: string;
+  targetName: string;
+  reason: string;
+}
+
+/** A coordinated counter-rally by a coalition member against the surging alliance's holding. */
+export interface CounterRally {
+  id: string;
+  coalitionId: string;
+  leaderId: string;
+  targetId: string;
+  targetType: RallyTargetType;
+  startedAt: number;
+  departsAt: number;
+  troops: Troops;
+  heroId: HeroId | null;
+  joined: RallyJoin[];
+  handled: string[];
+  phase: 'prep' | 'marching';
+  marchId: string | null;
+}

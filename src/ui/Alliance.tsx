@@ -13,6 +13,7 @@ import {
   playerAidAt, recallAllyReinforcement, GIFT_COST, DEFAULT_ALLIANCE_NAME, DEFAULT_ALLIANCE_TAG, isAlly,
 } from '../game/sim/alliances';
 import { dur, fmt } from './format';
+import { DiplomacyPanel, CastlePactActions } from './Diplomacy';
 
 export type Act = (fn: (s: GameState, now: number) => string | null, okMsg?: string) => string | null;
 export type FocusMap = (x: number, y: number, id: string | null) => void;
@@ -173,6 +174,8 @@ export function AllianceEmbassy({ s, now, act, focusMap }: { s: GameState; now: 
       <RallyCards s={s} now={now} act={act} focusMap={focusMap} />
       <AllianceAlertsList s={s} now={now} act={act} focusMap={focusMap} />
 
+      <DiplomacyPanel s={s} now={now} act={act} focusMap={focusMap} />
+
       {allies.length > 0 && <h3 className="ally-h">🏳️ Allied Lords</h3>}
       {allies.map((r) => (
         <div className="card ally-card allied" key={r.botId}>
@@ -229,6 +232,7 @@ export function CastleDiplomacy({ s, now, townId, act }: { s: GameState; now: nu
         {r.allied && <button className="btn small red" onClick={() => act((st, t) => dismissAlly(st, r.botId, t), 'Ally dismissed')}>Dismiss Ally</button>}
       </div>
       {!r.allied && r.inviteWhy && <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>{r.inviteWhy}</div>}
+      {!r.allied && <CastlePactActions s={s} now={now} botId={r.botId} act={act} />}
     </div>
   );
 }

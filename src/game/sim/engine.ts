@@ -2646,6 +2646,7 @@ function arriveCapture(s: GameState, m: March, now: number) {
       }
     }
     lm.owner = m.owner;
+    noteHoldingCaptured(s, m.owner, lm.id, now);
     lm.capturedAt = now;
     lm.regenAt = null;
     lm.scouted = false;
@@ -2826,6 +2827,7 @@ function arriveStronghold(s: GameState, m: March, now: number) {
       }
     }
     sh.owner = m.owner;
+    noteHoldingCaptured(s, m.owner, sh.id, now);
     sh.capturedAt = now;
     sh.regenAt = null;
     sh.scouted = false;
@@ -2922,6 +2924,12 @@ function botConsiderKingdom(s: GameState, b: BotMind, now: number): boolean {
       cands.push({ id: palace.id, x: palace.x, y: palace.y, score: 6, troops: landmarkDefenders(palace).troops });
     }
   }
+  const allowed = cands.filter((c) => {
+      const o = strongholdById(s, c.id)?.sh.owner ?? landmarksOf(s).find((l) => l.id === c.id)?.owner ?? null;
+      return AH()?.allowsBotTarget(s, b.id, o) ?? true;
+    });
+    cands.length = 0;
+    cands.push(...allowed);
   cands.sort((a, c) => c.score - a.score);
   for (const c of cands) {
     const ap = captureAttackPower(s, b.id, send, heroId, c.troops);
@@ -2937,5 +2945,5 @@ import { botConsiderRelocation } from './relocation';
 import { royalBuffsFor, syncRoyal, botConsiderRoyal } from './royal';
 
 // Install alliance hooks once the engine module is fully initialised.
-import { installAllianceHooks } from './alliances';
+import { installAllianceHooks, noteHoldingCaptured } from './alliances';
 installAllianceHooks(beginReturn);

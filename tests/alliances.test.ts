@@ -261,8 +261,9 @@ describe('rallies', () => {
     expect(joined.joined.some((j) => j.owner === 'bot1') || s.marches.some((m) => m.allianceRole === 'rallyJoin' && m.owner === 'bot1')).toBe(true);
     expect(joined.joined.some((j) => j.owner === 'bot2')).toBe(false);
     expect(s.marches.some((m) => m.owner === 'bot2' && m.allianceRole === 'rallyJoin')).toBe(false);
+    // Allied contingents march at real speed, so the rally holds departure until they arrive.
+    for (let i = 0; i < 120 && s.alliance!.rallies[0]?.phase === 'prep'; i++) advance(s, 0.5 * MIN);
     const combinedBefore = rallyCombinedTroops(s.alliance!.rallies[0]);
-    advance(s, 2 * MIN);
     const rm = s.marches.find((m) => m.allianceRole === 'rally');
     expect(rm).toBeTruthy();
     expect(s.alliance!.rallies[0].phase).toBe('marching');
@@ -289,9 +290,9 @@ describe('rallies', () => {
     low.level = 2; low.boss = false;
     expect(launchRally(s, low.id, { militia: 50 }, 'warrior', 2, T0)).toMatch(/Lv 5/);
     expect(launchRally(s, mon.id, { militia: 200 }, 'warrior', 2, T0)).toBeNull();
-    advance(s, 3 * MIN);
+    for (let i = 0; i < 120 && !s.marches.some((m) => m.allianceRole === 'rally'); i++) advance(s, 0.5 * MIN);
     expect(s.marches.some((m) => m.allianceRole === 'rally')).toBe(true);
-    advance(s, 90 * MIN);
+    advance(s, 240 * MIN);
     expect(s.reports.some((r) => /^Rally (Victory|Defeat)/.test(r.title))).toBe(true);
   });
 
