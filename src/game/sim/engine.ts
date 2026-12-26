@@ -11,7 +11,7 @@ import {
 import { PERSONALITIES, WAKE_SPREAD, GROGGY_MIN_REAL_MIN, GROGGY_MAX_REAL_MIN, type Personality } from '../config/ai';
 import { STANDARD_SPEED, MAP_W, MAP_H, SIEGE, NODE_KINDS, NODE_NAMES, NODE_TIER_RATE, NODE_BASE_AMOUNT, NODE_GATHER_PER_MIN, NODE_RESPAWN_REAL_MIN, MONSTERS, MONSTER_POWER, BOSS_POWER_MULT, APEX_BOSSES, MONSTER_BY_KIND, monsterPool, regularLevels, tierForLevel, type MonsterTier, MONSTER_RESPAWN_REAL_MIN, BOSS_RESPAWN_REAL_MIN, MARCH, ENERGY, WOUNDED_SHARE, DEFENDER_WOUNDED_SHARE, footprintOnBlocked, minSpacing, MAP_EDGE_MARGIN, ZONE_W, ZONE_H, type MapPlaceKind } from '../config/world';
 import { freshTutorial } from './tutorial';
-import { freshCityFeatures, warehouseProtection, watchtowerDefenseBonus, gearCosts, siegeAttackBonus, siegeTrainSpeedBonus, unitUnlocked, unitLockText, isSiegeUnit, monumentXpBonus, monumentPowerBonus, embassyGarrisonCap } from './city';
+import { freshCityFeatures, warehouseProtection, barracksTrainSpeedBonus, academyResearchSpeedBonus, watchtowerDefenseBonus, gearCosts, siegeAttackBonus, siegeTrainSpeedBonus, unitUnlocked, unitLockText, isSiegeUnit, monumentXpBonus, monumentPowerBonus, embassyGarrisonCap } from './city';
 import type { GameState, Town, Res, Troops, March, MarchKind, Hero, Report, BotMind, Siege, Quest, Monster, HuntProgress, BotHero } from './types';
 import { migrateHeroesGear, heroStatBonuses, classBonusOf, skillLevel, cityHeroBonus, homeGarrisonBonus, botHeroOf, progressBotHero, botHeroSummary, emptyGear, type BonusMap } from './heroesGear';
 import { HERO_SKILLS, SLOT_STATS } from '../config/heroSkills';
@@ -1870,6 +1870,7 @@ export function trainTroops(s: GameState, owner: string, u: UnitId, count: numbe
   pay(t.resources, UNITS[u].cost, count);
   let ms = ((UNITS[u].minutes * count) / s.speed) * MIN;
   ms /= researchTrainSpeedMult(t.research);
+  if (!isSiegeUnit(u)) ms /= 1 + barracksTrainSpeedBonus(t.buildings.barracks);
   ms /= 1 + landmarkBuffs(s, owner).train + royalBuffsFor(s, owner).train;
   if (isSiegeUnit(u)) ms /= 1 + siegeTrainSpeedBonus(t.buildings.siegeWorkshop ?? 0);
   if (t.siegeId) ms *= SIEGE.besiegedSlowdown;
@@ -1959,6 +1960,7 @@ export function startResearch(s: GameState, owner: string, r: ResearchId, now: n
   pay(t.resources, cost);
   let ms = ((RESEARCH[r].baseMinutes * Math.pow(1.4, to - 1)) / s.speed) * MIN;
   ms /= 1 + cityHeroBonus(s, t.owner).research;
+  ms /= 1 + academyResearchSpeedBonus(t.buildings.academy);
   ms /= 1 + landmarkBuffs(s, t.owner).research + royalBuffsFor(s, t.owner).research;
   if (t.siegeId) ms *= SIEGE.besiegedSlowdown;
   t.researchQueue.push({ research: r, toLevel: to, startedAt: now, endsAt: now + ms });

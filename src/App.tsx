@@ -14,7 +14,7 @@ import { unreadReports, markReportsSeen } from './game/sim/reports';
 import { claimableQuestCount, bestHuntSquad, bestAttackSquad, findNearestNode, findNearestMonster, energyTiming } from './game/sim/qol';
 import {
   getBuildingUpgradeEffects, tradeResources, marketRate, marketReceive, MARKET_TRADE_AMOUNT, warehouseProtection,
-  incomingThreats, watchtowerIntelLabel, BOUNTIES, bountyRewards, claimBounty, smithyDiscount,
+  incomingThreats, watchtowerIntelLabel, watchtowerThreatIntel, watchtowerNextIntel, WATCH_INTEL_LEVELS, barracksTrainSpeedBonus, academyResearchSpeedBonus, BOUNTIES, bountyRewards, claimBounty, smithyDiscount,
   getResearchUpgradeEffects, embassyAid, embassyAidUsed, embassyAidMinutes, embassyGarrisonCap, stationedReliefPop,
   TRIALS, runHeroTrial, heroTrialPower, TRIAL_DAILY_MS, unitUnlocked, unitLockText, isSiegeUnit, siegeTrainSpeedBonus,
 } from './game/sim/city';
@@ -688,24 +688,44 @@ function WatchtowerPanel({ s, now, act }: { s: GameState; now: number; act: Act 
   const p = playerTown(s);
   const lvl = p.buildings.watchtower ?? 0;
   const threats = incomingThreats(s);
+  const next = watchtowerNextIntel(lvl);
+  const L = WATCH_INTEL_LEVELS;
   return (
     <>
-      <p>Intel level: <b>{watchtowerIntelLabel(lvl)}</b> · City defense: <b>+{2 * lvl}%</b></p>
-      {threats.length === 0 ? <div className="card">🕊️ No enemy marches are heading for your castle.</div> : threats.map((t) => (
-        <div className="card" key={t.id} style={{ borderColor: '#e2503b' }}>
-          <div className="row between"><b>⚠️ {t.kind === 'besieging' ? 'Siege underway' : 'Incoming ' + (lvl >= 2 ? t.kind : 'enemy march')}</b><span>{t.kind === 'besieging' ? 'falls in ' : 'arrives in '}{dur(t.arriveAt - now)}</span></div>
-          {lvl >= 2 && <div className="muted">From {t.attackerName}{lvl < 3 ? ` · ${t.kind === 'besieging' ? 'siege' : t.kind}` : ''}</div>}
-          {lvl >= 3 && <div className="muted">{t.kind === 'besieging' ? 'Siege' : t.kind[0].toUpperCase() + t.kind.slice(1)} · {fmt(t.troopCount)} troops ({UNIT_IDS.filter((u) => (t.troops[u] ?? 0) > 0).map((u) => `${t.troops[u]} ${UNITS[u].name}`).join(', ') || 'none'}) · Hero: {(() => { const m = s.marches.find((x) => x.id === t.id) ?? s.sieges.find((x) => x.id === t.id); const owner = m ? ('owner' in m ? m.owner : m.attacker) : null; const bh = owner && owner !== 'player' ? botHeroOf(s, owner) : undefined; return bh && t.heroName ? `${bh.name} (Lv ${bh.level})` : (t.heroName ?? 'none'); })()}</div>}
-          {lvl < 2 && <div className="muted">Upgrade the Watchtower to Lv 2 to learn who is attacking.</div>}
-        </div>
-      ))}
+      <p>Intel level: <b>{watchtowerIntelLabel(lvl)}</b> · Garrison defense: <b>+{2 * lvl}%</b>{next && <> · Next intel: <b>{next.name}</b> at Lv {next.level}</>}</p>
+      {threats.length === 0 ? <div className="card">🕊️ No enemy marches are heading for your castle.</div> : threats.map((t) => {
+        const v = watchtowerThreatIntel(lvl, t);
+        const heroText = (() => {
+          if (!v.heroKnown) return null;
+          if (!t.heroName) return 'none';
+          const m = s.marches.find((x) => x.id === t.id) ?? s.sieges.find((x) => x.id === t.id);
+          const owner = m ? ('owner' in m ? m.owner : m.attacker) : null;
+          const bh = owner && owner !== 'player' ? botHeroOf(s, owner) : undefined;
+          return bh ? `${bh.name} (Lv ${bh.level})` : t.heroName;
+        })();
+        const details: string[] = [];
+        if (v.attackerName) details.push(`From ${v.attackerName}`);
+        if (v.kind) details.push(v.kind);
+        if (v.sizeLabel && !v.exactTroops && v.approxTotal === null) details.push(v.sizeLabel);
+        if (v.unitTypes) details.push(`Units: ${v.unitTypes.map((u) => UNITS[u].name).join(', ') || 'none'}`);
+        if (v.approxTotal !== null) details.push(`about ${fmt(v.approxTotal)} troops`);
+        if (v.exactTroops) details.push(`${fmt(v.exactTotal ?? 0)} troops (${UNIT_IDS.filter((u) => (v.exactTroops![u] ?? 0) > 0).map((u) => `${v.exactTroops![u]} ${UNITS[u].name}`).join(', ') || 'none'})`);
+        if (heroText !== null) details.push(`Hero: ${heroText}`);
+        return (
+          <div className="card" key={t.id} style={{ borderColor: '#e2503b' }}>
+            <div className="row between"><b>⚠️ {t.kind === 'besieging' ? 'Siege underway' : 'Incoming ' + (v.kind ? v.kind.toLowerCase() : 'enemy march')}</b><span>{t.kind === 'besieging' ? 'falls in ' : 'arrives in '}{dur(t.arriveAt - now)}</span></div>
+            {details.length > 0 && <div className="muted">{details.join(' · ')}</div>}
+            {v.next && <div className="muted" style={{ fontSize: 12 }}>Upgrade the Watchtower to Lv {v.next.level} to reveal: {v.next.name}.</div>}
+          </div>
+        );
+      })}
       {threats.length > 0 && s.alliance?.founded && (s.alliance.members.length > 0) && (
         <div className="card ally-watch-call">
           <div className="row between"><b>📯 Allied reinforcements</b><RequestReinforcementsButton s={s} now={now} act={act} small /></div>
           <div className="muted" style={{ fontSize: 12 }}>Call your allies to garrison your Embassy. Allied troops fight alongside your garrison.</div>
         </div>
       )}
-      <p className="muted">Lv 1: incoming alerts and arrival times · Lv 2: attacker name and march type · Lv 3+: troop count and hero.</p>
+      <p className="muted">Every level adds +2% garrison defense. Intel unlocks: Lv {L.alerts}: incoming alerts and arrival times · Lv {L.attacker}: attacker name · Lv {L.size}: rough army size (Small / Medium / Large / Massive) · Lv {L.heroType}: march type and leading hero · Lv {L.unitTypes}: unit types and approximate total · Lv {L.exact}: exact unit counts.</p>
     </>
   );
 }
@@ -720,7 +740,7 @@ function MarketplacePanel({ s, act }: { s: GameState; act: Act }) {
   const receive = marketReceive(lvl, amount);
   return (
     <>
-      <p>Exchange rate: <b>{Math.round(marketRate(lvl) * 100)}%</b> · {fmt(MARKET_TRADE_AMOUNT)} → <b>{fmt(marketReceive(lvl))}</b></p>
+      <p>Exchange rate: <b>{Math.round(marketRate(lvl) * 1000) / 10}%</b> · {fmt(MARKET_TRADE_AMOUNT)} → <b>{fmt(marketReceive(lvl))}</b></p>
       <div className="card">
         <div className="row"><span>Give</span>{RES.map((k) => <button key={k} className={'btn small' + (give === k ? ' gold' : '')} onClick={() => { setGive(k); if (get === k) setGet(RES.find((r) => r !== k)!); }}><img src={asset(RES_ICON[k])} alt="" style={{ width: 16, verticalAlign: 'middle' }} /> {k}</button>)}</div>
         <div className="row" style={{ marginTop: 6 }}><span>Get</span>{RES.filter((k) => k !== give).map((k) => <button key={k} className={'btn small' + (get === k ? ' gold' : '')} onClick={() => setGet(k)}><img src={asset(RES_ICON[k])} alt="" style={{ width: 16, verticalAlign: 'middle' }} /> {k}</button>)}</div>
@@ -865,6 +885,7 @@ function TrainPanel({ s, now, act, siegeOnly }: { s: GameState; now: number; act
         <p className="train-intro">Siege Workshop Lv {p.buildings.siegeWorkshop ?? 0}: siege attack <b>+{4 * (p.buildings.siegeWorkshop ?? 0)}%</b>, siege training speed <b>+{5 * (p.buildings.siegeWorkshop ?? 0)}%</b>. Siege engines ignore troop counters and add <b>Siege Weight</b> for sieges.</p>
       ) : (
         <>
+          <p className="train-intro">Barracks Lv {p.buildings.barracks}: training speed <b>+{Math.round(barracksTrainSpeedBonus(p.buildings.barracks) * 100)}%</b>.</p>
           <div className="train-tabs" role="tablist">
             {(['all', 'infantry', 'archer', 'cavalry'] as const).map((c) => (
               <button key={c} role="tab" aria-selected={tab === c} className={'btn small' + (tab === c ? '' : ' gold')} onClick={() => setTab(c)}>{c === 'all' ? 'All' : UNIT_CLASS_NAMES[c]}</button>
@@ -959,6 +980,7 @@ function ResearchPanel({ s, now, act }: { s: GameState; now: number; act: Act })
   const ids = researchInBranch(branch);
   return (
     <>
+      <p className="muted">Academy Lv {p.buildings.academy}: research speed <b>+{Math.round(academyResearchSpeedBonus(p.buildings.academy) * 100)}%</b>.</p>
       <div className="rtabs" role="tablist">
         {RESEARCH_BRANCHES.map((b) => {
           const list = researchInBranch(b.id);

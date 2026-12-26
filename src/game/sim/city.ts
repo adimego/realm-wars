@@ -57,11 +57,88 @@ export function warehouseProtection(t: Town): number { return WAREHOUSE_PROTECT_
 
 // ======================= Watchtower =======================
 export function watchtowerDefenseBonus(t: Town): number { return 0.02 * lvlOf(t, 'watchtower'); }
+/** Watchtower level at which each intel milestone unlocks (max level 25). Levels in between are garrison defense upgrades. */
+export const WATCH_INTEL_LEVELS = { alerts: 1, attacker: 4, size: 7, heroType: 10, unitTypes: 15, exact: 20 } as const;
+
+export type WatchIntelKey = keyof typeof WATCH_INTEL_LEVELS;
+const WATCH_INTEL_NAMES: Record<WatchIntelKey, string> = {
+  alerts: 'Incoming alerts',
+  attacker: 'Attacker name',
+  size: 'Rough army size',
+  heroType: 'Hero & march type',
+  unitTypes: 'Unit types',
+  exact: 'Exact unit counts',
+};
+const WATCH_INTEL_ORDER: WatchIntelKey[] = ['alerts', 'attacker', 'size', 'heroType', 'unitTypes', 'exact'];
+
+/** Highest intel milestone reached at this Watchtower level (null if not built). */
+export function watchtowerIntelTier(level: number): WatchIntelKey | null {
+  let best: WatchIntelKey | null = null;
+  for (const k of WATCH_INTEL_ORDER) if (level >= WATCH_INTEL_LEVELS[k]) best = k;
+  return best;
+}
+export function watchtowerHasIntel(level: number, key: WatchIntelKey): boolean {
+  return level >= WATCH_INTEL_LEVELS[key];
+}
+/** Intel milestones newly unlocked by raising the Watchtower from `from` to `to`. */
+export function watchtowerNewIntel(from: number, to: number): string[] {
+  return WATCH_INTEL_ORDER.filter((k) => from < WATCH_INTEL_LEVELS[k] && to >= WATCH_INTEL_LEVELS[k]).map((k) => WATCH_INTEL_NAMES[k]);
+}
+/** Next intel milestone above this level, if any. */
+export function watchtowerNextIntel(level: number): { level: number; name: string } | null {
+  const k = WATCH_INTEL_ORDER.find((x) => WATCH_INTEL_LEVELS[x] > level);
+  return k ? { level: WATCH_INTEL_LEVELS[k], name: WATCH_INTEL_NAMES[k] } : null;
+}
 export function watchtowerIntelLabel(level: number): string {
-  if (level <= 0) return 'None';
-  if (level === 1) return 'Incoming alerts';
-  if (level === 2) return 'Attacker & type';
-  return 'Full troop & hero intel';
+  const t = watchtowerIntelTier(level);
+  return t ? WATCH_INTEL_NAMES[t] : 'None';
+}
+
+export function roughArmySize(n: number): string {
+  if (n < 100) return 'Small force';
+  if (n < 500) return 'Medium force';
+  if (n < 2000) return 'Large force';
+  return 'Massive force';
+}
+/** Rounded total used by the unit-types intel tier (never exact unless the army is tiny). */
+export function approximateTroopTotal(n: number): number {
+  if (n < 50) return Math.round(n / 10) * 10;
+  if (n < 500) return Math.round(n / 50) * 50;
+  if (n < 2000) return Math.round(n / 100) * 100;
+  return Math.round(n / 500) * 500;
+}
+
+export interface ThreatIntelView {
+  tier: WatchIntelKey | null;
+  /** March type label, only from the Hero & march type tier. */
+  kind: string | null;
+  attackerName: string | null;
+  sizeLabel: string | null;
+  heroKnown: boolean;
+  unitTypes: UnitId[] | null;
+  approxTotal: number | null;
+  exactTroops: Troops | null;
+  exactTotal: number | null;
+  /** Name of the next intel milestone and the level that unlocks it. */
+  next: { level: number; name: string } | null;
+}
+
+/** What the player's Watchtower reveals about one incoming threat. Hidden details are returned as null so the UI cannot leak them. */
+export function watchtowerThreatIntel(level: number, t: IncomingThreat): ThreatIntelView {
+  const has = (k: WatchIntelKey) => watchtowerHasIntel(level, k);
+  const kindLabel = t.kind === 'besieging' ? 'Siege' : t.kind[0].toUpperCase() + t.kind.slice(1);
+  return {
+    tier: watchtowerIntelTier(level),
+    kind: has('heroType') ? kindLabel : null,
+    attackerName: has('attacker') ? t.attackerName : null,
+    sizeLabel: has('size') ? roughArmySize(t.troopCount) : null,
+    heroKnown: has('heroType'),
+    unitTypes: has('unitTypes') ? UNIT_IDS.filter((u) => (t.troops[u] ?? 0) > 0) : null,
+    approxTotal: has('unitTypes') && !has('exact') ? approximateTroopTotal(t.troopCount) : null,
+    exactTroops: has('exact') ? { ...t.troops } : null,
+    exactTotal: has('exact') ? t.troopCount : null,
+    next: watchtowerNextIntel(level),
+  };
 }
 
 export interface IncomingThreat {
@@ -102,9 +179,11 @@ export function incomingThreats(s: GameState): IncomingThreat[] {
 
 // ======================= Marketplace =======================
 export const MARKET_TRADE_AMOUNT = 500;
+/** 65% at Lv 1, +3% per level up to 95% at Lv 11, then +0.25% per level up to 98.5% at Lv 25. */
 export function marketRate(level: number): number {
   if (level <= 0) return 0;
-  return Math.min(0.95, 0.65 + 0.03 * (level - 1));
+  if (level <= 11) return Math.min(0.95, 0.65 + 0.03 * (level - 1));
+  return Math.min(0.985, 0.95 + 0.0025 * (level - 11));
 }
 export function marketReceive(level: number, amount = MARKET_TRADE_AMOUNT): number {
   return Math.floor(amount * marketRate(level) + 1e-9);
@@ -128,7 +207,12 @@ export function tradeResources(s: GameState, give: keyof Res, get: keyof Res, am
 }
 
 // ======================= Smithy =======================
-export function smithyDiscount(t: Town): number { return Math.min(0.4, 0.05 * lvlOf(t, 'smithy')); }
+/** 5% per level up to Lv 8 (40%), then +1% per level up to 57% at Lv 25. */
+export function smithyDiscount(t: Town): number { return smithyDiscountAt(lvlOf(t, 'smithy')); }
+export function smithyDiscountAt(level: number): number {
+  const l = Math.max(0, level);
+  return l <= 8 ? 0.05 * l : Math.min(0.57, 0.4 + 0.01 * (l - 8));
+}
 export function gearCosts(s: GameState, toTier: number): { materials: number; gold: number } {
   const d = Math.min(0.6, smithyDiscount(playerTown(s)) + landmarkBuffs(s, 'player').forgeDiscount);
   const baseM = GEAR_MATERIAL_COST[toTier] ?? 0;
@@ -229,6 +313,18 @@ export function embassyAid(s: GameState, target: AidTarget, now: number): string
   return null;
 }
 
+/**
+ * How many AI allies can join, by Embassy level: Lv 1 → 1, Lv 2-6 → 2, Lv 7-12 → 3, Lv 13+ → 4.
+ * (Previously the 3rd and 4th slots came at Lv 4 and Lv 6.) Allies already in the alliance are never removed.
+ */
+export function embassyAllySlots(level: number): number {
+  if (level <= 0) return 0;
+  if (level === 1) return 1;
+  if (level <= 6) return 2;
+  if (level <= 12) return 3;
+  return 4;
+}
+
 // ======================= Siege Workshop =======================
 export function isSiegeUnit(u: UnitId): boolean { return UNITS[u].siege > 0; }
 export function siegeAttackBonus(t: Town | undefined): number { return 0.04 * lvlOf(t, 'siegeWorkshop'); }
@@ -282,6 +378,12 @@ export function unitsUnlockedByHall(hall: 'barracks' | 'siegeWorkshop', level: n
     return legacy > 0 && level >= legacy;
   });
 }
+
+// ======================= Barracks & Academy late-level bonuses =======================
+/** Barracks: +1% training speed for Barracks troops per level (keeps levels past the last troop unlock useful). */
+export function barracksTrainSpeedBonus(level: number): number { return 0.01 * Math.max(0, level); }
+/** Academy: +2% research speed per level (keeps levels past the research caps useful). */
+export function academyResearchSpeedBonus(level: number): number { return 0.02 * Math.max(0, level); }
 
 // ======================= Hero Monument =======================
 export function monumentXpBonus(t: Town | undefined): number { return 0.04 * lvlOf(t, 'heroMonument'); }
@@ -405,6 +507,7 @@ export function getBuildingUpgradeEffects(s: GameState, town: Town, buildingId: 
       break;
     }
     case 'barracks': {
+      out.push(percent('Training speed', barracksTrainSpeedBonus(a), barracksTrainSpeedBonus(b)));
       const label = (u: UnitId) => { const rt = unitResearchText(u); return UNITS[u].name + (rt && !unitResearchMet(town, u) ? ` (needs ${rt})` : ''); };
       const unitsAt = (l: number) => unitsUnlockedByHall('barracks', l);
       const before = unitsAt(a), after = unitsAt(b);
@@ -422,6 +525,7 @@ export function getBuildingUpgradeEffects(s: GameState, town: Town, buildingId: 
       out.push(percent('Healing speed', 0.15 * Math.max(0, a - 1), 0.15 * Math.max(0, b - 1)));
       break;
     case 'academy': {
+      out.push(percent('Research speed', academyResearchSpeedBonus(a), academyResearchSpeedBonus(b)));
       out.push(num('Max research level', Math.min(10, a + 1), Math.min(10, b + 1)));
       const before = RESEARCH_IDS.filter((r) => a >= RESEARCH[r].academyLevel).map((r) => RESEARCH[r].name);
       const after = RESEARCH_IDS.filter((r) => b >= RESEARCH[r].academyLevel).map((r) => RESEARCH[r].name);
@@ -437,18 +541,27 @@ export function getBuildingUpgradeEffects(s: GameState, town: Town, buildingId: 
     case 'warehouse':
       out.push(num('Protected per resource', WAREHOUSE_PROTECT_PER_LEVEL * a, WAREHOUSE_PROTECT_PER_LEVEL * b));
       break;
-    case 'watchtower':
+    case 'watchtower': {
+      out.push(percent('Garrison defense', 0.02 * a, 0.02 * b));
       out.push(text('Intel level', watchtowerIntelLabel(a), watchtowerIntelLabel(b)));
-      out.push(percent('City defense', 0.02 * a, 0.02 * b));
+      const fresh = watchtowerNewIntel(a, b);
+      if (fresh.length) out.push(text('Unlocks intel', '—', fresh.join(', ')));
+      else if (b > a) {
+        const nx = watchtowerNextIntel(b);
+        out.push(text('Next intel unlock', '—', nx ? `${nx.name} at Lv ${nx.level}` : 'All intel unlocked'));
+      }
       break;
+    }
     case 'marketplace': {
       const ra = marketRate(a), rb = marketRate(b);
-      out.push({ label: 'Trade exchange rate', from: pct(ra), to: pct(rb), delta: rb > ra ? '+' + Math.round((rb - ra) * 100) + '%' : undefined });
+      const p1 = (n: number) => `${Math.round(n * 1000) / 10}%`;
+      const dd = Math.round((rb - ra) * 1000) / 10;
+      out.push({ label: 'Trade exchange rate', from: p1(ra), to: p1(rb), delta: dd > 0 ? '+' + dd + '%' : undefined });
       out.push(text(`Trade ${MARKET_TRADE_AMOUNT} gives`, a > 0 ? fmtN(marketReceive(a)) : '—', fmtN(marketReceive(b))));
       break;
     }
     case 'smithy':
-      out.push(percent('Gear forge discount', Math.min(0.4, 0.05 * a), Math.min(0.4, 0.05 * b)));
+      out.push(percent('Gear forge discount', smithyDiscountAt(a), smithyDiscountAt(b)));
       break;
     case 'tavern':
       out.push(percent('Bounty reward bonus', tavernRewardBonus(a), tavernRewardBonus(b)));
@@ -456,6 +569,7 @@ export function getBuildingUpgradeEffects(s: GameState, town: Town, buildingId: 
     case 'embassy':
       out.push(num('Aid timer reduction', embassyAidMinutes(a), embassyAidMinutes(b), 'm'));
       out.push(num('Reinforcement capacity', embassyGarrisonCap(a), embassyGarrisonCap(b), ' pop'));
+      out.push(num('Allied lord slots', embassyAllySlots(a), embassyAllySlots(b)));
       break;
     case 'siegeWorkshop': {
       out.push(percent('Siege attack', 0.04 * a, 0.04 * b));

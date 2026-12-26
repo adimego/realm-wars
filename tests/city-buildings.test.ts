@@ -140,7 +140,9 @@ describe('new building mechanics', () => {
     p.buildings.marketplace = 1;
     expect(marketRate(1)).toBeCloseTo(0.65);
     expect(marketRate(10)).toBeCloseTo(0.92);
-    expect(marketRate(20)).toBeCloseTo(0.95);
+    expect(marketRate(11)).toBeCloseTo(0.95);
+    expect(marketRate(20)).toBeCloseTo(0.9725);
+    expect(marketRate(25)).toBeCloseTo(0.985);
     const wood = p.resources.wood;
     expect(tradeResources(s, 'food', 'wood')).toBeNull();
     expect(p.resources.wood - wood).toBe(marketReceive(1));

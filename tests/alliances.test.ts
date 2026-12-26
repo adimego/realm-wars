@@ -60,7 +60,10 @@ describe('alliance & diplomacy', () => {
     expect(embassyAllySlots(1)).toBe(1);
     expect(embassyAllySlots(2)).toBe(2);
     expect(embassyAllySlots(3)).toBe(2);
-    expect(embassyAllySlots(4)).toBe(3);
+    expect(embassyAllySlots(4)).toBe(2);
+    expect(embassyAllySlots(7)).toBe(3);
+    expect(embassyAllySlots(12)).toBe(3);
+    expect(embassyAllySlots(13)).toBe(4);
   });
 
   it('requires Embassy Lv 1 and creates / renames the alliance', () => {

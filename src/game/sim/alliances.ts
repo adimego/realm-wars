@@ -8,7 +8,8 @@ import type {
 import { UNIT_IDS, UNITS } from '../config/units';
 import { MARCH } from '../config/world';
 import type { HeroId } from '../config/heroes';
-import { embassyGarrisonCap, watchtowerDefenseBonus } from './city';
+import { embassyGarrisonCap, watchtowerDefenseBonus, embassyAllySlots } from './city';
+export { embassyAllySlots };
 import { researchCityDefenseBonus } from '../config/research';
 import { landmarksOf, landmarkDef, landmarkDefenders } from './landmarks';
 import { royalBuffsFor } from './royal';
@@ -109,15 +110,6 @@ export function migrateAlliances(s: GameState): boolean {
 }
 
 export function embassyLevel(s: GameState): number { return playerTown(s).buildings.embassy ?? 0; }
-
-/** How many AI allies can join, by Embassy level: Lv 1 → 1, Lv 2-3 → 2, Lv 4-5 → 3, Lv 6+ → 4. */
-export function embassyAllySlots(level: number): number {
-  if (level <= 0) return 0;
-  if (level === 1) return 1;
-  if (level <= 3) return 2;
-  if (level <= 5) return 3;
-  return 4;
-}
 
 export function standingOf(trust: number): Standing {
   return trust >= FRIENDLY_TRUST ? 'Friendly' : trust < HOSTILE_TRUST ? 'Hostile' : 'Neutral';
