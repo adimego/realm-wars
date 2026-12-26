@@ -1146,6 +1146,53 @@ button.res:active { transform: translateY(1px); }
 .map-obj.landmark:has(.lm-tier-sanctum)::before { bottom: 40px; width: 156px; height: 54px; }
 .map-obj.landmark:has(.lm-tier-citadel)::before { bottom: 42px; width: 204px; height: 66px; }
 .panel.landmark-sheet .panel-head img { width: 58px; height: 58px; }
+/* Monumental Grand Palace: the circular terraced base follows the approved plaza preview (sprite 668 map px wide,
+   top 363 px above the plaza centre). The button is anchored on the plaza centre itself. */
+.map-obj.landmark.lm-palace { transform: translate(-50%, -50%); width: 668px; height: 0; display: block; overflow: visible; }
+.map-obj.landmark.lm-palace::before { display: none; }
+.map-obj.landmark.lm-palace img.landmark-art {
+  position: absolute; left: 0; top: -363px; width: 668px; height: auto; z-index: 1;
+}
+.map-obj.landmark.lm-palace .palace-shadow,
+.map-obj.landmark.lm-palace .palace-aura,
+.map-obj.landmark.lm-palace .palace-shield-dome,
+.map-obj.landmark.lm-palace .palace-siege-ring {
+  position: absolute; left: 50%; pointer-events: none; border-radius: 50%; transform: translate(-50%, -50%);
+}
+/* grounded contact shadow under the terraced base (base centre sits ~104 px below the plaza centre) */
+.map-obj.landmark.lm-palace .palace-shadow {
+  top: 112px; width: 690px; height: 372px; z-index: 0;
+  background: radial-gradient(ellipse at 50% 50%, rgba(28, 34, 6, .42) 0%, rgba(32, 38, 8, .26) 55%, rgba(36, 42, 8, 0) 76%);
+}
+/* owner alliance aura ring wrapping the giant plaza (outer radius 270) */
+.map-obj.landmark.lm-palace .palace-aura {
+  top: 0; width: 600px; height: 600px; z-index: 0;
+  background: radial-gradient(circle, rgba(250, 214, 112, 0) 62%, rgba(250, 214, 112, .55) 80%, rgba(232, 188, 84, .75) 88%, rgba(226, 182, 80, 0) 97%);
+}
+.map-obj.landmark.lm-palace.lm-mine .palace-aura { background: radial-gradient(circle, rgba(70, 140, 230, 0) 62%, rgba(70, 140, 230, .55) 80%, rgba(47, 111, 192, .8) 88%, rgba(47, 111, 192, 0) 97%); }
+.map-obj.landmark.lm-palace.lm-ally .palace-aura { background: radial-gradient(circle, rgba(60, 200, 180, 0) 62%, rgba(60, 200, 180, .55) 80%, rgba(31, 154, 138, .8) 88%, rgba(31, 154, 138, 0) 97%); }
+.map-obj.landmark.lm-palace.lm-rival .palace-aura { background: radial-gradient(circle, rgba(235, 90, 70, 0) 62%, rgba(235, 90, 70, .55) 80%, rgba(200, 57, 42, .8) 88%, rgba(200, 57, 42, 0) 97%); }
+/* Royal Shield dome over the plaza while the Palace is sealed (locked) or shielded (Vanguard) */
+.map-obj.landmark.lm-palace .palace-shield-dome {
+  top: -20px; width: 620px; height: 640px; z-index: 2;
+  background: radial-gradient(ellipse at 50% 42%, rgba(170, 220, 255, .10) 0%, rgba(140, 200, 255, .16) 62%, rgba(120, 190, 255, .34) 84%, rgba(210, 240, 255, .55) 91%, rgba(160, 215, 255, 0) 97%);
+  box-shadow: inset 0 0 0 3px rgba(190, 230, 255, .35);
+}
+/* active siege pulse ring during the Open Siege and Final Stand */
+.map-obj.landmark.lm-palace .palace-siege-ring {
+  top: 0; width: 590px; height: 590px; z-index: 2;
+  border: 7px solid rgba(255, 96, 48, .85);
+  box-shadow: 0 0 22px 6px rgba(255, 110, 40, .55), inset 0 0 18px 4px rgba(255, 120, 50, .35);
+  animation: palaceSiegePulse 1.6s ease-in-out infinite;
+}
+@keyframes palaceSiegePulse { 0%, 100% { transform: translate(-50%, -50%) scale(1); opacity: .95; } 50% { transform: translate(-50%, -50%) scale(1.045); opacity: .55; } }
+@media (prefers-reduced-motion: reduce) { .map-obj.landmark.lm-palace .palace-siege-ring { animation: none; } }
+/* name / owner / status pill sits below the front grand staircase (sprite bottom ~285 px below centre) */
+.map-obj.landmark.lm-palace .tag.landmark-tag {
+  position: absolute; left: 50%; top: 296px; transform: translateX(-50%); margin: 0; z-index: 3;
+}
+.panel.landmark-sheet .panel-head img.palace-thumb, .panel.landmark-sheet .panel-head img { object-fit: contain; }
+
 .map-obj .tag.landmark-tag { display: flex; flex-direction: column; align-items: center; margin-top: 2px; padding: 1px 8px 2px; line-height: 13px; background: #efe3c6; color: #3a2410; border: 1.5px solid #8a6a3a; }
 .map-obj .tag.landmark-tag b { font-size: 11px; white-space: nowrap; }
 .map-obj .tag.landmark-tag small { font-size: 9px; font-weight: 700; white-space: nowrap; opacity: .9; }

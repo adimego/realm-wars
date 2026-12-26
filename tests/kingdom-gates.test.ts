@@ -390,3 +390,36 @@ describe('v2 terrain spawn exclusions', () => {
     expect(inStreamWater(1875, 430)).toBe(true); // Frostmarch tarn
   });
 });
+
+describe('Grand Palace plaza spawn clearance', () => {
+  it('keeps towns, nodes, monsters and watch-towers off the giant plaza and palace footprint', () => {
+    expect(footprintOnBlocked(3600, 2700, 'other')).toBe(true);
+    expect(footprintOnBlocked(3600 + 330, 2700, 'other')).toBe(true);
+    expect(footprintOnBlocked(3600, 2700 + 330, 'other')).toBe(true);
+    for (const seed of [1, 2, 3, 5, 8, 13]) {
+      const s = newGame(FRI, seed);
+      const palace = grandPalace(s)!;
+      expect(palace.x).toBe(3600);
+      expect(palace.y).toBe(2700);
+      for (const e of [...s.towns, ...s.nodes, ...s.monsters, ...towersOf(s)]) {
+        expect(Math.hypot(e.x - 3600, e.y - 2700), 'seed ' + seed + ' at ' + Math.round(e.x) + ',' + Math.round(e.y)).toBeGreaterThan(345);
+      }
+    }
+  });
+
+  it('moves a saved node sitting on the palace plaza out of it on load', () => {
+    const s = newGame(FRI, 4);
+    const n = s.nodes[0];
+    n.respawnAt = null;
+    n.x = 3660; n.y = 2790;
+    const store: Record<string, string> = {};
+    const storage: StorageLike = { getItem: (k) => store[k] ?? null, setItem: (k, v) => { store[k] = v; }, removeItem: (k) => { delete store[k]; } };
+    saveGame(storage, s);
+    const loaded = loadGame(storage, FRI).state;
+    const moved = loaded.nodes.find((x) => x.id === n.id)!;
+    expect(Math.hypot(moved.x - 3600, moved.y - 2700)).toBeGreaterThan(345);
+    const palace = grandPalace(loaded)!;
+    expect(palace.x).toBe(3600);
+    expect(palace.y).toBe(2700);
+  });
+});

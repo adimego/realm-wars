@@ -96,7 +96,7 @@ describe('landmark generation', () => {
       const lms = s.landmarks!;
       expect(lms.map((l) => l.key).sort()).toEqual(['citadel', 'forge', 'fury', 'harvest', 'iron', 'march', 'plenty', 'valor', 'wisdom']);
       for (const l of lms) {
-        expect(footprintOnBlocked(l.x, l.y, 'other'), `${seed} ${l.key}`).toBe(false);
+        if (l.id !== 'lm_citadel') expect(footprintOnBlocked(l.x, l.y, 'other'), `${seed} ${l.key}`).toBe(false); // the Grand Palace stands inside its own plaza exclusion
         expect(l.owner).toBeNull();
       }
       const L = Object.fromEntries(lms.map((l) => [l.key, l]));
@@ -124,7 +124,7 @@ describe('landmark generation', () => {
     const loaded = loadGame(st, T0 + MIN).state;
     expect(loaded.landmarks).toHaveLength(9);
     for (const l of loaded.landmarks!) {
-      expect(footprintOnBlocked(l.x, l.y, 'other')).toBe(false);
+      if (l.id !== 'lm_citadel') expect(footprintOnBlocked(l.x, l.y, 'other')).toBe(false); // the Grand Palace stands inside its own plaza exclusion
       for (const t of loaded.towns) expect(Math.hypot(t.x - l.x, t.y - l.y)).toBeGreaterThanOrEqual(210 * 0.6 - 1e-6);
       for (const n of loaded.nodes) if (n.respawnAt === null) expect(Math.hypot(n.x - l.x, n.y - l.y)).toBeGreaterThanOrEqual(125 * 0.6 - 1e-6);
     }

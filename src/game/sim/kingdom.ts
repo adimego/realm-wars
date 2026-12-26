@@ -921,7 +921,8 @@ function repairKingdom(s: GameState) {
   });
   if (!s.landmarks.some((l) => l.id === GRAND_PALACE_ID)) {
     const pc = zoneCenter(PROMISED_LAND);
-    const spot = openSpotNear(s, pc.x, pc.y, 'other', PROMISED_LAND);
+    // The Grand Palace always stands at the centre of the plaza, even though that plaza is now a spawn exclusion.
+    const spot = { x: pc.x, y: pc.y };
     const g = cloneT(NEUTRAL_GARRISON.citadel);
     s.landmarks.push({ id: GRAND_PALACE_ID, key: 'citadel', x: spot.x, y: spot.y, owner: null, garrison: g, neutralMax: cloneT(g), regenAt: null, capturedAt: null });
   }

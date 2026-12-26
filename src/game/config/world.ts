@@ -309,7 +309,25 @@ function footprintHitsBarrier(x: number, y: number, f: { halfW: number; up: numb
 }
 
 /** True if the entity placed at (x, y) overlaps a natural barrier corridor or the regal walls. */
+/** Centre of the Grand Palace plaza in The Promised Land. */
+export const GRAND_PALACE_CENTER = { x: 3600, y: 2700 };
+/**
+ * Clear radius (map px) around the Grand Palace centre reserved for the giant plaza (outer radius 270)
+ * and the monumental palace footprint (terraced base ~334 px sideways, front stairs ~285 px below centre).
+ */
+export const GRAND_PALACE_CLEAR_RADIUS = 345;
+
+/** True if an entity of `kind` placed at (x, y) would overlap the Grand Palace plaza or the palace footprint. */
+export function footprintHitsPalace(x: number, y: number, kind: MapPlaceKind): boolean {
+  const f = MAP_FOOTPRINT[kind];
+  const g = MAP_GROUND_FOOTPRINT[kind];
+  const pad = Math.max(f.halfW, g.halfW, g.down, Math.round(f.up * 0.45));
+  const dx = x - GRAND_PALACE_CENTER.x, dy = y - GRAND_PALACE_CENTER.y;
+  return dx * dx + dy * dy < (GRAND_PALACE_CLEAR_RADIUS + pad) * (GRAND_PALACE_CLEAR_RADIUS + pad);
+}
+
 export function footprintOnBlocked(x: number, y: number, kind: MapPlaceKind): boolean {
+  if (footprintHitsPalace(x, y, kind)) return true;
   if (inBarrierCorridor(x, y)) return true;
   if (inStreamWater(x, y) || footprintHitsStream(x, y, MAP_FOOTPRINT[kind]) || footprintHitsStream(x, y, MAP_GROUND_FOOTPRINT[kind])) return true;
   return footprintHitsBarrier(x, y, MAP_FOOTPRINT[kind]) || footprintHitsBarrier(x, y, MAP_GROUND_FOOTPRINT[kind]);

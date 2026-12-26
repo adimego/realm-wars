@@ -38,7 +38,7 @@ import { installAudioUnlock, isSfxEnabled, toggleSfx, onSfxChange, playClick, pl
 import { AllianceEmbassy, CastleDiplomacy, RallyLauncher, AllyAidStatus, RequestReinforcementsButton, RallyCards, AllianceAlertsList, type FocusMap } from './ui/Alliance';
 import { isAlly, landmarkHeldByAlly, allianceTag, noteTrade } from './game/sim/alliances';
 import { ZoneGround, MapStrongholds, KingdomOverview, PalaceEventHud, PalaceEventPanel, StrongholdPanel, GateBlockNotice, PalacePreviewSettings, inCull, type CullRect } from './ui/Kingdom';
-import { grandPalace, palaceLockReason } from './game/sim/engine';
+import { grandPalace, palaceLockReason, palaceStatus } from './game/sim/engine';
 
 type Screen = 'city' | 'map' | 'heroes' | 'quests' | 'reports';
 type Panel =
@@ -1125,25 +1125,33 @@ function townsSig(s: GameState) {
 /** Painted landmark sprite on the World Map: shrines near castle scale, sanctums larger, the Citadel grandest. */
 const LANDMARK_MAP_W = { shrine: 88, sanctum: 108, citadel: 140 } as const;
 
-const MapLandmarks = memo(function MapLandmarks({ s, highlightId, open, cull }: { s: GameState; highlightId?: string | null; open: OpenTarget; cull: CullRect | null }) {
+const MapLandmarks = memo(function MapLandmarks({ s, now, highlightId, open, cull }: { s: GameState; now: number; highlightId?: string | null; open: OpenTarget; cull: CullRect | null }) {
+  const phase = palaceStatus(s, now).phase;
   return (
     <>
-      {(s.landmarks ?? []).filter((lm) => inCull(cull, lm.x, lm.y, 260)).map((lm) => {
+      {(s.landmarks ?? []).filter((lm) => inCull(cull, lm.x, lm.y, lm.id === 'lm_citadel' ? 760 : 260)).map((lm) => {
         const def = landmarkDef(lm);
         const ally = landmarkHeldByAlly(s, lm);
         const own = lm.owner === null ? 'neutral' : lm.owner === 'player' ? 'mine' : ally ? 'ally' : 'rival';
         const tag = allianceTag(s);
         const holder = own === 'mine' ? 'You' : own === 'ally' ? (tag ? '[' + tag + '] ' : '') + 'Ally' : own === 'rival' ? 'Rival' : 'Neutral';
+        const palace = lm.id === 'lm_citadel';
+        const shielded = phase === 'locked' || phase === 'vanguard';
+        const siege = phase === 'siege' || phase === 'final';
         return (
-          <button key={lm.id} className={'map-obj landmark lm-' + own + (highlightId === lm.id ? ' tutorial-target' : '')} style={{ left: lm.x, top: lm.y, zIndex: 100 + Math.round(lm.y) }} onClick={() => open(lm.id, 'landmark')} aria-label={def.name + ', held by ' + holder}>
-            <img className={'landmark-art lm-tier-' + def.tier} src={asset(LANDMARK_ART[lm.key])} alt="" style={{ width: LANDMARK_MAP_W[def.tier] }} draggable={false} decoding="async" />
+          <button key={lm.id} className={'map-obj landmark lm-' + own + (palace ? ' lm-palace' + (shielded ? ' palace-shielded' : '') + (siege ? ' palace-siege' : '') : '') + (highlightId === lm.id ? ' tutorial-target' : '')} style={{ left: lm.x, top: lm.y, zIndex: 100 + Math.round(lm.y) }} onClick={() => open(lm.id, 'landmark')} aria-label={def.name + ', held by ' + holder}>
+            {palace && <span className="palace-shadow" aria-hidden="true" />}
+            {palace && <span className="palace-aura" aria-hidden="true" />}
+            <img className={'landmark-art lm-tier-' + def.tier} src={asset(LANDMARK_ART[lm.key])} alt="" style={palace ? undefined : { width: LANDMARK_MAP_W[def.tier] }} draggable={false} decoding="async" />
+            {palace && shielded && <span className="palace-shield-dome" aria-hidden="true" />}
+            {palace && siege && <span className="palace-siege-ring" aria-hidden="true" />}
             <span className="tag landmark-tag"><b>{own === 'ally' ? '🤝 ' : ''}{def.icon} {def.name}</b><small>{holder} · {def.buffText}</small></span>
           </button>
         );
       })}
     </>
   );
-}, (a, b) => a.open === b.open && a.cull === b.cull && landmarksSig(a.s, a.highlightId) === landmarksSig(b.s, b.highlightId));
+}, (a, b) => a.open === b.open && a.cull === b.cull && palaceStatus(a.s, a.now).phase === palaceStatus(b.s, b.now).phase && landmarksSig(a.s, a.highlightId) === landmarksSig(b.s, b.highlightId));
 
 function landmarksSig(s: GameState, highlightId?: string | null) {
   let out = highlightId ?? '';
@@ -1294,7 +1302,7 @@ function MapView({ s, now, openTarget, act, highlightId, focusReq }: { s: GameSt
           <MapNodes s={s} highlightId={found?.id ?? highlightId} open={open} cull={cull} />
           <MapMonsters s={s} highlightId={found?.id ?? highlightId} open={open} cull={cull} />
           <MapTowns s={s} open={open} cull={cull} />
-          <MapLandmarks s={s} highlightId={found?.id ?? highlightId} open={open} cull={cull} />
+          <MapLandmarks s={s} now={now} highlightId={found?.id ?? highlightId} open={open} cull={cull} />
           <MapStrongholds s={s} cull={cull} highlightId={found?.id ?? highlightId} open={open} />
           {s.marches.map((m) => {
             const f = m.phase === 'gathering' || m.phase === 'besieging' ? 1 : Math.max(0, Math.min(1, (now - m.departAt) / Math.max(1, m.arriveAt - m.departAt)));
