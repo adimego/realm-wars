@@ -121,7 +121,11 @@ export interface PalaceEventState {
   chest: MonarchChest | null;
 }
 
+import type { RoyalState } from './royal';
+
 export interface KingdomState {
+  /** Monarch Powers: Royal Titles, Royal Decrees and the Hall of Monarchs (absent in older saves). */
+  royal?: RoyalState;
   version: 1;
   homeZone: number;
   gates: Gate[];

@@ -8,6 +8,9 @@ import {
   strongholdById, strongholdDefenders, estimateStrongholdCapture, recallStronghold, scoutStronghold,
   palaceLockReason, towersHeldByAlliance, relocationZones, relocationBlockReason, PHASE_NAMES, PALACE_BUFF_TEXT, GRAND_PALACE_ID,
   landmarkDef, barrierTypeOf, BARRIER_GATE_LABEL, ZONE_RING_LABEL,
+  reigningMonarch, royalTitleOf, ROYAL_TITLE_BY_ID, ROYAL_TITLES, ROYAL_DECREES, ROYAL_DECREE_BY_ID, activeRoyalDecree, decreeCooldownLeft,
+  royalTitleCandidates, assignRoyalTitle, revokeRoyalTitle, activateRoyalDecree, hallOfMonarchs, currentReignNumber, lordName, allianceTagOf,
+  type RoyalTitleId,
 } from '../game/sim/engine';
 import { ZONE_W, ZONE_H } from '../game/config/world';
 import { UNITS, UNIT_IDS, type UnitId } from '../game/config/units';
@@ -121,11 +124,10 @@ export function KingdomOverview({ s, now, onGo, close, onRelocate }: { s: GameSt
   );
 }
 
-export function PalaceEventHud({ s, now, onJump, onOpen }: { s: GameState; now: number; onJump: () => void; onOpen: () => void }) {
+export function PalaceEventHud({ s, now, onJump, onOpen, onCourt }: { s: GameState; now: number; onJump: () => void; onOpen: () => void; onCourt?: () => void }) {
   const k = s.kingdom;
   if (!k) return null;
   const st = palaceStatus(s, now);
-  const ev = k.event;
   const board = crownLeaderboard(s);
   const live = st.phase !== 'locked';
   return (
@@ -135,16 +137,18 @@ export function PalaceEventHud({ s, now, onJump, onOpen }: { s: GameState; now: 
         {live ? (
           <small>{st.phase === 'vanguard' ? 'Watch-Towers open · Palace shielded' : st.phase === 'final' ? '2× Crown Points · faster rallies' : 'Hold the Palace for Crown Points'} · {dur(Math.max(0, st.phaseEndsAt - now))} left</small>
         ) : (
-          <small>Reigning: {ev.winnerName ?? 'None yet'} · Next siege in {dur(Math.max(0, st.nextEventAt - now))}</small>
+          <small>Reigning: {reigningMonarch(s) ? (reigningMonarch(s) === 'player' ? 'You' : lordName(s, reigningMonarch(s))) + (allianceTagOf(s, reigningMonarch(s)) ? ' [' + allianceTagOf(s, reigningMonarch(s)) + ']' : '') : 'Vacant'} · Next siege in {dur(Math.max(0, st.nextEventAt - now))}</small>
         )}
         {live && board.length > 0 && <small className="palace-board">{board.slice(0, 3).map((r) => (r.mine ? 'You' : r.name) + ' ' + Math.floor(r.points)).join(' · ')}</small>}
       </button>
       <button type="button" className="btn small gold palace-jump" onClick={onJump}>Jump to Palace</button>
+      {onCourt && <button type="button" className="btn small gold royal-court-btn" onClick={onCourt}>👑 Royal Court</button>}
+      {(() => { const d = activeRoyalDecree(s, now); return d ? <div className="palace-decree-badge" role="status">{ROYAL_DECREE_BY_ID[d.id].icon} {ROYAL_DECREE_BY_ID[d.id].name}: {ROYAL_DECREE_BY_ID[d.id].buffText} · {dur(Math.max(0, d.endsAt - now))}</div> : null; })()}
     </div>
   );
 }
 
-export function PalaceEventPanel({ s, now, close, act, onJump }: { s: GameState; now: number; close: () => void; act: Act; onJump: () => void }) {
+export function PalaceEventPanel({ s, now, close, act, onJump, onCourt }: { s: GameState; now: number; close: () => void; act: Act; onJump: () => void; onCourt?: () => void }) {
   const k = s.kingdom;
   if (!k) return null;
   const st = palaceStatus(s, now);
@@ -176,6 +180,7 @@ export function PalaceEventPanel({ s, now, close, act, onJump }: { s: GameState;
             Sunday 00:00–06:00 Phase 1 Vanguard: Watch-Towers unlock. 06:00–20:00 Phase 2 Open Siege: the Palace opens. 20:00–24:00 Phase 3 Final Stand: double points and 50% faster rally prep. At midnight the alliance with the most Crown Points wins the Palace and a Monarch Chest, and the Palace locks for 6 days.
           </div>
           {ev.chest && <button className="btn gold" onClick={() => act((stt, t) => claimMonarchChest(stt, t), '👑 Monarch Chest claimed')}>🎁 Claim Monarch Chest</button>}
+          {onCourt && <button type="button" className="btn gold royal-court-open" onClick={onCourt}>👑 Royal Court — Monarch Powers & Royal Titles</button>}
           <div className="row target-actions"><button className="btn blue" onClick={() => { onJump(); close(); }}>Jump to Palace</button></div>
         </div>
       </div>
@@ -307,3 +312,112 @@ export function PalacePreviewSettings({ s, now, act }: { s: GameState; now: numb
 }
 
 export { zoneBounds, allianceKeyOf, GRAND_PALACE_ID };
+
+// ---------- Royal Court (Monarch Powers & Royal Titles) ----------
+export function RoyalBadge({ s, owner }: { s: GameState; owner: string }) {
+  const monarch = reigningMonarch(s) === owner;
+  const title = royalTitleOf(s, owner);
+  if (!monarch && !title) return null;
+  const def = title ? ROYAL_TITLE_BY_ID[title] : null;
+  return (
+    <div className="royal-badges">
+      {monarch && <span className="royal-badge monarch">👑 Reigning Monarch{currentReignNumber(s) ? ' · Reign #' + currentReignNumber(s) : ''}</span>}
+      {def && <span className="royal-badge" title={def.buffText}>{def.icon} {def.name}</span>}
+    </div>
+  );
+}
+
+export function RoyalCourtPanel({ s, now, close, act }: { s: GameState; now: number; close: () => void; act: Act }) {
+  const [pick, setPick] = useState<Partial<Record<RoyalTitleId, string>>>({});
+  const monarch = reigningMonarch(s);
+  const isMonarch = monarch === 'player';
+  const reignNo = currentReignNumber(s);
+  const decree = activeRoyalDecree(s, now);
+  const cdLeft = decreeCooldownLeft(s, now);
+  const titles = s.kingdom?.royal?.titles ?? {};
+  const candidates = isMonarch ? royalTitleCandidates(s, 'player') : [];
+  const hall = hallOfMonarchs(s);
+  const tag = allianceTagOf(s, monarch);
+  const label = (id: string) => (id === 'player' ? 'You' : lordName(s, id)) + (allianceTagOf(s, id) && id !== 'player' ? ' [' + allianceTagOf(s, id) + ']' : '');
+  return (
+    <div className="panel-back target-sheet-back royal-court-back" onClick={close}>
+      <div className="panel target-sheet royal-court" role="dialog" aria-label="Royal Court" onClick={(e) => e.stopPropagation()}>
+        <div className="panel-head"><h2>👑 Royal Court</h2><button className="close" onClick={close} aria-label="Close Royal Court">✕</button></div>
+        <div className="panel-body">
+          <div className={'royal-banner' + (monarch ? '' : ' vacant')}>
+            {monarch ? (
+              <>
+                <div className="royal-banner-kicker">Reigning Monarch{reignNo ? ' · Reign #' + reignNo : ''}</div>
+                <div className="royal-banner-name">{monarch === 'player' ? 'You' : lordName(s, monarch)}{tag ? ' [' + tag + ']' : ''}</div>
+                <div className="royal-banner-sub">{isMonarch ? 'You rule the kingdom from the Grand Palace' : holderLabelOf(s, monarch)}</div>
+              </>
+            ) : (
+              <>
+                <div className="royal-banner-kicker">Reigning Monarch</div>
+                <div className="royal-banner-name">Vacant</div>
+                <div className="royal-banner-sub">Claim the Grand Palace on Siege Day</div>
+              </>
+            )}
+          </div>
+
+          <div className="card royal-section">
+            <b>📜 Royal Decree</b> <span className="muted">(kingdom-wide · 4 game hours · 12 game-hour cooldown · free)</span>
+            {decree ? (
+              <div className="royal-decree-active">
+                <b>{ROYAL_DECREE_BY_ID[decree.id].icon} {ROYAL_DECREE_BY_ID[decree.id].name}</b> — {ROYAL_DECREE_BY_ID[decree.id].buffText}
+                <div className="muted">Ends in {dur(Math.max(0, decree.endsAt - now))}{cdLeft > 0 ? ' · next decree in ' + dur(cdLeft) : ''}</div>
+              </div>
+            ) : isMonarch ? (
+              <>
+                <div className="muted" style={{ fontSize: 12, margin: '4px 0' }}>{cdLeft > 0 ? 'Next decree available in ' + dur(cdLeft) + '.' : 'Choose a decree to proclaim to the whole kingdom.'}</div>
+                <div className="royal-decree-grid">
+                  {ROYAL_DECREES.map((d) => (
+                    <button key={d.id} type="button" className="btn gold royal-decree-btn" disabled={cdLeft > 0} onClick={() => act((st, t) => activateRoyalDecree(st, 'player', d.id, t), d.icon + ' ' + d.name + ' proclaimed')}>
+                      <b>{d.icon} {d.name}</b><small>{d.buffText}</small>
+                    </button>
+                  ))}
+                </div>
+              </>
+            ) : (
+              <div className="muted" style={{ marginTop: 4 }}>No Royal Decree is active.{cdLeft > 0 ? ' The next decree can be proclaimed in ' + dur(cdLeft) + '.' : monarch ? ' The Monarch may proclaim one.' : ''}</div>
+            )}
+          </div>
+
+          <div className="card royal-section">
+            <b>🎖️ Royal Titles</b> <span className="muted">(granted by the Monarch to themselves or allied lords)</span>
+            {ROYAL_TITLES.map((t) => {
+              const holder = titles[t.id] ?? null;
+              const sel = pick[t.id] ?? holder ?? 'player';
+              return (
+                <div key={t.id} className="royal-title-row">
+                  <div className="royal-title-info">
+                    <b>{t.icon} {t.name}</b>
+                    <small className="muted">{t.buffText}</small>
+                    <small>Holder: <b>{holder ? label(holder) : 'Unassigned'}</b></small>
+                  </div>
+                  {isMonarch && (
+                    <div className="royal-title-controls">
+                      <select aria-label={'Recipient for ' + t.name} value={candidates.includes(sel) ? sel : 'player'} onChange={(e) => setPick({ ...pick, [t.id]: e.target.value })}>
+                        {candidates.map((c) => <option key={c} value={c}>{label(c)}{royalTitleOf(s, c) && royalTitleOf(s, c) !== t.id ? ' (' + ROYAL_TITLE_BY_ID[royalTitleOf(s, c)!].name + ')' : ''}</option>)}
+                      </select>
+                      <button type="button" className="btn gold small" disabled={holder === sel} onClick={() => act((st, tm) => assignRoyalTitle(st, 'player', t.id, candidates.includes(sel) ? sel : 'player', tm), t.name + ' granted')}>{holder ? 'Reassign' : 'Grant'}</button>
+                      {holder && <button type="button" className="btn small" onClick={() => act((st, tm) => revokeRoyalTitle(st, 'player', t.id, tm), t.name + ' revoked')}>Revoke</button>}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="card royal-section">
+            <b>📖 Hall of Monarchs</b>
+            {hall.length === 0 && <div className="muted">No Monarch has been crowned yet.</div>}
+            {hall.map((r) => (
+              <div key={r.reignNumber} className="detail-row royal-reign"><span>Reign #{r.reignNumber} · {r.monarch === 'player' ? 'You' : r.name}{r.allianceTag ? ' [' + r.allianceTag + ']' : ''}</span><b>{new Date(r.crownedAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}</b></div>
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

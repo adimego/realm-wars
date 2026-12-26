@@ -4,7 +4,7 @@ import { loadGame, saveGame, clearSave } from './game/save/save';
 import {
   tick, playerTown, upgradeBuilding, trainTroops, healWounded, startResearch, startMarch, recallMarch, sally, callForAid,
   unlockHero, useSpeedup, claimQuest, buildingCost, buildingTimeMs, researchCost, healCost, storageCap, hospitalCap,
-  marchSlots, energyMax, productionPerHour, travelMs, heroBusy, siegeWeight, MIN,
+  marchSlots, energyMax, productionPerHour, travelMs, royalBuffsFor, heroBusy, siegeWeight, MIN,
   computeGatherCarryCapacity, gatherYield, unitCarry, selectTroopsForCarry, gatherDurationMs, troopCount, estimateHuntOutcome, type SpeedupTarget, type MarchRequest,
   constructLockReason, researchLockReason,
   landmarkBuffs, landmarkDef, landmarkDefenders, estimateLandmarkCapture, recallLandmarkGarrison, scoutLandmark,
@@ -39,7 +39,7 @@ import { AllianceEmbassy, CastleDiplomacy, RallyLauncher, AllyAidStatus, Request
 import { isAlly, landmarkHeldByAlly, allianceTag, noteTrade } from './game/sim/alliances';
 import { PixiWorldMap, type PixiWorldMapHandle, type RelocateView } from './ui/PixiWorldMap';
 import { zoneAt, relocationBlockReason, canRelocateTo, relocateTown, relocationZones, zoneLabel, zoneCenter } from './game/sim/engine';
-import { KingdomOverview, PalaceEventHud, PalaceEventPanel, StrongholdPanel, GateBlockNotice, PalacePreviewSettings } from './ui/Kingdom';
+import { KingdomOverview, PalaceEventHud, PalaceEventPanel, RoyalCourtPanel, RoyalBadge, StrongholdPanel, GateBlockNotice, PalacePreviewSettings } from './ui/Kingdom';
 import { palaceLockReason } from './game/sim/engine';
 
 type Screen = 'city' | 'map' | 'heroes' | 'quests' | 'reports';
@@ -196,7 +196,7 @@ export default function App() {
         {RES.map((k) => (
           <button type="button" className="res" key={k} onClick={() => setDetail(k)} aria-label={k + ' details'} title={`${k}: ${Math.floor(p.resources[k])} / ${storageCap(p)} (+${Math.round(productionPerHour(p, k) * state.speed)}/h)`.replace('\u007f', '')}>
             <img src={asset(RES_ICON[k])} alt={k} />
-            <span>{fmt(p.resources[k])}<small>+{fmt(productionPerHour(p, k) * state.speed * (1 + cityHeroBonus(state, 'player').production) * (1 + landmarkBuffs(state, 'player').production))}/h</small></span>
+            <span>{fmt(p.resources[k])}<small>+{fmt(productionPerHour(p, k) * state.speed * (1 + cityHeroBonus(state, 'player').production) * (1 + landmarkBuffs(state, 'player').production + royalBuffsFor(state, 'player').production))}/h</small></span>
           </button>
         ))}
         <button type="button" className="res" onClick={() => setDetail('energy')} aria-label="Energy details" title="Hero energy (used for hunts)">
@@ -1090,6 +1090,7 @@ function MapView({ s, now, openTarget, act, highlightId, focusReq, reloc, setRel
   const [finderMsg, setFinderMsg] = useState<string | null>(null);
   const [overviewOpen, setOverviewOpen] = useState(false);
   const [eventOpen, setEventOpen] = useState(false);
+  const [courtOpen, setCourtOpen] = useState(false);
   const [zoneFocus, setZoneFocus] = useState<{ zone: number; n: number } | null>(null);
   const me = playerTown(s);
   const relocView: RelocateView | null = reloc.active ? { active: true, pick: reloc.pick, valid: (x, y) => canRelocateTo(s, 'player', x, y, now).ok, art: castleTierArt(me.buildings.castle), level: me.buildings.castle } : null;
@@ -1118,9 +1119,10 @@ function MapView({ s, now, openTarget, act, highlightId, focusReq, reloc, setRel
         {s.sieges.filter((g) => g.attacker === 'player').map((g) => <div className="queue-chip" key={g.id}>🔥 Sieging · {dur(g.endsAt - now)}</div>)}
       </div>
       <LandmarkBuffPill s={s} />
-      <PalaceEventHud s={s} now={now} onJump={() => mapRef.current?.jumpToPalace()} onOpen={() => setEventOpen(true)} />
+      <PalaceEventHud s={s} now={now} onJump={() => mapRef.current?.jumpToPalace()} onOpen={() => setEventOpen(true)} onCourt={() => setCourtOpen(true)} />
       {overviewOpen && <div onPointerDown={(e) => e.stopPropagation()}><KingdomOverview s={s} now={now} close={() => setOverviewOpen(false)} onGo={(x, y) => mapRef.current?.focus(x, y)} onRelocate={(zone) => { setOverviewOpen(false); setReloc({ active: true, pick: null }); requestRelocZone({ zone, n: (relocFocus?.n ?? 0) + 1 }); }} /></div>}
-      {eventOpen && <div onPointerDown={(e) => e.stopPropagation()}><PalaceEventPanel s={s} now={now} close={() => setEventOpen(false)} act={act} onJump={() => mapRef.current?.jumpToPalace()} /></div>}
+      {eventOpen && <div onPointerDown={(e) => e.stopPropagation()}><PalaceEventPanel s={s} now={now} close={() => setEventOpen(false)} act={act} onJump={() => mapRef.current?.jumpToPalace()} onCourt={() => { setEventOpen(false); setCourtOpen(true); }} /></div>}
+      {courtOpen && <div onPointerDown={(e) => e.stopPropagation()}><RoyalCourtPanel s={s} now={now} close={() => setCourtOpen(false)} act={act} /></div>}
       {found && <div className="finder-found" key={found.id + found.label}>🔍 {found.label}</div>}
       {finderOpen && (
         <MapFinder s={s} close={() => setFinderOpen(false)} onFind={(hit, what) => {
@@ -1188,6 +1190,7 @@ function TargetPanel({ s, now, targetId, targetType, close, act, showGate, onRel
         );
       })()}
       {mon && <p>Power: <b>{fmt(mon.power)}</b>. {mon.boss ? 'Named Apex Boss: rich rewards (extra on the first victory), costs ' + MARCH.bossEnergy + ' hero energy.' : 'Hunts cost ' + MARCH.huntEnergy + ' hero energy.'} Rewards: hero XP, resources, gear materials, medals and speedups.</p>}
+      {town && <RoyalBadge s={s} owner={town.owner} />}
       {town && !mine && <p>Castle level {town.buildings.castle}, walls level {town.buildings.walls}.{townSiege ? ' Currently under siege.' : ''}</p>}
       {town && !mine && (() => { const bh = botHeroOf(s, town.owner); return bh ? <p className="rival-hero">🔭 Scout report · {isAlly(s, town.owner) ? 'Allied' : 'Rival'} hero: <b>{botHeroSummary(bh)}</b>{heroBusy(s, town.owner, bh.archetype) ? ' · away marching' : ' · defending the castle'}</p> : null; })()}
       {town && !mine && <CastleDiplomacy s={s} now={now} townId={town.id} act={act} />}
@@ -1318,6 +1321,7 @@ function LandmarkPanel({ s, now, id, close, act, showGate }: { s: GameState; now
   const mine = lm?.owner === 'player';
   const [troops, setTroops] = useState<Troops>(() => ({}));
   const [hero, setHero] = useState<HeroId | null>(unlocked.find((h) => !heroBusy(s, 'player', h.id))?.id ?? null);
+  const [courtOpen, setCourtOpen] = useState(false);
   if (!lm) return null;
   const def = landmarkDef(lm);
   const allyHeld = landmarkHeldByAlly(s, lm);
@@ -1345,6 +1349,8 @@ function LandmarkPanel({ s, now, id, close, act, showGate }: { s: GameState; now
       </div>
       <GateBlockNotice s={s} x={lm.x} y={lm.y} targetId={lm.id} onShowGate={showGate} />
       {lm.id === 'lm_citadel' && palaceLockReason(s, lm.id, now) && <div className="card gate-block">🛡️ {palaceLockReason(s, lm.id, now)}</div>}
+      {lm.id === 'lm_citadel' && <button type="button" className="btn gold royal-court-open" style={{ marginBottom: 6 }} onClick={() => setCourtOpen(true)}>👑 Royal Court — Monarch Powers & Royal Titles</button>}
+      {courtOpen && <RoyalCourtPanel s={s} now={now} close={() => setCourtOpen(false)} act={act} />}
       <div className="card lm-buff"><b>Realm-wide buff while held:</b> {def.buffText}{mine ? <span className="lm-active"> · Active for your realm</span> : null}</div>
       <div className="card">
         {hidden ? (
@@ -1659,7 +1665,8 @@ function ResourceDetail({ s, now, which, close }: { s: GameState; now: number; w
     const tech = which === 'food' ? 'farming' : which === 'wood' ? 'forestry' : 'masonry';
     const techLvl = rlvl(p.research, tech);
     const lmProd = landmarkBuffs(s, 'player').production;
-    const base = lvl > 0 ? total / ((1 + 0.10 * techLvl) * (1 + lmProd) * (p.siegeId ? SIEGE.besiegedProduction : 1)) : 0;
+    const royalProd = royalBuffsFor(s, 'player').production;
+    const base = lvl > 0 ? total / ((1 + 0.10 * techLvl) * (1 + lmProd + royalProd) * (p.siegeId ? SIEGE.besiegedProduction : 1)) : 0;
     const cap = storageCap(p);
     const prot = warehouseProtection(p);
     const name = which[0].toUpperCase() + which.slice(1);
@@ -1675,6 +1682,7 @@ function ResourceDetail({ s, now, which, close }: { s: GameState; now: number; w
         {s.speed !== 1 && <div className="detail-row"><span>World speed</span><b>×{s.speed}</b></div>}
         {heroProd > 0 && <div className="detail-row"><span>Hero skills (at home)</span><b>+{+(heroProd * 100).toFixed(1)}%</b></div>}
         {landmarkBuffs(s, 'player').production > 0 && <div className="detail-row"><span>Landmarks held</span><b>+{Math.round(landmarkBuffs(s, 'player').production * 100)}%</b></div>}
+        {royalProd > 0 && <div className="detail-row"><span>Royal Title / Decree</span><b>+{Math.round(royalProd * 100)}%</b></div>}
         <div className="detail-row total"><span>Total production</span><b>+{fmt(total)}/h</b></div>
         {p.resources[which] >= cap && <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>Storage is full — upgrade the Castle to store more.</div>}
       </>

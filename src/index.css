@@ -1563,3 +1563,31 @@ button.res:active { transform: translateY(1px); }
   .reloc-title { font-size: 14px; }
   .reloc-status { font-size: 12px; }
 }
+
+/* Royal Court (Monarch Powers & Royal Titles) */
+.royal-court-btn { white-space: nowrap; }
+.palace-hud { flex-wrap: wrap; justify-content: center; max-width: calc(100% - 16px); }
+.palace-decree-badge { flex-basis: 100%; text-align: center; font-size: 11px; font-weight: 800; color: #4a2f05; background: linear-gradient(#ffe9a8, #f2c14e); border: 1.5px solid #a8742f; border-radius: 8px; padding: 1px 8px; box-shadow: 0 1px 3px rgba(0,0,0,.3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.royal-court { border: 2px solid #d9a441; }
+.royal-court .panel-head { background: linear-gradient(#4a2f6b, #2e1d45); }
+.royal-banner { text-align: center; padding: 10px 8px; border-radius: 10px; margin-bottom: 8px; color: #fff3cf; background: radial-gradient(circle at 50% 0%, #6b4a12, #3a2608 80%); border: 2px solid #e8b84a; }
+.royal-banner.vacant { background: linear-gradient(#4a4f5a, #2f333b); border-color: #9aa0aa; }
+.royal-banner-kicker { font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: #f2c14e; }
+.royal-banner-name { font-size: 20px; font-weight: 900; }
+.royal-banner-sub { font-size: 12px; opacity: .9; }
+.royal-section { margin-top: 8px; }
+.royal-decree-active { margin-top: 4px; padding: 6px 8px; border-radius: 8px; background: #fff3cf; border: 1.5px solid #d9a441; }
+.royal-decree-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.royal-decree-btn { display: flex; flex-direction: column; align-items: flex-start; text-align: left; white-space: normal; padding: 6px 8px; min-width: 0; }
+.royal-decree-btn small { font-weight: 600; font-size: 11px; }
+.royal-title-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; justify-content: space-between; padding: 6px 0; border-top: 1px solid rgba(168,116,47,.35); margin-top: 4px; }
+.royal-title-info { display: flex; flex-direction: column; min-width: 0; flex: 1 1 180px; }
+.royal-title-info small { font-size: 11.5px; }
+.royal-title-controls { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.royal-title-controls select { max-width: 190px; font-size: 12px; padding: 3px 4px; border-radius: 6px; }
+.royal-badges { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0 6px; }
+.royal-badge { font-size: 12px; font-weight: 800; padding: 2px 8px; border-radius: 999px; background: #fff3cf; border: 1.5px solid #d9a441; color: #5a3a08; }
+.royal-badge.monarch { background: linear-gradient(#ffe9a8, #f2c14e); }
+.royal-court-back { padding-bottom: 12px; }
+@media (max-width: 420px) { .royal-decree-grid { grid-template-columns: 1fr; } .royal-court-back { padding-bottom: 12px; } .royal-court { max-height: calc(100% - 64px); align-self: flex-start; margin-top: 2px; } .palace-decree-badge { white-space: normal; } }
+@media (max-height: 480px) {  }

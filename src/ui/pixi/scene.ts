@@ -370,6 +370,17 @@ export class WorldScene {
       }
       if (t.siegeId) { const glow = this.shadow(w * 1.4, w * 1.4, 0xff5020, 0.6); glow.y = top - h * 0.55; root.addChild(glow); }
       root.addChild(sp);
+      // Reigning Monarch: a crisp golden crown floating above the castle.
+      if (s.landmarks?.some((l) => l.id === 'lm_citadel' && l.owner === t.owner)) {
+        const crown = new Graphics();
+        const cw = Math.max(18, w * 0.24), ch = cw * 0.62;
+        crown.poly([-cw / 2, 0, -cw / 2, -ch * 0.55, -cw * 0.26, -ch * 0.2, 0, -ch, cw * 0.26, -ch * 0.2, cw / 2, -ch * 0.55, cw / 2, 0]).fill(0xffd23f).stroke({ width: 1.6, color: 0x7a4b08 });
+        crown.rect(-cw / 2, -ch * 0.18, cw, ch * 0.18).fill(0xf2b72a);
+        for (const [jx, jy] of [[-cw / 2, -ch * 0.55], [0, -ch], [cw / 2, -ch * 0.55]] as const) crown.circle(jx, jy, cw * 0.08).fill(0xfff1b0).stroke({ width: 1, color: 0x7a4b08 });
+        crown.circle(0, -ch * 0.09, cw * 0.06).fill(0xd8323c);
+        crown.position.set(0, top - h - 3);
+        root.addChild(crown);
+      }
       let anim: ObjAnim | undefined;
       if (mine || ally) {
         // warm torch glow at the castle gate / banner shimmer

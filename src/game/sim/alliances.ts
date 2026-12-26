@@ -11,6 +11,7 @@ import type { HeroId } from '../config/heroes';
 import { embassyGarrisonCap, watchtowerDefenseBonus } from './city';
 import { researchCityDefenseBonus } from '../config/research';
 import { landmarksOf, landmarkDef, landmarkDefenders } from './landmarks';
+import { royalBuffsFor } from './royal';
 import { strongholdById, strongholdDefenders, strongholdDefensePower, heldBySameAlliance, holderLabelOf, crossZoneBlock, palaceLockReason, rallyPrepMult, accruePoints, palaceTowerBonus, GRAND_PALACE_ID } from './kingdom';
 import {
   rand, playerTown, townOf, townById, troopCount, troopPop, startMarch, travelMs, marchHero, heroBonus, heroBusy, makeBattleDetail, heroBattleImpact,
@@ -747,7 +748,7 @@ function resolveRally(s: GameState, m: March, now: number) {
       const ratio = ap / Math.max(1, mon!.power);
       lossFrac = win ? clamp(0.3 / Math.max(0.3, ratio), 0.02, 0.45) : clamp(0.4 + 0.15 / Math.max(0.2, ratio), 0.4, 0.8);
       lines.push('Combined rally power ' + Math.round(ap) + ' vs monster power ' + mon!.power + '.');
-      rd = { battle: 'rally', defName: mon!.name + ' Lv ' + mon!.level, ap, dp: mon!.power, defTroops: {}, defLoss: {}, vsMonster: true, defense: { landmarkAttackPct: Math.round(landmarkBuffs(s, 'player').hunt * 1000) / 10 }, notes: [] };
+      rd = { battle: 'rally', defName: mon!.name + ' Lv ' + mon!.level, ap, dp: mon!.power, defTroops: {}, defLoss: {}, vsMonster: true, defense: { landmarkAttackPct: Math.round((landmarkBuffs(s, 'player').hunt + royalBuffsFor(s, 'player').hunt) * 1000) / 10 }, notes: [] };
       title = (win ? 'Rally Victory: ' : 'Rally Defeat: ') + mon!.name + ' Lv ' + mon!.level;
       if (win) {
         mon!.alive = false;
@@ -767,7 +768,7 @@ function resolveRally(s: GameState, m: March, now: number) {
       } else {
         const def: Troops = { ...town.troops };
         addT(def, defenderExtras(s, town));
-        const ap0 = armyAttackPower(combined, p) * (1 + heroBonus(hero, s).attack + landmarkBuffs(s, 'player').armyAttack);
+        const ap0 = armyAttackPower(combined, p) * (1 + heroBonus(hero, s).attack + (landmarkBuffs(s, 'player').armyAttack + royalBuffsFor(s, 'player').armyAttack));
         const dp0 = Math.max(1, armyDefensePower(def, town) * (1 + cityDefenseBonus(town)));
         const ap = ap0 * (0.92 + rand(s) * 0.16);
         const dpr = dp0 * (0.92 + rand(s) * 0.16);
@@ -784,7 +785,7 @@ function resolveRally(s: GameState, m: March, now: number) {
           wallsLevel: town.buildings.walls ?? 0, wallsPct: 4 * (town.buildings.walls ?? 0),
           watchtowerLevel: town.buildings.watchtower ?? 0, watchtowerPct: Math.round(watchtowerDefenseBonus(town) * 1000) / 10,
           researchPct: Math.round(researchCityDefenseBonus(town.research) * 1000) / 10,
-          landmarkAttackPct: Math.round(landmarkBuffs(s, 'player').armyAttack * 1000) / 10,
+          landmarkAttackPct: Math.round((landmarkBuffs(s, 'player').armyAttack + royalBuffsFor(s, 'player').armyAttack) * 1000) / 10,
         }, notes: ['Rally power is resolved without class-counter multipliers; the matchup below shows the troop compositions.'] };
         title = 'Rally Battle at ' + town.name;
         if (win) {
@@ -806,7 +807,7 @@ function resolveRally(s: GameState, m: March, now: number) {
         title = 'Rally called off'; lines.push(lock ?? ('The ' + noun + ' is now held by your alliance. Everyone marched home.'));
       } else {
         const d = strongholdDefenders(s, sh, f.kind);
-        const ap0 = armyAttackPower(combined, p) * (1 + heroBonus(hero, s).attack + landmarkBuffs(s, 'player').armyAttack);
+        const ap0 = armyAttackPower(combined, p) * (1 + heroBonus(hero, s).attack + (landmarkBuffs(s, 'player').armyAttack + royalBuffsFor(s, 'player').armyAttack));
         const dp0 = strongholdDefensePower(s, sh, f.kind);
         const ap = ap0 * (0.92 + rand(s) * 0.16);
         const dpr = dp0 * (0.92 + rand(s) * 0.16);
@@ -815,7 +816,7 @@ function resolveRally(s: GameState, m: March, now: number) {
         lossFrac = win ? clamp(0.35 / Math.max(0.2, ratio), 0.03, 0.6) : clamp(0.45 + 0.2 / Math.max(0.2, ratio), 0.45, 0.9);
         lines.push('Combined attack power ' + Math.round(ap) + ' vs garrison ' + Math.round(dpr) + '.');
         rd = { battle: 'rally', defName: holderLabelOf(s, prevOwner) + ' at ' + sh.name, ap, dp: dpr, defTroops: { ...d.troops }, defLoss: splitLosses(d.troops, win ? clamp(0.5 * ratio, 0.3, 1) : clamp(0.3 * ratio, 0.05, 0.5)), vsMonster: false, defense: {
-          landmarkAttackPct: Math.round(landmarkBuffs(s, 'player').armyAttack * 1000) / 10,
+          landmarkAttackPct: Math.round((landmarkBuffs(s, 'player').armyAttack + royalBuffsFor(s, 'player').armyAttack) * 1000) / 10,
         }, notes: ['Rally power is resolved without class-counter multipliers.'] };
         title = win ? 'Rally Captured: ' + sh.name : 'Rally Battle at ' + sh.name;
         if (win) {
@@ -851,7 +852,7 @@ function resolveRally(s: GameState, m: March, now: number) {
         const d = landmarkDefenders(lm);
         const towerB = lm.id === GRAND_PALACE_ID ? palaceTowerBonus(s, 'player', now) : 0;
         const towerD = lm.id === GRAND_PALACE_ID && prevOwner ? palaceTowerBonus(s, prevOwner, now) : 0;
-        const ap0 = armyAttackPower(combined, p) * (1 + heroBonus(hero, s).attack + landmarkBuffs(s, 'player').armyAttack + towerB);
+        const ap0 = armyAttackPower(combined, p) * (1 + heroBonus(hero, s).attack + (landmarkBuffs(s, 'player').armyAttack + royalBuffsFor(s, 'player').armyAttack) + towerB);
         const dp0 = Math.max(1, armyDefensePower(d.troops, p) * 1.05 * (1 + towerD));
         const ap = ap0 * (0.92 + rand(s) * 0.16);
         const dpr = dp0 * (0.92 + rand(s) * 0.16);
@@ -860,7 +861,7 @@ function resolveRally(s: GameState, m: March, now: number) {
         lossFrac = win ? clamp(0.35 / Math.max(0.2, ratio), 0.03, 0.6) : clamp(0.45 + 0.2 / Math.max(0.2, ratio), 0.45, 0.9);
         lines.push('Combined attack power ' + Math.round(ap) + ' vs garrison ' + Math.round(dpr) + '.');
         rd = { battle: 'rally', defName: ownerNameForLandmark(s, prevOwner) + ' at ' + landmarkDef(lm).name, ap, dp: dpr, defTroops: { ...d.troops }, defLoss: splitLosses(d.troops, win ? clamp(0.5 * ratio, 0.3, 1) : clamp(0.3 * ratio, 0.05, 0.5)), vsMonster: false, defense: {
-          landmarkAttackPct: Math.round(landmarkBuffs(s, 'player').armyAttack * 1000) / 10, landmarkFortPct: 5,
+          landmarkAttackPct: Math.round((landmarkBuffs(s, 'player').armyAttack + royalBuffsFor(s, 'player').armyAttack) * 1000) / 10, landmarkFortPct: 5,
         }, notes: ['Landmark garrison (+5% fortification). Rally power is resolved without class-counter multipliers; the matchup below shows the troop compositions.'] };
         const lname = landmarkDef(lm).name;
         title = win ? 'Rally Captured: ' + lname : 'Rally Battle at ' + lname;

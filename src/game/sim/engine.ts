@@ -31,6 +31,7 @@ export * from './heroesGear';
 export * from './alliances';
 export * from './kingdom';
 export * from './relocation';
+export * from './royal';
 
 export const MIN = 60_000;
 
@@ -128,7 +129,7 @@ export function gatherDurationMs(s: GameState, owner: string, node: { tier: numb
   const t = townOf(s, owner);
   const hero = marchHero(s, owner, heroId);
   const want = Math.min(computeGatherCarryCapacity(t?.research, troops), node.amount);
-  const rate = NODE_GATHER_PER_MIN * NODE_TIER_RATE[node.tier - 1] * (1 + heroBonus(hero, s).gather) * researchGatherSpeedMult(t?.research) * (1 + landmarkBuffs(s, owner).gather) * (s.speed / STANDARD_SPEED);
+  const rate = NODE_GATHER_PER_MIN * NODE_TIER_RATE[node.tier - 1] * (1 + heroBonus(hero, s).gather) * researchGatherSpeedMult(t?.research) * (1 + landmarkBuffs(s, owner).gather + royalBuffsFor(s, owner).gather) * (s.speed / STANDARD_SPEED);
   return Math.max(MIN * 0.25, (want / rate) * MIN);
 }
 function addTroops(a: Troops, b: Troops, sign = 1) { for (const u of UNIT_IDS) { const v = (a[u] ?? 0) + sign * (b[u] ?? 0); if (v > 0) a[u] = v; else delete a[u]; } }
@@ -205,7 +206,7 @@ export function buildingTimeMs(s: GameState, t: Town, b: BuildingId, toLevel: nu
   let ms = (gameMin / s.speed) * MIN;
   ms /= researchBuildSpeedMult(t.research);
   ms /= 1 + cityHeroBonus(s, t.owner).build;
-  ms /= 1 + landmarkBuffs(s, t.owner).build;
+  ms /= 1 + landmarkBuffs(s, t.owner).build + royalBuffsFor(s, t.owner).build;
   if (t.siegeId) ms *= SIEGE.besiegedSlowdown;
   return ms;
 }
@@ -908,7 +909,7 @@ export function marchSpeed(s: GameState, owner: string, troops: Troops, hero: He
   for (const u of UNIT_IDS) if ((troops[u] ?? 0) > 0) slowest = Math.min(slowest, UNITS[u].speed * (isCavalry(u) ? researchCavalrySpeedMult(r) : 1));
   if (!isFinite(slowest)) slowest = 50;
   const research = researchMarchSpeedMult(r) * (kind === 'scout' ? researchScoutSpeedMult(r) : 1);
-  return slowest * research * (1 + heroBonus(hero, s).march) * (1 + landmarkBuffs(s, owner).march) * (s.speed / STANDARD_SPEED);
+  return slowest * research * (1 + heroBonus(hero, s).march) * (1 + landmarkBuffs(s, owner).march + royalBuffsFor(s, owner).march) * (s.speed / STANDARD_SPEED);
 }
 export function travelMs(s: GameState, owner: string, d: number, troops: Troops, hero: Hero | undefined, kind?: MarchKind): number {
   return Math.max(8_000, (d / marchSpeed(s, owner, troops, hero, kind)) * MIN);
@@ -1354,7 +1355,7 @@ function arriveGather(s: GameState, m: March, now: number) {
       const hero = marchHero(s, m.owner, m.heroId);
       const oh = marchHero(s, other.owner, other.heroId);
       const at = townById(s, m.fromTownId)!; const ot = townById(s, other.fromTownId)!;
-      const res = fight(s, m.troops, other.troops, heroBonus(hero, s).attack + landmarkBuffs(s, m.owner).armyAttack, heroBonus(oh, s).defense + landmarkBuffs(s, other.owner).armyDefense, 0, at.research, ot.research, { atk: heroBonus(hero, s), def: heroBonus(oh, s) });
+      const res = fight(s, m.troops, other.troops, heroBonus(hero, s).attack + (landmarkBuffs(s, m.owner).armyAttack + royalBuffsFor(s, m.owner).armyAttack), heroBonus(oh, s).defense + (landmarkBuffs(s, other.owner).armyDefense + royalBuffsFor(s, other.owner).armyDefense), 0, at.research, ot.research, { atk: heroBonus(hero, s), def: heroBonus(oh, s) });
       const sentA: Troops = { ...m.troops }, sentD: Troops = { ...other.troops };
       const la = applyLosses(s, at, m.troops, res.atkLoss, WOUNDED_SHARE);
       const lo = applyLosses(s, ot, other.troops, res.defLoss, DEFENDER_WOUNDED_SHARE);
@@ -1374,7 +1375,7 @@ function arriveGather(s: GameState, m: March, now: number) {
             heroBattleImpact(s, hero, { side: 'attacker', mode: 'attack', troops: sentA, enemy: sentD, research: at.research, mine: isPlayer(m.owner) }),
             heroBattleImpact(s, oh, { side: 'defender', mode: 'defense', troops: sentD, enemy: sentA, research: ot.research, mine: isPlayer(other.owner) }),
           ],
-          defense: { landmarkAttackPct: r1(landmarkBuffs(s, m.owner).armyAttack * 100), landmarkDefensePct: r1(landmarkBuffs(s, other.owner).armyDefense * 100) },
+          defense: { landmarkAttackPct: r1((landmarkBuffs(s, m.owner).armyAttack + royalBuffsFor(s, m.owner).armyAttack) * 100), landmarkDefensePct: r1((landmarkBuffs(s, other.owner).armyDefense + royalBuffsFor(s, other.owner).armyDefense) * 100) },
         });
       }
       if (res.win) {
@@ -1423,7 +1424,7 @@ export function huntBasePower(s: GameState, owner: string, troops: Troops, heroI
   const hb = heroBonus(hero, s);
   const t = townOf(s, owner);
   const lb = landmarkBuffs(s, owner);
-  return armyPower(troops, 'attack', hb.attack + hb.hunt, 0, t?.research, undefined, hb.classAttack) * researchHuntDamageMult(t?.research) * (1 + lb.hunt);
+  return armyPower(troops, 'attack', hb.attack + hb.hunt, 0, t?.research, undefined, hb.classAttack) * researchHuntDamageMult(t?.research) * (1 + lb.hunt + royalBuffsFor(s, owner).hunt + royalBuffsFor(s, owner).armyAttack);
 }
 
 /** Exact probability (0..1) that a hunt with expected power `base` beats `monsterPower` (win when rolled power > monster power). */
@@ -1592,7 +1593,7 @@ function arriveAttack(s: GameState, m: March, now: number) {
   const defBefore = { ...def };
   const wallBonus = 0.04 * town.buildings.walls + researchCityDefenseBonus(town.research) + watchtowerDefenseBonus(town);
   const garrison = homeGarrisonBonus(s, town.owner);
-  const res = fight(s, m.troops, def, heroBonus(hero, s).attack + landmarkBuffs(s, m.owner).armyAttack, wallBonus + garrison.bonus + landmarkBuffs(s, town.owner).armyDefense + landmarkBuffs(s, town.owner).garrisonDefense, siegeAttackBonus(home), home.research, town.research, { atk: heroBonus(hero, s), def: garrison.hero ? heroBonus(garrison.hero as Hero, s) : undefined });
+  const res = fight(s, m.troops, def, heroBonus(hero, s).attack + (landmarkBuffs(s, m.owner).armyAttack + royalBuffsFor(s, m.owner).armyAttack), wallBonus + garrison.bonus + (landmarkBuffs(s, town.owner).armyDefense + royalBuffsFor(s, town.owner).armyDefense) + landmarkBuffs(s, town.owner).garrisonDefense, siegeAttackBonus(home), home.research, town.research, { atk: heroBonus(hero, s), def: garrison.hero ? heroBonus(garrison.hero as Hero, s) : undefined });
   // remove defender losses proportionally from garrison (relief ignored for simplicity)
   const sentA: Troops = { ...m.troops };
   const garrisonLoss: Troops = {};
@@ -1609,7 +1610,7 @@ function arriveAttack(s: GameState, m: March, now: number) {
       heroBattleImpact(s, hero, { side: 'attacker', mode: 'attack', troops: sentA, enemy: defBefore, research: home.research, mine: isPlayer(m.owner) }),
       heroBattleImpact(s, garrison.hero, { side: 'defender', mode: 'defense', troops: defBefore, enemy: sentA, research: town.research, scale: 0, garrisonScale: 1, mine: isPlayer(town.owner) }),
     ],
-    defense: { ...townDefenseFacts(s, town, defBefore), landmarkAttackPct: r1(landmarkBuffs(s, m.owner).armyAttack * 100) },
+    defense: { ...townDefenseFacts(s, town, defBefore), landmarkAttackPct: r1((landmarkBuffs(s, m.owner).armyAttack + royalBuffsFor(s, m.owner).armyAttack) * 100) },
   });
   AH()?.onBattle(s, m.owner, town.owner, now, res.win);
   if (m.owner === 'player' && res.win) AH()?.onPlayerVictory(s, town.owner);
@@ -1664,7 +1665,7 @@ function arriveSiege(s: GameState, m: March, now: number) {
   const garrison = homeGarrisonBonus(s, town.owner);
   const siegeDef = defenderTroops(s, town);
   const siegeDefBefore = { ...siegeDef };
-  const res = fight(s, m.troops, siegeDef, heroBonus(hero, s).attack + landmarkBuffs(s, m.owner).armyAttack, 0.04 * town.buildings.walls + researchCityDefenseBonus(town.research) + watchtowerDefenseBonus(town) + garrison.bonus + landmarkBuffs(s, town.owner).armyDefense + landmarkBuffs(s, town.owner).garrisonDefense, siegeAttackBonus(home), home.research, town.research, { atk: heroBonus(hero, s), def: garrison.hero ? heroBonus(garrison.hero as Hero, s) : undefined });
+  const res = fight(s, m.troops, siegeDef, heroBonus(hero, s).attack + (landmarkBuffs(s, m.owner).armyAttack + royalBuffsFor(s, m.owner).armyAttack), 0.04 * town.buildings.walls + researchCityDefenseBonus(town.research) + watchtowerDefenseBonus(town) + garrison.bonus + (landmarkBuffs(s, town.owner).armyDefense + royalBuffsFor(s, town.owner).armyDefense) + landmarkBuffs(s, town.owner).garrisonDefense, siegeAttackBonus(home), home.research, town.research, { atk: heroBonus(hero, s), def: garrison.hero ? heroBonus(garrison.hero as Hero, s) : undefined });
   const siegeLoss: Troops = {};
   for (const u of UNIT_IDS) siegeLoss[u] = Math.min(town.troops[u] ?? 0, res.defLoss[u] ?? 0);
   const dl = applyLosses(s, town, town.troops, siegeLoss, DEFENDER_WOUNDED_SHARE);
@@ -1680,7 +1681,7 @@ function arriveSiege(s: GameState, m: March, now: number) {
       heroBattleImpact(s, hero, { side: 'attacker', mode: 'attack', troops: siegeSent, enemy: siegeDefBefore, research: home.research, mine: isPlayer(m.owner) }),
       heroBattleImpact(s, garrison.hero, { side: 'defender', mode: 'defense', troops: siegeDefBefore, enemy: siegeSent, research: town.research, scale: 0, garrisonScale: 1, mine: isPlayer(town.owner) }),
     ],
-    defense: { ...townDefenseFacts(s, town, siegeDefBefore), landmarkAttackPct: r1(landmarkBuffs(s, m.owner).armyAttack * 100) },
+    defense: { ...townDefenseFacts(s, town, siegeDefBefore), landmarkAttackPct: r1((landmarkBuffs(s, m.owner).armyAttack + royalBuffsFor(s, m.owner).armyAttack) * 100) },
     notes: [held ? 'Opening assault: the besiegers dug in (a siege only needs 35% of the defense power to begin).' : 'Opening assault: the besiegers were routed before the siege could begin.'],
   });
   // The assault only has to avoid being routed: a besieging army can settle in even if the garrison holds the walls.
@@ -1784,7 +1785,7 @@ export function sally(s: GameState, owner: string, now: number): string | null {
   if (troopCount(def) === 0) return 'No troops to sally with.';
   const sallyHero = homeGarrisonBonus(s, owner);
   const besiegerHero = marchHero(s, siege.attacker, siege.heroId);
-  const res = fight(s, def, siege.troops, 0.1 + sallyHero.bonus + landmarkBuffs(s, town.owner).armyAttack + landmarkBuffs(s, town.owner).garrisonDefense, landmarkBuffs(s, siege.attacker).armyDefense, 0, town.research, townOf(s, siege.attacker)?.research, { atk: sallyHero.hero ? heroBonus(sallyHero.hero as Hero, s) : undefined, def: besiegerHero ? heroBonus(besiegerHero, s) : undefined });
+  const res = fight(s, def, siege.troops, 0.1 + sallyHero.bonus + (landmarkBuffs(s, town.owner).armyAttack + royalBuffsFor(s, town.owner).armyAttack) + landmarkBuffs(s, town.owner).garrisonDefense, (landmarkBuffs(s, siege.attacker).armyDefense + royalBuffsFor(s, siege.attacker).armyDefense), 0, town.research, townOf(s, siege.attacker)?.research, { atk: sallyHero.hero ? heroBonus(sallyHero.hero as Hero, s) : undefined, def: besiegerHero ? heroBonus(besiegerHero, s) : undefined });
   const garrisonLoss: Troops = {};
   for (const u of UNIT_IDS) garrisonLoss[u] = Math.min(town.troops[u] ?? 0, res.atkLoss[u] ?? 0);
   const dl = applyLosses(s, town, town.troops, garrisonLoss, DEFENDER_WOUNDED_SHARE);
@@ -1804,7 +1805,7 @@ export function sally(s: GameState, owner: string, now: number): string | null {
         heroBattleImpact(s, sallyHero.hero, { side: 'attacker', mode: 'attack', troops: sallySent, enemy: sallyFoe, research: town.research, scale: 0, garrisonScale: 1, mine: isPlayer(owner) }),
         heroBattleImpact(s, besiegerHero, { side: 'defender', mode: 'defense', troops: sallyFoe, enemy: sallySent, research: home?.research, mine: isPlayer(sallyAttacker) }),
       ],
-      defense: { garrisonHeroPct: r1(sallyHero.bonus * 100), landmarkAttackPct: r1((landmarkBuffs(s, town.owner).armyAttack + landmarkBuffs(s, town.owner).garrisonDefense) * 100), landmarkDefensePct: r1(landmarkBuffs(s, sallyAttacker).armyDefense * 100), alliedTroops: Math.max(0, sumT(sallySent) - sumT(sallyTownTroops)) },
+      defense: { garrisonHeroPct: r1(sallyHero.bonus * 100), landmarkAttackPct: r1(((landmarkBuffs(s, town.owner).armyAttack + royalBuffsFor(s, town.owner).armyAttack) + landmarkBuffs(s, town.owner).garrisonDefense) * 100), landmarkDefensePct: r1(landmarkBuffs(s, sallyAttacker).armyDefense * 100), alliedTroops: Math.max(0, sumT(sallySent) - sumT(sallyTownTroops)) },
       notes: ['The sallying garrison fights with a +10% sortie bonus.' + (broken ? ' The siege was broken.' : '')],
     }));
   }
@@ -1869,7 +1870,7 @@ export function trainTroops(s: GameState, owner: string, u: UnitId, count: numbe
   pay(t.resources, UNITS[u].cost, count);
   let ms = ((UNITS[u].minutes * count) / s.speed) * MIN;
   ms /= researchTrainSpeedMult(t.research);
-  ms /= 1 + landmarkBuffs(s, owner).train;
+  ms /= 1 + landmarkBuffs(s, owner).train + royalBuffsFor(s, owner).train;
   if (isSiegeUnit(u)) ms /= 1 + siegeTrainSpeedBonus(t.buildings.siegeWorkshop ?? 0);
   if (t.siegeId) ms *= SIEGE.besiegedSlowdown;
   t.trainQueue.push({ unit: u, count, startedAt: now, endsAt: now + ms });
@@ -1893,6 +1894,7 @@ export function healWounded(s: GameState, owner: string, now: number): string | 
   let gm = 0;
   for (const u of UNIT_IDS) gm += UNITS[u].minutes * (t.wounded[u] ?? 0) * 0.5;
   gm /= (1 + 0.15 * (t.buildings.hospital - 1)) * researchHealSpeedMult(t.research);
+  gm /= 1 + royalBuffsFor(s, owner).heal;
   const troops = { ...t.wounded };
   t.wounded = {};
   t.healQueue.push({ troops, startedAt: now, endsAt: now + Math.max(5000, (gm / s.speed) * MIN) });
@@ -1957,7 +1959,7 @@ export function startResearch(s: GameState, owner: string, r: ResearchId, now: n
   pay(t.resources, cost);
   let ms = ((RESEARCH[r].baseMinutes * Math.pow(1.4, to - 1)) / s.speed) * MIN;
   ms /= 1 + cityHeroBonus(s, t.owner).research;
-  ms /= 1 + landmarkBuffs(s, t.owner).research;
+  ms /= 1 + landmarkBuffs(s, t.owner).research + royalBuffsFor(s, t.owner).research;
   if (t.siegeId) ms *= SIEGE.besiegedSlowdown;
   t.researchQueue.push({ research: r, toLevel: to, startedAt: now, endsAt: now + ms });
   return null;
@@ -2064,6 +2066,8 @@ function botAct(s: GameState, b: BotMind, now: number) {
   botConsiderKingdom(s, b, now);
   // forward staging: sometimes move the castle into a higher zone the alliance opened
   botConsiderRelocation(s, b.id, now, () => rand(s));
+  // monarch powers: an awake bot holding the Grand Palace may grant titles or proclaim a decree
+  botConsiderRoyal(s, b.id, now, () => rand(s));
 
   // build
   if (t.buildQueue.length === 0 && rand(s) < 0.35 + p.build * 0.1) {
@@ -2267,8 +2271,11 @@ function produce(s: GameState, t: Town, dtMs: number) {
   }
   const busy = busyHeroCount(s, t.owner);
   const lmSame = landmarkDepsSame(s, c);
-  if (c.heroStamp !== heroStamp || c.busy !== busy || !lmSame) {
-    c.mult = (1 + cityHeroBonus(s, t.owner).production) * (1 + landmarkBuffs(s, t.owner).production);
+  const royalProd = royalBuffsFor(s, t.owner).production;
+  const cc = c as ProdCache & { royalProd?: number };
+  if (c.heroStamp !== heroStamp || c.busy !== busy || !lmSame || cc.royalProd !== royalProd) {
+    cc.royalProd = royalProd;
+    c.mult = (1 + cityHeroBonus(s, t.owner).production) * (1 + landmarkBuffs(s, t.owner).production + royalBuffsFor(s, t.owner).production);
     c.heroStamp = heroStamp; c.busy = busy;
     (c as ProdCache & { lmVer?: number }).lmVer = lmVersion;
   }
@@ -2354,6 +2361,7 @@ function processEvents(s: GameState, now: number) {
   processNeutralLandmarkRegen(s, now);
   processStrongholdRegen(s, now);
   processPalaceEvent(s, now);
+  syncRoyal(s, now);
   processBots(s, now);
   AH()?.process(s, now);
   // After arrivals and bot decisions, so a hunt that lands exactly now resolves before its target wanders off.
@@ -2460,7 +2468,7 @@ function captureAttackPower(s: GameState, owner: string, troops: Troops, heroId:
   const hero = marchHero(s, owner, heroId ?? null);
   const hb = heroBonus(hero, s);
   const t = townOf(s, owner);
-  return armyPower(troops, 'attack', hb.attack + landmarkBuffs(s, owner).armyAttack + extraBonus, 0, t?.research, defenders, hb.classAttack);
+  return armyPower(troops, 'attack', hb.attack + landmarkBuffs(s, owner).armyAttack + royalBuffsFor(s, owner).armyAttack + extraBonus, 0, t?.research, defenders, hb.classAttack);
 }
 
 /** Expected defense power of a landmark's defenders, including the holder's research, home hero and landmark buffs. */
@@ -2473,7 +2481,7 @@ function landmarkDefensePower(s: GameState, lm: Landmark, attackers: Troops, ext
   const g = homeGarrisonBonus(s, lm.owner);
   const lb = landmarkBuffs(s, lm.owner);
   const heroDef = g.hero ? heroBonus(g.hero as Hero, s).defense * 0.5 : 0;
-  return Math.max(1, armyPower(d.troops, 'defense', g.bonus + heroDef + lb.armyDefense + extraBonus + (d.watch ? 0 : 0.05), 0, t?.research, attackers, g.hero ? heroBonus(g.hero as Hero, s).classDefense : undefined));
+  return Math.max(1, armyPower(d.troops, 'defense', g.bonus + heroDef + lb.armyDefense + royalBuffsFor(s, lm.owner!).armyDefense + extraBonus + (d.watch ? 0 : 0.05), 0, t?.research, attackers, g.hero ? heroBonus(g.hero as Hero, s).classDefense : undefined));
 }
 
 /**
@@ -2612,7 +2620,7 @@ function arriveCapture(s: GameState, m: March, now: number) {
       defense: {
         alliedTroops: extra,
         garrisonHeroPct: gD ? r1(gD.bonus * 100) : 0,
-        landmarkAttackPct: r1(lbA.armyAttack * 100),
+        landmarkAttackPct: r1((lbA.armyAttack + royalBuffsFor(s, m.owner).armyAttack) * 100),
         landmarkDefensePct: lbD ? r1(lbD.armyDefense * 100) : 0,
         landmarkFortPct: prevOwner === null ? 5 : (def.watch ? 0 : 5),
       },
@@ -2926,6 +2934,7 @@ function botConsiderKingdom(s: GameState, b: BotMind, now: number): boolean {
 }
 
 import { botConsiderRelocation } from './relocation';
+import { royalBuffsFor, syncRoyal, botConsiderRoyal } from './royal';
 
 // Install alliance hooks once the engine module is fully initialised.
 import { installAllianceHooks } from './alliances';
