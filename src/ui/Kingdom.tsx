@@ -7,12 +7,12 @@ import {
   palaceStatus, crownLeaderboard, claimMonarchChest, startPalacePreview, advancePalacePreview,
   strongholdById, strongholdDefenders, estimateStrongholdCapture, recallStronghold, scoutStronghold,
   palaceLockReason, towersHeldByAlliance, PHASE_NAMES, PALACE_BUFF_TEXT, GRAND_PALACE_ID,
-  landmarkDef,
+  landmarkDef, barrierTypeOf, BARRIER_GATE_LABEL,
 } from '../game/sim/engine';
-import { ZONE_W, ZONE_H, MAP_W, MAP_H } from '../game/config/world';
+import { ZONE_W, ZONE_H } from '../game/config/world';
 import { UNITS, UNIT_IDS, type UnitId } from '../game/config/units';
 import { HEROES, type HeroId } from '../game/config/heroes';
-import { asset, STRONGHOLD_ART } from './assets';
+import { asset, STRONGHOLD_ART, gateArt } from './assets';
 import { fmt, dur } from './format';
 import { RallyLauncher, type Act } from './Alliance';
 import { playHorn } from './sfx';
@@ -22,41 +22,28 @@ export const inCull = (c: CullRect | null, x: number, y: number, pad = 160) => !
 
 const ownerTone = (s: GameState, owner: string | null) => owner === null ? 'neutral' : heldBySameAlliance(s, owner, 'player') ? (owner === 'player' ? 'mine' : 'ally') : 'rival';
 
-/** Mirrored painted ground tiles, one per zone, only for zones touching the viewport. */
+const BIOME_GROUND: Record<string, string> = {
+  frostmarch: 'map/biomes/frostmarch.webp',
+  northvale: 'map/biomes/northvale.webp',
+  suncrest: 'map/biomes/suncrest.webp',
+  eastwatch: 'map/biomes/eastwatch.webp',
+  emberfall: 'map/biomes/emberfall.webp',
+  southreach: 'map/biomes/southreach.webp',
+  dawnwood: 'map/biomes/dawnwood.webp',
+  westmere: 'map/biomes/westmere.webp',
+  promised: 'map/biomes/promised.webp',
+};
+
+/** One painted biome tile per zone, including the natural barriers and regal walls baked across the seams. */
 export function ZoneGround({ cull }: { cull: CullRect | null }) {
-  const url = 'url(' + asset('map/ground.webp') + ')';
   return (
     <>
       {ZONES.map((z) => {
         const x0 = z.gx * ZONE_W, y0 = z.gy * ZONE_H;
         if (cull && (x0 > cull.x1 + 40 || x0 + ZONE_W < cull.x0 - 40 || y0 > cull.y1 + 40 || y0 + ZONE_H < cull.y0 - 40)) return null;
-        const sx = z.gx % 2 === 1 ? -1 : 1, sy = z.gy % 2 === 1 ? -1 : 1;
-        return <div key={z.id} className="zone-ground" aria-hidden="true" style={{ left: x0, top: y0, width: ZONE_W, height: ZONE_H, backgroundImage: url, transform: 'scale(' + sx + ', ' + sy + ')' }} />;
+        return <div key={z.id} className="zone-ground" aria-hidden="true" style={{ left: x0, top: y0, width: ZONE_W, height: ZONE_H, backgroundImage: 'url(' + asset(BIOME_GROUND[z.key]) + ')' }} />;
       })}
     </>
-  );
-}
-
-/** Crisp mountain-range borders between zones, broken by passes where the gates stand. */
-export function ZoneBorders({ s }: { s: GameState }) {
-  const gates = gatesOf(s);
-  const peaks: { x: number; y: number; k: number }[] = [];
-  const nearGate = (x: number, y: number) => gates.some((g) => Math.hypot(g.x - x, g.y - y) < 150);
-  for (const bx of [ZONE_W, ZONE_W * 2]) for (let y = 30; y < MAP_H; y += 64) if (!nearGate(bx, y)) peaks.push({ x: bx, y, k: Math.round(y / 64) % 3 });
-  for (const by of [ZONE_H, ZONE_H * 2]) for (let x = 30; x < MAP_W; x += 64) if (!nearGate(x, by)) peaks.push({ x, y: by, k: Math.round(x / 64) % 3 });
-  return (
-    <svg className="zone-borders" width={MAP_W} height={MAP_H} aria-hidden="true">
-      <path d={'M ' + ZONE_W + ' 0 V ' + MAP_H + ' M ' + ZONE_W * 2 + ' 0 V ' + MAP_H + ' M 0 ' + ZONE_H + ' H ' + MAP_W + ' M 0 ' + ZONE_H * 2 + ' H ' + MAP_W} stroke="#5b4632" strokeWidth={10} opacity={0.55} fill="none" />
-      {peaks.map((p, i) => {
-        const w = 34 + p.k * 6, h = 40 + p.k * 8;
-        return (
-          <g key={i}>
-            <polygon points={(p.x - w) + ',' + (p.y + 14) + ' ' + p.x + ',' + (p.y - h) + ' ' + (p.x + w) + ',' + (p.y + 14)} fill="#7d6a58" stroke="#4a3826" strokeWidth={3} strokeLinejoin="round" />
-            <polygon points={(p.x - w * 0.32) + ',' + (p.y - h * 0.36) + ' ' + p.x + ',' + (p.y - h) + ' ' + (p.x + w * 0.32) + ',' + (p.y - h * 0.36) + ' ' + (p.x + w * 0.12) + ',' + (p.y - h * 0.22) + ' ' + p.x + ',' + (p.y - h * 0.34) + ' ' + (p.x - w * 0.14) + ',' + (p.y - h * 0.2)} fill="#efe6d2" />
-          </g>
-        );
-      })}
-    </svg>
   );
 }
 
@@ -68,8 +55,8 @@ export function MapStrongholds({ s, cull, highlightId, open }: { s: GameState; c
         const tone = ownerTone(s, g.owner);
         return (
           <button key={g.id} className={'map-obj stronghold gate gate-' + tone + (highlightId === g.id ? ' tutorial-target' : '')} style={{ left: g.x, top: g.y, zIndex: 100 + Math.round(g.y) }} onClick={() => open(g.id, 'gate')} aria-label={g.name + ', held by ' + holderLabelOf(s, g.owner)}>
-            <img className={'stronghold-art ' + (g.kind === 'promised' ? 'gate-promised-art' : 'gate-outer-art')} src={asset(g.kind === 'promised' ? STRONGHOLD_ART.gate_promised : STRONGHOLD_ART.gate_outer)} alt="" draggable={false} decoding="async" />
-            <span className="tag stronghold-tag"><b>⛩ {g.kind === 'promised' ? 'Promised Land Gate' : 'Border Gate'}</b><small>{holderLabelOf(s, g.owner)}</small></span>
+            <img className={'stronghold-art ' + (g.kind === 'promised' ? 'gate-promised-art' : 'gate-outer-art')} src={asset(gateArt(g))} alt="" draggable={false} decoding="async" />
+            <span className="tag stronghold-tag"><b>⛩ {g.kind === 'promised' ? 'Promised Land Gate' : BARRIER_GATE_LABEL[barrierTypeOf(g)]}</b><small>{holderLabelOf(s, g.owner)}</small></span>
           </button>
         );
       })}
@@ -100,12 +87,13 @@ export function KingdomOverview({ s, onGo, close }: { s: GameState; onGo: (x: nu
     <div className="kingdom-overview" role="dialog" aria-label="Kingdom Overview">
       <div className="detail-title"><span>🗺️</span><b>Kingdom Overview</b><button type="button" className="detail-close" onClick={close} aria-label="Close">✕</button></div>
       <div className="ko-grid">
+        <span className="ko-palace-mark" aria-hidden="true">👑</span>
         {[0, 1, 2].map((gy) => [0, 1, 2].map((gx) => {
           const z = cell(gx, gy);
           const lm = (s.landmarks ?? []).find((l) => zoneAt(l.x, l.y) === z.id);
           const c = zoneCenter(z.id);
           return (
-            <button type="button" key={z.id} className={'ko-zone' + (z.center ? ' center' : '') + (home === z.id ? ' home' : '')} onClick={() => { onGo(c.x, c.y); close(); }} aria-label={'Go to ' + z.name}>
+            <button type="button" key={z.id} className={'ko-zone biome-' + z.key + (z.center ? ' center' : '') + (home === z.id ? ' home' : '')} onClick={() => { onGo(c.x, c.y); close(); }} aria-label={'Go to ' + z.name}>
               <b>{z.name}</b>
               <small>{z.center ? '👑 ' : '⚑ '}{lm ? landmarkDef(lm).name : '—'}</small>
               <small className="ko-holder">{lm ? holderLabelOf(s, lm.owner) : ''}</small>
@@ -229,10 +217,10 @@ export function StrongholdPanel({ s, now, id, close, act, onShowGate }: { s: Gam
   return (
     <div className="panel-back target-sheet-back" onClick={close}>
       <div className="panel target-sheet stronghold-sheet" onClick={(e) => e.stopPropagation()}>
-        <div className="panel-head"><img className="stronghold-thumb" src={asset(kind === 'tower' ? STRONGHOLD_ART.watch_tower : gate?.kind === 'promised' ? STRONGHOLD_ART.gate_promised : STRONGHOLD_ART.gate_outer)} alt="" /><h2>{kind === 'gate' ? '⛩ ' : '🗼 '}{sh.name}</h2><button className="close" onClick={close}>✕</button></div>
+        <div className="panel-head"><img className="stronghold-thumb" src={asset(kind === 'tower' ? STRONGHOLD_ART.watch_tower : gate ? gateArt(gate) : STRONGHOLD_ART.gate_outer)} alt="" /><h2>{kind === 'gate' ? '⛩ ' : '🗼 '}{sh.name}</h2><button className="close" onClick={close}>✕</button></div>
         <div className="panel-body">
           <div className="mon-meta row">
-            <span className="pill lm-tier">{gate ? (gate.kind === 'promised' ? 'Promised Land Gate' : 'Outer-Border Gate') : 'Palace Watch-Tower'}</span>
+            <span className="pill lm-tier">{gate ? BARRIER_GATE_LABEL[barrierTypeOf(gate)] : 'Palace Watch-Tower'}</span>
             <span className={'pill holder-' + own}>Holder: {holderLabelOf(s, sh.owner)}</span>
             {gate && <span className="pill">{zoneById(gate.a).name} ↔ {zoneById(gate.b).name}</span>}
           </div>

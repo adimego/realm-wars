@@ -150,7 +150,8 @@ describe('reinforcements', () => {
     expect(m).toBeTruthy();
     expect(s.marches.some((x) => x.owner === 'bot2' && x.allianceRole === 'embassy')).toBe(false);
     expect(botIsAsleep(s.bots.find((b) => b.id === 'bot2')!, s.lastTick)).toBe(true);
-    advance(s, 60 * MIN);
+    // Check while the reinforcement is still stationed (its stay ends about 65 minutes in).
+    advance(s, 45 * MIN);
     expect(s.alliance!.embassyGarrison.some((g) => g.from === 'bot1')).toBe(true);
     expect(s.alliance!.embassyGarrison.some((g) => g.from === 'bot2')).toBe(false);
     expect(s.reports.some((r) => /Reinforcements arrived from/.test(r.title))).toBe(true);

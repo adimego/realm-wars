@@ -1,7 +1,7 @@
 // 9-zone kingdom: zones, alliance-controlled mountain-pass gates, the Grand Palace,
 // Palace Watch-Towers and the weekly Sunday 3-phase Grand Palace Siege Day.
 // Pure TypeScript, no React. Must not import engine.ts (engine imports this module).
-import { MAP_W, MAP_H, ZONE_W, ZONE_H, footprintOnBlocked, minSpacing, MAP_EDGE_MARGIN, NODE_KINDS, NODE_BASE_AMOUNT, MONSTERS, MONSTER_POWER, type MapPlaceKind } from '../config/world';
+import { MAP_W, MAP_H, ZONE_W, ZONE_H, footprintOnBlocked, type BarrierType, minSpacing, MAP_EDGE_MARGIN, NODE_KINDS, NODE_BASE_AMOUNT, MONSTERS, MONSTER_POWER, type MapPlaceKind } from '../config/world';
 import { UNIT_IDS, UNITS } from '../config/units';
 import type { GameState, Troops, Landmark, LandmarkKey, Report, BotMind, Town } from './types';
 import { landmarksOf, LANDMARK_BY_ID, NEUTRAL_GARRISON } from './landmarks';
@@ -58,6 +58,8 @@ export interface Gate {
   id: string;
   name: string;
   kind: GateKind;
+  /** Natural barrier (or regal wall) this gate is built into. */
+  barrierType?: BarrierType;
   /** The two zones this gate connects. */
   a: number;
   b: number;
@@ -509,31 +511,18 @@ function occupants(s: GameState): Occ[] {
   return out;
 }
 
-const tileLatticeCache: Partial<Record<MapPlaceKind, { x: number; y: number }[]>> = {};
 const latticeCache: Partial<Record<MapPlaceKind, { x: number; y: number }[][]>> = {};
 /** Terrain-open lattice points (step 20) per zone, computed once. */
 function zoneLattice(kind: MapPlaceKind, zone: number): { x: number; y: number }[] {
   let per = latticeCache[kind];
   if (!per) { per = []; latticeCache[kind] = per; }
   if (!per[zone]) {
-    // The painted tile is shared by every zone (mirrored), so test the tile once and mirror the open points.
-    let tile = tileLatticeCache[kind];
-    if (!tile) {
-      tile = [];
-      for (let ly = 80; ly <= ZONE_H - 80; ly += 20) for (let lx = 80; lx <= ZONE_W - 80; lx += 20) {
-        if (!footprintOnBlocked(lx, ly, kind)) tile.push({ x: lx, y: ly });
-      }
-      tileLatticeCache[kind] = tile;
-    }
     const b = zoneBounds(zone);
-    const gx = Math.round(b.x0 / ZONE_W), gy = Math.round(b.y0 / ZONE_H);
     const edge = MAP_EDGE_MARGIN[kind];
     const pts: { x: number; y: number }[] = [];
-    for (const p of tile) {
-      const x = b.x0 + (gx % 2 === 1 ? ZONE_W - p.x : p.x);
-      const y = b.y0 + (gy % 2 === 1 ? ZONE_H - p.y : p.y);
+    for (let y = b.y0 + 80; y <= b.y1 - 80; y += 20) for (let x = b.x0 + 80; x <= b.x1 - 80; x += 20) {
       if (x < edge || y < edge || x > MAP_W - edge || y > MAP_H - edge) continue;
-      pts.push({ x, y });
+      if (!footprintOnBlocked(x, y, kind)) pts.push({ x, y });
     }
     per[zone] = pts;
   }
@@ -594,6 +583,70 @@ function borderPoint(a: number, b: number): { x: number; y: number } {
   return { x: ox0, y: oy0 };
 }
 
+/** Barrier type of each outer-border seam, keyed by the gate id. */
+export const BORDER_BARRIERS: Record<string, BarrierType> = {
+  gate_b0_1: 'mountain', // Frostmarch ↔ Northvale
+  gate_b1_2: 'mountain', // Northvale ↔ Suncrest
+  gate_b2_3: 'river',    // Suncrest ↔ Eastwatch (Suncrest River)
+  gate_b3_4: 'mountain', // Eastwatch ↔ Emberfall
+  gate_b4_5: 'river',    // Emberfall ↔ Southreach (Ember River)
+  gate_b5_6: 'forest',   // Southreach ↔ Dawnwood (Great Dawnwood)
+  gate_b6_7: 'forest',   // Dawnwood ↔ Westmere (Deepwood)
+  gate_b7_0: 'river',    // Westmere ↔ Frostmarch (Frostmere River)
+};
+
+export function barrierTypeOf(g: Gate): BarrierType {
+  if (g.barrierType) return g.barrierType;
+  if (g.kind === 'promised') return 'wall';
+  return BORDER_BARRIERS[g.id] ?? 'mountain';
+}
+
+export const BARRIER_GATE_LABEL: Record<BarrierType, string> = {
+  mountain: 'Mountain Pass Gate',
+  river: 'Great River Bridge Gate',
+  forest: 'Ancient Forest Gate',
+  wall: 'Promised Land Wall Gate',
+};
+
+/**
+ * Canonical gate spots, sitting exactly on their seam so the painted barrier or wall meets the gate sprite.
+ * Corner zones meet the Promised Land at a corner; those gates stand just along the wall so the corner bastion stays visible.
+ */
+const CANONICAL_GATES: Record<string, { x: number; y: number }> = {
+  gate_b0_1: { x: 2400, y: 900 },
+  gate_b1_2: { x: 4800, y: 900 },
+  gate_b2_3: { x: 6000, y: 1800 },
+  gate_b3_4: { x: 6000, y: 3600 },
+  gate_b4_5: { x: 4800, y: 4500 },
+  gate_b5_6: { x: 2400, y: 4500 },
+  gate_b6_7: { x: 1200, y: 3600 },
+  gate_b7_0: { x: 1200, y: 1800 },
+  gate_p0: { x: 2400, y: 2080 },
+  gate_p1: { x: 3600, y: 1800 },
+  gate_p2: { x: 4520, y: 1800 },
+  gate_p3: { x: 4800, y: 2700 },
+  gate_p4: { x: 4800, y: 3320 },
+  gate_p5: { x: 3600, y: 3600 },
+  gate_p6: { x: 2680, y: 3600 },
+  gate_p7: { x: 2400, y: 2700 },
+};
+
+/** Snap every gate onto its seam and fill in a missing barrierType (older saves). */
+export function alignGates(s: GameState): void {
+  for (const g of s.kingdom?.gates ?? []) {
+    const c = CANONICAL_GATES[g.id];
+    if (c && (g.x !== c.x || g.y !== c.y)) {
+      const ox = g.x, oy = g.y;
+      g.x = c.x; g.y = c.y;
+      for (const m of s.marches ?? []) {
+        if (m.targetId === g.id && m.phase !== 'returning') { m.tx = c.x; m.ty = c.y; }
+      }
+      void ox; void oy;
+    }
+    if (!g.barrierType) g.barrierType = g.kind === 'promised' ? 'wall' : (BORDER_BARRIERS[g.id] ?? 'mountain');
+  }
+}
+
 function freshGate(id: string, name: string, kind: GateKind, a: number, b: number, x: number, y: number): Gate {
   const g = cloneT(GATE_GARRISON[kind]);
   return { id, name, kind, a, b, x, y, owner: null, garrison: g, neutralMax: cloneT(g), regenAt: null, capturedAt: null };
@@ -628,7 +681,7 @@ export const OUTER_LANDMARK_KEYS: LandmarkKey[] = ['harvest', 'forge', 'valor', 
  * Existing map content (player castle, bots, nodes, monsters, marches) moves intact into Southreach.
  */
 export function ensureKingdom(s: GameState, now: number): boolean {
-  if (s.kingdom && s.kingdom.version === 1) { repairKingdom(s); return false; }
+  if (s.kingdom && s.kingdom.version === 1) { repairKingdom(s); alignGates(s); clearBarrierOccupants(s); return false; }
   if (!Array.isArray(s.towns) || !Array.isArray(s.nodes) || !Array.isArray(s.monsters)) return false;
   const rng = rngOf(s);
   const home = zoneBounds(PLAYER_HOME_ZONE);
@@ -657,14 +710,7 @@ export function ensureKingdom(s: GameState, now: number): boolean {
     const p = borderPoint(z, PROMISED_LAND);
     k.gates.push(freshGate('gate_p' + z, zoneById(z).name + ' Gate of the Promised Land', 'promised', z, PROMISED_LAND, p.x, p.y));
   }
-  for (const g of k.gates) {
-    const gx = g.x, gy = g.y;
-    const clash = occupants(s).some((o) => !(o.x === gx && o.y === gy) && Math.hypot(o.x - gx, o.y - gy) < 125);
-    if (footprintOnBlocked(gx, gy, 'other') || clash) {
-      const spot = openSpotNear(s, gx, gy, 'other', null);
-      if (Math.hypot(spot.x - gx, spot.y - gy) < 450) { g.x = spot.x; g.y = spot.y; }
-    }
-  }
+  alignGates(s);
 
   // Landmarks: one per outer zone, randomly placed inside it; the Grand Palace in the Promised Land.
   const existing = Array.isArray(s.landmarks) ? s.landmarks : [];
@@ -685,7 +731,7 @@ export function ensureKingdom(s: GameState, now: number): boolean {
   });
   const oldPalace = existing.find((l) => l.id === GRAND_PALACE_ID);
   const pc = zoneCenter(PROMISED_LAND);
-  const pspot = openSpotNear(s, pc.x, pc.y, 'other', PROMISED_LAND);
+  const pspot = { x: pc.x, y: pc.y };
   const pg = cloneT(NEUTRAL_GARRISON.citadel);
   const palace: Landmark = oldPalace
     ? { ...oldPalace, key: 'citadel', x: pspot.x, y: pspot.y }
@@ -755,7 +801,26 @@ export function ensureKingdom(s: GameState, now: number): boolean {
     const l = s.landmarks.find((x) => x.id === m.targetId);
     if (l) { m.tx = l.x; m.ty = l.y; }
   }
+  clearBarrierOccupants(s);
   return true;
+}
+
+
+/** Move towns, nodes, monsters, landmarks and watch-towers out of barrier corridors and off the regal walls. */
+function clearBarrierOccupants(s: GameState) {
+  const move = (o: { x: number; y: number }, kind: MapPlaceKind) => {
+    if (!footprintOnBlocked(o.x, o.y, kind)) return;
+    const spot = openSpotNear(s, o.x, o.y, kind, zoneAt(o.x, o.y));
+    o.x = spot.x; o.y = spot.y;
+  };
+  for (const t of s.towns ?? []) move(t, 'castle');
+  for (const n of s.nodes ?? []) if (n.respawnAt === null) move(n, 'other');
+  for (const m of s.monsters ?? []) if (m.alive) move(m, 'other');
+  for (const l of s.landmarks ?? []) {
+    if (l.id === GRAND_PALACE_ID) { const c = zoneCenter(PROMISED_LAND); l.x = c.x; l.y = c.y; continue; }
+    move(l, 'other');
+  }
+  for (const t of s.kingdom?.towers ?? []) move(t, 'other');
 }
 
 function repairKingdom(s: GameState) {

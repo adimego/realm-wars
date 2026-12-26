@@ -43,8 +43,25 @@ export function castleTierArt(level: number): string {
 export const STRONGHOLD_ART = {
   gate_outer: 'map/landmarks/gate_outer.webp',
   gate_promised: 'map/landmarks/gate_promised.webp',
+  gate_mountain: 'map/landmarks/gate_mountain.webp',
+  gate_river: 'map/landmarks/gate_river.webp',
+  gate_forest: 'map/landmarks/gate_forest.webp',
   watch_tower: 'map/landmarks/watch_tower.webp',
 } as const;
+
+/** Painted gate sprite matching the barrier the gate is built into. */
+export function gateArt(g: { kind: string; barrierType?: string; id: string }): string {
+  const b = g.barrierType ?? (g.kind === 'promised' ? 'wall' : undefined);
+  if (b === 'wall' || g.kind === 'promised') return STRONGHOLD_ART.gate_promised;
+  if (b === 'river') return STRONGHOLD_ART.gate_river;
+  if (b === 'forest') return STRONGHOLD_ART.gate_forest;
+  if (b === 'mountain') return STRONGHOLD_ART.gate_mountain;
+  const fallback: Record<string, string> = {
+    gate_b2_3: STRONGHOLD_ART.gate_river, gate_b4_5: STRONGHOLD_ART.gate_river, gate_b7_0: STRONGHOLD_ART.gate_river,
+    gate_b5_6: STRONGHOLD_ART.gate_forest, gate_b6_7: STRONGHOLD_ART.gate_forest,
+  };
+  return fallback[g.id] ?? STRONGHOLD_ART.gate_mountain;
+}
 
 /** Sprite for a map monster: its saved art if it is on the tiered roster, else mapped from older kinds. */
 const MONSTER_SPRITE: Record<string, string> = {

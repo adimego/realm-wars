@@ -37,7 +37,7 @@ import { castleVisualTier, nextCastleTier } from './game/sim/castleTier';
 import { installAudioUnlock, isSfxEnabled, toggleSfx, onSfxChange, playClick, playCoin, playBuild, playHorn, playVictory, playDefeat } from './ui/sfx';
 import { AllianceEmbassy, CastleDiplomacy, RallyLauncher, AllyAidStatus, RequestReinforcementsButton, RallyCards, AllianceAlertsList, type FocusMap } from './ui/Alliance';
 import { isAlly, landmarkHeldByAlly, allianceTag, noteTrade } from './game/sim/alliances';
-import { ZoneGround, ZoneBorders, MapStrongholds, KingdomOverview, PalaceEventHud, PalaceEventPanel, StrongholdPanel, GateBlockNotice, PalacePreviewSettings, inCull, type CullRect } from './ui/Kingdom';
+import { ZoneGround, MapStrongholds, KingdomOverview, PalaceEventHud, PalaceEventPanel, StrongholdPanel, GateBlockNotice, PalacePreviewSettings, inCull, type CullRect } from './ui/Kingdom';
 import { grandPalace, palaceLockReason } from './game/sim/engine';
 
 type Screen = 'city' | 'map' | 'heroes' | 'quests' | 'reports';
@@ -1290,7 +1290,6 @@ function MapView({ s, now, openTarget, act, highlightId, focusReq }: { s: GameSt
       <div className="map-cam" ref={camRef}>
         <div className="map-world kingdom-world" style={{ width: MAP_W, height: MAP_H }}>
           <ZoneGround cull={cull} />
-          <ZoneBorders s={s} />
           <MapRoutes s={s} />
           <MapNodes s={s} highlightId={found?.id ?? highlightId} open={open} cull={cull} />
           <MapMonsters s={s} highlightId={found?.id ?? highlightId} open={open} cull={cull} />

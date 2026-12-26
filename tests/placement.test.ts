@@ -38,10 +38,11 @@ function memStorage(): StorageLike {
 }
 
 describe('world map placement', () => {
-  it('river exclusion grid decodes and covers the river but not open meadow', () => {
-    // river crosses the upper-right; centre-bottom meadow is dry
-    expect(isWaterAt(1000, 300)).toBe(true);
-    expect(isWaterAt(1900, 800)).toBe(true);
+  it('river barriers lie on their seams and open meadow is dry', () => {
+    // Westmere ↔ Frostmarch river along y=1800, x 0..2400
+    expect(isWaterAt(1200, 1800)).toBe(true);
+    // Southreach ↔ Emberfall river along x=4800, y 3600..5400
+    expect(isWaterAt(4800, 4500)).toBe(true);
     expect(isWaterAt(1200, 1500)).toBe(false);
     expect(isWaterAt(300, 900)).toBe(false);
   });
@@ -85,10 +86,10 @@ describe('world map placement', () => {
     for (const seed of SEEDS.slice(0, 6)) {
       const s = newGame(T0, seed);
       // force problems like the pre-fix generator produced
-      const river = { x: 1000, y: 300 };
+      const river = { x: 1200, y: 1800 };
       s.nodes[0].x = river.x; s.nodes[0].y = river.y;
       s.monsters[0].x = river.x + 10; s.monsters[0].y = river.y + 5;
-      s.towns[3].x = 1900; s.towns[3].y = 800;
+      s.towns[3].x = 4800; s.towns[3].y = 4500;
       // stack several nodes/monsters on one spot
       for (let i = 1; i < 5; i++) { s.nodes[i].x = 600; s.nodes[i].y = 1300; }
       s.monsters[1].x = 610; s.monsters[1].y = 1310;
@@ -115,19 +116,12 @@ describe('world map placement', () => {
   it('uses the documented spacing thresholds', () => {
     expect(MAP_SPACING).toEqual({ castleCastle: 290, castleOther: 210, otherOther: 125 });
   });
-  it('rock and tree masks cover boulders and dense trees but leave open meadow', () => {
-    // a boulder field in the lower meadow, and pine forest along the left edge
-    let rock = 0, tree = 0, open = 0, n = 0;
-    for (let y = 0; y < 1800; y += 20) for (let x = 0; x < 2400; x += 20) {
-      const f = terrainAt(x, y);
-      n++;
-      if (f & TERRAIN_ROCK) rock++;
-      if (f & TERRAIN_TREE) tree++;
-      if (f === 0) open++;
-    }
-    expect(rock).toBeGreaterThan(0);
-    expect(tree).toBeGreaterThan(0);
-    expect(open / n).toBeGreaterThan(0.3);
+  it('barrier corridors block mountain, forest and wall seams but leave zone interiors open', () => {
+    expect(terrainAt(2400, 400) & TERRAIN_ROCK).toBeTruthy();   // Frostmarch ↔ Northvale mountains
+    expect(terrainAt(2400, 4500) & TERRAIN_TREE).toBeTruthy();  // Southreach ↔ Dawnwood forest
+    expect(terrainAt(3600, 1800) & TERRAIN_ROCK).toBeTruthy();  // regal wall
+    expect(terrainAt(1200, 900)).toBe(0);
+    expect(terrainAt(3600, 2700)).toBe(0);
   });
 
   it('moves a grain farm off a boulder, a monster out of the trees and a node out of the river in an old save', () => {
@@ -135,12 +129,12 @@ describe('world map placement', () => {
       const s = newGame(T0, seed);
       const farm = s.nodes.find((n) => n.kind === 'food') ?? s.nodes[0];
       farm.kind = 'food';
-      farm.x = 740; farm.y = 280;
+      farm.x = 2400; farm.y = 400;
       expect(terrainAt(farm.x, farm.y) & TERRAIN_ROCK).toBeTruthy();
-      s.monsters[0].x = 320; s.monsters[0].y = 260;
+      s.monsters[0].x = 2400; s.monsters[0].y = 4500;
       expect(terrainAt(s.monsters[0].x, s.monsters[0].y) & TERRAIN_TREE).toBeTruthy();
-      s.nodes[s.nodes.length - 1].x = 1000; s.nodes[s.nodes.length - 1].y = 300;
-      expect(isWaterAt(1000, 300)).toBe(true);
+      s.nodes[s.nodes.length - 1].x = 1200; s.nodes[s.nodes.length - 1].y = 1800;
+      expect(isWaterAt(1200, 1800)).toBe(true);
       const st = memStorage();
       saveGame(st, s);
       const loaded = loadGame(st, T0 + MIN).state;

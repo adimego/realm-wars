@@ -292,16 +292,9 @@ function terrainCandidates(kind: MapPlaceKind): { x: number; y: number }[] {
         if (!footprintOnBlocked(x, y, kind)) pts.push({ x, y });
       }
     } else {
-      // Every zone repeats the painted tile (mirrored), so test one tile and mirror it into the 3x3 kingdom.
-      const tile: { x: number; y: number }[] = [];
-      for (let y = edge; y <= ZONE_H - edge; y += 20) for (let x = edge; x <= ZONE_W - edge; x += 20) {
-        if (!footprintOnBlocked(x, y, kind)) tile.push({ x, y });
-      }
-      for (let gy = 0; gy < 3; gy++) for (let gx = 0; gx < 3; gx++) for (const p of tile) {
-        const x = gx * ZONE_W + (gx % 2 === 1 ? ZONE_W - p.x : p.x);
-        const y = gy * ZONE_H + (gy % 2 === 1 ? ZONE_H - p.y : p.y);
-        if (x < edge || y < edge || x > MAP_W - edge || y > MAP_H - edge) continue;
-        pts.push({ x, y });
+      // Scan the whole kingdom: barrier corridors and the regal walls differ from zone to zone.
+      for (let y = edge; y <= MAP_H - edge; y += 20) for (let x = edge; x <= MAP_W - edge; x += 20) {
+        if (!footprintOnBlocked(x, y, kind)) pts.push({ x, y });
       }
     }
     cache[kind] = pts;

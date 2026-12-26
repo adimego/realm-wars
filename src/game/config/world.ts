@@ -10,24 +10,6 @@ export const ZONE_H = 1800;
 export const MAP_W = ZONE_W * 3;
 export const MAP_H = ZONE_H * 3;
 
-/**
- * Map a kingdom point into the painted ground tile of its zone. Neighbouring zones mirror the
- * ground image, so the terrain (and the river) continues seamlessly across every zone border.
- */
-export function zoneLocal(x: number, y: number): { x: number; y: number } {
-  const gx = Math.max(0, Math.min(2, Math.floor(x / ZONE_W)));
-  const gy = Math.max(0, Math.min(2, Math.floor(y / ZONE_H)));
-  let lx = x - gx * ZONE_W, ly = y - gy * ZONE_H;
-  if (gx % 2 === 1) lx = ZONE_W - lx;
-  if (gy % 2 === 1) ly = ZONE_H - ly;
-  return { x: lx, y: ly };
-}
-/** Terrain cell (of the painted 120x90 tile) under a kingdom point. */
-function localCell(x: number, y: number): { i: number; j: number } {
-  const l = zoneLocal(x, y);
-  return { i: Math.floor(l.x / CELL_W), j: Math.floor(l.y / CELL_H) };
-}
-
 export const SIEGE = {
   /** Minimum siege weight (ram 1, catapult 2, commander hero 4). */
   minWeight: 3,
@@ -133,176 +115,122 @@ export const WOUNDED_SHARE = 0.65;
 export const DEFENDER_WOUNDED_SHARE = 0.5;
 
 
-// ---------- World map placement: river exclusion + spacing ----------
-/**
- * River exclusion zone, derived offline from public/assets/map/ground.webp (1536x1152).
- * Turquoise river pixels were detected by colour, the rocky riverbanks were added
- * (grey rock pixels within ~45 image px of the water), then a ~40 map-px safety
- * buffer was applied. The result is rasterised onto a 120x90 grid (20x20 map px
- * per cell); a cell is blocked if any of it touches the buffered river/bank.
- * Stored as base64 of row-major, MSB-first packed bits. No runtime image decoding.
- */
-export const WATER_GRID_W = 120;
-export const WATER_GRID_H = 90;
-const CELL_W = ZONE_W / WATER_GRID_W, CELL_H = ZONE_H / WATER_GRID_H;
-const WATER_BITS_B64 =
-  'AA////wAAAAAAAAAAAAAAA////wAAAAAAAAAAAAAAAf///8AAAAAAAAAAAAAAAf///8AAAAAAAAAAAAAAAf////wAAAAAAAAAAAAAAP////4AAAAAAAAAAAAAAAP///4AAAAAAAAAAAAAAAH////AAAAAAAAAAAAAAAA////4AAAAAAAAAAAAAAAH///+AAAAAAAAAAAAAAAA////AAAAAAAAAAAAAAAA////+AAAAAAAAAAAAAAAf////wAAAAAAAAAAAAAAH////wAAAAAAAAAAAAAAD////8AAAAAAAAAAAAAAA////+AAAAAAAAAAAAAAAH///+AAAAAAAAAAAAAAAD////+AAAAAAAAAAAAAAA/////AAAAAAAAAAAAAAAf////wAAAAAAAAAAAAAAD////wAAAAAAAAAAAAAAAf///4AAAAAAAAAAAAAAAP////AAAAAAAAAAAAAAAP////gAAAAAAAAAAAAAAH////gAAAAAAAAAAAAAAH////gAAAAAAAAAAAAAAB////wAAAAAAAAAAAAAAA////4AAAAAAAAAAAAAAAf///+AAAAAAAAAAAAAAAf////4AAAAAAAAAAAAAAP////4AAAAAAAAAAAAAAB////8AAAAAAAAAAAAAAA/////AAAAAAAAAAAAAAAf////+AAAAAAAAAAAAAAH////+AAAAAAAAAAAAAAH/////gAAAAAAAAAAAAAB/////+AAAAAAAAAAAAAB//////+AAAAAAAAAAAAAf//////AAAAAAAAAAAAAP///////gAAAAAAAAAAAH///////4AAAAAAAAAAAAf///////AAAAAAAAAAAAf///////AAAAAAAAAAAAD///////AAAAAAAAAAAAAB//////AAAAAAAAAAAAAB//////AAAAAAAAAAAAAAD/////AAAAAAAAAAAAAAAP////AAAAAAAAAAAAAAAD////AAAAAAAAAAAAAAAA////AAAAAAAAAAAAAAAAH///AAAAAAAAAAAAAAAAD///AAAAAAAAAAAAAAAAAD//AAAAAAAAAAAAAAAAAA//AAAAAAAAAAAAAAAAAAP/AAAAAAAAAAAAAAAAAAD/AAAAAAAAAAAAAAAAAAB/AAAAAAAAAAAAAAAAAAB8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
-
-let waterCells: Uint8Array | null = null;
-function waterGrid(): Uint8Array {
-  if (waterCells) return waterCells;
-  const bin = atob(WATER_BITS_B64);
-  const cells = new Uint8Array(WATER_GRID_W * WATER_GRID_H);
-  for (let i = 0; i < cells.length; i++) cells[i] = (bin.charCodeAt(i >> 3) >> (7 - (i & 7))) & 1;
-  waterCells = cells;
-  return cells;
-}
-
-function cellBlocked(cx: number, cy: number): boolean {
-  if (cx < 0 || cy < 0 || cx >= WATER_GRID_W || cy >= WATER_GRID_H) return false;
-  return waterGrid()[cy * WATER_GRID_W + cx] === 1;
-}
-
-/** True if map point (x, y) lies in the river / riverbank exclusion zone (optionally expanded by extraMargin map px). */
-export function isWaterAt(x: number, y: number, extraMargin = 0): boolean {
-  const cw = CELL_W, ch = CELL_H;
-  if (extraMargin <= 0) { const c = localCell(x, y); return cellBlocked(c.i, c.j); }
-  const i0 = Math.floor((x - extraMargin) / cw), i1 = Math.floor((x + extraMargin) / cw);
-  const j0 = Math.floor((y - extraMargin) / ch), j1 = Math.floor((y + extraMargin) / ch);
-  for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
-    const c = localCell((i + 0.5) * cw, (j + 0.5) * ch);
-    if (!cellBlocked(c.i, c.j)) continue;
-    // distance from point to this cell's rectangle
-    const dx = Math.max(i * cw - x, 0, x - (i + 1) * cw);
-    const dy = Math.max(j * ch - y, 0, y - (j + 1) * ch);
-    if (dx * dx + dy * dy <= extraMargin * extraMargin) return true;
-  }
-  return false;
-}
-
-/** Terrain flags stored per 20x20 map-px cell. */
+// ---------- Natural land barriers and the regal walls of the Promised Land ----------
 export const TERRAIN_WATER = 1;
 export const TERRAIN_ROCK = 2;
 export const TERRAIN_TREE = 4;
 
-/*
- * Natural landscape obstacles, derived offline from public/assets/map/ground.webp.
- * Rocks: grey / desaturated stone pixels (S < 105, not river water), opened/closed and
- * kept only as connected clusters of >= 60 image px, so big boulders and medium rock
- * clusters are caught while tiny pebbles and flowers are not.
- * Trees: dark evergreen foliage seeds (V < 70) grown into darker or textured green
- * canopy, covering pine silhouettes, leafy groves and the shaded forest floor.
- * Both are padded by ~18 map px, then rasterised onto the same 120x90 grid as the river.
+export type BarrierType = 'mountain' | 'river' | 'forest' | 'wall';
+
+interface SeamSeg { orient: 'v' | 'h'; fixed: number; a: number; b: number; type: BarrierType }
+
+/**
+ * Zone seams of the 3x3 kingdom. Outer-zone seams are natural barriers; every seam touching
+ * the Promised Land (x 2400..4800, y 1800..3600) is part of its regal walls.
  */
-const ROCK_BITS_B64 =
-  'AP/5/4AAAAAOAAAAAAAAAP/9/8AAAAAeAAAAAAAAAAD8P/gAAAAeAAAAAAAAAAD/n/8AAAAeAAAAAAAAAAD/5//AAAAAAAAAAAAAAAAH/f/8AHAAAAAAAAA/eAAD/4/+APgAAAAAAA5//AAA/8P+APgAAAAAAB7//gAAB8H/YfgAAAAAAB///gAAA/H/8/AAAAAAAAH//gAAAfD/+8AAAAAAAAf//gAAAP8/+8AAAAAAAAf//gAAAH+f//AAAAAAAAf/OAAAAD+P//gAAAAAAAf/AAAAAA+9//gAAAAAAAAAAAAAAAA/D/8AAAAAAAAAAAAAAAA/w//8AAAAAAAAAAAAAAAf4f/+AAAAAAAAAAAAAAAP+P//gAAAAAAAAAAAAAAB/j//wAAAAAAAOAAAAAAAfx//wAAAAAAAfAAAAAAAP4f/wAAAAAAA/AAAAAAAH4f/4AAAAAAA+AAAAAAAD8H//AAAAAAA4AAAAAAAD+Af/AAAAAAAwAAAAAAAB+AP/AAAAAAADgAAAAAAA/AH//gAAAAAPwAAAAAAAf4B//gAAAAAPwAAAAAAAP+A//AAAAAAf4AAAAAAAH/AP/8AAAAA/8AAAAAAAA/wD/8AAAAA//AAAAAAAAf4B/8AAAAP//gAAAAAAAP4A/8AAAA///gAAAAAAAH4A/+8AAA///gAAAAAAAD8AP/8AAB/48AAAAAAAAA/AH/+AAP/AAAAAAAAAAA/wD//AHf/AAAAAAAAAAAf6D///n//AAAAAAAAAAAH/j//////AAAAAAAAAAAH/gH/////AAAAAAAAAAAAfwB/////AAAAAAAAAAAAPwA/////AAAAAAAAAAAADw+AP///AAAAAAAAAAAAAA+eg///AAAAAAAAAAAAAA+f4D//AAAAAAAAAAAAAAEf5+3/AAAAAAAAAAAAAAAP/+H/AAAAAAAAAAAAAAAB3/D/AAAAAAAAAAAAAAAAH/AHAAAAAAAAAAAAAAAAH/MHAAAAAAAAAAAAAAAAD/fgAAAAAAAAAAAAAAAAAAfwAAAAAAAAAAAAAAAAAAfwAAAAAeAAAAAAAAAAAAHwAAAAA+AAAAAAAAAAAAAAAAAAA/8AAAAAAAAAAAAAAAAAA/+AAAAAAAAAAAAAAAAAAd+AADgAAAAAAAAAAAAAAB+AAfwAAAAAAAAAAAAAAA8AA/wAAAAHgAAAAAAAA4AAA/wAAAAP8AAAAAAAB+AAA/wAAAAP+AAAAAAAB+AAAbwAAAAP+AAAAAAAD/AAADwAAAAP+AAAAAAAD/gAAAAAAAAP+AAAAAAAB/gAAAAAAAAP8AAAAAAAA/gAAAAAAAfHAAAAAAAAA/gAAAAAAB/gAAAAAAAAAAAAADgAAB/gAAAAAAAAAAAAADwAAB/gAAAAAAAHAAcAADwAeA/gAAAAAAAPwA8AADgA/AfAAAAAAAB/wA9wAHwA/AAAAAAAAAD/wAfwAPwA+A8AAAAAAAD/4ADwAPwAMH+AAAAAAAB/4ADwAPwAAP+AAAAAAAAf4AAAAHAAAP+AAAAAAAAAA8AAAAAAAO8AAAAAAAAAB8AAAAYAAfYAAAAAAAAAB8AAAA8AAfAAAAAAAAAAB4AAAA8AAfAAAAAAAAAHgAADgA8AAOHwAAAAAAAPwAADgA8AAAPwAAAAAAA/4AADgAAAOAf4AAAAAAB/8AADgAAAeAf4AHgAAAB/8AAAAAAAeAf4APwAAAB/8AwAAAAAeAf4AP4AAAA/8B4AAAAAfAOAAf8AAAAHAB4AAAAAfAAAA/8AAAAAAB4AAAAAfAAAA/8A';
-const TREE_BITS_B64 =
-  'H//gAf8H//wAAAAP///A///vAf8H//wfAAAf///g////Af8H//4/AAAf///g////gP4H//4/AAAf///w////gP4P//8eAAAP///4////33x///8AAAAP///8/////5B///8AAAAD///+///3/4B///4AAAAAH//////wP+B////AAAAAH//////4D/A////AAAAAB//////4B/g////AAAAAAP/////8A/n////wAAAAAH/////8A//////4AAAAAA/////4Af/3///4AAAAAAf////4AP/9///wAAAAAAf////wAD/+H//4AAAAAAA///8AAAH/Af+8DAAAAAA///8AAAB/8P++HwAAAAA///8AAAA/+P8/34AAAAA///4AAAAD+B9/38AAAAA/f/gAAAAB/h//z+AAAAAff+AAAAAA/4H/w/AAAHf/f4AAAAAA/4H/+/AAAf/jfgAAAAAAf8H//+AAAf/wOAAAAAAAP8Af/4AAA//wAAAAAAAAD+AD/wAAA//4DwAAAADgD/gA//gAA//4D4AAAAH/D/4A//gAB//474AAAAH/B/+Af/wAB////8AAAAP/D/+AB/8AB////8AAAAH/Pn/gB/+AB////+AAAAH/Pg/4A//AA/////gAAAHwPAf4Af/gA/////4AAABgAAf4Af/+c/////7wDwAAAD/8Ad//8H//////HwAAAH/+AA//9////////wAAAH//gB///////////wAAAH//8B///////////wAAADj//B//////////+AAAAAH//gP//////////wAAAAH7//g//////////4DAAAH4//wf/////////4HgAAHwP//gf////////+HwAAAAAf/+CP////////HwAAAAAH//8D////////DgAAAAAA//+A////////wAAAAAAAH//uD///////4AAAAAAAB///D///////8AAAAAAAAf//wH///v//+AAAAcAAAB//48//4AP//AAAAeAAAAP/+8//4AH//AAAA+AAAAB//+//wAH/+AAAA+AAAAAP////gAf/8AAAAAAAAAH/////ngf/wAAAAAAAAA//////3gf/+AAAAAAAAA///////gf//AAAAAAAAA///////gA//AABwAAAA4///////ng//g4PwAAAB8///////vgB/48P4AAAB////////vgA/88/4AAAD/////////gO/+8/wAAAD/////////8+H+A/4A+AD///////////B8AP4A/wH///////////g4AHgA/4H///////////wAAAAAf4H///////////4AAAAAD4P///////////4AAAAAD5v///////////4AAAAAAD////////////gAAAAAAD///////////+AAAAAAOD///////////+AAAAAAPD//////f////+AAABwA/gf//////////+AAAb4A/gf//////////+AAA/4A/H///////////+AAB/4AYP///////////8AAB/4AAP/f/////////+AAA/wAAP/B////////8/AAAAAAAH8A///////8A/AAAA+AAfYA////////A+AAAB+AAfAB////////AQAAAB+AAfAx////////wAAAAA+AAAB5////////4AAAAAAAAAD/////////8AAAAAAAAAH/////////+AAAAAAAAAf//////////AAAAAAAHAf//////////AAAAAAAPgf8////////+AAAAAAAfgAA////////8AAAAAAAfgAAf7//';
+const SEAMS: SeamSeg[] = [
+  { orient: 'v', fixed: ZONE_W, a: 0, b: ZONE_H, type: 'mountain' },              // Frostmarch | Northvale
+  { orient: 'v', fixed: ZONE_W, a: ZONE_H, b: ZONE_H * 2, type: 'wall' },         // Westmere | Promised Land
+  { orient: 'v', fixed: ZONE_W, a: ZONE_H * 2, b: ZONE_H * 3, type: 'forest' },   // Dawnwood | Southreach
+  { orient: 'v', fixed: ZONE_W * 2, a: 0, b: ZONE_H, type: 'mountain' },          // Northvale | Suncrest
+  { orient: 'v', fixed: ZONE_W * 2, a: ZONE_H, b: ZONE_H * 2, type: 'wall' },     // Promised Land | Eastwatch
+  { orient: 'v', fixed: ZONE_W * 2, a: ZONE_H * 2, b: ZONE_H * 3, type: 'river' },// Southreach | Emberfall
+  { orient: 'h', fixed: ZONE_H, a: 0, b: ZONE_W, type: 'river' },                 // Frostmarch | Westmere
+  { orient: 'h', fixed: ZONE_H, a: ZONE_W, b: ZONE_W * 2, type: 'wall' },         // Northvale | Promised Land
+  { orient: 'h', fixed: ZONE_H, a: ZONE_W * 2, b: ZONE_W * 3, type: 'river' },    // Suncrest | Eastwatch
+  { orient: 'h', fixed: ZONE_H * 2, a: 0, b: ZONE_W, type: 'forest' },            // Westmere | Dawnwood
+  { orient: 'h', fixed: ZONE_H * 2, a: ZONE_W, b: ZONE_W * 2, type: 'wall' },     // Promised Land | Southreach
+  { orient: 'h', fixed: ZONE_H * 2, a: ZONE_W * 2, b: ZONE_W * 3, type: 'mountain' }, // Eastwatch | Emberfall
+];
 
-function decodeBits(b64: string): Uint8Array {
-  const bin = atob(b64);
-  const cells = new Uint8Array(WATER_GRID_W * WATER_GRID_H);
-  for (let i = 0; i < cells.length; i++) cells[i] = (bin.charCodeAt(i >> 3) >> (7 - (i & 7))) & 1;
-  return cells;
+/** Half-width (map px) of the impassable corridor of each barrier, covering its painted meander. */
+export const BARRIER_HALF_WIDTH: Record<BarrierType, number> = { mountain: 200, river: 150, forest: 210, wall: 95 };
+
+function segDist(seg: SeamSeg, x: number, y: number): number {
+  if (seg.orient === 'v') {
+    const cy = Math.max(seg.a, Math.min(seg.b, y));
+    return Math.hypot(x - seg.fixed, y - cy);
+  }
+  const cx = Math.max(seg.a, Math.min(seg.b, x));
+  return Math.hypot(x - cx, y - seg.fixed);
 }
 
-let rockCells: Uint8Array | null = null;
-let treeCells: Uint8Array | null = null;
-function rockGrid(): Uint8Array {
-  if (!rockCells) rockCells = decodeBits(ROCK_BITS_B64);
-  return rockCells;
-}
-function treeGrid(): Uint8Array {
-  if (!treeCells) treeCells = decodeBits(TREE_BITS_B64);
-  return treeCells;
-}
-
-function cellFlags(cx: number, cy: number): number {
-  if (cx < 0 || cy < 0 || cx >= WATER_GRID_W || cy >= WATER_GRID_H) return 0;
-  const i = cy * WATER_GRID_W + cx;
-  return (waterGrid()[i] ? TERRAIN_WATER : 0) | (rockGrid()[i] ? TERRAIN_ROCK : 0) | (treeGrid()[i] ? TERRAIN_TREE : 0);
+/** Barrier type of the corridor under (x, y), or null on open ground. */
+export function barrierAt(x: number, y: number, extra = 0): BarrierType | null {
+  let best: BarrierType | null = null, bd = Infinity;
+  for (const seg of SEAMS) {
+    const d = segDist(seg, x, y);
+    if (d <= BARRIER_HALF_WIDTH[seg.type] + extra && d < bd) { bd = d; best = seg.type; }
+  }
+  return best;
 }
 
-/** Bitflags (TERRAIN_WATER | TERRAIN_ROCK | TERRAIN_TREE) of the terrain cell under map point (x, y). */
+/** True if (x, y) lies inside a natural barrier corridor or on the regal walls. */
+export function inBarrierCorridor(x: number, y: number, extra = 0): boolean {
+  return barrierAt(x, y, extra) !== null;
+}
+
+/** Terrain flags kept for older callers: water marks river barriers, rock mountain barriers and walls, trees forest barriers. */
 export function terrainAt(x: number, y: number): number {
-  const c = localCell(x, y);
-  return cellFlags(c.i, c.j);
+  const b = barrierAt(x, y);
+  if (b === 'river') return TERRAIN_WATER;
+  if (b === 'forest') return TERRAIN_TREE;
+  if (b === 'mountain' || b === 'wall') return TERRAIN_ROCK;
+  return 0;
 }
 
-/** True if map point (x, y) is on the river, a boulder/rock cluster, or a tree/forest. */
 export function isBlockedAt(x: number, y: number): boolean {
-  return terrainAt(x, y) !== 0;
+  return inBarrierCorridor(x, y);
+}
+
+/** True if map point (x, y) lies in a river barrier (optionally expanded by extraMargin map px). */
+export function isWaterAt(x: number, y: number, extraMargin = 0): boolean {
+  return barrierAt(x, y, extraMargin) === 'river';
 }
 
 export type MapPlaceKind = 'castle' | 'other';
 
-/**
- * Rendered footprint of each map object relative to its anchor point (x, y),
- * in map px, sized for the largest level (castle Lv 25, node tier 5, boss).
- * Sprites are anchored at 78% of their height, so tall castles reach far upward.
- */
 export const MAP_FOOTPRINT: Record<MapPlaceKind, { halfW: number; up: number; down: number }> = {
   castle: { halfW: 100, up: 222, down: 64 },
   other: { halfW: 62, up: 80, down: 36 },
 };
 
-/**
- * Ground footprint: the part of the sprite that actually sits on the terrain
- * (base plus the lower body that would cover a boulder or tree trunk).
- * Smaller than the full sprite box, which reaches far upward for tall castles.
- */
 export const MAP_GROUND_FOOTPRINT: Record<MapPlaceKind, { halfW: number; up: number; down: number }> = {
   castle: { halfW: 100, up: 72, down: 56 },
   other: { halfW: 58, up: 40, down: 30 },
 };
 
-
-/** Fold a painted-tile coordinate that runs past a tile edge back into the tile (mirrored neighbours). */
-function foldTile(v: number, size: number): number {
-  const period = size * 2;
-  let m = v % period;
-  if (m < 0) m += period;
-  if (m >= size) m = period - m - 1e-6;
-  return m;
-}
-
-/**
- * Terrain flags under the rectangle of a footprint, evaluated in the painted tile's own coordinates
- * around the anchor, so mirrored zones test exactly the same cells as the original map.
- */
-function footprintFlags(x: number, y: number, f: { halfW: number; up: number; down: number }, test: (i: number, j: number) => boolean): boolean {
-  const l = zoneLocal(x, y);
-  const i0 = Math.floor((l.x - f.halfW) / CELL_W), i1 = Math.floor((l.x + f.halfW) / CELL_W);
-  const j0 = Math.floor((l.y - f.up) / CELL_H), j1 = Math.floor((l.y + f.down) / CELL_H);
-  for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
-    const li = Math.floor(foldTile((i + 0.5) * CELL_W, ZONE_W) / CELL_W);
-    const lj = Math.floor(foldTile((j + 0.5) * CELL_H, ZONE_H) / CELL_H);
-    if (test(li, lj)) return true;
+function footprintHitsBarrier(x: number, y: number, f: { halfW: number; up: number; down: number }, onlyRiver = false): boolean {
+  const reach = Math.max(f.halfW, f.up, f.down);
+  for (const seg of SEAMS) {
+    if (onlyRiver && seg.type !== 'river') continue;
+    const hw = BARRIER_HALF_WIDTH[seg.type];
+    // quick reject
+    if (segDist(seg, x, y) > hw + reach + 40) continue;
+    // sample the footprint rectangle densely enough that a corridor cannot slip between samples
+    for (let yy = y - f.up; yy <= y + f.down + 0.1; yy += 16) {
+      for (let xx = x - f.halfW; xx <= x + f.halfW + 0.1; xx += 16) {
+        if (segDist(seg, xx, yy) <= hw) return true;
+      }
+    }
+    // include the far edges exactly
+    for (const yy of [y - f.up, y + f.down]) for (let xx = x - f.halfW; xx <= x + f.halfW + 0.1; xx += 16) {
+      if (segDist(seg, xx, yy) <= hw) return true;
+    }
   }
   return false;
 }
 
-function rectHits(x: number, y: number, f: { halfW: number; up: number; down: number }, mask: number): boolean {
-  return footprintFlags(x, y, f, (i, j) => (cellFlags(i, j) & mask) !== 0);
-}
-
-/**
- * True if the entity placed at (x, y) overlaps blocked terrain.
- * The river uses the full rendered sprite box (tall sprites must not cover the water).
- * Rocks and trees use the ground footprint, so a farm or castle cannot sit on a boulder
- * or tree even when its anchor point is on grass beside it.
- */
+/** True if the entity placed at (x, y) overlaps a natural barrier corridor or the regal walls. */
 export function footprintOnBlocked(x: number, y: number, kind: MapPlaceKind): boolean {
-  if (footprintInWater(x, y, kind)) return true;
-  const rockTree = TERRAIN_ROCK | TERRAIN_TREE;
-  if (terrainAt(x, y) & rockTree) return true;
-  return rectHits(x, y, MAP_GROUND_FOOTPRINT[kind], rockTree);
+  if (inBarrierCorridor(x, y)) return true;
+  return footprintHitsBarrier(x, y, MAP_FOOTPRINT[kind]) || footprintHitsBarrier(x, y, MAP_GROUND_FOOTPRINT[kind]);
 }
 
-/** True if the sprite drawn at (x, y) would overlap the river exclusion zone. */
+/** True if the sprite drawn at (x, y) would overlap a river barrier. */
 export function footprintInWater(x: number, y: number, kind: MapPlaceKind): boolean {
   if (isWaterAt(x, y)) return true;
-  return footprintFlags(x, y, MAP_FOOTPRINT[kind], (i, j) => cellBlocked(i, j));
+  return footprintHitsBarrier(x, y, MAP_FOOTPRINT[kind], true);
 }
 
 /** Minimum centre-to-centre distance (map px) between map entities. */
