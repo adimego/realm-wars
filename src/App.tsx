@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import './index.css';
 import { loadGame, saveGame, clearSave } from './game/save/save';
 import {
@@ -27,18 +27,19 @@ import { BUILDINGS, BUILDING_IDS, type BuildingId } from './game/config/building
 import { UNITS, UNIT_IDS, UNIT_CLASS_NAMES, unitsOfClass, type UnitId, type UnitClass } from './game/config/units';
 import { HEROES, RESEARCH, RESEARCH_BRANCHES, researchInBranch, heroXpForLevel, type HeroId, type ResearchId, type ResearchBranch } from './game/config/heroes';
 import { researchCarryMult, rlvl } from './game/config/research';
-import { NODE_NAMES, SIEGE, MARCH, MAP_W, MAP_H, MONSTER_BY_KIND, MONSTER_TIER_NAMES, tierForLevel } from './game/config/world';
+import { NODE_NAMES, SIEGE, MARCH, MONSTER_BY_KIND, MONSTER_TIER_NAMES, tierForLevel } from './game/config/world';
 import { HeroSkills, HeroGearSlots, GearBag, HeroPowerLine } from './ui/HeroGear';
 import { botHeroOf, botHeroSummary, cityHeroBonus } from './game/sim/engine';
-import { asset, RES_ICON, CREDITS, NODE_ART, LANDMARK_ART, monsterArt, castleTierArt, marchArt } from './ui/assets';
+import { asset, RES_ICON, CREDITS, NODE_ART, LANDMARK_ART, monsterArt, castleTierArt } from './ui/assets';
 import { fmt, dur, clock } from './ui/format';
 import { BattleBreakdown, reportHasDetail } from './ui/BattleReport';
 import { castleVisualTier, nextCastleTier } from './game/sim/castleTier';
 import { installAudioUnlock, isSfxEnabled, toggleSfx, onSfxChange, playClick, playCoin, playBuild, playHorn, playVictory, playDefeat } from './ui/sfx';
 import { AllianceEmbassy, CastleDiplomacy, RallyLauncher, AllyAidStatus, RequestReinforcementsButton, RallyCards, AllianceAlertsList, type FocusMap } from './ui/Alliance';
 import { isAlly, landmarkHeldByAlly, allianceTag, noteTrade } from './game/sim/alliances';
-import { ZoneGround, MapStrongholds, KingdomOverview, PalaceEventHud, PalaceEventPanel, StrongholdPanel, GateBlockNotice, PalacePreviewSettings, inCull, type CullRect } from './ui/Kingdom';
-import { grandPalace, palaceLockReason, palaceStatus } from './game/sim/engine';
+import { PixiWorldMap, type PixiWorldMapHandle } from './ui/PixiWorldMap';
+import { KingdomOverview, PalaceEventHud, PalaceEventPanel, StrongholdPanel, GateBlockNotice, PalacePreviewSettings } from './ui/Kingdom';
+import { palaceLockReason } from './game/sim/engine';
 
 type Screen = 'city' | 'map' | 'heroes' | 'quests' | 'reports';
 type Panel =
@@ -415,7 +416,7 @@ const CITY_POS: Record<BuildingId, { x: number; y: number }> = {
   farm: { x: 19, y: 85 }, lumber: { x: 75, y: 84 },
   barracks: { x: 15, y: 56 }, hospital: { x: 83, y: 56.5 }, walls: { x: 50, y: 79.5 },
   heroMonument: { x: 50, y: 52 },
-  warehouse: { x: 35, y: 47 }, embassy: { x: 59.2, y: 35.2 }, tavern: { x: 73, y: 47 },
+  warehouse: { x: 35, y: 47 }, embassy: { x: 37, y: 29 }, tavern: { x: 73, y: 47 },
   siegeWorkshop: { x: 38.5, y: 58.5 }, smithy: { x: 25.5, y: 64 }, marketplace: { x: 64, y: 61.5 },
   watchtower: { x: 35, y: 77 },
 };
@@ -1050,280 +1051,18 @@ function RealmPanel({ s, now, act }: { s: GameState; now: number; act: Act }) {
 type MapTargetType = 'node' | 'monster' | 'town' | 'landmark' | 'gate' | 'tower';
 type OpenTarget = (id: string, type: MapTargetType) => void;
 
-/**
- * The simulation mutates GameState in place, so memo comparisons can't rely on object identity.
- * Each static layer compares a cheap signature of everything it draws instead, which lets the
- * 500 ms game tick skip re-rendering map objects that haven't changed.
- */
-const MapNodes = memo(function MapNodes({ s, highlightId, open, cull }: { s: GameState; highlightId?: string | null; open: OpenTarget; cull: CullRect | null }) {
-  return (
-    <>
-      {s.nodes.filter((n) => n.respawnAt === null && inCull(cull, n.x, n.y)).map((n) => {
-        const w = 62 + n.tier * 9;
-        return (
-          <button key={n.id} className={'map-obj node' + (highlightId === n.id ? ' tutorial-target' : '')} style={{ left: n.x, top: n.y, zIndex: 100 + Math.round(n.y) }} onClick={() => open(n.id, 'node')} aria-label={NODE_NAMES[n.kind] + ' level ' + n.tier}>
-            <img src={asset(NODE_ART[n.kind])} alt="" style={{ width: w }} draggable={false} decoding="async" />
-            <span className={'tag tier-' + n.kind}>{n.tier}{n.gathererMarchId ? ' ⛏' : ''}</span>
-          </button>
-        );
-      })}
-    </>
-  );
-}, (a, b) => a.open === b.open && a.cull === b.cull && nodesSig(a.s, a.highlightId) === nodesSig(b.s, b.highlightId));
-
-function nodesSig(s: GameState, highlightId?: string | null) {
-  let out = highlightId ?? '';
-  for (const n of s.nodes) if (n.respawnAt === null) out += '+' + n.id + ',' + n.kind + ',' + n.tier + ',' + n.x + ',' + n.y + ',' + (n.gathererMarchId ? 1 : 0);
-  return out;
-}
-
-const MapMonsters = memo(function MapMonsters({ s, highlightId, open, cull }: { s: GameState; highlightId?: string | null; open: OpenTarget; cull: CullRect | null }) {
-  return (
-    <>
-      {s.monsters.filter((m) => m.alive && inCull(cull, m.x, m.y)).map((m) => (
-        <button key={m.id} className={'map-obj monster' + (m.boss ? ' boss' : '') + (highlightId === m.id ? ' tutorial-target' : '')} style={{ left: m.x, top: m.y, zIndex: 100 + Math.round(m.y) }} onClick={() => open(m.id, 'monster')} aria-label={m.name + ' level ' + m.level}>
-          <img src={asset(monsterArt(m))} alt="" style={{ width: m.boss ? 124 : Math.round(44 + m.level * 4.2) }} draggable={false} decoding="async" />
-          <span className={'tag' + (m.boss ? ' boss' : ' mon')}>{m.boss ? '👑 ' : ''}{m.level}</span>
-        </button>
-      ))}
-    </>
-  );
-}, (a, b) => a.open === b.open && a.cull === b.cull && monstersSig(a.s, a.highlightId) === monstersSig(b.s, b.highlightId));
-
-function monstersSig(s: GameState, highlightId?: string | null) {
-  let out = highlightId ?? '';
-  for (const m of s.monsters) if (m.alive) out += '+' + m.id + ',' + m.kind + ',' + (m.art ?? '') + ',' + (m.boss ? 1 : 0) + ',' + m.level + ',' + m.x + ',' + m.y + ',' + m.name;
-  return out;
-}
-
-const MapTowns = memo(function MapTowns({ s, open, cull }: { s: GameState; open: OpenTarget; cull: CullRect | null }) {
-  return (
-    <>
-      {s.towns.filter((t) => inCull(cull, t.x, t.y)).map((t) => {
-        const mine = t.owner === 'player';
-        const ally = !mine && isAlly(s, t.owner);
-        const tag = allianceTag(s);
-        return (
-          <button key={t.id} className={'map-obj ' + (mine ? 'mine' : ally ? 'ally' : 'rival') + (t.siegeId ? ' besieged' : '') + ' castle-tier-' + castleVisualTier(t.buildings.castle).tier} style={{ left: t.x, top: t.y, zIndex: 100 + Math.round(t.y) }} onClick={() => open(t.id, 'town')} aria-label={t.name + ', castle level ' + t.buildings.castle + (ally ? ', ally' : '')}>
-            {castleVisualTier(t.buildings.castle).tier >= 2 && <span className={'castle-halo castle-tier-' + castleVisualTier(t.buildings.castle).tier} aria-hidden="true" />}
-            <img src={asset(castleTierArt(t.buildings.castle))} alt="" style={{ width: 96 + t.buildings.castle * 4 }} draggable={false} decoding="async" />
-            <span className="tag">{mine ? (tag ? '[' + tag + '] ★ ' : '★ ') : ally && tag ? '[' + tag + '] 🤝 ' : ''}{t.buildings.castle}{t.siegeId ? ' 🔥' : ''}<CrestBadge level={t.buildings.castle} /></span>
-          </button>
-        );
-      })}
-    </>
-  );
-}, (a, b) => a.open === b.open && a.cull === b.cull && townsSig(a.s) === townsSig(b.s));
-
-function townsSig(s: GameState) {
-  let out = '';
-  for (const t of s.towns) out += '+' + t.id + ',' + t.owner + ',' + t.x + ',' + t.y + ',' + t.buildings.castle + ',' + (t.siegeId ? 1 : 0) + ',' + t.name + ',' + (isAlly(s, t.owner) ? 'A' : '');
-  out += '|' + (allianceTag(s) ?? '');
-  return out;
-}
-
-/** Painted landmark sprite on the World Map: shrines near castle scale, sanctums larger, the Citadel grandest. */
-const LANDMARK_MAP_W = { shrine: 88, sanctum: 108, citadel: 140 } as const;
-
-const MapLandmarks = memo(function MapLandmarks({ s, now, highlightId, open, cull }: { s: GameState; now: number; highlightId?: string | null; open: OpenTarget; cull: CullRect | null }) {
-  const phase = palaceStatus(s, now).phase;
-  return (
-    <>
-      {(s.landmarks ?? []).filter((lm) => inCull(cull, lm.x, lm.y, lm.id === 'lm_citadel' ? 760 : 260)).map((lm) => {
-        const def = landmarkDef(lm);
-        const ally = landmarkHeldByAlly(s, lm);
-        const own = lm.owner === null ? 'neutral' : lm.owner === 'player' ? 'mine' : ally ? 'ally' : 'rival';
-        const tag = allianceTag(s);
-        const holder = own === 'mine' ? 'You' : own === 'ally' ? (tag ? '[' + tag + '] ' : '') + 'Ally' : own === 'rival' ? 'Rival' : 'Neutral';
-        const palace = lm.id === 'lm_citadel';
-        const shielded = phase === 'locked' || phase === 'vanguard';
-        const siege = phase === 'siege' || phase === 'final';
-        return (
-          <button key={lm.id} className={'map-obj landmark lm-' + own + (palace ? ' lm-palace' + (shielded ? ' palace-shielded' : '') + (siege ? ' palace-siege' : '') : '') + (highlightId === lm.id ? ' tutorial-target' : '')} style={{ left: lm.x, top: lm.y, zIndex: 100 + Math.round(lm.y) }} onClick={() => open(lm.id, 'landmark')} aria-label={def.name + ', held by ' + holder}>
-            {palace && <span className="palace-shadow" aria-hidden="true" />}
-            {palace && <span className="palace-aura" aria-hidden="true" />}
-            <img className={'landmark-art lm-tier-' + def.tier} src={asset(LANDMARK_ART[lm.key])} alt="" style={palace ? undefined : { width: LANDMARK_MAP_W[def.tier] }} draggable={false} decoding="async" />
-            {palace && shielded && <span className="palace-shield-dome" aria-hidden="true" />}
-            {palace && siege && <span className="palace-siege-ring" aria-hidden="true" />}
-            <span className="tag landmark-tag"><b>{own === 'ally' ? '🤝 ' : ''}{def.icon} {def.name}</b><small>{holder} · {def.buffText}</small></span>
-          </button>
-        );
-      })}
-    </>
-  );
-}, (a, b) => a.open === b.open && a.cull === b.cull && palaceStatus(a.s, a.now).phase === palaceStatus(b.s, b.now).phase && landmarksSig(a.s, a.highlightId) === landmarksSig(b.s, b.highlightId));
-
-function landmarksSig(s: GameState, highlightId?: string | null) {
-  let out = highlightId ?? '';
-  for (const lm of s.landmarks ?? []) out += '+' + lm.id + ',' + lm.x + ',' + lm.y + ',' + (lm.owner ?? 'n') + (landmarkHeldByAlly(s, lm) ? 'A' : '');
-  out += '|' + (allianceTag(s) ?? '');
-  return out;
-}
-
-/** March routes and siege rings. Only re-rendered when a route, owner or phase changes. */
-const MapRoutes = memo(function MapRoutes({ s }: { s: GameState }) {
-  return (
-    <svg className="map-svg" width={MAP_W} height={MAP_H}>
-      {s.marches.map((m) => {
-        if (m.phase === 'gathering' || m.phase === 'besieging') return null;
-        const mine = m.owner === 'player';
-        const color = mine ? (m.phase === 'returning' ? '#8fd3ff' : '#ffd23a') : '#ff9a80';
-        return (
-          <g key={m.id}>
-            <line className="march-glow" x1={m.sx} y1={m.sy} x2={m.tx} y2={m.ty} stroke={color} strokeWidth={mine ? 12 : 8} strokeLinecap="round" opacity={0.35} />
-            <line className="march-line" x1={m.sx} y1={m.sy} x2={m.tx} y2={m.ty} stroke={color} strokeWidth={mine ? 9 : 6} strokeLinecap="round" opacity={0.98} />
-          </g>
-        );
-      })}
-      {s.sieges.map((g) => {
-        const t = s.towns.find((t) => t.id === g.targetTownId);
-        return t ? <circle key={g.id} cx={t.x} cy={t.y} r={78} fill="none" stroke="#ff5020" strokeWidth={6} strokeDasharray="12 8" opacity={0.9} /> : null;
-      })}
-    </svg>
-  );
-}, (a, b) => routesSig(a.s) === routesSig(b.s));
-
-function routesSig(s: GameState) {
-  let out = '';
-  for (const m of s.marches) { if (m.phase === 'gathering' || m.phase === 'besieging') continue; out += '+' + m.id + ',' + m.owner + ',' + m.phase + ',' + m.sx + ',' + m.sy + ',' + m.tx + ',' + m.ty; }
-  for (const g of s.sieges) { const t = s.towns.find((t) => t.id === g.targetTownId); out += '+s' + g.id + ',' + (t ? t.x + ',' + t.y : ''); }
-  return out;
-}
-
-type MapViewT = { x: number; y: number; z: number };
-const clampView = (v: MapViewT): MapViewT => ({ z: Math.max(0.35, Math.min(1.6, v.z)), x: Math.max(0, Math.min(MAP_W, v.x)), y: Math.max(0, Math.min(MAP_H, v.y)) });
-
 function MapView({ s, now, openTarget, act, highlightId, focusReq }: { s: GameState; now: number; openTarget: OpenTarget; act: Act; highlightId?: string | null; focusReq?: { x: number; y: number; n: number } | null }) {
-  const ref = useRef<HTMLDivElement>(null);
-  const camRef = useRef<HTMLDivElement>(null);
-  const p = playerTown(s);
-  // Camera lives in a ref: drags and pinches write the DOM transform directly inside requestAnimationFrame,
-  // so panning and pinching never trigger a React render.
-  const view = useRef<MapViewT>(clampView({ x: p.x, y: p.y, z: 0.8 }));
-  const size = useRef({ w: 800, h: 600 });
-  const raf = useRef(0);
-  const drag = useRef<{ x: number; y: number; vx: number; vy: number } | null>(null);
-  const moved = useRef(false); // survives pointerup so the click that follows a drag can be ignored
-  const pointers = useRef(new Map<number, { x: number; y: number }>());
-  const pinch = useRef<number | null>(null);
-  // Viewport culling: only objects/tiles inside the visible camera rect (+ margin) are mounted.
-  const [cull, setCull] = useState<CullRect | null>(null);
-  const cullRef = useRef<CullRect | null>(null);
-
-  const applyView = useCallback(() => {
-    raf.current = 0;
-    const el = camRef.current; if (!el) return;
-    const v = view.current, sz = size.current;
-    const tx = sz.w / 2 - v.x * v.z, ty = sz.h / 2 - v.y * v.z;
-    el.style.transform = 'translate3d(' + tx + 'px, ' + ty + 'px, 0) scale(' + v.z + ')';
-    const hw = sz.w / 2 / v.z, hh = sz.h / 2 / v.z;
-    const next = { x0: v.x - hw, y0: v.y - hh, x1: v.x + hw, y1: v.y + hh };
-    const prev = cullRef.current;
-    // Re-render only once the camera has moved ~120 map px or zoomed, so dragging stays on the compositor.
-    if (!prev || Math.abs(prev.x0 - next.x0) > 120 || Math.abs(prev.y0 - next.y0) > 120 || Math.abs(prev.x1 - next.x1) > 120 || Math.abs(prev.y1 - next.y1) > 120) {
-      cullRef.current = next;
-      setCull(next);
-    }
-  }, []);
-  const scheduleView = useCallback(() => {
-    if (!raf.current) raf.current = requestAnimationFrame(applyView);
-  }, [applyView]);
-  const setView = useCallback((next: MapViewT) => { view.current = clampView(next); scheduleView(); }, [scheduleView]);
-
-  useLayoutEffect(() => {
-    const el = ref.current; if (!el) return;
-    size.current = { w: el.clientWidth, h: el.clientHeight };
-    applyView();
-    const ro = new ResizeObserver(() => { size.current = { w: el.clientWidth, h: el.clientHeight }; applyView(); });
-    ro.observe(el);
-    return () => { ro.disconnect(); if (raf.current) cancelAnimationFrame(raf.current); raf.current = 0; };
-  }, [applyView]);
-
-  useEffect(() => {
-    if (focusReq) setView({ ...view.current, x: focusReq.x, y: focusReq.y });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [focusReq?.n]);
-
-  const onPointerDown = (e: React.PointerEvent) => {
-    // capture on the pressed element (as before) so the click still lands on the tapped map object
-    try { (e.target as Element).setPointerCapture?.(e.pointerId); } catch { /* ignore */ }
-    pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    if (pointers.current.size === 1) moved.current = false;
-    const v = view.current;
-    drag.current = { x: e.clientX, y: e.clientY, vx: v.x, vy: v.y };
-  };
-  const onPointerMove = (e: React.PointerEvent) => {
-    if (!pointers.current.has(e.pointerId)) return;
-    pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    const v = view.current;
-    if (pointers.current.size === 2) {
-      const [a, b] = [...pointers.current.values()];
-      const d = Math.hypot(a.x - b.x, a.y - b.y);
-      if (pinch.current) setView({ ...v, z: v.z * (d / pinch.current) });
-      pinch.current = d;
-      moved.current = true;
-      return;
-    }
-    const d = drag.current; if (!d) return;
-    const dx = e.clientX - d.x, dy = e.clientY - d.y;
-    if (!moved.current && Math.hypot(dx, dy) > 6) moved.current = true;
-    if (moved.current) setView({ ...v, x: d.vx - dx / v.z, y: d.vy - dy / v.z });
-  };
-  const onPointerUp = (e: React.PointerEvent) => {
-    pointers.current.delete(e.pointerId);
-    if (pointers.current.size < 2) pinch.current = null;
-    if (pointers.current.size === 1) {
-      // pinch ended with one finger still down: keep panning from there
-      const [rest] = [...pointers.current.values()];
-      const v = view.current;
-      drag.current = { x: rest.x, y: rest.y, vx: v.x, vy: v.y };
-    } else if (pointers.current.size === 0) drag.current = null;
-  };
-  const onWheel = (e: React.WheelEvent) => { const v = view.current; setView({ ...v, z: v.z * (e.deltaY < 0 ? 1.1 : 0.9) }); };
-
-  const openRef = useRef(openTarget);
-  openRef.current = openTarget;
-  const open = useCallback<OpenTarget>((id, type) => { if (!moved.current) openRef.current(id, type); }, []);
-
+  // The PixiJS renderer owns the camera (pan, inertia, wheel/pinch zoom); the React HUD drives it through this handle.
+  const mapRef = useRef<PixiWorldMapHandle>(null);
   const myMarches = s.marches.filter((m) => m.owner === 'player');
   const [finderOpen, setFinderOpen] = useState(false);
   const [found, setFound] = useState<{ id: string; label: string } | null>(null);
   const [finderMsg, setFinderMsg] = useState<string | null>(null);
   const [overviewOpen, setOverviewOpen] = useState(false);
   const [eventOpen, setEventOpen] = useState(false);
-  const palace = grandPalace(s);
-
   return (
-    <div className="map" ref={ref} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp} onWheel={onWheel}>
-      <div className="map-cam" ref={camRef}>
-        <div className="map-world kingdom-world" style={{ width: MAP_W, height: MAP_H }}>
-          <ZoneGround cull={cull} />
-          <MapRoutes s={s} />
-          <MapNodes s={s} highlightId={found?.id ?? highlightId} open={open} cull={cull} />
-          <MapMonsters s={s} highlightId={found?.id ?? highlightId} open={open} cull={cull} />
-          <MapTowns s={s} open={open} cull={cull} />
-          <MapLandmarks s={s} now={now} highlightId={found?.id ?? highlightId} open={open} cull={cull} />
-          <MapStrongholds s={s} cull={cull} highlightId={found?.id ?? highlightId} open={open} />
-          {s.marches.map((m) => {
-            const f = m.phase === 'gathering' || m.phase === 'besieging' ? 1 : Math.max(0, Math.min(1, (now - m.departAt) / Math.max(1, m.arriveAt - m.departAt)));
-            const x = m.sx + (m.tx - m.sx) * f, y = m.sy + (m.ty - m.sy) * f;
-            if (!inCull(cull, x, y)) return null;
-            const mine = m.owner === 'player';
-            return (
-              <div key={m.id} className="map-obj marcher" style={{ left: x, top: y, pointerEvents: 'none', zIndex: 5000 }}>
-                <img
-                  className={'march-sprite' + (mine ? '' : ' foe') + (m.tx < m.sx ? ' flip' : '')}
-                  src={asset(marchArt(m))}
-                  alt=""
-                  draggable={false}
-                  decoding="async"
-                />
-                {mine && <span className="tag">{m.phase === 'gathering' && m.gatherDoneAt ? dur(m.gatherDoneAt - now) : dur(m.arriveAt - now)}</span>}
-              </div>
-            );
-          })}
-        </div>
-      </div>
+    <div className="map">
+      <PixiWorldMap ref={mapRef} s={s} now={now} highlightId={found?.id ?? highlightId} focusReq={focusReq} open={openTarget} />
       <div className="march-tray">
         {myMarches.map((m) => (
           <div className="queue-chip row" key={m.id}>
@@ -1334,16 +1073,15 @@ function MapView({ s, now, openTarget, act, highlightId, focusReq }: { s: GameSt
         {s.sieges.filter((g) => g.attacker === 'player').map((g) => <div className="queue-chip" key={g.id}>🔥 Sieging · {dur(g.endsAt - now)}</div>)}
       </div>
       <LandmarkBuffPill s={s} />
-      <PalaceEventHud s={s} now={now} onJump={() => { if (palace) setView({ ...view.current, x: palace.x, y: palace.y, z: Math.max(view.current.z, 0.7) }); }} onOpen={() => setEventOpen(true)} />
-      {overviewOpen && <div onPointerDown={(e) => e.stopPropagation()}><KingdomOverview s={s} close={() => setOverviewOpen(false)} onGo={(x, y) => setView({ ...view.current, x, y })} /></div>}
-      {eventOpen && <div onPointerDown={(e) => e.stopPropagation()}><PalaceEventPanel s={s} now={now} close={() => setEventOpen(false)} act={act} onJump={() => { if (palace) setView({ ...view.current, x: palace.x, y: palace.y, z: Math.max(view.current.z, 0.7) }); }} /></div>}
+      <PalaceEventHud s={s} now={now} onJump={() => mapRef.current?.jumpToPalace()} onOpen={() => setEventOpen(true)} />
+      {overviewOpen && <div onPointerDown={(e) => e.stopPropagation()}><KingdomOverview s={s} close={() => setOverviewOpen(false)} onGo={(x, y) => mapRef.current?.focus(x, y)} /></div>}
+      {eventOpen && <div onPointerDown={(e) => e.stopPropagation()}><PalaceEventPanel s={s} now={now} close={() => setEventOpen(false)} act={act} onJump={() => mapRef.current?.jumpToPalace()} /></div>}
       {found && <div className="finder-found" key={found.id + found.label}>🔍 {found.label}</div>}
       {finderOpen && (
         <MapFinder s={s} close={() => setFinderOpen(false)} onFind={(hit, what) => {
           if (!hit) { setFinderMsg('No matching ' + what + ' found.'); setFound(null); return; }
           setFinderMsg(null);
-          const v = view.current;
-          setView({ ...v, x: hit.x, y: hit.y, z: Math.max(v.z, 0.9) });
+          mapRef.current?.focus(hit.x, hit.y, 0.9);
           setFound({ id: hit.id, label: hit.label });
           setFinderOpen(false);
         }} />
@@ -1351,9 +1089,9 @@ function MapView({ s, now, openTarget, act, highlightId, focusReq }: { s: GameSt
       {finderOpen && finderMsg && <div className="finder-found finder-miss">{finderMsg}</div>}
       <div className="map-controls" onPointerDown={(e) => e.stopPropagation()}>
         <button className={'iconbtn finder-btn' + (finderOpen ? ' on' : '')} aria-label="Find nearest node or monster" aria-expanded={finderOpen} title="Find nearest node or monster" onClick={() => { setFinderOpen((o) => !o); setFinderMsg(null); }}>🔍</button>
-        <button className="iconbtn" onClick={() => { const v = view.current; setView({ ...v, z: v.z * 1.2 }); }}>＋</button>
-        <button className="iconbtn" onClick={() => { const v = view.current; setView({ ...v, z: v.z / 1.2 }); }}>－</button>
-        <button className="iconbtn" onClick={() => { const v = view.current; const t = playerTown(s); setView({ ...v, x: t.x, y: t.y }); }}>🏰</button>
+        <button className="iconbtn" onClick={() => mapRef.current?.zoomBy(1.2)}>＋</button>
+        <button className="iconbtn" onClick={() => mapRef.current?.zoomBy(1 / 1.2)}>－</button>
+        <button className="iconbtn" onClick={() => mapRef.current?.recenter()}>🏰</button>
         <button className={'iconbtn' + (overviewOpen ? ' on' : '')} aria-label="Kingdom Overview" title="Kingdom Overview" onClick={() => setOverviewOpen((o) => !o)}>🗺️</button>
       </div>
     </div>

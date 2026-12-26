@@ -1500,3 +1500,7 @@ button.res:active { transform: translateY(1px); }
   background: radial-gradient(ellipse at center, rgba(34, 42, 4, .6) 0%, rgba(40, 48, 6, .36) 46%, rgba(48, 56, 8, 0) 74%);
 }
 .map-obj.marcher .tag { margin-top: -2px; font-size: 10px; }
+
+/* PixiJS World Map canvas (Stage 2): fills the map viewport under the React HUD overlays. */
+.pixi-map-host { position: absolute; inset: 0; overflow: hidden; }
+.pixi-map { position: absolute; inset: 0; display: block; width: 100%; height: 100%; touch-action: none; }
