@@ -565,18 +565,10 @@ export class WorldScene {
   }
 
   // -------------------------------------------------------------- routes
-  private drawRoutes(s: GameState) {
-    // static siege rings; march paths are animated each frame
+  private drawRoutes(_s: GameState) {
+    // The dashed red siege ring around besieged castles was removed: the fire glow, smoke and arrow volleys mark a siege.
+    // March paths are animated each frame in animateRoutes.
     this.routes.clear();
-    for (const g of s.sieges) {
-      const t = s.towns.find((t) => t.id === g.targetTownId);
-      if (!t) continue;
-      const n = 26;
-      for (let i = 0; i < n; i++) {
-        const a0 = (i / n) * Math.PI * 2, a1 = a0 + (Math.PI * 2 / n) * 0.6;
-        this.routes.moveTo(t.x + Math.cos(a0) * 78, t.y + Math.sin(a0) * 78).arc(t.x, t.y, 78, a0, a1).stroke({ color: 0xff5020, width: 6, alpha: 0.9 });
-      }
-    }
   }
 
   private animateRoutes(s: GameState, time: number) {
