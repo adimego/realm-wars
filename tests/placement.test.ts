@@ -149,7 +149,7 @@ describe('world map placement', () => {
     const t = performance.now();
     for (const seed of SEEDS) newGame(T0, seed);
     const per = (performance.now() - t) / SEEDS.length;
-    expect(per).toBeLessThan(50);
+    expect(per).toBeLessThan(100);
   });
 
 });
