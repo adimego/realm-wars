@@ -149,6 +149,12 @@ export interface VassalChange { kind: 'vassalized' | 'transferred' | 'liberated'
  */
 export function applyVassalConquest(s: GameState, town: Town, conqueror: string, now: number): VassalChange {
   const prev = overlordOf(s, town);
+  // The player's own main city can never become a vassal: a lost siege only sacks it.
+  const playerMain = mainTownOf(s, 'player');
+  if (playerMain && town.id === playerMain.id) {
+    if (town.vassalOf) { delete town.vassalOf; delete town.vassalSince; delete town.tributeAt; }
+    return { kind: 'none', prevOverlord: undefined, overlord: undefined };
+  }
   const winner = mainTownOf(s, conqueror);
   if (!winner) return { kind: 'none', prevOverlord: prev, overlord: prev };
   if (winner.id === town.id) {
@@ -239,8 +245,15 @@ export function nearOwnVassal(s: GameState, owner: string, x: number, y: number)
 
 /** Convert legacy player-conquered castles (owner switched to 'player') into vassal outposts. */
 export function migrateVassals(s: GameState): boolean {
-  if (s.vassalV1) return false;
   const main = s.towns.find((t) => t.id === 'town_player') ?? s.towns.find((t) => t.owner === 'player');
+  // The player's own main city is immune to vassalage: clear any stale link (runs on every load).
+  let cleared = false;
+  if (main && (main.vassalOf || main.vassalSince !== undefined || main.tributeAt !== undefined)) {
+    delete main.vassalOf; delete main.vassalSince; delete main.tributeAt;
+    if (main.vassalGuard?.length) sendGuardsHome(s, main, s.lastTick);
+    cleared = true;
+  }
+  if (s.vassalV1) return cleared;
   for (const t of s.towns) {
     if (t.owner === 'player' && main && t !== main) {
       const botId = t.id.startsWith('town_') ? t.id.slice(5) : '';

@@ -41,6 +41,45 @@ describe('Part 1: vassal outposts', () => {
     expect(p.tributeTotal?.wood ?? 0).toBeGreaterThan(0);
   });
 
+  it("a bot siege that conquers the player's city sacks it but never vassalizes it", () => {
+    const s = fresh(5);
+    const p = playerTown(s);
+    p.troops = {};
+    p.buildings.castle = 4;
+    p.resources = { food: 10000, wood: 10000, stone: 10000, gold: 10000 };
+    const bot = s.towns.filter((t) => t.owner !== 'player').sort((a, b) => Math.hypot(a.x - p.x, a.y - p.y) - Math.hypot(b.x - p.x, b.y - p.y))[0];
+    bot.troops = { militia: 5000, ram: 40 };
+    expect(startMarch(s, bot.owner, { kind: 'siege', targetId: p.id, troops: { militia: 4000, ram: 30 }, heroId: null }, T0)).toBeNull();
+    let t = T0;
+    for (let i = 0; i < 2000 && s.sieges.length === 0; i++) { t += 15_000; tick(s, t); }
+    expect(s.sieges.length).toBe(1);
+    expect(s.sieges[0].targetTownId).toBe(p.id);
+    const castleBefore = p.buildings.castle;
+    const foodBefore = p.resources.food;
+    tick(s, s.sieges[0].endsAt + 1);
+    expect(s.sieges.length).toBe(0);
+    expect(p.owner).toBe('player');
+    expect(p.vassalOf ?? null).toBeNull();
+    expect(p.resources.food).toBeLessThan(foodBefore * 0.5);
+    expect(p.buildings.castle).toBe(castleBefore - 1);
+    expect(s.reports.some((r) => r.title === 'Your castle fell to a siege')).toBe(true);
+    expect(s.reports.some((r) => /vassal of/.test(r.lines.join(' ')))).toBe(false);
+    // Direct conquest call is also refused for the player's city.
+    expect(applyVassalConquest(s, p, bot.owner, s.lastTick).kind).toBe('none');
+    expect(p.vassalOf ?? null).toBeNull();
+  });
+
+  it("migration clears a stale vassal link on the player's own city", () => {
+    const s = fresh(5);
+    const p = playerTown(s);
+    const bot = s.towns.find((t) => t.owner !== 'player')!;
+    s.vassalV1 = true;
+    p.vassalOf = bot.id;
+    p.vassalSince = T0;
+    tick(s, T0 + MIN);
+    expect(p.vassalOf ?? null).toBeNull();
+  });
+
   it('bot-vs-bot conquest transfers the vassal to the new conqueror', () => {
     const s = fresh(3);
     const bots = s.towns.filter((t) => t.owner !== 'player');

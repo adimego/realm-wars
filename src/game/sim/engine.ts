@@ -1818,7 +1818,12 @@ function endSiege(s: GameState, siege: Siege, now: number, outcome: 'conquered' 
   town.siegeId = null;
   s.sieges = s.sieges.filter((g) => g.id !== siege.id);
   if (outcome === 'conquered') {
-    const change = applyVassalConquest(s, town, siege.attacker, now);
+    // The player's own main city is immune to vassalage; a bot victory only sacks it.
+    const playerMain = s.towns.find((t) => t.id === 'town_player') ?? s.towns.find((t) => t.owner === 'player');
+    const change = playerMain && town.id === playerMain.id && !isPlayer(siege.attacker)
+      ? { kind: 'none' as const, prevOverlord: undefined, overlord: undefined }
+      : applyVassalConquest(s, town, siege.attacker, now);
+    if (playerMain && town.id === playerMain.id && town.vassalOf) { delete town.vassalOf; delete town.vassalSince; }
     const lord = (t: Town | undefined) => (!t ? 'another lord' : t.owner === 'player' ? 'you' : t.name);
     const overlordName = change.overlord ? (change.overlord.owner === 'player' ? 'your realm' : change.overlord.name) : '';
     if (isPlayer(siege.attacker)) {
@@ -2657,7 +2662,7 @@ function nextEventTime(s: GameState, from: number, to: number): number {
 
 function processEvents(s: GameState, now: number) {
   processExpeditions(s, now, (st, h, xp) => grantXp(h, xp, st));
-  if (!s.vassalV1) migrateVassals(s);
+  migrateVassals(s);
   if (s.chapters?.version !== 1) migrateChapters(s, () => {});
   for (const t of s.towns) completeQueues(s, t, now);
   for (const m of [...s.marches]) {
