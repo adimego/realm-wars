@@ -10,11 +10,12 @@ import { allianceKeyOf, allianceNameOf } from '../game/sim/kingdom';
 import type { Act, FocusMap } from './Alliance';
 import { dur, fmt } from './format';
 import { RallyTroopPicker, cleanTroops, shareOfGarrison } from './RallyTroops';
+import { KeyLink, LordLink, type ProfileNav } from './Profiles';
 
 const FEED_ICON: Record<string, string> = { pact: '🕊️', proposal: '✉️', rally: '⚔️', coalition: '🛡️', counter: '🔥' };
 
 /** Embassy: Non-Aggression Pacts, Joint Rallies, rival coalitions and the Diplomacy feed. */
-export function DiplomacyPanel({ s, now, act, focusMap, hideRallies }: { s: GameState; now: number; act: Act; focusMap?: FocusMap; hideRallies?: boolean }) {
+export function DiplomacyPanel({ s, now, act, focusMap, hideRallies, nav }: { s: GameState; now: number; act: Act; focusMap?: FocusMap; hideRallies?: boolean; nav?: ProfileNav }) {
   ensureDiplomacy(s);
   const lvl = embassyLevel(s);
   const rows = rivalAllianceRows(s, now);
@@ -37,7 +38,7 @@ export function DiplomacyPanel({ s, now, act, focusMap, hideRallies }: { s: Game
       {incoming.length > 0 && <div className="diplo-sub">Incoming proposals</div>}
       {incoming.map((p) => (
         <div className="card diplo-card incoming" key={p.id}>
-          <div className="diplo-line"><b>{rivalAllianceName(s, p.otherKey)}</b> <span className="muted">· offer expires in {dur(Math.max(0, p.expiresAt - now))}</span></div>
+          <div className="diplo-line"><b><KeyLink s={s} akey={p.otherKey} nav={nav}>{rivalAllianceName(s, p.otherKey)}</KeyLink></b> <span className="muted">· offer expires in {dur(Math.max(0, p.expiresAt - now))}</span></div>
           <div className="muted diplo-msg">{p.message}</div>
           <div className="row diplo-actions">
             <button className="btn small" onClick={() => act((st, t) => respondNapProposal(st, p.id, true, t), '🕊️ Pact accepted')}>Accept</button>
@@ -49,7 +50,7 @@ export function DiplomacyPanel({ s, now, act, focusMap, hideRallies }: { s: Game
       {pacts.length > 0 && <div className="diplo-sub">Active pacts</div>}
       {pacts.map((r) => (
         <div className="card diplo-card pact" key={r.key}>
-          <div className="diplo-line"><b>🕊️ {r.name}</b> <span className="diplo-timer">{dur(Math.max(0, r.pact!.expiresAt - now))} left</span></div>
+          <div className="diplo-line"><b>🕊️ <KeyLink s={s} akey={r.key} nav={nav}>{r.name}</KeyLink></b> <span className="diplo-timer">{dur(Math.max(0, r.pact!.expiresAt - now))} left</span></div>
           <div className="muted diplo-msg">{r.standing} · Trust {r.trust} · {r.members.length} lord{r.members.length === 1 ? '' : 's'}</div>
           <div className="row diplo-actions">
             {r.outgoing
@@ -67,11 +68,11 @@ export function DiplomacyPanel({ s, now, act, focusMap, hideRallies }: { s: Game
         return (
           <div className="card diplo-card" key={r.key}>
             <div className="diplo-line">
-              <b>{r.name}</b>
+              <b><KeyLink s={s} akey={r.key} nav={nav}>{r.name}</KeyLink></b>
               <span className={'standing ' + r.standing.toLowerCase()}>{r.standing} · Trust {r.trust}</span>
             </div>
             <div className="muted diplo-msg">
-              {r.members.length > 1 || r.members[0] !== r.key ? r.members.map((id) => s.towns.find((t) => t.owner === id)?.name ?? 'Lord').join(', ') : 'Independent lord'}
+              {r.members.length > 1 || r.members[0] !== r.key ? r.members.map((id, i) => <span key={id}>{i > 0 ? ', ' : ''}<LordLink owner={id} nav={nav}>{s.towns.find((t) => t.owner === id)?.name ?? 'Lord'}</LordLink></span>) : 'Independent lord'}
               {r.inCoalitionAgainstYou && <span className="diplo-coalition-tag"> · 🛡️ In coalition against you</span>}
             </div>
             <div className="row diplo-actions">
@@ -114,7 +115,7 @@ export function DiplomacyPanel({ s, now, act, focusMap, hideRallies }: { s: Game
         const sendTotal = troopCount(send);
         return (
           <div className="card diplo-card allied-rally" key={r.id}>
-            <div className="diplo-line"><b>🏳️ {leader?.name ?? 'Ally'}'s rally → {info?.name ?? 'Target'}</b><span className="diplo-timer">{r.phase === 'prep' ? 'Departs in ' + dur(Math.max(0, r.departsAt - now)) : 'Marching'}</span></div>
+            <div className="diplo-line"><b>🏳️ {leader ? <LordLink owner={leader.owner} nav={nav}>{leader.name}</LordLink> : 'Ally'}'s rally → {info?.name ?? 'Target'}</b><span className="diplo-timer">{r.phase === 'prep' ? 'Departs in ' + dur(Math.max(0, r.departsAt - now)) : 'Marching'}</span></div>
             <div className="muted diplo-msg">
               Combined {fmt(troopCount(alliedRallyCombined(r)))} troops{r.joined.length ? ' · Joined: ' + r.joined.map((j) => (j.owner === 'player' ? 'You' : s.towns.find((t) => t.owner === j.owner)?.name ?? 'Ally') + ' (' + troopCount(j.troops) + ')').join(', ') : ''}
             </div>
@@ -137,7 +138,7 @@ export function DiplomacyPanel({ s, now, act, focusMap, hideRallies }: { s: Game
       {coalitions.map((c) => (
         <div className="card diplo-card coalition" key={c.id}>
           <div className="diplo-line"><b>Defense Coalition against {c.againstKey === 'player' ? 'your alliance' : allianceNameOf(s, c.againstKey)}</b><span className="diplo-timer">{dur(Math.max(0, c.expiresAt - now))} left</span></div>
-          <div className="muted diplo-msg">{c.againstKey === 'player' ? 'Your alliance' : allianceNameOf(s, c.againstKey)} {c.reason} ({c.targetName}). Members: {c.members.map((k) => rivalAllianceName(s, k)).join(', ')}.</div>
+          <div className="muted diplo-msg">{c.againstKey === 'player' ? 'Your alliance' : allianceNameOf(s, c.againstKey)} {c.reason} ({c.targetName}). Members: {c.members.map((k, i) => <span key={k}>{i > 0 ? ', ' : ''}<KeyLink s={s} akey={k} nav={nav}>{rivalAllianceName(s, k)}</KeyLink></span>)}.</div>
         </div>
       ))}
       {counters.map((r) => {
@@ -145,7 +146,7 @@ export function DiplomacyPanel({ s, now, act, focusMap, hideRallies }: { s: Game
         return (
           <div className="card diplo-card counter" key={r.id}>
             <div className="diplo-line"><b>🔥 Counter-rally → {info?.name ?? 'Target'}</b><span className="diplo-timer">{r.phase === 'prep' ? 'Departs in ' + dur(Math.max(0, r.departsAt - now)) : 'Marching'}</span></div>
-            <div className="muted diplo-msg">Led by {s.towns.find((t) => t.owner === r.leaderId)?.name ?? 'a rival'} ({allianceNameOf(s, allianceKeyOf(s, r.leaderId))}){r.joined.length ? ' · ' + r.joined.length + ' contingent' + (r.joined.length > 1 ? 's' : '') + ' joined' : ''}</div>
+            <div className="muted diplo-msg">Led by {s.towns.some((t) => t.owner === r.leaderId) ? <LordLink owner={r.leaderId} nav={nav}>{s.towns.find((t) => t.owner === r.leaderId)!.name}</LordLink> : 'a rival'} (<KeyLink s={s} akey={allianceKeyOf(s, r.leaderId) ?? r.leaderId} nav={nav}>{allianceNameOf(s, allianceKeyOf(s, r.leaderId))}</KeyLink>){r.joined.length ? ' · ' + r.joined.length + ' contingent' + (r.joined.length > 1 ? 's' : '') + ' joined' : ''}</div>
           </div>
         );
       })}

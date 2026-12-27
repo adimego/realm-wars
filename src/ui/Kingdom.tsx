@@ -1,3 +1,4 @@
+import { HolderLinks, type ProfileNav } from './Profiles';
 import { useState } from 'react';
 import { sendScout } from '../game/sim/scout';
 import type { GameState, Troops } from '../game/sim/types';
@@ -200,7 +201,7 @@ export function GateBlockNotice({ s, x, y, targetId, onShowGate }: { s: GameStat
   );
 }
 
-export function StrongholdPanel({ s, now, id, close, act, onShowGate }: { s: GameState; now: number; id: string; close: () => void; act: Act; onShowGate: (gateId: string) => void }) {
+export function StrongholdPanel({ s, now, id, close, act, onShowGate, nav }: { s: GameState; now: number; id: string; close: () => void; act: Act; onShowGate: (gateId: string) => void; nav?: ProfileNav }) {
   const p = playerTown(s);
   const f = strongholdById(s, id);
   const unlocked = s.heroes.filter((h) => h.unlocked);
@@ -234,7 +235,7 @@ export function StrongholdPanel({ s, now, id, close, act, onShowGate }: { s: Gam
         <div className="panel-body">
           <div className="mon-meta row">
             <span className="pill lm-tier">{gate ? BARRIER_GATE_LABEL[barrierTypeOf(gate)] : 'Palace Watch-Tower'}</span>
-            <span className={'pill holder-' + own}>Holder: {holderLabelOf(s, sh.owner)}</span>
+            <span className={'pill holder-' + own}>Holder: {sh.owner !== null && nav ? <HolderLinks s={s} owner={sh.owner} nav={nav} /> : holderLabelOf(s, sh.owner)}</span>
             {gate && <span className="pill">{zoneById(gate.a).name} ↔ {zoneById(gate.b).name}</span>}
           </div>
           <div className="card lm-buff">{gate ? <><b>Passage:</b> only members of the alliance holding this gate may march troops between {zoneById(gate.a).name} and {zoneById(gate.b).name}.</> : <><b>Siege bonus:</b> each Watch-Tower held by an alliance grants +6% Palace Attack & Defense during the Sunday Siege Day.</>}</div>

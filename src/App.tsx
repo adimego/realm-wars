@@ -41,6 +41,8 @@ import { PixiWorldMap, type PixiWorldMapHandle, type RelocateView } from './ui/P
 import { zoneAt, relocationBlockReason, canRelocateTo, relocateTown, relocationZones, zoneLabel, zoneCenter } from './game/sim/engine';
 import { KingdomOverview, PalaceEventHud, PalaceEventPanel, RoyalCourtPanel, RoyalBadge, StrongholdPanel, GateBlockNotice, PalacePreviewSettings } from './ui/Kingdom';
 import { palaceLockReason } from './game/sim/engine';
+import { ProfileOverlay, LordLink, AllianceLink, HolderLinks, type ProfileRef, type ProfileNav } from './ui/Profiles';
+import { allianceRefOf } from './game/sim/profiles';
 import { AllianceScreen, allianceAttentionCount, type AllianceSubTab } from './ui/AllianceScreen';
 import { sendScout, isScoutReport, type ScoutIntel } from './game/sim/scout';
 
@@ -92,6 +94,8 @@ export default function App() {
     setFocusReq((f) => ({ x, y, n: (f?.n ?? 0) + 1 }));
     if (id) setMapHighlight((h) => ({ id, n: (h?.n ?? 0) + 1 }));
   };
+  const [profileStack, setProfileStack] = useState<ProfileRef[]>([]);
+  const profileNav = { open: (ref: ProfileRef) => setProfileStack([ref]) };
   const [detail, setDetail] = useState<(typeof RES)[number] | 'energy' | null>(null);
   const [mapHighlight, setMapHighlight] = useState<{ id: string; n: number } | null>(null);
   const showGate = (gateId: string) => {
@@ -237,7 +241,7 @@ export default function App() {
         {screen === 'quests' && <QuestsScreen s={state} act={act} />}
         {screen === 'reports' && <ReportsScreen s={state} now={now} unreadIds={freshReportIds} act={act}
           jump={(x, y, id, open) => { focusAllianceTarget(x, y, id); if (open && id) openMapTarget(id); }} />}
-        {screen === 'alliance' && <AllianceScreen s={state} now={now} act={act} focusMap={focusAllianceTarget} sub={allianceSub} setSub={setAllianceSub} focusRallyId={focusRallyId}
+        {screen === 'alliance' && <AllianceScreen s={state} now={now} act={act} focusMap={focusAllianceTarget} sub={allianceSub} setSub={setAllianceSub} focusRallyId={focusRallyId} nav={profileNav}
           goCity={() => { setScreen('city'); screenRef.current = 'city'; setPanel(null); }}
           browseTargets={() => { setScreen('map'); screenRef.current = 'map'; setPanel(null); }}
           reinforce={(townId) => { const t = state.towns.find((x) => x.id === townId); if (t) focusAllianceTarget(t.x, t.y, t.id); openMapTarget(townId); }} />}
@@ -273,14 +277,23 @@ export default function App() {
             }}
           />
         )}
+        {profileStack.length > 0 && (
+          <ProfileOverlay s={state} now={now} stack={profileStack} act={act}
+            back={() => setProfileStack((st) => st.slice(0, -1))}
+            close={() => setProfileStack([])}
+            push={(ref) => setProfileStack((st) => [...st, ref])}
+            viewOnMap={(x, y, id) => { setProfileStack([]); focusAllianceTarget(x, y, id); }}
+            castleActions={(townId) => { const t = state.towns.find((x) => x.id === townId); setProfileStack([]); if (t) { focusAllianceTarget(t.x, t.y, t.id); openMapTarget(townId); } }}
+            reinforce={(townId) => { const t = state.towns.find((x) => x.id === townId); setProfileStack([]); if (t) { focusAllianceTarget(t.x, t.y, t.id); openMapTarget(townId); } }} />
+        )}
         {detail && <ResourceDetail s={state} now={now} which={detail} close={() => setDetail(null)} />}
         {toast && <div className="toast">{toast}</div>}
         {incoming > 0 && screen !== 'city' && <div className="toast" style={{ top: 44, background: 'rgba(150,30,20,.92)' }}>Your castle is under siege!</div>}
 
         {panel?.kind === 'building' && <BuildingPanel s={state} now={now} id={panel.id} close={() => setPanel(null)} act={act} focusMap={focusAllianceTarget} openAlliance={openAlliance} />}
-        {panel?.kind === 'landmark' && <LandmarkPanel s={state} now={now} id={panel.id} close={() => setPanel(null)} act={act} showGate={showGate} />}
-        {panel?.kind === 'stronghold' && <StrongholdPanel s={state} now={now} id={panel.id} close={() => setPanel(null)} act={act} onShowGate={showGate} />}
-        {panel?.kind === 'march' && <TargetPanel s={state} now={now} targetId={panel.targetId} targetType={panel.targetType} close={() => setPanel(null)} act={act} showGate={showGate} onRelocate={() => { setPanel(null); setScreen('map'); setReloc({ active: true, pick: null }); }} />}
+        {panel?.kind === 'landmark' && <LandmarkPanel s={state} now={now} id={panel.id} close={() => setPanel(null)} act={act} showGate={showGate} nav={profileNav} />}
+        {panel?.kind === 'stronghold' && <StrongholdPanel s={state} now={now} id={panel.id} close={() => setPanel(null)} act={act} onShowGate={showGate} nav={profileNav} />}
+        {panel?.kind === 'march' && <TargetPanel s={state} now={now} targetId={panel.targetId} targetType={panel.targetType} close={() => setPanel(null)} act={act} showGate={showGate} onRelocate={() => { setPanel(null); setScreen('map'); setReloc({ active: true, pick: null }); }} nav={profileNav} />}
         {panel?.kind === 'credits' && <CreditsModal close={() => setPanel(null)} />}
         {panel?.kind === 'speedups' && <SpeedupsModal s={state} now={now} close={() => setPanel(null)} act={act} />}
         {panel?.kind === 'settings' && (
@@ -1276,7 +1289,7 @@ function MapView({ s, now, openTarget, act, highlightId, focusReq, reloc, setRel
 /** Carry numbers: whole numbers as-is, otherwise one decimal (Logistics can make carry fractional). */
 const carryNum = (v: number) => (Math.abs(v - Math.round(v)) < 1e-6 ? Math.round(v) : Math.round(v * 10) / 10).toLocaleString('en-US');
 
-function TargetPanel({ s, now, targetId, targetType, close, act, showGate, onRelocate }: { s: GameState; now: number; targetId: string; targetType: 'node' | 'monster' | 'town'; close: () => void; act: Act; showGate: (gateId: string) => void; onRelocate?: () => void }) {
+function TargetPanel({ s, now, targetId, targetType, close, act, showGate, onRelocate, nav }: { s: GameState; now: number; targetId: string; targetType: 'node' | 'monster' | 'town'; close: () => void; act: Act; showGate: (gateId: string) => void; onRelocate?: () => void; nav?: ProfileNav }) {
   const p = playerTown(s);
   const [troops, setTroops] = useState<Troops>(() => ({ militia: p.troops.militia ?? 0 }));
   const unlocked = s.heroes.filter((h) => h.unlocked);
@@ -1317,6 +1330,15 @@ function TargetPanel({ s, now, targetId, targetType, close, act, showGate, onRel
         );
       })()}
       {mon && <p>Power: <b>{fmt(mon.power)}</b>. {mon.boss ? 'Named Apex Boss: rich rewards (extra on the first victory), costs ' + MARCH.bossEnergy + ' hero energy.' : 'Hunts cost ' + MARCH.huntEnergy + ' hero energy.'} Rewards: hero XP, resources, gear materials, medals and speedups.</p>}
+      {town && (
+        <div className="profile-target-row">
+          <span className="muted">{mine ? 'Your castle' : 'Lord'}:</span>
+          <LordLink owner={town.owner} nav={nav}><b>{mine ? 'You' : town.name}</b></LordLink>
+          {(() => { const al = allianceRefOf(s, town.owner); return al
+            ? <AllianceLink akey={al.key} nav={nav} className="profile-alliance-pill"><span className="profile-banner" style={{ background: al.color }} aria-hidden="true" />{al.label}</AllianceLink>
+            : <span className="profile-no-alliance">No Alliance</span>; })()}
+        </div>
+      )}
       {town && <RoyalBadge s={s} owner={town.owner} />}
       {town && !mine && <p>Castle level {town.buildings.castle}, walls level {town.buildings.walls}.{townSiege ? ' Currently under siege.' : ''}</p>}
       {town && !mine && (() => { const bh = botHeroOf(s, town.owner); return bh ? <p className="rival-hero">🔭 Scout report · {isAlly(s, town.owner) ? 'Allied' : 'Rival'} hero: <b>{botHeroSummary(bh)}</b>{heroBusy(s, town.owner, bh.archetype) ? ' · away marching' : ' · defending the castle'}</p> : null; })()}
@@ -1442,7 +1464,7 @@ function holderLabel(lm: Landmark): string {
   return lm.owner === null ? 'Neutral' : lm.owner === 'player' ? 'You' : 'Rival Lord';
 }
 
-function LandmarkPanel({ s, now, id, close, act, showGate }: { s: GameState; now: number; id: string; close: () => void; act: Act; showGate: (gateId: string) => void }) {
+function LandmarkPanel({ s, now, id, close, act, showGate, nav }: { s: GameState; now: number; id: string; close: () => void; act: Act; showGate: (gateId: string) => void; nav?: ProfileNav }) {
   const p = playerTown(s);
   const lm = (s.landmarks ?? []).find((l) => l.id === id);
   const unlocked = s.heroes.filter((h) => h.unlocked);
@@ -1473,7 +1495,7 @@ function LandmarkPanel({ s, now, id, close, act, showGate }: { s: GameState; now
     <Modal title={def.name} icon={LANDMARK_ART[lm.key]} close={close} className="target-sheet landmark-sheet">
       <div className="mon-meta row">
         <span className="pill lm-tier">{LANDMARK_TIER_NAMES[def.tier]}</span>
-        <span className={'pill holder-' + own}>Holder: {allyHeld ? (allianceTag(s) ? '[' + allianceTag(s) + '] ' : '') + 'Ally · ' + (s.towns.find((t) => t.owner === lm.owner)?.name ?? 'Ally') : holderLabel(lm)}</span>
+        <span className={'pill holder-' + own}>Holder: {lm.owner !== null && nav ? <HolderLinks s={s} owner={lm.owner} nav={nav} /> : allyHeld ? (allianceTag(s) ? '[' + allianceTag(s) + '] ' : '') + 'Ally · ' + (s.towns.find((t) => t.owner === lm.owner)?.name ?? 'Ally') : holderLabel(lm)}</span>
       </div>
       <GateBlockNotice s={s} x={lm.x} y={lm.y} targetId={lm.id} onShowGate={showGate} />
       {lm.id === 'lm_citadel' && palaceLockReason(s, lm.id, now) && <div className="card gate-block">🛡️ {palaceLockReason(s, lm.id, now)}</div>}

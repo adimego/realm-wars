@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { GameState, Troops } from '../game/sim/types';
 import { playerTown, travelMs, troopCount, zoneAt, zoneLabel } from '../game/sim/engine';
 import {
@@ -14,6 +14,8 @@ import { RequestReinforcementsButton, AllianceAlertsList } from './Alliance';
 import { DiplomacyPanel } from './Diplomacy';
 import { RallyTroopPicker, cleanTroops, shareOfGarrison } from './RallyTroops';
 import { dur, fmt } from './format';
+import { LordLink, AllianceLink, type ProfileNav } from './Profiles';
+import { allianceKeyOf } from '../game/sim/kingdom';
 
 export type AllianceSubTab = 'members' | 'rallies' | 'diplomacy';
 
@@ -65,6 +67,7 @@ export interface AllianceScreenProps {
   goCity: () => void;
   browseTargets: () => void;
   reinforce: (townId: string) => void;
+  nav?: ProfileNav;
 }
 
 export function AllianceScreen(props: AllianceScreenProps) {
@@ -108,7 +111,7 @@ function lordPower(s: GameState, owner: string): number {
   return Math.round(p);
 }
 
-function MembersTab({ s, now, act, focusMap, reinforce }: AllianceScreenProps) {
+function MembersTab({ s, now, act, focusMap, reinforce, nav }: AllianceScreenProps) {
   const a = allianceOf(s);
   const lvl = embassyLevel(s);
   const slots = embassyAllySlots(lvl);
@@ -131,7 +134,7 @@ function MembersTab({ s, now, act, focusMap, reinforce }: AllianceScreenProps) {
       ) : (
         <div className="card ally-head alliance-overview">
           <div className="row between">
-            <span><span className="ally-tag">[{a.tag}]</span> <b>{a.name}</b></span>
+            <span><AllianceLink akey="player" nav={nav} className="profile-head-link"><span className="ally-tag">[{a.tag}]</span> <b>{a.name}</b></AllianceLink></span>
             <span className="muted">Embassy Lv {lvl}</span>
           </div>
           <div className="alliance-stats">
@@ -152,7 +155,7 @@ function MembersTab({ s, now, act, focusMap, reinforce }: AllianceScreenProps) {
       <h3 className="ally-h">👥 Roster</h3>
       <div className="card ally-card allied member-card">
         <div className="row between">
-          <span>{a.founded && <span className="ally-tag mine">[{a.tag}]</span>} <b>{p.name}</b> <span className="muted">· You · Castle Lv {p.buildings.castle}</span></span>
+          <span>{a.founded && <span className="ally-tag mine">[{a.tag}]</span>} <LordLink owner="player" nav={nav}><b>{p.name}</b></LordLink> <span className="muted">· You · Castle Lv {p.buildings.castle}</span></span>
           <span className="standing friendly">Leader</span>
         </div>
         <div className="muted member-meta">Power {fmt(lordPower(s, 'player'))} · {zoneLabel(zoneAt(p.x, p.y))} · {myMarches} march{myMarches === 1 ? '' : 'es'} out · Embassy garrison {fmt(embassyGarrisonPop(s))}/{fmt(embassyGarrisonCap(lvl))} pop</div>
@@ -162,7 +165,7 @@ function MembersTab({ s, now, act, focusMap, reinforce }: AllianceScreenProps) {
         return (
           <div className="card ally-card allied member-card" key={r.botId}>
             <div className="row between">
-              <span><span className="ally-tag">[{a.tag}]</span> <b>{r.name}</b> <span className="muted">· Castle Lv {r.castleLevel}</span></span>
+              <span><span className="ally-tag">[{a.tag}]</span> <LordLink owner={r.botId} nav={nav}><b>{r.name}</b></LordLink> <span className="muted">· Castle Lv {r.castleLevel}</span></span>
               <span className="standing friendly">Ally · Trust {r.trust}</span>
             </div>
             <div className="muted member-meta">Power {fmt(lordPower(s, r.botId))} · {zoneLabel(zoneAt(r.x, r.y))} · {marches > 0 ? marches + ' march' + (marches === 1 ? '' : 'es') + ' on the map' : 'No marches out'}</div>
@@ -183,7 +186,9 @@ function MembersTab({ s, now, act, focusMap, reinforce }: AllianceScreenProps) {
       {others.map((r) => (
         <div className={'card ally-card ' + r.standing.toLowerCase()} key={r.botId}>
           <div className="row between">
-            <span><b>{r.name}</b> <span className="muted">· Castle Lv {r.castleLevel} · {zoneLabel(zoneAt(r.x, r.y))}</span></span>
+            <span><LordLink owner={r.botId} nav={nav}><b>{r.name}</b></LordLink>{" "}
+            {(() => { const k = allianceKeyOf(s, r.botId); const ai = s.kingdom?.aiAlliances.find((x) => x.id === k); return ai ? <AllianceLink akey={ai.id} nav={nav}><span className="ally-tag rival">[{ai.tag}]</span></AllianceLink> : null; })()}{" "}
+            <span className="muted">· Castle Lv {r.castleLevel} · {zoneLabel(zoneAt(r.x, r.y))}</span></span>
             <span className={'standing ' + r.standing.toLowerCase()}>{r.standing} · Trust {r.trust}</span>
           </div>
           <div className="trust-bar" aria-hidden="true"><div className={'trust-fill ' + r.standing.toLowerCase()} style={{ width: r.trust + '%' }} /></div>
@@ -216,7 +221,7 @@ function FoundCard({ act, lvl, name, tag, setName, setTag }: { s: GameState; act
   );
 }
 
-function RalliesTab({ s, now, act, focusMap, focusRallyId, browseTargets }: AllianceScreenProps) {
+function RalliesTab({ s, now, act, focusMap, focusRallyId, browseTargets, nav }: AllianceScreenProps) {
   const allied = activeAlliedRallies(s);
   const mine = activeRallies(s);
   const counters = activeCounterRallies(s);
@@ -251,8 +256,8 @@ function RalliesTab({ s, now, act, focusMap, focusRallyId, browseTargets }: Alli
         const canJoin = r.phase === 'prep' && !youJoined && !inbound;
         return (
           <div data-rally-card={r.id} className={'card diplo-card allied-rally rally-join-card' + (focusRallyId === r.id ? ' rally-focus' : '')} key={r.id} data-rally={r.id} ref={(el) => { refs.current[r.id] = el; }}>
-            <div className="diplo-line"><b><span className={'rally-status st-' + (r.phase === 'prep' ? 'gathering' : 'marching')}>{r.phase === 'prep' ? 'Gathering' : 'Marching'}</span> 🏳️ {leader?.name ?? 'Ally'}'s rally → {info?.name ?? 'Target'}</b><span className="diplo-timer">{r.phase === 'prep' ? 'Departs in ' + dur(Math.max(0, r.departsAt - now)) : 'Marching'}</span></div>
-            <div className="muted diplo-msg">Leader: <b>{leader?.name ?? 'Ally'}</b> · Target: <b>{info?.name ?? 'Target'}</b>{leader ? ' · Your march to the rally: ~' + dur(eta) : ''}</div>
+            <div className="diplo-line"><b><span className={'rally-status st-' + (r.phase === 'prep' ? 'gathering' : 'marching')}>{r.phase === 'prep' ? 'Gathering' : 'Marching'}</span> 🏳️ {leader ? <LordLink owner={leader.owner} nav={nav}>{leader.name}</LordLink> : 'Ally'}'s rally → <RallyTargetLink s={s} targetId={r.targetId} nav={nav}>{info?.name ?? 'Target'}</RallyTargetLink></b><span className="diplo-timer">{r.phase === 'prep' ? 'Departs in ' + dur(Math.max(0, r.departsAt - now)) : 'Marching'}</span></div>
+            <div className="muted diplo-msg">Leader: <b>{leader ? <LordLink owner={leader.owner} nav={nav}>{leader.name}</LordLink> : 'Ally'}</b> · Target: <b><RallyTargetLink s={s} targetId={r.targetId} nav={nav}>{info?.name ?? 'Target'}</RallyTargetLink></b>{leader ? ' · Your march to the rally: ~' + dur(eta) : ''}</div>
             <div className="rally-fill" aria-label={'Rally troops ' + combined + ' of ' + capacity}>
               <div className="rally-fill-bar"><div className="rally-fill-inner" style={{ width: Math.min(100, Math.round((combined / Math.max(1, capacity)) * 100)) + '%' }} /></div>
               <span className="muted">{fmt(combined)} / {fmt(capacity)} troops</span>
@@ -279,7 +284,7 @@ function RalliesTab({ s, now, act, focusMap, focusRallyId, browseTargets }: Alli
         const info = rallyTargetInfo(s, r.targetId);
         return (
           <div className="card diplo-card" data-rally-card={r.id} key={r.id}>
-            <div className="diplo-line"><b><span className={'rally-status st-' + (r.phase === 'prep' ? 'gathering' : 'marching')}>{r.phase === 'prep' ? 'Gathering' : 'Marching'}</span> Your rally → {info?.name ?? 'Target'}</b><span className="diplo-timer">{r.phase === 'prep' ? 'Departs in ' + dur(Math.max(0, r.departsAt - now)) : 'Marching'}</span></div>
+            <div className="diplo-line"><b><span className={'rally-status st-' + (r.phase === 'prep' ? 'gathering' : 'marching')}>{r.phase === 'prep' ? 'Gathering' : 'Marching'}</span> Your rally → <RallyTargetLink s={s} targetId={r.targetId} nav={nav}>{info?.name ?? 'Target'}</RallyTargetLink></b><span className="diplo-timer">{r.phase === 'prep' ? 'Departs in ' + dur(Math.max(0, r.departsAt - now)) : 'Marching'}</span></div>
             <div className="muted diplo-msg">Combined {fmt(troopCount(rallyCombinedTroops(r)))} troops · Allied lords joined: {r.joined.length ? r.joined.map((j) => (s.towns.find((t) => t.owner === j.owner)?.name ?? 'Ally') + ' (' + troopCount(j.troops) + ')').join(', ') : 'none yet'}</div>
             <div className="row diplo-actions">
               {info && <button className="btn small blue" onClick={() => focusMap(info.x, info.y, r.targetId)}>🗺️ Jump to Target</button>}
@@ -295,8 +300,8 @@ function RalliesTab({ s, now, act, focusMap, focusRallyId, browseTargets }: Alli
         const info = rallyTargetInfo(s, r.targetId);
         return (
           <div className="card diplo-card counter" data-rally-card={r.id} key={r.id}>
-            <div className="diplo-line"><b><span className="rally-status st-incoming">Incoming</span> 🔥 Enemy rally → {info?.name ?? 'Target'}</b><span className="diplo-timer">{r.phase === 'prep' ? 'Departs in ' + dur(Math.max(0, r.departsAt - now)) : 'Marching'}</span></div>
-            <div className="muted diplo-msg">Led by {s.towns.find((t) => t.owner === r.leaderId)?.name ?? 'a rival'} · {fmt(troopCount(alliedRallyCombined(r)))} troops{r.joined.length ? ' · ' + r.joined.length + ' contingent' + (r.joined.length > 1 ? 's' : '') + ' joined' : ''}</div>
+            <div className="diplo-line"><b><span className="rally-status st-incoming">Incoming</span> 🔥 Enemy rally → <RallyTargetLink s={s} targetId={r.targetId} nav={nav}>{info?.name ?? 'Target'}</RallyTargetLink></b><span className="diplo-timer">{r.phase === 'prep' ? 'Departs in ' + dur(Math.max(0, r.departsAt - now)) : 'Marching'}</span></div>
+            <div className="muted diplo-msg">Led by {s.towns.some((t) => t.owner === r.leaderId) ? <LordLink owner={r.leaderId} nav={nav}>{s.towns.find((t) => t.owner === r.leaderId)!.name}</LordLink> : 'a rival'} · {fmt(troopCount(alliedRallyCombined(r)))} troops{r.joined.length ? ' · ' + r.joined.length + ' contingent' + (r.joined.length > 1 ? 's' : '') + ' joined' : ''}</div>
             {info && <div className="row diplo-actions"><button className="btn small blue" onClick={() => focusMap(info.x, info.y, r.targetId)}>🗺️ Jump to Target</button></div>}
           </div>
         );
@@ -306,7 +311,14 @@ function RalliesTab({ s, now, act, focusMap, focusRallyId, browseTargets }: Alli
   );
 }
 
-function DiplomacyTab({ s, now, act, focusMap }: AllianceScreenProps) {
+function DiplomacyTab({ s, now, act, focusMap, nav }: AllianceScreenProps) {
   if (embassyLevel(s) < 1) return <p className="muted">🏛️ Construct the Embassy to conduct diplomacy.</p>;
-  return <DiplomacyPanel s={s} now={now} act={act} focusMap={focusMap} hideRallies />;
+  return <DiplomacyPanel s={s} now={now} act={act} focusMap={focusMap} hideRallies nav={nav} />;
+}
+
+/** Rally target name: links to the target lord's profile (castles) — landmarks/gates/monsters stay plain text. */
+export function RallyTargetLink({ s, targetId, nav, children }: { s: GameState; targetId: string; nav?: ProfileNav; children: ReactNode }) {
+  const town = s.towns.find((t) => t.id === targetId);
+  if (!town || !nav) return <>{children}</>;
+  return <LordLink owner={town.owner} nav={nav}>{children}</LordLink>;
 }
