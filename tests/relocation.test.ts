@@ -77,7 +77,11 @@ describe('castle relocation', () => {
     const mid = adjacentMiddle(s, hz).mid;
     gatesOf(s).find((g) => g.kind === 'promised' && (g.a === mid || g.b === mid))!.owner = 'player';
     expect(reachableZones(s, 'player', hz).has(PROMISED_LAND)).toBe(true);
-    const ok = spotIn(s, PROMISED_LAND, 1200, 0);
+    // Scan the Promised Land for a spot that passes every relocation rule (spacing is dense around the Palace).
+    let ok = spotIn(s, PROMISED_LAND, 1200, 0);
+    outer: for (let y = 3000; y < 8000; y += 40) for (let x = 4500; x < 10000; x += 40) {
+      if (zoneAt(x, y) === PROMISED_LAND && canRelocateTo(s, 'player', x, y, FRI).ok) { ok = { x, y }; break outer; }
+    }
     expect(canRelocateTo(s, 'player', ok.x, ok.y, FRI)).toEqual({ ok: true, zone: PROMISED_LAND });
   });
 

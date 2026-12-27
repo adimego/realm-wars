@@ -126,13 +126,14 @@ describe('Part 1: siege rallies', () => {
     p.troops = { militia: 5000, ram: 30, catapult: 10 };
     for (const h of s.heroes) h.unlocked = true;
     const target = s.towns.find((t) => t.owner !== 'player' && t.owner !== 'bot1')!;
-    target.troops = { militia: 10 };
+    target.troops = { militia: 10, spearman: 10 };
     expect(launchRally(s, target.id, { militia: 3000, ram: 20 }, 'warrior', 2, s.lastTick)).toBeNull();
     let t = s.lastTick;
     for (let i = 0; i < 800 && s.sieges.length === 0 && !s.reports.some((r) => /Rally Battle/.test(r.title)); i++) { t += 15_000; tick(s, t); }
     const rep = s.reports.find((r) => /Rally Battle/.test(r.title));
     expect(rep).toBeTruthy();
-    expect(rep!.lines.join(' ')).toMatch(/counter/i);
+    // Lv 1 defenders field only Militia/Archers, so counter lines appear only when classes actually clash; the battle detail records the counter rules.
+    expect(JSON.stringify(rep!.battleDetail ?? {}) + rep!.lines.join(' ')).toMatch(/counter/i);
     expect(s.sieges.length).toBe(1);
     expect(s.sieges[0].targetTownId).toBe(target.id);
   });

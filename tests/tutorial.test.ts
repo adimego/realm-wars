@@ -30,9 +30,9 @@ describe('starting buildings', () => {
     expect(p.buildings).toMatchObject({ castle: 1, farm: 1, lumber: 1, quarry: 1, goldmine: 0, barracks: 0, walls: 0, hospital: 0, herohall: 0, academy: 0 });
   });
 
-  it('bots keep fully built cities', () => {
+  it('bots start fresh at Castle Lv 1 with the same starter city as the player', () => {
     const s = fresh();
-    for (const t of s.towns.filter((t) => t.owner !== 'player')) expect(t.buildings.barracks).toBeGreaterThanOrEqual(1);
+    for (const t of s.towns.filter((t) => t.owner !== 'player')) expect(t.buildings).toMatchObject({ castle: 1, farm: 1, lumber: 1, quarry: 1, barracks: 0, walls: 0, hospital: 0, herohall: 0, academy: 0 });
   });
 
   it('locks construction behind Castle level requirements', () => {

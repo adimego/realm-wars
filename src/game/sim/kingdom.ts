@@ -1,11 +1,10 @@
 // 9-zone kingdom: zones, alliance-controlled mountain-pass gates, the Grand Palace,
 // Palace Watch-Towers and the weekly Sunday 3-phase Grand Palace Siege Day.
 // Pure TypeScript, no React. Must not import engine.ts (engine imports this module).
-import { MAP_W, MAP_H, footprintOnBlocked, type BarrierType, minSpacing, MAP_EDGE_MARGIN, GRAND_PALACE_CENTER, NODE_KINDS, NODE_BASE_AMOUNT, MONSTERS, MONSTER_POWER, type MapPlaceKind } from '../config/world';
-import { maskZoneAt, maskBytes, MASK_W, MASK_H, MASK_CELL } from '../config/zoneMask';
+import { MAP_W, MAP_H, footprintOnBlocked, type BarrierType, minSpacing, MAP_EDGE_MARGIN, GRAND_PALACE_CENTER, MAP_FOOTPRINT, MAP_GROUND_FOOTPRINT, NODE_KINDS, NODE_BASE_AMOUNT, MONSTERS, MONSTER_POWER, type MapPlaceKind } from '../config/world';
+import { maskZoneAt, maskBytes, maskBlockedAt, MASK_W, MASK_H, MASK_CELL } from '../config/zoneMask';
 import { computeMarchPath, pathLength, pointAlongPath, type PathGate } from './pathing';
 import { UNIT_IDS, UNITS } from '../config/units';
-import { UNLOCK_CASTLE } from '../config/progression';
 import type { GameState, Troops, Landmark, LandmarkKey, Report, BotMind, Town } from './types';
 import { landmarksOf, LANDMARK_BY_ID, NEUTRAL_GARRISON } from './landmarks';
 
@@ -622,7 +621,9 @@ function zoneLattice(kind: MapPlaceKind, zone: number): { x: number; y: number }
     const pts: { x: number; y: number }[] = [];
     for (let y = edge; y <= MAP_H - edge; y += 40) for (let x = edge; x <= MAP_W - edge; x += 40) {
       if (zoneAt(x, y) !== zone) continue;
-      if (!footprintOnBlocked(x, y, kind)) pts.push({ x, y });
+      if (footprintOnBlocked(x, y, kind) || tooCloseToGate(x, y, kind)) continue;
+      if (kind === 'castle' && footprintNearBlocked(x, y, kind, CASTLE_TERRAIN_MARGIN)) continue;
+      pts.push({ x, y });
     }
     per[zone] = pts;
   }
@@ -650,6 +651,18 @@ export function openSpotNear(s: GameState, px: number, py: number, kind: MapPlac
     if (best) return { x: best.x, y: best.y };
   }
   return { x: px, y: py };
+}
+
+/** Nearest lattice spot in `zone` that is terrain-open, clear of gates and spaced from `others`, or null. */
+export function nearestSpacedSpotInZone(px: number, py: number, kind: MapPlaceKind, zone: number, others: { x: number; y: number; kind: MapPlaceKind }[]): { x: number; y: number } | null {
+  let best: { x: number; y: number } | null = null, bd = Infinity;
+  for (const p of zoneLattice(kind, zone)) {
+    const d = Math.hypot(p.x - px, p.y - py);
+    if (d >= bd) continue;
+    if (!spacedFrom(p.x, p.y, kind, others, 1)) continue;
+    best = p; bd = d;
+  }
+  return best;
 }
 
 function randomOpenInZone(s: GameState, zone: number, kind: MapPlaceKind, rng: () => number): { x: number; y: number } {
@@ -740,6 +753,40 @@ export const PAINTED_GATE_CENTERS: Readonly<Record<string, { x: number; y: numbe
 /** Where a gate's painted gatehouse archway sits on the background map (falls back to its simulation position). */
 export function paintedGateCenter(g: { id: string; x: number; y: number }): { x: number; y: number } {
   return PAINTED_GATE_CENTERS[g.id] ?? { x: g.x, y: g.y };
+}
+
+/**
+ * Gate clearance (map px): towns/castles and structures keep at least 340 px, resource nodes and monsters at least 240 px,
+ * from every gate's canonical pass position AND its painted gatehouse archway (the two differ by up to ~310 px).
+ */
+export const GATE_CLEARANCE: Record<MapPlaceKind, number> = { castle: 340, other: 240 };
+
+const GATE_ANCHORS: readonly { x: number; y: number }[] = CANONICAL_GATE_SPECS.flatMap((g) => {
+  const p = PAINTED_GATE_CENTERS[g.id];
+  return p && (p.x !== g.x || p.y !== g.y) ? [{ x: g.x, y: g.y }, { x: p.x, y: p.y }] : [{ x: g.x, y: g.y }];
+});
+
+/** True if an entity of `kind` at (x, y) would stand too close to a Mountain Pass / Promised Land gate or its painted gatehouse. */
+export function tooCloseToGate(x: number, y: number, kind: MapPlaceKind, need = GATE_CLEARANCE[kind]): boolean {
+  for (const a of GATE_ANCHORS) {
+    const dx = a.x - x, dy = a.y - y;
+    if (dx * dx + dy * dy < need * need) return true;
+  }
+  return false;
+}
+
+/** Extra breathing room (map px) kept between a castle's footprint and blocked mountain / river / wall cells. */
+export const CASTLE_TERRAIN_MARGIN = 32;
+
+/** True if blocked terrain lies within `margin` px outside the entity's footprint. */
+export function footprintNearBlocked(x: number, y: number, kind: MapPlaceKind, margin: number): boolean {
+  if (footprintOnBlocked(x, y, kind)) return true;
+  for (const f of [MAP_FOOTPRINT[kind], MAP_GROUND_FOOTPRINT[kind]]) {
+    const x0 = x - f.halfW - margin, x1 = x + f.halfW + margin, y0 = y - f.up - margin, y1 = y + f.down + margin;
+    for (let xx = x0; xx <= x1 + 0.1; xx += 8) if (maskBlockedAt(xx, y0) || maskBlockedAt(xx, y1)) return true;
+    for (let yy = y0; yy <= y1 + 0.1; yy += 8) if (maskBlockedAt(x0, yy) || maskBlockedAt(x1, yy)) return true;
+  }
+  return false;
 }
 
 export const BORDER_BARRIERS: Record<string, BarrierType> = Object.fromEntries(
@@ -879,6 +926,8 @@ const AI_ALLIANCE_DEFS = [
   { id: 'ai_emerald', name: 'Emerald Wardens', tag: 'EMW' },
 ];
 const PERSONALITIES = ['steward', 'raider', 'castellan', 'claimant'] as const;
+/** Bots per outer zone at a fresh start (the player's zone gets one extra to keep the total at 33). */
+const OUTER_BOTS_PER_ZONE = 4;
 
 function rngOf(s: GameState): () => number {
   return () => {
@@ -981,43 +1030,10 @@ export function ensureKingdom(s: GameState, now: number, opts: { newGame?: boole
   // 3-Ring Tiered Progression: Outer (Tier 1) -> Middle (Tier 2) -> Promised Land (Tier 3)
   const names = [...BOT_NAME_POOL];
   let botSeq = s.bots.reduce((a, b) => Math.max(a, parseInt(b.id.replace(/\D/g, ''), 10) || 0), 0);
-  const newBotsByZone: Record<number, string[]> = {};
   for (const z of ALL_ZONE_IDS) {
     const ring = zoneById(z).ring;
     const isCenter = ring === 'center';
     const isMiddle = ring === 'middle';
-    if (!isCenter && z !== homeZone) {
-      newBotsByZone[z] = [];
-      const botCount = isMiddle ? 3 : 2;
-      for (let i = 0; i < botCount; i++) {
-        const spot = randomOpenInZone(s, z, 'castle', rng);
-        botSeq++;
-        const id = 'bot' + botSeq;
-        // Tier 1 starter bots in outer zones (castle Lv 2-4), Tier 2 mid-game bots in middle zones (castle Lv 5-8)
-        const lvl = isMiddle ? 4 + Math.floor(rng() * 4) : 1 + Math.floor(rng() * 3);
-        const b = { castle: lvl + 1, farm: 1, lumber: 1, quarry: 1, goldmine: 0, barracks: 0, hospital: 0, academy: 0, herohall: 0, walls: 0, warehouse: 0, watchtower: 0, marketplace: 0, smithy: 0, tavern: 0, embassy: 0, siegeWorkshop: 0, heroMonument: 0 } as Town['buildings'];
-        for (const key of ['farm', 'lumber', 'quarry', 'goldmine', 'barracks', 'hospital', 'academy', 'herohall', 'walls'] as (keyof Town['buildings'])[]) {
-          const req = key === 'farm' || key === 'lumber' || key === 'quarry' ? 0 : (UNLOCK_CASTLE[key] ?? 1);
-          b[key] = b.castle >= req ? Math.max(1, lvl + Math.floor(rng() * 3) - 1) : 0;
-        }
-        const ni = Math.floor(rng() * names.length);
-        const name = names.splice(ni, 1)[0] ?? 'Rival Hold ' + botSeq;
-        s.towns.push({
-          id: 'town_' + id, owner: id, name, x: spot.x, y: spot.y, buildings: b,
-          resources: isMiddle ? { food: 1200, wood: 1200, stone: 950, gold: 520 } : { food: 530, wood: 530, stone: 425, gold: 215 },
-          troops: isMiddle
-            ? { militia: 60 + lvl * 20, archer: 25 + lvl * 12, spearman: 15 + lvl * 10, cavalry: lvl * 4, ram: 2 }
-            : { militia: 30 + lvl * 15, archer: 10 + lvl * 8, spearman: lvl * 5, ram: lvl >= 3 ? 2 : 0 },
-          wounded: {}, buildQueue: [], trainQueue: [], healQueue: [], researchQueue: [], research: {}, siegeId: null,
-        });
-        const personality = PERSONALITIES[botSeq % 4];
-        const sleepStart = (22 + rng() * 3) % 24;
-        const sleepLen = 6.5 + rng() * 2.5;
-        const mind: BotMind = { id, personality, sleepStart, sleepEnd: (sleepStart + sleepLen) % 24, wakeOnAlert: 0.2 + rng() * 0.5, nextLoginAt: now + Math.round((2 + rng() * 18) * MIN), groggyWakeAt: null, pendingAlerts: [], lastActionAt: now };
-        s.bots.push(mind);
-        newBotsByZone[z].push(id);
-      }
-    }
     const nodeCount = z === homeZone ? 0 : isCenter ? 12 : isMiddle ? 10 : 8;
     for (let i = 0; i < nodeCount; i++) {
       const spot = randomOpenInZone(s, z, 'other', rng);
@@ -1036,9 +1052,44 @@ export function ensureKingdom(s: GameState, now: number, opts: { newGame?: boole
     }
   }
 
+  // Fresh start for everyone: all 33 bots begin at Castle Lv 1 in the 8 Outer Starting Zones, spread evenly
+  // (4 per outer zone, plus one extra in the player's zone). Nobody starts in the Middle Ring or the Promised Land.
+  const botsInZone = (z: number) => s.towns.filter((t) => t.owner !== 'player' && s.bots.some((b) => b.id === t.owner) && zoneAt(t.x, t.y) === z).length;
+  for (const z of OUTER_ZONE_IDS) {
+    const target = z === homeZone ? OUTER_BOTS_PER_ZONE + 1 : OUTER_BOTS_PER_ZONE;
+    while (botsInZone(z) < target) {
+      const spot = randomOpenInZone(s, z, 'castle', rng);
+      botSeq++;
+      const id = 'bot' + botSeq;
+      const b = { castle: 1, farm: 1, lumber: 1, quarry: 1, goldmine: 0, barracks: 0, hospital: 0, academy: 0, herohall: 0, walls: 0, warehouse: 0, watchtower: 0, marketplace: 0, smithy: 0, tavern: 0, embassy: 0, siegeWorkshop: 0, heroMonument: 0 } as Town['buildings'];
+      const ni = Math.floor(rng() * names.length);
+      const name = names.splice(ni, 1)[0] ?? 'Rival Hold ' + botSeq;
+      s.towns.push({
+        id: 'town_' + id, owner: id, name, x: spot.x, y: spot.y, buildings: b,
+        resources: { food: 400, wood: 400, stone: 320, gold: 160 },
+        troops: { militia: 40, archer: 10 },
+        wounded: {}, buildQueue: [], trainQueue: [], healQueue: [], researchQueue: [], research: {}, siegeId: null,
+      });
+      // Distinct secret personality, sleep window and first login, so bots diverge naturally from Lv 1.
+      const personality = PERSONALITIES[botSeq % 4];
+      const sleepStart = (22 + rng() * 3) % 24;
+      const sleepLen = 6.5 + rng() * 2.5;
+      const mind: BotMind = { id, personality, sleepStart, sleepEnd: (sleepStart + sleepLen) % 24, wakeOnAlert: 0.2 + rng() * 0.5, nextLoginAt: now + Math.round((2 + rng() * 18) * MIN), groggyWakeAt: null, pendingAlerts: [], lastActionAt: now };
+      s.bots.push(mind);
+    }
+  }
+
+  // 4 rival AI alliances, one per neighbouring pair of outer zones, formed from every bot living in those zones.
   k.aiAlliances = AI_ALLIANCE_DEFS.map((d) => ({ ...d, members: [] as string[] }));
-  const groups: number[][] = [[0, 1, 8], [2, 3, 9], [4, 5, 10], [6, 7, 11]];
-  groups.forEach((zs, gi) => { for (const z of zs) k.aiAlliances[gi].members.push(...(newBotsByZone[z] ?? [])); });
+  const groups: number[][] = [[0, 1], [2, 3], [4, 5], [6, 7]];
+  for (const t of s.towns) {
+    if (t.owner === 'player' || !s.bots.some((b) => b.id === t.owner)) continue;
+    const z = zoneAt(t.x, t.y);
+    // The independent lords sharing the player's starting zone stay unaffiliated, so they can be recruited early.
+    if (z === homeZone) continue;
+    const gi = groups.findIndex((zs) => zs.includes(z));
+    if (gi >= 0) k.aiAlliances[gi].members.push(t.owner);
+  }
 
   for (const m of s.marches ?? []) {
     if (m.targetType !== 'landmark' || m.phase === 'returning') continue;
@@ -1046,6 +1097,7 @@ export function ensureKingdom(s: GameState, now: number, opts: { newGame?: boole
     if (l) { m.tx = l.x; m.ty = l.y; }
   }
   clearBarrierOccupants(s);
+  clearGateProximity(s);
   return true;
 }
 
@@ -1064,6 +1116,45 @@ function clearBarrierOccupants(s: GameState) {
     move(l, 'other');
   }
   for (const t of s.kingdom?.towers ?? []) move(t, 'other');
+}
+
+/**
+ * Move any castle, live node, living monster, landmark or Palace Watch-Tower that stands too close to a gate
+ * (canonical pass or painted gatehouse), or any castle crowded against blocked terrain, to the nearest open spot in its zone.
+ * Returns how many entities moved. Valid entities never move.
+ */
+export function clearGateProximity(s: GameState): number {
+  let moved = 0;
+  const fix = (o: { x: number; y: number }, kind: MapPlaceKind, gateNeed?: number) => {
+    const bad = tooCloseToGate(o.x, o.y, kind, gateNeed) || (kind === 'castle' && footprintNearBlocked(o.x, o.y, kind, CASTLE_TERRAIN_MARGIN));
+    if (!bad) return;
+    const z = zoneAt(o.x, o.y);
+    const spot = openSpotNear(s, o.x, o.y, kind, z);
+    if (spot.x === o.x && spot.y === o.y) return;
+    o.x = spot.x; o.y = spot.y; moved++;
+  };
+  for (const t of s.towns ?? []) fix(t, 'castle');
+  for (const n of s.nodes ?? []) if (n.respawnAt === null) fix(n, 'other');
+  for (const m of s.monsters ?? []) if (m.alive) fix(m, 'other');
+  const fixStructure = (o: { x: number; y: number }) => {
+    if (!tooCloseToGate(o.x, o.y, 'other', GATE_CLEARANCE.castle)) return;
+    const zone = zoneAt(o.x, o.y);
+    const others = occupants(s);
+    let best: { x: number; y: number } | null = null, bd = Infinity;
+    for (const scale of [1, 0.8, 0.6]) {
+      for (const p of zoneLattice('other', zone)) {
+        if (tooCloseToGate(p.x, p.y, 'other', GATE_CLEARANCE.castle)) continue;
+        const d = Math.hypot(p.x - o.x, p.y - o.y);
+        if (d >= bd || !spacedFrom(p.x, p.y, 'other', others.filter((q) => q.x !== o.x || q.y !== o.y), scale)) continue;
+        best = p; bd = d;
+      }
+      if (best) break;
+    }
+    if (best) { o.x = best.x; o.y = best.y; moved++; }
+  };
+  for (const l of s.landmarks ?? []) if (l.id !== GRAND_PALACE_ID) fixStructure(l);
+  for (const t of s.kingdom?.towers ?? []) fixStructure(t);
+  return moved;
 }
 
 function repairKingdom(s: GameState) {

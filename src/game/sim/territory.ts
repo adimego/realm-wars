@@ -8,7 +8,7 @@ import { UNITS, UNIT_IDS } from '../config/units';
 import type { GameState, Troops, Town, Point } from './types';
 import {
   zoneAt, zoneLabel, zoneCenter, allianceKeyOf, allianceNameOf, gatesOf, reachableZones, openSpotNear,
-  type Gate,
+  type Gate, tooCloseToGate, GATE_CLEARANCE,
 } from './kingdom';
 import { landmarksOf } from './landmarks';
 
@@ -425,7 +425,7 @@ function clearOfCastles(s: GameState, x: number, y: number): boolean {
 }
 
 function clearOfTargets(s: GameState, x: number, y: number): string | null {
-  for (const g of gatesOf(s)) if (dist(g.x, g.y, x, y) < STRUCTURE_CLEARANCE) return 'Structures must stand at least ' + STRUCTURE_CLEARANCE + ' px from a gate.';
+  if (tooCloseToGate(x, y, 'castle')) return 'Structures must stand at least ' + GATE_CLEARANCE.castle + ' px from a gate.';
   for (const l of landmarksOf(s)) if (dist(l.x, l.y, x, y) < STRUCTURE_CLEARANCE) return 'Structures must stand at least ' + STRUCTURE_CLEARANCE + ' px from a landmark.';
   return null;
 }

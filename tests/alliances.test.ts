@@ -151,12 +151,13 @@ describe('reinforcements', () => {
     expect(requestReinforcements(s, T0)).toBeNull();
     expect(requestReinforcements(s, T0 + MIN)).toMatch(/again/);
     advance(s, 5 * MIN);
+    // Lv 1 neighbours may stand close enough that the reinforcement has already garrisoned the Embassy.
     const m = s.marches.find((x) => x.owner === 'bot1' && x.allianceRole === 'embassy');
-    expect(m).toBeTruthy();
+    expect(!!m || s.alliance!.embassyGarrison.some((g) => g.from === 'bot1')).toBe(true);
     expect(s.marches.some((x) => x.owner === 'bot2' && x.allianceRole === 'embassy')).toBe(false);
     expect(botIsAsleep(s.bots.find((b) => b.id === 'bot2')!, s.lastTick)).toBe(true);
-    // Check while the reinforcement is still stationed (its stay ends about 65 minutes in).
-    advance(s, 45 * MIN);
+    // Check while the reinforcement is still stationed (Lv 1 neighbours are close, so it arrives early and its 45-minute stay ends sooner).
+    advance(s, 25 * MIN);
     expect(s.alliance!.embassyGarrison.some((g) => g.from === 'bot1')).toBe(true);
     expect(s.alliance!.embassyGarrison.some((g) => g.from === 'bot2')).toBe(false);
     expect(s.reports.some((r) => /Reinforcements arrived from/.test(r.title))).toBe(true);
@@ -190,9 +191,10 @@ describe('reinforcements', () => {
     foundWithAllies(s, ['bot1']);
     s.alliance!.embassyGarrison.push({ id: 'g1', from: 'bot1', troops: { spearman: 200 }, arrivedAt: T0, leavesAt: T0 + 999 * MIN });
     const p = playerTown(s);
-    const foe = townOf(s, 'bot6')!;
+    // An independent neighbour in the player's own starting zone (bots in other zones are behind closed gates).
+    const foe = s.towns.find((t) => t.owner !== 'player' && inPlayerZone(s)(t) && !isAlly(s, t.owner))!;
     foe.troops = { militia: 100, ram: 10 };
-    expect(startMarch(s, 'bot6', { kind: 'siege', targetId: p.id, troops: { militia: 80, ram: 8 }, heroId: null }, T0)).toBeNull();
+    expect(startMarch(s, foe.owner, { kind: 'siege', targetId: p.id, troops: { militia: 80, ram: 8 }, heroId: null }, T0)).toBeNull();
     advance(s, 90 * MIN);
     const txt = s.reports.map((r) => r.title + ' ' + r.lines.join(' ')).join('\n');
     expect(txt).toMatch(/Allied (Embassy )?reinforcements/i);
@@ -285,11 +287,14 @@ describe('rallies', () => {
 
   it('rally works on Lv 5+ monsters and rejects low-level monsters and missing allies', () => {
     const s = setup();
-    const mon = s.monsters[0];
+    const mon = s.monsters.find((m) => inPlayerZone(s)(m))!;
     mon.level = 6; mon.alive = true; mon.power = 50;
+    for (const m of s.monsters) m.roamAt = T0 + 1000 * MIN; // keep the target from wandering off before the rally arrives
     expect(launchRally(s, mon.id, { militia: 50 }, 'warrior', 2, T0)).toMatch(/allied lord/);
     foundWithAllies(s, ['bot1']);
     wake(s, 'bot1');
+    // Rival lords now start at Lv 1 beside the player; keep them asleep so none of them hunts the rally target first.
+    for (const b of s.bots) if (b.id !== 'bot1') sleep(s, b.id);
     const low = s.monsters.find((m) => m.id !== mon.id)!;
     low.level = 2; low.boss = false;
     expect(launchRally(s, low.id, { militia: 50 }, 'warrior', 2, T0)).toMatch(/Lv 5/);

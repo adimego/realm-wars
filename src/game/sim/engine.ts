@@ -31,6 +31,7 @@ import {
   ensureKingdom, palaceStatus, zoneLabel, processPalaceEvent, processStrongholdRegen, crossZoneBlock, computeMarchPathForState, strongholdById, strongholdDefenders, strongholdDefensePower,
   palaceLockReason, palaceTowerBonus, heldBySameAlliance, allianceKeyOf, holderLabelOf, gatesOf, zoneAt, reachableZones, accruePoints,
   GRAND_PALACE_ID, countT as kCount, type StrongholdLike,
+  tooCloseToGate, footprintNearBlocked, CASTLE_TERRAIN_MARGIN, nearestSpacedSpotInZone,
 } from './kingdom';
 import { setPalaceAlliance } from './landmarks';
 setPalaceAlliance(allianceKeyOf);
@@ -260,6 +261,8 @@ const INITIAL_NODES = 14;
 const INITIAL_MONSTERS = 7;
 const BOT_NAMES = ['Ironvale', 'Dunmoor', 'Redhollow', 'Silverfen', 'Oakenshield', 'Blackbriar', 'Highmarch', 'Thornwick'];
 const PERSONALITY_ORDER: Personality[] = ['steward', 'raider', 'castellan', 'claimant'];
+/** Bots placed around the player before the kingdom layout (the rest are added across the outer zones by ensureKingdom). */
+const HOME_START_BOTS = 4;
 
 
 // ---------- map placement (river/rock/tree exclusion + spacing) ----------
@@ -277,16 +280,23 @@ function placedEntities(s: GameState, skip?: object): Placed[] {
   return out;
 }
 
+/** Terrain, edge, gate clearance (and castle terrain margin) check shared by placement and save sanitizing. */
+function terrainClear(x: number, y: number, kind: MapPlaceKind): boolean {
+  if (footprintOnBlocked(x, y, kind) || tooCloseToGate(x, y, kind)) return false;
+  if (kind === 'castle' && footprintNearBlocked(x, y, kind, CASTLE_TERRAIN_MARGIN)) return false;
+  return true;
+}
+
 function fitsTerrainAndEdge(x: number, y: number, kind: MapPlaceKind): boolean {
   const edge = MAP_EDGE_MARGIN[kind];
   if (x < edge || y < edge || x > MAP_W - edge || y > MAP_H - edge) return false;
-  return !footprintOnBlocked(x, y, kind);
+  return terrainClear(x, y, kind);
 }
 
 function fitsAgainst(x: number, y: number, kind: MapPlaceKind, others: Placed[]): boolean {
   const edge = MAP_EDGE_MARGIN[kind];
   if (x < edge || y < edge || x > MAP_W - edge || y > MAP_H - edge) return false;
-  if (footprintOnBlocked(x, y, kind)) return false;
+  if (!terrainClear(x, y, kind)) return false;
   for (const o of others) if (dist(o.x, o.y, x, y) < minSpacing(kind, o.kind)) return false;
   return true;
 }
@@ -314,7 +324,9 @@ function terrainCandidates(kind: MapPlaceKind): { x: number; y: number }[] {
     } else {
       // Scan the whole kingdom: barrier corridors and the regal walls differ from zone to zone.
       for (let y = edge; y <= MAP_H - edge; y += 20) for (let x = edge; x <= MAP_W - edge; x += 20) {
-        if (!footprintOnBlocked(x, y, kind)) pts.push({ x, y });
+        if (footprintOnBlocked(x, y, kind) || tooCloseToGate(x, y, kind)) continue;
+        if (kind === 'castle' && footprintNearBlocked(x, y, kind, CASTLE_TERRAIN_MARGIN)) continue;
+        pts.push({ x, y });
       }
     }
     cache[kind] = pts;
@@ -425,6 +437,27 @@ export function sanitizeMapPlacement(s: GameState): number {
   return moved;
 }
 
+/**
+ * Fresh-game cleanup: move any castle, live node or living monster that breaks terrain, edge, gate clearance or spacing
+ * to the nearest fully valid spot inside its own zone (so ring tiers and the home-zone boss stay put). Valid entities never move.
+ */
+function respaceKingdomPlacement(s: GameState): number {
+  const all: { ref: { id: string; x: number; y: number }; kind: MapPlaceKind }[] = [];
+  for (const t of s.towns) all.push({ ref: t, kind: 'castle' });
+  for (const n of s.nodes) if (n.respawnAt === null) all.push({ ref: n, kind: 'other' });
+  for (const m of s.monsters) if (m.alive) all.push({ ref: m, kind: 'other' });
+  const accepted: Placed[] = [];
+  let moved = 0;
+  for (const e of all) {
+    if (fitsAgainst(e.ref.x, e.ref.y, e.kind, accepted)) { accepted.push({ x: e.ref.x, y: e.ref.y, kind: e.kind, ref: e.ref }); continue; }
+    const zone = zoneAt(e.ref.x, e.ref.y);
+    const best = nearestSpacedSpotInZone(e.ref.x, e.ref.y, e.kind, zone, accepted);
+    if (best) { relocateEntity(s, e.ref, e.kind, best.x, best.y); moved++; }
+    accepted.push({ x: e.ref.x, y: e.ref.y, kind: e.kind, ref: e.ref });
+  }
+  return moved;
+}
+
 export function newGame(now: number, seed = Math.floor(Math.random() * 1e9)): GameState {
   const s: GameState = {
     version: 1, seed, rngState: seed >>> 0, createdAt: now, lastTick: now, speed: STANDARD_SPEED, nextId: 1,
@@ -434,8 +467,7 @@ export function newGame(now: number, seed = Math.floor(Math.random() * 1e9)): Ga
     huntProgress: freshHuntProgress(),
     city: freshCityFeatures(),
   };
-  // Bots keep fully built starting cities; the player starts with only the Castle and resource buildings.
-  const buildings = () => ({ castle: 1, farm: 1, lumber: 1, quarry: 1, goldmine: 0, barracks: 0, hospital: 1, academy: 1, herohall: 1, walls: 1, warehouse: 0, watchtower: 0, marketplace: 0, smithy: 0, tavern: 0, embassy: 0, siegeWorkshop: 0, heroMonument: 0 });
+  // Everyone starts fresh: bots begin at Castle Lv 1 with the same starter city as the player.
   const playerBuildings = () => ({ castle: 1, farm: 1, lumber: 1, quarry: 1, goldmine: 0, barracks: 0, hospital: 0, academy: 0, herohall: 0, walls: 0, warehouse: 0, watchtower: 0, marketplace: 0, smithy: 0, tavern: 0, embassy: 0, siegeWorkshop: 0, heroMonument: 0 });
   legacyZoneOnly = true;
   let px = ZONE_W * 0.5 + rint(s, -150, 150), py = ZONE_H * 0.52 + rint(s, -120, 120);
@@ -444,7 +476,8 @@ export function newGame(now: number, seed = Math.floor(Math.random() * 1e9)): Ga
     resources: { food: 400, wood: 400, stone: 320, gold: 160 }, troops: { militia: 40, archer: 10 }, wounded: {},
     buildQueue: [], trainQueue: [], healQueue: [], researchQueue: [], research: {}, siegeId: null });
 
-  const botCount = 7;
+  // 4 neighbours here; ensureKingdom adds the rest so all 33 bots spread evenly (4-5 per outer zone) across the 8 outer zones.
+  const botCount = HOME_START_BOTS;
   for (let i = 0; i < botCount; i++) {
     const ang = (i / botCount) * Math.PI * 2 + rand(s) * 0.5;
     const rad = 520 + rand(s) * 380;
@@ -459,18 +492,9 @@ export function newGame(now: number, seed = Math.floor(Math.random() * 1e9)): Ga
       ({ x, y } = spot ?? randomValidSpot(s, 'castle'));
     }
     const id = 'bot' + (i + 1);
-    const lvl = 1 + (i % 4);
-    const b = buildings();
-    b.castle = lvl + 1;
-    // Bots follow the same staggered unlock schedule: start with whatever their Castle level has opened, at modest levels.
-    for (const k of BUILDING_IDS) {
-      if (k === 'castle' || b[k] > 0) continue;
-      const req = CONSTRUCT[k]?.castle ?? 1;
-      if (b.castle >= req) b[k] = Math.max(1, Math.min(b.castle, lvl + rint(s, -1, 0)));
-    }
-    s.towns.push({ id: 'town_' + id, owner: id, name: BOT_NAMES[i], x, y, buildings: b,
-      resources: { food: 530, wood: 530, stone: 425, gold: 215 },
-      troops: { militia: 30 + lvl * 15, archer: 10 + lvl * 8, spearman: lvl * 5, ram: lvl >= 3 ? 2 : 0 }, wounded: {},
+    s.towns.push({ id: 'town_' + id, owner: id, name: BOT_NAMES[i], x, y, buildings: playerBuildings(),
+      resources: { food: 400, wood: 400, stone: 320, gold: 160 },
+      troops: { militia: 40, archer: 10 }, wounded: {},
       buildQueue: [], trainQueue: [], healQueue: [], researchQueue: [], research: {}, siegeId: null });
     const personality = PERSONALITY_ORDER[i % 4];
     const sleepStart = (22 + rand(s) * 3) % 24; // 22:00 - 01:00
@@ -513,6 +537,9 @@ export function newGame(now: number, seed = Math.floor(Math.random() * 1e9)): Ga
   legacyZoneOnly = false;
   // Lay out the 9-zone kingdom: the starting realm moves into Southreach, gates, landmarks and rival zones are added.
   ensureKingdom(s, now, { newGame: true });
+  // The pre-layout starter realm is generated on the legacy top-left patch, which overlaps painted mountains; when the
+  // random home zone is the outer zone covering that patch, crowded fallback spots can survive the move. Re-space them.
+  respaceKingdomPlacement(s);
   s.quests = makeQuests();
   report(s, 'info', 'Welcome to Realm Wars', ['Build up your castle, gather from resource nodes, hunt monsters with your hero, and lay siege to rival castles.', 'Speedups are earned only through play: hunts, quests and victories.'], now);
   s.reportsSeenIds = s.reports.map((r) => r.id);

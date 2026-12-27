@@ -8,7 +8,7 @@ import {
 } from '../config/world';
 import { STANDARD_SPEED } from '../config/world';
 import {
-  zoneAt, zoneLabel, zoneById, reachableZones, crossZoneBlock, gatesOf, towersOf, openSpotNear, zoneBounds,
+  zoneAt, zoneLabel, zoneById, reachableZones, crossZoneBlock, gatesOf, towersOf, openSpotNear, zoneBounds, tooCloseToGate, GATE_CLEARANCE,
 } from './kingdom';
 import { landmarksOf } from './landmarks';
 import {
@@ -112,6 +112,7 @@ export function relocationTerrainReason(x: number, y: number): string | null {
   const e = MAP_EDGE_MARGIN.castle;
   if (x < e || y < e || x > MAP_W - e || y > MAP_H - e) return 'Too close to the edge of the kingdom.';
   if (isWaterAt(x, y) || inStreamWater(x, y) || footprintInWater(x, y, 'castle')) return 'Castles cannot be placed in water.';
+  if (tooCloseToGate(x, y, 'castle')) return 'Too close to a Mountain Pass Gate — castles must stand at least ' + GATE_CLEARANCE.castle + ' px from a gate.';
   if (footprintOnBlocked(x, y, 'castle')) {
     if (inBarrierCorridor(x, y)) return 'That spot is on a zone barrier or the regal walls.';
     return 'That spot is blocked by terrain, a barrier, or the Grand Palace plaza.';
