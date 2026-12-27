@@ -14,7 +14,7 @@ import { RallyTroopPicker, cleanTroops, shareOfGarrison } from './RallyTroops';
 const FEED_ICON: Record<string, string> = { pact: '🕊️', proposal: '✉️', rally: '⚔️', coalition: '🛡️', counter: '🔥' };
 
 /** Embassy: Non-Aggression Pacts, Joint Rallies, rival coalitions and the Diplomacy feed. */
-export function DiplomacyPanel({ s, now, act, focusMap }: { s: GameState; now: number; act: Act; focusMap?: FocusMap }) {
+export function DiplomacyPanel({ s, now, act, focusMap, hideRallies }: { s: GameState; now: number; act: Act; focusMap?: FocusMap; hideRallies?: boolean }) {
   ensureDiplomacy(s);
   const lvl = embassyLevel(s);
   const rows = rivalAllianceRows(s, now);
@@ -92,9 +92,9 @@ export function DiplomacyPanel({ s, now, act, focusMap }: { s: GameState; now: n
         );
       })}
 
-      <h3 className="ally-h">⚔️ Joint Rallies</h3>
-      {mine.length === 0 && allied.length === 0 && <p className="muted diplo-note">No joint rallies right now. Launch a rally from a rival castle, gate or landmark; allied lords may call their own rallies for you to join.</p>}
-      {mine.map((r) => {
+      {!hideRallies && <h3 className="ally-h">⚔️ Joint Rallies</h3>}
+      {!hideRallies && mine.length === 0 && allied.length === 0 && <p className="muted diplo-note">No joint rallies right now. Launch a rally from a rival castle, gate or landmark; allied lords may call their own rallies for you to join.</p>}
+      {!hideRallies && mine.map((r) => {
         const info = rallyTargetInfo(s, r.targetId);
         return (
           <div className="card diplo-card" key={r.id}>
@@ -105,7 +105,7 @@ export function DiplomacyPanel({ s, now, act, focusMap }: { s: GameState; now: n
           </div>
         );
       })}
-      {allied.map((r) => {
+      {!hideRallies && allied.map((r) => {
         const info = rallyTargetInfo(s, r.targetId);
         const leader = s.towns.find((t) => t.owner === r.leaderId);
         const youJoined = r.joined.some((j) => j.owner === 'player');

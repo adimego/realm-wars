@@ -7,7 +7,7 @@ import {
   marchSlots, energyMax, productionPerHour, travelMs, royalBuffsFor, heroBusy, siegeWeight, MIN,
   computeGatherCarryCapacity, gatherYield, unitCarry, selectTroopsForCarry, gatherDurationMs, troopCount, estimateHuntOutcome, type SpeedupTarget, type MarchRequest,
   constructLockReason, constructCastleReq, researchLockReason, cancelQueueJob, researchTimeMs,
-  landmarkBuffs, landmarkDef, landmarkDefenders, estimateLandmarkCapture, recallLandmarkGarrison, scoutLandmark,
+  landmarkBuffs, landmarkDef, landmarkDefenders, estimateLandmarkCapture, recallLandmarkGarrison,
   troopCountOf, LANDMARK_TIER_NAMES,
 } from './game/sim/engine';
 import { unreadReports, markReportsSeen } from './game/sim/reports';
@@ -36,13 +36,15 @@ import { BattleBreakdown, reportHasDetail } from './ui/BattleReport';
 import { castleVisualTier, nextCastleTier } from './game/sim/castleTier';
 import { installAudioUnlock, isSfxEnabled, toggleSfx, onSfxChange, playClick, playCoin, playBuild, playHorn, playVictory, playDefeat } from './ui/sfx';
 import { AllianceEmbassy, CastleDiplomacy, RallyLauncher, AllyAidStatus, RequestReinforcementsButton, RallyCards, AllianceAlertsList, type FocusMap } from './ui/Alliance';
-import { isAlly, landmarkHeldByAlly, allianceTag, noteTrade } from './game/sim/alliances';
+import { isAlly, landmarkHeldByAlly, allianceTag, noteTrade, activeAlliedRallies, rallyTargetInfo } from './game/sim/alliances';
 import { PixiWorldMap, type PixiWorldMapHandle, type RelocateView } from './ui/PixiWorldMap';
 import { zoneAt, relocationBlockReason, canRelocateTo, relocateTown, relocationZones, zoneLabel, zoneCenter } from './game/sim/engine';
 import { KingdomOverview, PalaceEventHud, PalaceEventPanel, RoyalCourtPanel, RoyalBadge, StrongholdPanel, GateBlockNotice, PalacePreviewSettings } from './ui/Kingdom';
 import { palaceLockReason } from './game/sim/engine';
+import { AllianceScreen, allianceAttentionCount, type AllianceSubTab } from './ui/AllianceScreen';
+import { sendScout, isScoutReport, type ScoutIntel } from './game/sim/scout';
 
-type Screen = 'city' | 'map' | 'heroes' | 'quests' | 'reports';
+type Screen = 'city' | 'map' | 'heroes' | 'quests' | 'reports' | 'alliance';
 type Panel =
   | { kind: 'building'; id: BuildingId }
   | { kind: 'credits' }
@@ -62,6 +64,8 @@ export default function App() {
   stateRef.current = state;
   const [, force] = useState(0);
   const [screen, setScreen] = useState<Screen>('city');
+  const [allianceSub, setAllianceSub] = useState<AllianceSubTab>('members');
+  const [focusRallyId, setFocusRallyId] = useState<string | null>(null);
   const [panel, setPanel] = useState<Panel>(null);
   const [reloc, setReloc] = useState<RelocateMode>({ active: false, pick: null });
   const [relocReq, setRelocReq] = useState<{ zone: number; n: number } | null>(null);
@@ -70,6 +74,18 @@ export default function App() {
   // Reports that were unread when the Reports screen was opened (highlighted on that visit).
   const [freshReportIds, setFreshReportIds] = useState<Set<string>>(() => new Set());
   const [focusReq, setFocusReq] = useState<{ x: number; y: number; n: number } | null>(null);
+  const openAlliance = (sub: AllianceSubTab = 'members', rallyId: string | null = null) => {
+    setPanel(null);
+    setAllianceSub(sub);
+    setFocusRallyId(rallyId);
+    setScreen('alliance'); screenRef.current = 'alliance';
+  };
+  const openMapTarget = (id: string) => {
+    const st = stateRef.current;
+    if ((st.landmarks ?? []).some((l) => l.id === id)) setPanel({ kind: 'landmark', id });
+    else if (st.kingdom && (st.kingdom.gates.some((g) => g.id === id) || st.kingdom.towers.some((g) => g.id === id))) setPanel({ kind: 'stronghold', id });
+    else if (st.towns.some((t) => t.id === id)) setPanel({ kind: 'march', targetId: id, targetType: 'town' });
+  };
   const focusAllianceTarget: FocusMap = (x, y, id) => {
     setPanel(null);
     setScreen('map'); screenRef.current = 'map';
@@ -159,6 +175,7 @@ export default function App() {
   const unreadList = unreadReports(state);
   const unreadCount = unreadList.length;
   const unclaimed = claimableQuestCount(state.quests);
+  const allianceBadge = allianceAttentionCount(state, now);
   const incoming = state.sieges.filter((g) => p.siegeId === g.id).length;
   const threats = incomingThreats(state);
 
@@ -218,7 +235,12 @@ export default function App() {
         {screen === 'map' && <MapView s={state} now={now} openTarget={(targetId, targetType) => setPanel(targetType === 'landmark' ? { kind: 'landmark', id: targetId } : targetType === 'gate' || targetType === 'tower' ? { kind: 'stronghold', id: targetId } : { kind: 'march', targetId, targetType })} act={act} highlightId={mapHighlight?.id ?? mapHighlightId} focusReq={focusReq} reloc={reloc} setReloc={setReloc} relocFocus={relocReq} requestRelocZone={setRelocReq} />}
         {screen === 'heroes' && <HeroesScreen s={state} act={act} />}
         {screen === 'quests' && <QuestsScreen s={state} act={act} />}
-        {screen === 'reports' && <ReportsScreen s={state} unreadIds={freshReportIds} />}
+        {screen === 'reports' && <ReportsScreen s={state} now={now} unreadIds={freshReportIds} act={act}
+          jump={(x, y, id, open) => { focusAllianceTarget(x, y, id); if (open && id) openMapTarget(id); }} />}
+        {screen === 'alliance' && <AllianceScreen s={state} now={now} act={act} focusMap={focusAllianceTarget} sub={allianceSub} setSub={setAllianceSub} focusRallyId={focusRallyId}
+          goCity={() => { setScreen('city'); screenRef.current = 'city'; setPanel(null); }}
+          browseTargets={() => { setScreen('map'); screenRef.current = 'map'; setPanel(null); }}
+          reinforce={(townId) => { const t = state.towns.find((x) => x.id === townId); if (t) focusAllianceTarget(t.x, t.y, t.id); openMapTarget(townId); }} />}
         {tutOn && !panel && (
           <TutorialBanner
             s={state} screen={screen}
@@ -243,6 +265,7 @@ export default function App() {
               act((st, t) => useSpeedup(st, target, mins, t), '⏩ Used ' + mins + 'm speedup');
             }}
             act={act}
+            openAlliance={openAlliance}
             focusMarch={(x, y, id) => {
               setScreen('map'); screenRef.current = 'map';
               setFocusReq((f) => ({ x, y, n: (f?.n ?? 0) + 1 }));
@@ -254,7 +277,7 @@ export default function App() {
         {toast && <div className="toast">{toast}</div>}
         {incoming > 0 && screen !== 'city' && <div className="toast" style={{ top: 44, background: 'rgba(150,30,20,.92)' }}>Your castle is under siege!</div>}
 
-        {panel?.kind === 'building' && <BuildingPanel s={state} now={now} id={panel.id} close={() => setPanel(null)} act={act} focusMap={focusAllianceTarget} />}
+        {panel?.kind === 'building' && <BuildingPanel s={state} now={now} id={panel.id} close={() => setPanel(null)} act={act} focusMap={focusAllianceTarget} openAlliance={openAlliance} />}
         {panel?.kind === 'landmark' && <LandmarkPanel s={state} now={now} id={panel.id} close={() => setPanel(null)} act={act} showGate={showGate} />}
         {panel?.kind === 'stronghold' && <StrongholdPanel s={state} now={now} id={panel.id} close={() => setPanel(null)} act={act} onShowGate={showGate} />}
         {panel?.kind === 'march' && <TargetPanel s={state} now={now} targetId={panel.targetId} targetType={panel.targetType} close={() => setPanel(null)} act={act} showGate={showGate} onRelocate={() => { setPanel(null); setScreen('map'); setReloc({ active: true, pick: null }); }} />}
@@ -277,7 +300,7 @@ export default function App() {
         )}
       </div>
       <div className="navbar">
-        {([['city', '🏰 City'], ['map', '🗺️ World Map'], ['heroes', '🦸 Heroes'], ['quests', '📜 Quests'], ['reports', '📋 Reports']] as [Screen, string][]).map(([id, label]) => (
+        {([['city', '🏰 City'], ['map', '🗺️ Map'], ['alliance', '🤝 Alliance'], ['heroes', '🦸 Heroes'], ['quests', '📜 Quests'], ['reports', '📋 Reports']] as [Screen, string][]).map(([id, label]) => (
           <button key={id} data-nav={id} className={'navbtn' + (screen === id ? ' active' : '') + (navHighlight.includes(id) ? ' tutorial-pulse' : '')} onClick={() => {
             setScreen(id); screenRef.current = id;
             if (id === 'reports') {
@@ -290,6 +313,7 @@ export default function App() {
             {id === 'quests' && unclaimed > 0 && <span className="badge report-badge" aria-hidden="true">{unclaimed > 9 ? '9+' : unclaimed}</span>}
             {id === 'city' && incoming > 0 && <span className="badge">!</span>}
             {id === 'reports' && unreadCount > 0 && <span className="badge report-badge" aria-hidden="true">{unreadCount > 9 ? '9+' : unreadCount}</span>}
+            {id === 'alliance' && allianceBadge > 0 && <span className="badge report-badge alliance-badge" aria-hidden="true">{allianceBadge > 9 ? '9+' : allianceBadge}</span>}
           </button>
         ))}
       </div>
@@ -620,7 +644,7 @@ const ACTION_LABEL: Partial<Record<BuildingId, string>> = {
   warehouse: 'Storage', watchtower: 'Watch', marketplace: 'Trade', smithy: 'Forge', tavern: 'Bounties', embassy: 'Aid', siegeWorkshop: 'Siege', heroMonument: 'Trials',
 };
 
-function BuildingPanel({ s, now, id, close, act, focusMap }: { s: GameState; now: number; id: BuildingId; close: () => void; act: Act; focusMap?: FocusMap }) {
+function BuildingPanel({ s, now, id, close, act, focusMap, openAlliance }: { s: GameState; now: number; id: BuildingId; close: () => void; act: Act; focusMap?: FocusMap; openAlliance?: (sub?: AllianceSubTab, rallyId?: string | null) => void }) {
   const p = playerTown(s);
   const def = BUILDINGS[id];
   const lvl = p.buildings[id] ?? 0;
@@ -686,7 +710,7 @@ function BuildingPanel({ s, now, id, close, act, focusMap }: { s: GameState; now
             : id === 'marketplace' ? <MarketplacePanel s={s} now={now} act={act} />
             : id === 'smithy' ? <SmithyPanel s={s} act={act} />
             : id === 'tavern' ? <TavernPanel s={s} now={now} act={act} />
-            : id === 'embassy' ? <EmbassyPanel s={s} now={now} act={act} focusMap={focusMap} />
+            : id === 'embassy' ? <EmbassyPanel s={s} now={now} act={act} focusMap={focusMap} openAlliance={openAlliance} />
             : id === 'siegeWorkshop' ? <TrainPanel s={s} now={now} act={act} siegeOnly />
             : id === 'heroMonument' ? <MonumentPanel s={s} now={now} act={act} />
             : <RealmPanel s={s} now={now} act={act} />}
@@ -855,13 +879,36 @@ function TavernPanel({ s, now, act }: { s: GameState; now: number; act: Act }) {
   );
 }
 
-function EmbassyPanel({ s, now, act, focusMap }: { s: GameState; now: number; act: Act; focusMap?: FocusMap }) {
+function EmbassyPanel({ s, now, act, focusMap, openAlliance }: { s: GameState; now: number; act: Act; focusMap?: FocusMap; openAlliance?: (sub?: AllianceSubTab, rallyId?: string | null) => void }) {
   const p = playerTown(s);
   const lvl = p.buildings.embassy ?? 0;
   const rows: ['build' | 'research' | 'train', string, { endsAt: number } | undefined][] = [['build', 'Construction', p.buildQueue[0]], ['research', 'Research', p.researchQueue[0]], ...(lvl >= 22 ? [['train', 'Training', p.trainQueue[0]] as ['train', string, { endsAt: number } | undefined]] : [])];
   return (
     <>
-      <AllianceEmbassy s={s} now={now} act={act} focusMap={focusMap} />
+      {openAlliance && (() => {
+        const joinable = activeAlliedRallies(s).filter((r) => r.phase === 'prep');
+        return (
+          <div className="card embassy-alliance-link">
+            <div className="row between"><b>🤝 Alliance Hall</b><span className="muted">{joinable.length ? joinable.length + ' allied rall' + (joinable.length === 1 ? 'y' : 'ies') + ' gathering' : 'Members · Rallies · Diplomacy'}</span></div>
+            <div className="row" style={{ marginTop: 6 }}>
+              <button className="btn small" onClick={() => openAlliance('members')}>👥 Members</button>
+              <button className={'btn small' + (joinable.length ? '' : ' blue')} onClick={() => openAlliance('rallies', joinable[0]?.id ?? null)}>⚔️ Rallies{joinable.length ? ' (' + joinable.length + ')' : ''}</button>
+              <button className="btn small blue" onClick={() => openAlliance('diplomacy')}>🕊️ Diplomacy</button>
+            </div>
+            {joinable.map((r) => {
+              const info = rallyTargetInfo(s, r.targetId);
+              const leader = s.towns.find((t) => t.owner === r.leaderId);
+              return (
+                <div className="row between embassy-rally-row" key={r.id} style={{ marginTop: 6 }}>
+                  <span>🏳️ {leader?.name ?? 'Ally'}'s rally → <b>{info?.name ?? 'Target'}</b> <span className="muted">· {dur(Math.max(0, r.departsAt - now))}</span></span>
+                  <button className="btn small" onClick={() => openAlliance('rallies', r.id)}>⚔️ Join Rally</button>
+                </div>
+              );
+            })}
+          </div>
+        );
+      })()}
+      <AllianceEmbassy s={s} now={now} act={act} focusMap={focusMap} openAlliance={openAlliance} />
       <h3 className="ally-h">🏛️ Kingdom Aid</h3>
       <p>Kingdom Aid shaves <b>{embassyAidMinutes(lvl) + (lvl >= 25 ? 10 : 0)}m</b> off an active construction or research, once per queue item.{lvl >= 22 ? " From Lv 22 it also works on training." : ""}{lvl >= 25 ? " Lv 25 adds 10 extra minutes." : ""} Reinforcement capacity: <b>{fmt(embassyGarrisonCap(lvl))}</b> pop{p.siegeId ? ` (stationed ${fmt(stationedReliefPop(s))})` : ''}.</p>
       {rows.map(([k, label, job]) => {
@@ -1375,6 +1422,7 @@ function TargetPanel({ s, now, targetId, targetType, close, act, showGate, onRel
             {town && !mine && !isAlly(s, town.owner) && <button className="btn red" onClick={() => send('attack')}>Attack</button>}
             {town && !mine && !isAlly(s, town.owner) && <button className="btn" onClick={() => send('siege')}>Besiege</button>}
             {town && !mine && isAlly(s, town.owner) && <button className="btn blue" onClick={() => send('reinforce')}>🛡️ Reinforce Ally</button>}
+            {town && !mine && <button className="btn blue scout-btn" onClick={() => { const err = act((st, t) => sendScout(st, town.id, t), '🔭 Scouts dispatched to ' + town.name); if (!err) close(); }}>🔭 Scout</button>}
             {town && townSiege && townSiege.attacker !== 'player' && !mine && <button className="btn blue" onClick={() => send('reinforce')}>Send relief</button>}
             {town && mine && townSiege && <button className="btn blue" onClick={() => send('reinforce')}>Reinforce</button>}
           </div>
@@ -1435,7 +1483,7 @@ function LandmarkPanel({ s, now, id, close, act, showGate }: { s: GameState; now
       <div className="card">
         {hidden ? (
           <div className="row between"><span>Garrison: <b>unknown</b> <span className="muted">(held by a rival lord)</span></span>
-            <button className="btn small blue" onClick={() => act((st) => scoutLandmark(st, lm.id), '🔭 Garrison scouted')}>🔭 Scout</button></div>
+            <button className="btn small blue" onClick={() => act((st, t) => sendScout(st, lm.id, t), '🔭 Scouts dispatched')}>🔭 Scout</button></div>
         ) : (
           <>
             <div>Garrison power: <b>{fmt(d.troops ? Object.entries(d.troops).reduce((a, [u, n]) => a + (n ?? 0) * UNITS[u as UnitId].defense, 0) : 0)}</b> · {troopCountOf(d.troops)} troops{d.watch ? ' (small local watch)' : ''}</div>
@@ -1444,6 +1492,7 @@ function LandmarkPanel({ s, now, id, close, act, showGate }: { s: GameState; now
             {lm.owner === null && <div className="muted lm-regen-note">Neutral garrison slowly recovers.</div>}
           </>
         )}
+        {!hidden && !mine && <div className="row" style={{ marginTop: 4 }}><button className="btn small blue scout-btn" onClick={() => act((st, t) => sendScout(st, lm.id, t), '🔭 Scouts dispatched')}>🔭 Scout</button></div>}
         {inbound.length > 0 && <div className="lm-inbound">⚠️ {inbound.length} rival march{inbound.length > 1 ? 'es' : ''} heading here</div>}
         {myInbound.length > 0 && <div className="muted">Your march is on the way ({dur(myInbound[0].arriveAt - now)}).</div>}
       </div>
@@ -1562,7 +1611,54 @@ function QuestsScreen({ s, act }: { s: GameState; act: Act }) {
   );
 }
 
-function ReportsScreen({ s, unreadIds }: { s: GameState; unreadIds: Set<string> }) {
+type ScoutJump = (x: number, y: number, id: string | null, open: boolean) => void;
+
+function ScoutReportCard({ intel, now, act, jump }: { intel: ScoutIntel; now: number; act: Act; jump: ScoutJump }) {
+  const ago = Math.max(0, now - intel.scoutedAt);
+  const age = ago < 60_000 ? 'just now' : dur(ago) + ' ago';
+  const approx = (n: number | undefined, a?: boolean) => (n === undefined ? '—' : (a ? '~' : '') + fmt(n));
+  const rescout = () => act((st, t) => sendScout(st, intel.targetId, t), '🔭 Scouts dispatched to ' + intel.targetName);
+  return (
+    <div className="scout-report">
+      <div className="scout-head">
+        <span className="pill">Intel tier {intel.tier}/5 · Watchtower Lv {intel.watchtowerLevel}{intel.signalScoutsLevel ? ' · Signal Scouts Lv ' + intel.signalScoutsLevel : ''}</span>
+        <span className={'scout-odds odds-' + intel.odds.toLowerCase()}>{intel.odds}</span>
+      </div>
+      <div className="scout-grid">
+        <div><small>Held by</small><b>{intel.holder}</b></div>
+        {intel.zone && <div><small>Zone</small><b>{intel.zone}</b></div>}
+        {intel.castleLevel !== undefined && <div><small>Castle</small><b>Lv {intel.castleLevel}</b></div>}
+        <div><small>Garrison</small><b>{intel.garrisonTotal !== undefined ? approx(intel.garrisonTotal, intel.garrisonApprox) + ' troops' : intel.garrisonBand}</b></div>
+        {intel.reinforcements !== undefined && <div><small>Reinforcements</small><b>{fmt(intel.reinforcements)}</b></div>}
+        {intel.walls !== undefined && <div><small>Walls</small><b>Lv {intel.walls}</b></div>}
+        {intel.watchtower !== undefined && <div><small>Watchtower</small><b>Lv {intel.watchtower}</b></div>}
+        {intel.defenseBonusPct !== undefined && <div><small>Defense bonus</small><b>+{intel.defenseBonusPct}%</b></div>}
+        {intel.shield && <div><small>Shield</small><b>{intel.shield}</b></div>}
+        {intel.outgoingMarches !== undefined && <div><small>Outgoing marches</small><b>{intel.outgoingMarches}</b></div>}
+        {intel.activeRallies !== undefined && <div><small>Active rallies</small><b>{intel.activeRallies}</b></div>}
+      </div>
+      {intel.resources && (
+        <div className="scout-res">
+          {RES.map((k) => <span key={k}><img src={asset(RES_ICON[k])} alt={k} /> {approx(intel.resources![k], intel.resourcesApprox)}</span>)}
+          {intel.plunderable !== undefined && <span className="muted">Plunderable: {approx(intel.plunderable, intel.resourcesApprox)}{intel.storehouseProtection ? ' (Storehouse protects ' + fmt(intel.storehouseProtection) + ' each)' : ''}</span>}
+        </div>
+      )}
+      {intel.garrison && <div className="scout-units">{intel.garrison.length ? intel.garrison.map((g) => <span key={g.unit} className="pill">{g.approx ? '~' : ''}{fmt(g.count)} {g.name}</span>) : <span className="muted">No defenders</span>}</div>}
+      {intel.hero && <div className="scout-line">🦸 Defending hero: <b>{intel.hero}</b></div>}
+      <div className="scout-line muted">⚔️ Your army power {fmt(intel.yourPower)}{intel.enemyPower !== undefined ? ' vs defenders ' + fmt(intel.enemyPower) : ''} · {intel.oddsNote}</div>
+      {intel.nextIntel && <div className="scout-line scout-next">🔒 {intel.nextIntel}</div>}
+      <div className="row scout-actions">
+        <button className="btn small blue" onClick={() => jump(intel.x, intel.y, intel.targetId, false)}>🗺️ Jump to Target</button>
+        <button className="btn small red" onClick={() => jump(intel.x, intel.y, intel.targetId, true)}>⚔️ Attack</button>
+        <button className="btn small" onClick={() => jump(intel.x, intel.y, intel.targetId, true)}>🏳️ Launch Rally</button>
+        <button className="btn small gold" onClick={rescout}>🔭 Re-Scout</button>
+      </div>
+      <div className="muted scout-age">Scouted {age}</div>
+    </div>
+  );
+}
+
+function ReportsScreen({ s, now, unreadIds, act, jump }: { s: GameState; now: number; unreadIds: Set<string>; act: Act; jump: ScoutJump }) {
   // Detailed battle reports start expanded; older reports (no breakdown) simply show their lines.
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
   const toggle = (id: string) => setCollapsed((c) => { const n = new Set(c); if (n.has(id)) n.delete(id); else n.add(id); return n; });
@@ -1582,7 +1678,9 @@ function ReportsScreen({ s, unreadIds }: { s: GameState; unreadIds: Set<string> 
               </span>
             </div>
             {open && r.battleDetail && <BattleBreakdown d={r.battleDetail} />}
-            {r.lines.filter(Boolean).map((l, i) => <div key={i} style={{ fontSize: 13 }}>{l}</div>)}
+            {isScoutReport(r)
+              ? <ScoutReportCard intel={r.scout} now={now} act={act} jump={jump} />
+              : r.lines.filter(Boolean).map((l, i) => <div key={i} style={{ fontSize: 13 }}>{l}</div>)}
           </div>
         );
       })}
@@ -1637,8 +1735,9 @@ function marchTargetName(s: GameState, m: GameState['marches'][number]): string 
   return t ? t.name : 'Castle';
 }
 
-function ActivityHud({ s, now, open, setOpen, openBuilding, speedup, focusMarch, act }: {
+function ActivityHud({ s, now, open, setOpen, openBuilding, speedup, focusMarch, act, openAlliance }: {
   s: GameState; now: number; open: boolean; setOpen: (v: boolean) => void;
+  openAlliance: (sub?: AllianceSubTab, rallyId?: string | null) => void;
   openBuilding: (id: BuildingId) => void; speedup: (t: SpeedupTarget) => void; focusMarch: (x: number, y: number, targetId: string | null) => void; act: Act;
 }) {
   const p = playerTown(s);
@@ -1646,8 +1745,9 @@ function ActivityHud({ s, now, open, setOpen, openBuilding, speedup, focusMarch,
   const sieges = s.sieges.filter((g) => g.attacker === 'player');
   const underSiege = p.siegeId ? s.sieges.find((g) => g.id === p.siegeId) : undefined;
   const allyRallies = (s.alliance?.rallies ?? []).length;
+  const alliedCalls = activeAlliedRallies(s).filter((r) => r.phase === 'prep');
   const allyAlerts = (s.alliance?.alerts ?? []).length;
-  const active = p.buildQueue.length + p.researchQueue.length + p.trainQueue.length + p.healQueue.length + marches.length + sieges.length + allyRallies + allyAlerts;
+  const active = p.buildQueue.length + p.researchQueue.length + p.trainQueue.length + p.healQueue.length + marches.length + sieges.length + allyRallies + allyAlerts + alliedCalls.length;
   const canSpeed = s.speedups >= 1;
   const idle: { id: BuildingId; label: string }[] = [];
   if (p.buildQueue.length === 0) idle.push({ id: 'castle', label: 'Builder idle' });
@@ -1684,10 +1784,26 @@ function ActivityHud({ s, now, open, setOpen, openBuilding, speedup, focusMarch,
         <b>⏱ Activity</b>
         <button type="button" className="activity-collapse" onClick={() => setOpen(false)} aria-label="Collapse activity" aria-expanded={true}>▾</button>
       </div>
+      {alliedCalls.length > 0 && (
+        <div className="activity-alliance">
+          {alliedCalls.map((r) => {
+            const info = rallyTargetInfo(s, r.targetId);
+            const leader = s.towns.find((t) => t.owner === r.leaderId);
+            const joined = r.joined.some((j) => j.owner === 'player') || s.marches.some((m) => m.owner === 'player' && m.allianceRole === 'alliedRallyJoin' && m.rallyId === r.id);
+            return (
+              <div className="activity-row allied-rally-activity" key={r.id}>
+                <button type="button" className="activity-main" onClick={() => openAlliance('rallies', r.id)} title="Open Alliance → Rallies to join">
+                  <span className="activity-ico">🏳️</span><span className="activity-text">{leader?.name ?? 'Ally'}'s rally → {info?.name ?? 'Target'}{joined ? ' · joined' : ' · tap to join'}</span><b className="activity-time">{dur(Math.max(0, r.departsAt - now))}</b>
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      )}
       {(allyRallies > 0 || allyAlerts > 0) && (
         <div className="activity-alliance">
           <RallyCards s={s} now={now} act={act} focusMap={(x, y, id) => focusMarch(x, y, id)} />
-          <AllianceAlertsList s={s} now={now} act={act} focusMap={(x, y, id) => focusMarch(x, y, id)} />
+          <AllianceAlertsList s={s} now={now} act={act} focusMap={(x, y, id) => focusMarch(x, y, id)} openRally={(id) => openAlliance('rallies', id)} />
         </div>
       )}
       {underSiege && <div className="activity-row danger"><button type="button" className="activity-main" onClick={() => openBuilding('castle')}><span className="activity-ico">🔥</span><span className="activity-text">Under siege</span><b className="activity-time">{dur(underSiege.endsAt - now)}</b></button></div>}

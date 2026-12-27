@@ -224,7 +224,7 @@ export interface BattleDetail {
 export interface Report {
   id: string;
   at: number;
-  kind: 'hunt' | 'battle' | 'gather' | 'siege' | 'info';
+  kind: 'hunt' | 'battle' | 'gather' | 'siege' | 'info' | 'scout';
   title: string;
   lines: string[];
   win?: boolean;

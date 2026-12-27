@@ -922,7 +922,7 @@ export function marchSpeed(s: GameState, owner: string, troops: Troops, hero: He
   let slowest = Infinity;
   for (const u of UNIT_IDS) if ((troops[u] ?? 0) > 0) slowest = Math.min(slowest, UNITS[u].speed * (isCavalry(u) ? researchCavalrySpeedMult(r) : 1));
   if (!isFinite(slowest)) slowest = 50;
-  const research = researchMarchSpeedMult(r) * (kind === 'scout' ? researchScoutSpeedMult(r) : 1);
+  const research = researchMarchSpeedMult(r) * (kind === 'scout' ? researchScoutSpeedMult(r) * SCOUT_SPEED_MULT : 1);
   return slowest * research * (1 + heroBonus(hero, s).march) * (1 + landmarkBuffs(s, owner).march + royalBuffsFor(s, owner).march) * (s.speed / STANDARD_SPEED);
 }
 export function travelMs(s: GameState, owner: string, d: number, troops: Troops, hero: Hero | undefined, kind?: MarchKind): number {
@@ -936,7 +936,7 @@ function targetPos(s: GameState, kind: MarchKind, targetId: string): { x: number
   if (kind === 'hunt') { const m = s.monsters.find((m) => m.id === targetId); return m ? { x: m.x, y: m.y, type: 'monster' } : null; }
   const sh = strongholdById(s, targetId);
   if (sh) return { x: sh.sh.x, y: sh.sh.y, type: sh.kind };
-  if (kind === 'capture' || (kind === 'reinforce' && LANDMARK_DEFS.some((d) => d.id === targetId))) {
+  if (kind === 'capture' || ((kind === 'reinforce' || kind === 'scout') && LANDMARK_DEFS.some((d) => d.id === targetId))) {
     const l = landmarksOf(s).find((l) => l.id === targetId);
     return l ? { x: l.x, y: l.y, type: 'landmark' } : null;
   }
@@ -996,7 +996,8 @@ export function validateMarch(s: GameState, owner: string, req: MarchRequest): s
   const lock = palaceLockReason(s, req.targetId, s.lastTick);
   if (lock && req.kind !== 'scout') return lock;
   const xb = crossZoneBlock(s, owner, tp.x, tp.y, req.targetId);
-  if (xb) return xb.message;
+  // Scouts slip through closed passes to gather intel.
+  if (xb && req.kind !== 'scout') return xb.message;
   if (req.kind === 'attack' && townById(s, req.targetId)!.owner === owner) return 'You cannot attack your own castle.';
   const allyErr = AH()?.validate(s, owner, req.kind, req.targetId);
   if (allyErr) return allyErr;
@@ -1348,6 +1349,7 @@ function onArrive(s: GameState, m: March, now: number) {
     s.marches = s.marches.filter((x) => x.id !== m.id);
     return;
   }
+  if (m.kind === 'scout' && m.phase === 'outbound' && resolveScoutArrival(s, m, now)) return;
   if (AH()?.onArrive(s, m, now)) return;
   if (m.kind === 'gather') return arriveGather(s, m, now);
   if (m.kind === 'hunt') return arriveHunt(s, m, now);
@@ -3191,6 +3193,7 @@ import { royalBuffsFor, syncRoyal, botConsiderRoyal } from './royal';
 
 // Install alliance hooks once the engine module is fully initialised.
 import { installAllianceHooks, noteHoldingCaptured } from './alliances';
+import { resolveScoutArrival, SCOUT_SPEED_MULT } from './scout';
 installAllianceHooks(beginReturn);
 
 // ---------- progression & economy overhaul migration ----------

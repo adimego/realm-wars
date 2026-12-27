@@ -41,7 +41,7 @@ export function RequestReinforcementsButton({ s, now, act, small }: { s: GameSta
   );
 }
 
-export function AllianceAlertsList({ s, now, act, focusMap }: { s: GameState; now: number; act: Act; focusMap?: FocusMap }) {
+export function AllianceAlertsList({ s, now, act, focusMap, openRally }: { s: GameState; now: number; act: Act; focusMap?: FocusMap; openRally?: (rallyId: string | null) => void }) {
   const alerts = allianceAlerts(s);
   if (!alerts.length) return null;
   return (
@@ -52,6 +52,10 @@ export function AllianceAlertsList({ s, now, act, focusMap }: { s: GameState; no
           <div className="row between"><b>{al.title}</b><span className="muted">{dur(Math.max(0, now - al.at))} ago</span></div>
           <div className="muted">{al.text}</div>
           <div className="row" style={{ marginTop: 4 }}>
+            {openRally && al.title.startsWith('Allied Rally') && (() => {
+              const r = (s.alliance?.alliedRallies ?? []).find((x) => x.targetId === al.targetId && x.phase === 'prep');
+              return r ? <button className="btn small" onClick={() => openRally(r.id)}>⚔️ Join Rally</button> : null;
+            })()}
             {focusMap && <button className="btn small blue" onClick={() => focusMap(al.x, al.y, al.targetId)}>🗺️ Show on map</button>}
             <button className="btn small gold" onClick={() => act((st) => { dismissAllianceAlert(st, al.id); return null; })}>Dismiss</button>
           </div>
@@ -97,7 +101,7 @@ export function RallyCards({ s, now, act, focusMap }: { s: GameState; now: numbe
 }
 
 /** Embassy: Alliance & Diplomacy, Reinforcements and Rallies. */
-export function AllianceEmbassy({ s, now, act, focusMap }: { s: GameState; now: number; act: Act; focusMap?: FocusMap }) {
+export function AllianceEmbassy({ s, now, act, focusMap, openAlliance }: { s: GameState; now: number; act: Act; focusMap?: FocusMap; openAlliance?: (sub?: 'members' | 'rallies' | 'diplomacy', rallyId?: string | null) => void }) {
   const a = allianceOf(s);
   const lvl = embassyLevel(s);
   const slots = embassyAllySlots(lvl);
@@ -173,7 +177,7 @@ export function AllianceEmbassy({ s, now, act, focusMap }: { s: GameState; now: 
       )}
 
       <RallyCards s={s} now={now} act={act} focusMap={focusMap} />
-      <AllianceAlertsList s={s} now={now} act={act} focusMap={focusMap} />
+      <AllianceAlertsList s={s} now={now} act={act} focusMap={focusMap} openRally={openAlliance ? (id) => openAlliance('rallies', id) : undefined} />
 
       <DiplomacyPanel s={s} now={now} act={act} focusMap={focusMap} />
 

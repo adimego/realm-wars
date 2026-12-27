@@ -1,11 +1,12 @@
 import { useState } from 'react';
+import { sendScout } from '../game/sim/scout';
 import type { GameState, Troops } from '../game/sim/types';
 import {
   playerTown, startMarch, heroBusy, travelMs, marchSlots, troopCountOf,
   ZONES, zoneById, zoneAt, zoneCenter, zoneBounds, gatesOf, towersOf, grandPalace,
   allianceKeyOf, holderLabelOf, heldBySameAlliance, crossZoneBlock,
   palaceStatus, crownLeaderboard, claimMonarchChest, startPalacePreview, advancePalacePreview,
-  strongholdById, strongholdDefenders, estimateStrongholdCapture, recallStronghold, scoutStronghold,
+  strongholdById, strongholdDefenders, estimateStrongholdCapture, recallStronghold,
   palaceLockReason, towersHeldByAlliance, relocationZones, relocationBlockReason, PHASE_NAMES, PALACE_BUFF_TEXT, GRAND_PALACE_ID,
   landmarkDef, barrierTypeOf, BARRIER_GATE_LABEL, ZONE_RING_LABEL,
   reigningMonarch, royalTitleOf, ROYAL_TITLE_BY_ID, ROYAL_TITLES, ROYAL_DECREES, ROYAL_DECREE_BY_ID, activeRoyalDecree, decreeCooldownLeft,
@@ -241,7 +242,7 @@ export function StrongholdPanel({ s, now, id, close, act, onShowGate }: { s: Gam
           {block && <GateBlockNotice s={s} x={sh.x} y={sh.y} targetId={sh.id} onShowGate={onShowGate} />}
           <div className="card">
             {hidden ? (
-              <div className="row between"><span>Garrison: <b>unknown</b></span><button className="btn small blue" onClick={() => act((st) => scoutStronghold(st, sh.id), '🔭 Garrison scouted')}>🔭 Scout</button></div>
+              <div className="row between"><span>Garrison: <b>unknown</b></span><button className="btn small blue" onClick={() => act((st, t) => sendScout(st, sh.id, t), '🔭 Scouts dispatched')}>🔭 Scout</button></div>
             ) : (
               <>
                 <div>Garrison power: <b>{fmt(power(d.troops))}</b> · {troopCountOf(d.troops)} troops{d.watch ? ' (small local watch)' : ''}</div>

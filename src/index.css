@@ -1709,3 +1709,39 @@ button.res:active { transform: translateY(1px); }
 .activity-row.queued .activity-text { font-style: italic; }
 .castle-grand-citadel { filter: drop-shadow(0 0 10px rgba(255, 210, 80, .95)) saturate(1.25); }
 .tier-pill.t5 { background: linear-gradient(180deg, #f3d9ff, #a64fd6); border-color: #5e2280; color: #2e0a40; }
+
+/* ---------- Alliance tab, rally join cards, scout reports ---------- */
+.navbar .navbtn { font-size: 12px; padding: 7px 1px; white-space: nowrap; overflow: hidden; }
+@media (max-width: 420px) { .navbar { gap: 3px; padding-left: 3px; padding-right: 3px; } .navbar .navbtn { font-size: 10.5px; letter-spacing: -0.1px; } }
+.alliance-screen { padding: 10px; }
+.alliance-subtabs { display: flex; gap: 6px; margin-bottom: 10px; }
+.alliance-subtab { flex: 1; position: relative; border: 2px solid #7a4a12; border-radius: 10px; padding: 8px 4px; font-weight: 800; color: #4a2a08; background: linear-gradient(#fff1c9, #f3d58a); }
+.alliance-subtab.active { background: linear-gradient(#ffe27a, #f2b42a); box-shadow: 0 3px 0 #7a4a12; }
+.alliance-lock { text-align: center; padding: 28px 16px; margin-top: 30px; }
+.alliance-lock-icon { font-size: 42px; }
+.alliance-stats { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; margin-top: 8px; text-align: center; }
+.alliance-stats div { background: rgba(255,255,255,.35); border-radius: 8px; padding: 4px 2px; }
+.alliance-stats small { display: block; font-size: 10px; opacity: .75; }
+.alliance-stats b { font-size: 13px; }
+.member-meta { font-size: 12px; margin-top: 3px; }
+.member-actions { margin-top: 6px; flex-wrap: wrap; }
+.rally-fill { display: flex; align-items: center; gap: 8px; margin: 6px 0; font-size: 12px; }
+.rally-fill-bar { flex: 1; height: 10px; border-radius: 6px; background: rgba(0,0,0,.18); overflow: hidden; }
+.rally-fill-inner { height: 100%; background: linear-gradient(90deg, #6cc4f7, #2d86cf); }
+.rally-focus { outline: 3px solid #f2b42a; box-shadow: 0 0 0 4px rgba(242,180,42,.35); }
+.embassy-alliance-link { border: 2px solid #d9a441; }
+.scout-report { margin-top: 6px; }
+.scout-head { display: flex; justify-content: space-between; align-items: center; gap: 6px; flex-wrap: wrap; }
+.scout-odds { font-weight: 900; padding: 2px 10px; border-radius: 999px; color: #fff; }
+.odds-favorable { background: #3c9a3c; } .odds-even { background: #c79a1e; } .odds-risky { background: #d0701c; } .odds-overwhelming { background: #b3302a; }
+.scout-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 8px 0; }
+.scout-grid div { background: rgba(0,0,0,.06); border-radius: 8px; padding: 4px 6px; }
+.scout-grid small { display: block; font-size: 10px; opacity: .7; }
+.scout-grid b { font-size: 12px; }
+.scout-res { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 12px; margin: 4px 0; }
+.scout-res img { width: 16px; height: 16px; vertical-align: middle; }
+.scout-units { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0; }
+.scout-line { font-size: 12px; margin-top: 4px; }
+.scout-next { color: #7a4a12; }
+.scout-actions { flex-wrap: wrap; margin-top: 8px; }
+.scout-age { font-size: 11px; margin-top: 4px; text-align: right; }
