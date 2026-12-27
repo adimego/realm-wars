@@ -716,7 +716,7 @@ export const CANONICAL_GATE_SPECS: readonly CanonicalGateSpec[] = [
 // the overworld draws each gate's hotspot ring, floating banner and click hitbox on the painted archway.
 export const PAINTED_GATE_CENTERS: Readonly<Record<string, { x: number; y: number }>> = {
   gate_o7_0: { x: 7237, y: 1011 },
-  gate_o0_1: { x: 11308, y: 2266 },
+  gate_o0_1: { x: 11250, y: 2262 },
   gate_o1_2: { x: 12897, y: 5371 },
   gate_o2_3: { x: 11277, y: 8497 },
   gate_o3_4: { x: 7201, y: 9816 },
@@ -728,8 +728,8 @@ export const PAINTED_GATE_CENTERS: Readonly<Record<string, { x: number; y: numbe
   gate_m2_9: { x: 11321, y: 6990 },
   gate_m3_9: { x: 8704, y: 8641 },
   gate_m4_10: { x: 5798, y: 8816 },
-  gate_m5_10: { x: 3242, y: 6913 },
-  gate_m6_11: { x: 3307, y: 3590 },
+  gate_m5_10: { x: 3274, y: 6884 },
+  gate_m6_11: { x: 3344, y: 3632 },
   gate_m7_11: { x: 5848, y: 1953 },
   gate_p8: { x: 8453, y: 4044 },
   gate_p9: { x: 8575, y: 6505 },
