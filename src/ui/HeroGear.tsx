@@ -4,7 +4,7 @@ import { HEROES, GEAR_SLOTS, GEAR_MAX_TIER, type GearSlot } from '../game/config
 import { HERO_SKILLS, SLOT_ICONS, SLOT_NAMES, rarityOfTier, RARITY_NAMES } from '../game/config/heroSkills';
 import { gearCosts } from '../game/sim/city';
 import {
-  craftGear, upgradeHeroSkill, skillUpgradeInfo, forgeGearToBag, upgradeBagGear, equipGear, unequipGear, swapGearBetweenHeroes,
+  upgradeHeroSkill, skillUpgradeInfo, forgeGearToBag, upgradeBagGear, equipGear, unequipGear, swapGearBetweenHeroes,
   gearStatText, heroBonus,
 } from '../game/sim/engine';
 import { playForge } from './sfx';
@@ -49,7 +49,7 @@ export function HeroSkills({ s, h, act }: { s: GameState; h: Hero; act: Act }) {
   );
 }
 
-/** Six gear slots for one hero: craft/upgrade rarity in place, unequip, or swap with another hero. */
+/** Six gear slots for one hero: equip from the Gear Bag, unequip, or swap with another hero. Forging and rarity upgrades happen in the Gear Bag. */
 export function HeroGearSlots({ s, h, act, compact }: { s: GameState; h: Hero; act: Act; compact?: boolean }) {
   const others = s.heroes.filter((o) => o.unlocked && o.id !== h.id);
   const [swapSlot, setSwapSlot] = useState<GearSlot | null>(null);
@@ -58,19 +58,14 @@ export function HeroGearSlots({ s, h, act, compact }: { s: GameState; h: Hero; a
     <div className={'gear-grid' + (compact ? ' compact' : '')}>
       {GEAR_SLOTS.map((slot) => {
         const tier = h.gear[slot] ?? 0;
-        const to = tier + 1;
-        const c = gearCosts(s, to);
+
+
         const bagForSlot = bag.filter((g) => g.slot === slot);
         return (
           <div className={'gear-slot r-' + (rarityOfTier(tier) ?? 'none')} key={slot}>
             <div className="gear-slot-head"><SlotIcon slot={slot} /> <b>{SLOT_NAMES[slot]}</b> <RarityBadge tier={tier} /></div>
             <div className="muted gear-stats">{gearStatText(slot, tier)}</div>
             <div className="gear-actions">
-              {tier < GEAR_MAX_TIER && (
-                <button className="btn small" onClick={() => { if (!act((st) => craftGear(st, h.id, slot), tier === 0 ? 'Gear forged' : 'Rarity upgraded')) playForge(); }}>
-                  {tier === 0 ? 'Forge' : 'Upgrade Rarity'} ({c.materials} mat, {c.gold} gold)
-                </button>
-              )}
               {tier > 0 && <button className="btn small blue" onClick={() => act((st) => unequipGear(st, h.id, slot), 'Gear unequipped')}>Unequip</button>}
               {bagForSlot.length > 0 && (
                 <select className="gear-select" value="" aria-label={`Equip ${SLOT_NAMES[slot]} from bag`} onChange={(e) => { const id = e.target.value; if (id) act((st) => equipGear(st, h.id, id), 'Gear equipped'); }}>

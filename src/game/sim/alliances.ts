@@ -14,16 +14,22 @@ import { researchCityDefenseBonus } from '../config/research';
 import { pathLength } from './pathing';
 import { landmarksOf, landmarkDef, landmarkDefenders } from './landmarks';
 import { royalBuffsFor } from './royal';
+import { canGuardVassal } from './vassals';
+import { structureById, resolveStructureAttack } from './territory';
+import { noteChapterEvent } from './chapters';
+import { SIEGE } from '../config/world';
+import { siegeAttackBonus, warehouseProtection } from './city';
 import {
   diplomacyValidatePlayer, diplomacyAllowsBotTarget, diplomacyBlocksArrival, diplomacyOnArrive, diplomacyBotTurn,
   diplomacyProcess, diplomacyNextEvent, playerNapBlock, noteHoldingCaptured, migrateDiplomacy,
 } from './diplomacy';
-import { strongholdById, strongholdDefenders, strongholdDefensePower, heldBySameAlliance, holderLabelOf, crossZoneBlock, computeMarchPathForState, palaceLockReason, rallyPrepMult, accruePoints, palaceTowerBonus, GRAND_PALACE_ID } from './kingdom';
+import { strongholdById, strongholdDefenders, strongholdDefensePower, heldBySameAlliance, holderLabelOf, crossZoneBlock, computeMarchPathForState, palaceLockReason, rallyPrepMult, accruePoints, palaceTowerBonus, GRAND_PALACE_ID, allianceKeyOf, allianceNameOf } from './kingdom';
 import {
   rand, playerTown, townOf, townById, troopCount, troopPop, startMarch, travelMs, marchHero, heroBonus, heroBusy, makeBattleDetail, heroBattleImpact,
   armyAttackPower, armyDefensePower, cityDefenseBonus, huntBasePower, HUNT_ROLL_MIN, HUNT_ROLL_SPAN,
   botIsAsleep, isSleepHour, zeroRes, landmarkBuffs,
   allianceHooks, type AllianceHooks,
+  armyPower, territoryDefenseBonus, siegeDurationMs, vassalGuardTroops, siegeWeight, tacticalCounterLines,
 } from './engine';
 
 const MIN = 60_000;
@@ -188,10 +194,9 @@ export function sendGift(s: GameState, botId: string, now: number): string | nul
   return null;
 }
 
-/** Marketplace trades are noticed by neighbouring lords: small trust gain with everyone. */
-export function noteTrade(s: GameState) {
-  if (!s.alliance) return;
-  for (const d of s.alliance.diplo) d.trust = clamp(d.trust + 1, 0, 100);
+/** Marketplace trades are a private city matter and no longer change diplomatic trust (kept for save/API compatibility). */
+export function noteTrade(_s: GameState) {
+  // Intentionally does nothing.
 }
 
 export function inviteBlockReason(s: GameState, botId: string): string | null {
@@ -534,6 +539,16 @@ export function rallyTargetInfo(s: GameState, targetId: string): { type: RallyTa
     if (block) return { type: kind, name: sh.name, x: sh.x, y: sh.y, ok: false, why: block.message };
     return { type: kind, name: sh.name, x: sh.x, y: sh.y, ok: true, why: null };
   }
+  const st = structureById(s, targetId);
+  if (st) {
+    const name = (st.kind === 'fortress' ? 'Alliance Fortress' : 'Frontier Watchpost') + ' (' + allianceNameOf(s, st.allianceKey) + ')';
+    if (st.allianceKey === allianceKeyOf(s, 'player')) return { type: 'territory', name, x: st.x, y: st.y, ok: false, why: 'This is your alliance structure.' };
+    if (st.status === 'ruined') return { type: 'territory', name, x: st.x, y: st.y, ok: false, why: 'This structure has burned down.' };
+    if (st.status === 'building') return { type: 'territory', name, x: st.x, y: st.y, ok: false, why: 'This structure is still under construction.' };
+    const block = crossZoneBlock(s, 'player', st.x, st.y, st.id);
+    if (block) return { type: 'territory', name, x: st.x, y: st.y, ok: false, why: block.message };
+    return { type: 'territory', name, x: st.x, y: st.y, ok: true, why: null };
+  }
   const mon = s.monsters.find((x) => x.id === targetId);
   if (mon) {
     const ok = mon.alive && (mon.level >= RALLY_MIN_MONSTER_LEVEL || mon.boss);
@@ -602,6 +617,7 @@ export function launchRally(s: GameState, targetId: string, troops: Troops, hero
     troops: committed, heroId, joined: [], handled: [], phase: 'prep', marchId: null,
   };
   a.rallies.push(r);
+  noteChapterEvent(s, 'rallies');
   for (const id of a.members) nudgeAlly(s, id, now, false);
   report(s, 'info', 'Rally launched: ' + info.name, ['Your rally gathers at your castle for ' + prepMin + ' minutes. Allies join when they answer the call.', 'Your contingent: ' + troopList(committed) + '.'], now);
   return null;
@@ -714,7 +730,7 @@ function departRally(s: GameState, r: Rally, now: number) {
   const kind = info.type === 'monster' ? 'hunt' : info.type === 'landmark' || info.type === 'gate' || info.type === 'tower' ? 'capture' : 'attack';
   const m: March = {
     id: uid(s, 'x'), owner: 'player', kind, phase: 'outbound', fromTownId: p.id, targetId: r.targetId,
-    targetType: info.type === 'monster' ? 'monster' : info.type === 'landmark' ? 'landmark' : info.type === 'gate' || info.type === 'tower' ? info.type : 'town',
+    targetType: info.type === 'monster' ? 'monster' : info.type === 'landmark' ? 'landmark' : info.type === 'gate' || info.type === 'tower' || info.type === 'territory' ? info.type : 'town',
     sx: p.x, sy: p.y, tx: info.x, ty: info.y, path: computeMarchPathForState(s, 'player', p.x, p.y, info.x, info.y, r.targetId, false), departAt: now,
     arriveAt: now + travelMs(s, 'player', pathLength(computeMarchPathForState(s, 'player', p.x, p.y, info.x, info.y, r.targetId, false)), combined, hero, kind),
     troops: copyT(r.troops), heroId: r.heroId, cargo: zeroRes(), gatherStartAt: null, gatherDoneAt: null,
@@ -761,6 +777,8 @@ function resolveRally(s: GameState, m: March, now: number) {
   let title = 'Rally';
   let kind: Report['kind'] = 'battle';
   // Structured breakdown facts, filled by whichever target branch fought.
+  let townRallyFought: Town | null = null;
+  let siegeStarted = false;
   let rd: { battle: BattleDetail['battle']; defName: string; ap: number; dp: number; defTroops: Troops; defLoss: Troops; vsMonster: boolean; defense: Partial<BattleDetail['defense']>; notes: string[] } | null = null;
 
   const mon = s.monsters.find((x) => x.id === m.targetId);
@@ -792,6 +810,33 @@ function resolveRally(s: GameState, m: March, now: number) {
         lines.push('Gear materials: +' + mats + '.');
         s.stats.hunts++;
       }
+    } else if (info.type === 'territory') {
+      const st = structureById(s, m.targetId);
+      if (!st || st.status === 'ruined' || st.allianceKey === allianceKeyOf(s, 'player')) {
+        title = 'Rally called off'; lines.push('The target structure is gone or now belongs to your alliance. Everyone marched home.');
+      } else {
+        const res = resolveStructureAttack(s, 'player', st.id, combined, now, { heroId: m.heroId });
+        win = !!res?.win;
+        title = (win ? 'Rally Victory: ' : 'Rally Defeat: ') + info.name;
+        lines.push('Combined rally power ' + (res?.atkPower ?? 0) + ' vs defenders ' + (res?.defPower ?? 0) + ' (full combat formula: hero, gear, research, class counters, siege engines).');
+        if (res) {
+          lines.push('Attackers lost: ' + troopList(res.atkLoss) + '.');
+          lines.push('Defenders lost: ' + troopList(res.defLoss) + '.');
+          lines.push(win ? (res.burning ? 'The structure is burning! It will burn down unless its alliance puts out the fire.' : 'The defenders were beaten.') : 'The defenders held.');
+        }
+        // Put the surviving combined force back on the march; losses were applied to `combined`.
+        for (const u of UNIT_IDS) {
+          const before = (leader[u] ?? 0) + allies.reduce((x, j) => x + (j.troops[u] ?? 0), 0);
+          const left = combined[u] ?? 0;
+          if (before <= 0) continue;
+          const lost = Math.max(0, before - left);
+          const ll = Math.min(leader[u] ?? 0, Math.round(lost * (leader[u] ?? 0) / before));
+          leader[u] = (leader[u] ?? 0) - ll;
+          let rest = lost - ll;
+          for (const j of allies) { const jl = Math.min(j.troops[u] ?? 0, rest); j.troops[u] = (j.troops[u] ?? 0) - jl; rest -= jl; if (!j.troops[u]) delete j.troops[u]; }
+          if (!leader[u]) delete leader[u];
+        }
+      }
     } else if (info.type === 'town') {
       const town = townById(s, m.targetId)!;
       if (town.owner === 'player' || isAlly(s, town.owner)) {
@@ -799,8 +844,11 @@ function resolveRally(s: GameState, m: March, now: number) {
       } else {
         const def: Troops = { ...town.troops };
         addT(def, defenderExtras(s, town));
-        const ap0 = armyAttackPower(combined, p) * (1 + heroBonus(hero, s).attack + (landmarkBuffs(s, 'player').armyAttack + royalBuffsFor(s, 'player').armyAttack));
-        const dp0 = Math.max(1, armyDefensePower(def, town) * (1 + cityDefenseBonus(town)));
+        addT(def, vassalGuardTroops(town));
+        // Full combat formula: class counters, hero skills/gear, research, siege engines, landmark / royal / territory buffs.
+        const hbR = heroBonus(hero, s);
+        const ap0 = armyPower(combined, 'attack', hbR.attack + (landmarkBuffs(s, 'player').armyAttack + royalBuffsFor(s, 'player').armyAttack), siegeAttackBonus(p) + hbR.siege, p.research, def, hbR.classAttack, (p.buildings.barracks ?? 0) >= 25 ? 0.05 : 0);
+        const dp0 = Math.max(1, armyPower(def, 'defense', cityDefenseBonus(town) + (landmarkBuffs(s, town.owner).armyDefense + royalBuffsFor(s, town.owner).armyDefense) + landmarkBuffs(s, town.owner).garrisonDefense + territoryDefenseBonus(s, town), 0, town.research, combined, undefined, (town.buildings.barracks ?? 0) >= 25 ? 0.05 : 0));
         const ap = ap0 * (0.92 + rand(s) * 0.16);
         const dpr = dp0 * (0.92 + rand(s) * 0.16);
         win = ap > dpr;
@@ -812,17 +860,22 @@ function resolveRally(s: GameState, m: March, now: number) {
         for (const u of UNIT_IDS) { const l = Math.min(town.troops[u] ?? 0, defLoss[u] ?? 0); if (l) { town.troops[u] = (town.troops[u] ?? 0) - l; if (!town.troops[u]) delete town.troops[u]; } }
         lines.push('Combined attack power ' + Math.round(ap) + ' vs defense ' + Math.round(dpr) + '.');
         rallyDefLossTown = defLoss;
+        townRallyFought = town;
         rd = { battle: 'rally', defName: town.name, ap, dp: dpr, defTroops: { ...def }, defLoss, vsMonster: false, defense: {
           wallsLevel: town.buildings.walls ?? 0, wallsPct: 4 * (town.buildings.walls ?? 0),
           watchtowerLevel: town.buildings.watchtower ?? 0, watchtowerPct: Math.round(watchtowerDefenseBonus(town) * 1000) / 10,
           researchPct: Math.round(researchCityDefenseBonus(town.research) * 1000) / 10,
           landmarkAttackPct: Math.round((landmarkBuffs(s, 'player').armyAttack + royalBuffsFor(s, 'player').armyAttack) * 1000) / 10,
-        }, notes: ['Rally power is resolved without class-counter multipliers; the matchup below shows the troop compositions.'] };
+        }, notes: ['Rally power uses the full combat formula, including class counters.', ...tacticalCounterLines(combined, def, true)] };
         title = 'Rally Battle at ' + town.name;
+        lines.push(...tacticalCounterLines(combined, def, true));
         if (win) {
           let cap = 0;
           for (const u of UNIT_IDS) cap += (combined[u] ?? 0) * UNITS[u].carry;
-          for (const k of RES_KEYS) { const take = Math.floor(Math.min(town.resources[k] * 0.25, cap / 4)); loot[k] += take; town.resources[k] -= take; }
+          // Warehouse: a fixed amount of each resource is stored safely and cannot be plundered.
+          const safe = warehouseProtection(town);
+          for (const k of RES_KEYS) { const exposed = Math.max(0, town.resources[k] - safe); const take = Math.floor(Math.min(exposed, town.resources[k] * 0.25, cap / 4)); loot[k] += take; town.resources[k] -= take; }
+          if (safe > 0) lines.push(town.name + "'s Warehouse protected up to " + safe.toLocaleString('en-US') + ' of each resource.');
           lines.push('The rally broke the defenders and plundered ' + resList(loot) + '.');
         } else lines.push('The defenders held.');
         onPlayerAggression(s, victim, now);
@@ -966,12 +1019,40 @@ function resolveRally(s: GameState, m: March, now: number) {
 
   m.troops = leaderStationed ? {} : leaderBack;
   m.cargo = myLoot;
-  m.allianceRole = undefined;
-  goHome(s, m, m.tx, m.ty, now);
-  for (const j of allies) {
-    const back = copyT(j.troops);
-    addT(back, share(j.troops), -1);
-    sendTroopsHomeMarch(s, j.owner, { x: m.tx, y: m.ty }, back, now, 'Rally contingent returning');
+  if (townRallyFought && win && !townRallyFought.siegeId && townRallyFought.owner !== 'player' && !isAlly(s, townRallyFought.owner)) {
+    const surv = copyT(leaderBack);
+    for (const j of allies) addT(surv, (() => { const b = copyT(j.troops); addT(b, share(j.troops), -1); return b; })());
+    const weight = siegeWeight(surv, m.heroId);
+    if (weight >= SIEGE.minWeight && troopPop(surv) >= SIEGE.minPopulation && troopCount(surv) > 0) {
+      const town = townRallyFought;
+      const dur = siegeDurationMs(s, town, p);
+      // The rally march stays as the besieging march; allied survivors ride with it.
+      m.troops = copyT(leaderBack);
+      const siege = { id: uid(s, 's'), attacker: 'player', attackerMarchId: m.id, targetTownId: town.id, startedAt: now, endsAt: now + dur, troops: surv, heroId: m.heroId, relief: [], alertedAt: now, rallyAllies: allies.map((j) => { const b = copyT(j.troops); addT(b, share(j.troops), -1); return { owner: j.owner, troops: b }; }).filter((j) => troopCount(j.troops) > 0) };
+      s.sieges.push(siege);
+      town.siegeId = siege.id;
+      m.phase = 'besieging';
+      m.kind = 'siege';
+      m.troops = {};
+      siegeStarted = true;
+      lines.push('The surviving rally (' + troopCount(surv) + ' troops) dug in and began a siege of ' + town.name + '. It completes in about ' + Math.round(dur / MIN) + ' minutes unless broken.');
+      rallyReport.lines.push(lines[lines.length - 1]);
+      rallyReport.title = 'Rally Battle at ' + town.name + ' (siege begun)';
+    } else {
+      lines.push('The surviving rally lacked the siege engines or numbers to begin a siege (needs siege weight ' + SIEGE.minWeight + '+ and ' + SIEGE.minPopulation + '+ population).');
+      rallyReport.lines.push(lines[lines.length - 1]);
+    }
+  }
+  if (!siegeStarted) {
+    m.allianceRole = undefined;
+    goHome(s, m, m.tx, m.ty, now);
+    for (const j of allies) {
+      const back = copyT(j.troops);
+      addT(back, share(j.troops), -1);
+      sendTroopsHomeMarch(s, j.owner, { x: m.tx, y: m.ty }, back, now, 'Rally contingent returning');
+    }
+  } else {
+    m.allianceRole = undefined;
   }
   if (r) a.rallies = a.rallies.filter((x) => x.id !== r.id);
 }
@@ -986,7 +1067,7 @@ const hooks: AllianceHooks = {
     if (owner === 'player') {
       if (kind === 'reinforce') {
         const town = townById(s, targetId);
-        if (town && town.owner !== 'player') return isAlly(s, town.owner) ? null : "You can only reinforce an allied lord's castle.";
+        if (town && town.owner !== 'player') return isAlly(s, town.owner) || canGuardVassal(s, town, 'player') ? null : "You can only reinforce an allied lord's castle or one of your vassal outposts.";
         const lm = landmarksOf(s).find((l) => l.id === targetId);
         if (lm && lm.owner !== 'player') return landmarkHeldByAlly(s, lm) ? null : 'You can only reinforce a landmark you or an ally holds.';
       }

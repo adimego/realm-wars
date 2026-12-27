@@ -45,7 +45,7 @@ export interface RallyJoin {
   heroId: HeroId | null;
 }
 
-export type RallyTargetType = 'town' | 'landmark' | 'monster' | 'gate' | 'tower';
+export type RallyTargetType = 'town' | 'landmark' | 'monster' | 'gate' | 'tower' | 'territory';
 
 export interface Rally {
   id: string;

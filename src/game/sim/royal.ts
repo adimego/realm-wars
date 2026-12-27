@@ -167,7 +167,15 @@ export function decreeCooldownLeft(s: GameState, now: number): number {
 
 const noRoyal = (): RoyalBuffs => ({ production: 0, gather: 0, build: 0, research: 0, train: 0, heal: 0, march: 0, armyAttack: 0, armyDefense: 0, hunt: 0 });
 
-/** Combined Royal Title (held by this lord) + active kingdom-wide Royal Decree buffs. */
+/** True when a Royal Decree proclaimed by `by` benefits `owner`: the Monarch, their alliance and lords allied with them by pact. */
+export function decreeAppliesTo(s: GameState, by: string, owner: string): boolean {
+  if (by === owner) return true;
+  const kb = allianceKeyOf(s, by), ko = allianceKeyOf(s, owner);
+  if (kb && ko && kb === ko) return true;
+  return false;
+}
+
+/** Combined Royal Title (held by this lord) + active Royal Decree buffs (the Monarch's alliance and its allied pacts). */
 export function royalBuffsFor(s: GameState, owner: string, now: number = s.lastTick): RoyalBuffs {
   const out = noRoyal();
   const r = s.kingdom?.royal;
@@ -175,7 +183,7 @@ export function royalBuffsFor(s: GameState, owner: string, now: number = s.lastT
   const titles = r.titles;
   if (titles) for (const t of ROYAL_TITLES) if (titles[t.id] === owner) for (const [k, v] of Object.entries(t.buffs)) out[k as keyof RoyalBuffs] += v ?? 0;
   const d = r.decree;
-  if (d && now < d.endsAt) {
+  if (d && now < d.endsAt && decreeAppliesTo(s, d.by, owner)) {
     const def = ROYAL_DECREE_BY_ID[d.id];
     if (def) for (const [k, v] of Object.entries(def.buffs)) out[k as keyof RoyalBuffs] += v ?? 0;
   }
@@ -232,7 +240,7 @@ export function activateRoyalDecree(s: GameState, actorId: string, decreeId: Roy
   const left = decreeCooldownLeft(s, now);
   if (left > 0) return 'Royal Decrees are on cooldown.';
   r.decree = { id: decreeId, by: actorId, startedAt: now, endsAt: now + gameHoursMs(s, DECREE_DURATION_GAME_HOURS), cooldownUntil: now + gameHoursMs(s, DECREE_COOLDOWN_GAME_HOURS) };
-  royalReport(s, def.icon + ' Royal Decree: ' + def.name, [lordName(s, actorId) + ', Monarch of the Realm, proclaimed ' + def.name + '.', 'Kingdom-wide for 4 game hours: ' + def.buffText + '.'], now);
+  royalReport(s, def.icon + ' Royal Decree: ' + def.name, [lordName(s, actorId) + ', Monarch of the Realm, proclaimed ' + def.name + '.', 'For the Monarch\'s alliance and its allies, for 4 game hours: ' + def.buffText + '.'], now);
   return null;
 }
 

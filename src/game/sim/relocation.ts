@@ -16,6 +16,8 @@ import {
   TERRITORY_RELOCATE_COOLDOWN_GAME_MIN,
 } from './territory';
 import { allianceKeyOf } from './kingdom';
+import { nearOwnVassal, vassalsOfOwner } from './vassals';
+import { noteChapterEvent } from './chapters';
 
 const MIN = 60_000;
 /** Relocation cooldown in game minutes (4 game hours = 12 real minutes at Standard speed). */
@@ -47,7 +49,7 @@ export function relocationBlockReason(s: GameState, owner: string, now: number):
   const st = relocationStateBlock(s, owner, now);
   if (st) return st;
   // Territory relocation has a shorter cooldown, and a fresh gate breach allows a free jump.
-  if (hasAllianceTerritory(s, owner) || activeBreachFor(s, owner, now)) return cooldownBlock(s, owner, now, true) && !activeBreachFor(s, owner, now) ? cooldownBlock(s, owner, now, true) : null;
+  if (hasAllianceTerritory(s, owner) || vassalsOfOwner(s, owner).length > 0 || activeBreachFor(s, owner, now)) return cooldownBlock(s, owner, now, true) && !activeBreachFor(s, owner, now) ? cooldownBlock(s, owner, now, true) : null;
   return cooldownBlock(s, owner, now, false);
 }
 
@@ -125,7 +127,8 @@ export function canRelocateTo(s: GameState, owner: string, x: number, y: number,
   const terr = relocationTerrainReason(x, y);
   if (terr) return { ok: false, reason: terr };
   const key = allianceKeyOf(s, owner);
-  const inTerritory = !!key && !!allianceTerritory(s, key) && inConnectedTerritory(s, key, x, y);
+  // Forward staging: spots within staging radius of one of your vassal outposts use the shorter territory cooldown.
+  const inTerritory = (!!key && !!allianceTerritory(s, key) && inConnectedTerritory(s, key, x, y)) || nearOwnVassal(s, owner, x, y);
   const freeJump = !!freeBreachAt(s, owner, x, y, now);
   if (!freeJump) {
     const cd = cooldownBlock(s, owner, now, inTerritory);
@@ -171,6 +174,7 @@ export function relocateTown(s: GameState, owner: string, x: number, y: number, 
   const fromZone = zoneAt(ox, oy);
   t.x = Math.round(x); t.y = Math.round(y);
   t.lastRelocatedAt = now;
+  if (owner === 'player') noteChapterEvent(s, 'relocations');
   retargetMarches(s, t, ox, oy);
   const freeJump = !!freeBreachAt(s, owner, x, y, now);
   if (freeJump) t.lastRelocatedAt = undefined;

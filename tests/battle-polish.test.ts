@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest';
+import { grantAssaultRights } from './assault';
 import { inPlayerZone } from './homezone';
 import {
   newGame, tick, startMarch, playerTown, townOf, sally, MIN, launchRally, createAlliance, inviteToAlliance, diploOf,
@@ -157,6 +158,7 @@ describe('structured battle details', () => {
     const lm = s.landmarks![0];
     const pt = playerTown(s);
     lm.x = pt.x + 260; lm.y = pt.y + 40;
+    grantAssaultRights(s);
     expect(startMarch(s, 'player', { kind: 'capture', targetId: lm.id, troops: { militia: 500, archer: 300 }, heroId: 'warrior' }, T0)).toBeNull();
     advanceUntil(s, () => s.reports.some((r) => /^(Captured|Battle at)/.test(r.title) && r.battleDetail?.battle === 'landmark'));
     const r = detailed(s, (x) => x.battleDetail?.battle === 'landmark');

@@ -1,5 +1,6 @@
 let quadHits = 0;
 import { describe, it, expect } from 'vitest';
+import { grantAssaultRights } from './assault';
 import { inPlayerZone } from './homezone';
 import {
   newGame, tick, startMarch, playerTown, recallLandmarkGarrison, scoutLandmark, landmarkBuffs, landmarkDefenders, landmarkDef,
@@ -144,6 +145,7 @@ describe('capture, garrison and ownership', () => {
     const p = strongPlayer(s);
     const lm = s.landmarks!.find((l) => l.key === 'harvest')!;
     lm.x = p.x + 260; lm.y = p.y + 40; // same zone as the player (gates guard other zones)
+    grantAssaultRights(s);
     expect(startMarch(s, 'player', { kind: 'capture', targetId: lm.id, troops: { militia: 400, archer: 250 }, heroId: 'warrior' }, s.lastTick)).toBeNull();
     advanceUntil(s, () => !s.marches.some((m) => m.owner === 'player' && m.kind === 'capture' && m.phase === 'outbound'));
     expect(lm.owner).toBe('player');
@@ -183,6 +185,7 @@ describe('capture, garrison and ownership', () => {
     const lm = s.landmarks!.find((l) => l.key !== 'citadel' && inPlayerZone(s)(l))!;
     const pt = playerTown(s);
     lm.x = pt.x + 260; lm.y = pt.y + 40;
+    grantAssaultRights(s);
     const before = Object.values(lm.garrison).reduce((a, b) => a + (b ?? 0), 0);
     expect(startMarch(s, 'player', { kind: 'capture', targetId: lm.id, troops: { militia: 30 }, heroId: null }, s.lastTick)).toBeNull();
     advanceUntil(s, () => !s.marches.some((m) => m.owner === 'player' && m.kind === 'capture' && m.phase === 'outbound'));
@@ -218,6 +221,7 @@ describe('capture, garrison and ownership', () => {
     lm.garrison = { militia: 5 };
     const bot = s.towns.find((t) => t.owner !== 'player')!;
     bot.troops = { militia: 600, archer: 300 };
+    grantAssaultRights(s, bot.owner);
     expect(startMarch(s, bot.owner, { kind: 'capture', targetId: lm.id, troops: { militia: 500, archer: 250 }, heroId: null }, s.lastTick)).toBeNull();
     advanceUntil(s, () => !s.marches.some((m) => m.kind === 'capture' && m.phase === 'outbound'));
     expect(lm.owner).toBe(bot.owner);
@@ -300,6 +304,7 @@ describe('rival bot landmark activity', () => {
       for (const b of s.bots) { b.sleepStart = 2; b.sleepEnd = 3; }
       const held = s.landmarks!.find((l) => l.key !== 'citadel')!;
       held.owner = 'player'; held.garrison = { militia: 3 };
+      for (const ai of s.kingdom?.aiAlliances ?? []) grantAssaultRights(s, ai.members[0]);
       let sawThreat = false;
       let t = s.lastTick;
       for (let i = 0; i < 24 * 12; i++) {

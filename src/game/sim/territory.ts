@@ -97,6 +97,14 @@ export interface AllianceTerritory {
   gateHolders?: Record<string, string | null>;
   /** Internal AI cadence (never shown). */
   aiNextAt?: number;
+  /** Alliance War Banner active until this time (+8% army attack & defense for all members). */
+  warBannerUntil?: number;
+  /** Alliance Harvest Decree active until this time (+15% gathering for all members). */
+  harvestUntil?: number;
+  /** When the alliance may proclaim its next War Banner / Harvest Decree. */
+  decreeReadyAt?: number;
+  /** Lifetime treasury spending on repairs, rebuilds and decrees (stats / diagnostics). */
+  treasurySpent?: Partial<Treasury>;
 }
 
 export interface TerritoryState {
@@ -284,8 +292,35 @@ export function structuresLink(s: GameState, a: TerritoryStructure, b: Territory
 
 export interface Connectivity { connected: Set<string>; fortress: TerritoryStructure | null }
 
-/** BFS from the alliance's standing Fortress. */
+const connCache = new WeakMap<GameState, Map<string, { sig: string; result: Connectivity }>>();
+
+/** Signature of everything connectivity depends on: the alliance's structures and gate ownership / alliance membership. */
+function connectivitySig(s: GameState, key: string, a: AllianceTerritory): string {
+  let sig = '';
+  for (const st of a.structures) sig += st.id + ',' + st.x + ',' + st.y + ',' + st.status + ',' + (st.linkedGateId ?? '') + ',' + st.zone + ';';
+  sig += '|';
+  for (const g of gatesOf(s)) if (g.owner !== null) sig += g.id + ':' + g.owner + ':' + (allianceKeyOf(s, g.owner) ?? '') + ';';
+  void key;
+  return sig;
+}
+
+/** BFS from the alliance's standing Fortress (memoised until structures or gate ownership change). */
 export function connectivityOf(s: GameState, key: string): Connectivity {
+  const a = allianceTerritory(s, key);
+  if (a) {
+    const sig = connectivitySig(s, key, a);
+    let m = connCache.get(s);
+    if (!m) { m = new Map(); connCache.set(s, m); }
+    const hit = m.get(key);
+    if (hit && hit.sig === sig) return hit.result;
+    const result = connectivityOfUncached(s, key);
+    m.set(key, { sig, result });
+    return result;
+  }
+  return connectivityOfUncached(s, key);
+}
+
+function connectivityOfUncached(s: GameState, key: string): Connectivity {
   const a = allianceTerritory(s, key);
   const connected = new Set<string>();
   if (!a) return { connected, fortress: null };
@@ -350,10 +385,15 @@ export function territoryAssaultBlock(s: GameState, owner: string, targetId: str
   if (!t) return null;
   const key = allianceKeyOf(s, owner);
   const a = allianceTerritory(s, key);
-  if (!a || !a.structures.some((x) => x.kind === 'fortress')) return null;
+  const noun = g ? 'gate' : 'landmark';
+  // Solo players (before founding an alliance) cannot assault gates or landmarks: they are alliance objectives.
+  // Unallied bot lords keep the original rules so the wider realm still contests gates and landmarks.
+  if (owner === 'player' && (!key || !s.alliance?.founded)) return 'Join or found an alliance and raise an Alliance Fortress before assaulting a ' + noun + '. Gates and landmarks are alliance objectives.';
+  if (!key) return null;
+  if (owner !== 'player' && key !== 'player' && !(s.kingdom?.aiAlliances ?? []).some((ai) => ai.id === key)) return null;
+  if (!a || !a.structures.some((x) => x.kind === 'fortress' && x.status !== 'ruined')) return 'Your alliance needs a standing Alliance Fortress before it can assault a ' + noun + '.';
   if (t.owner !== null && allianceKeyOf(s, t.owner) === key) return null;
   if (isTerritoryTouchingTarget(s, key, t.x, t.y)) return null;
-  const noun = g ? 'gate' : 'landmark';
   return 'Your alliance\'s connected territory must reach within ' + TARGET_ATTACH_RANGE + ' px of this ' + noun + ' before it can be assaulted. Extend Frontier Watchposts toward it first.';
 }
 
@@ -588,24 +628,44 @@ function startBurning(s: GameState, st: TerritoryStructure, attacker: string, no
   }
 }
 
-export interface StructureAttackResult { win: boolean; burning: boolean; atkLoss: Troops; defLoss: Troops }
+export interface StructureAttackResult { win: boolean; burning: boolean; atkLoss: Troops; defLoss: Troops; atkPower?: number; defPower?: number }
+
+/** Full combat calculation supplied by the engine (heroes, research, gear, class counters, siege engines, territory defense). */
+export interface StructureCombat {
+  fight: (s: GameState, attacker: string, st: TerritoryStructure, atk: Troops, def: Troops, heroId: string | null) => { win: boolean; atkLoss: Troops; defLoss: Troops; atkPower: number; defPower: number };
+  /** Whether a bot lord is currently awake (used so sleeping allies never send builders). */
+  awake: (s: GameState, botId: string, now: number) => boolean;
+  personality: (s: GameState, botId: string) => string | null;
+}
+export const structureCombatHook: { current: StructureCombat | null } = { current: null };
 
 /** Resolve an attack on a Fortress / Watchpost. Defeating the garrison sets it Burning. Mutates the attacking troops. */
-export function resolveStructureAttack(s: GameState, attacker: string, structureId: string, troops: Troops, now: number): StructureAttackResult | null {
+export function resolveStructureAttack(s: GameState, attacker: string, structureId: string, troops: Troops, now: number, opts?: { heroId?: string | null }): StructureAttackResult | null {
   const st = structureById(s, structureId);
   if (!st || !projects(st)) return null;
   if (allianceKeyOf(s, attacker) === st.allianceKey) return null;
   const def = structureDefenders(st);
-  const ap = atkPower(troops) * (0.92 + trand(s) * 0.16);
-  const dp = Math.max(1, defPower(def.troops)) * (0.92 + trand(s) * 0.16);
-  const win = ap > dp;
-  const ratio = ap / Math.max(1, dp);
-  const atkFrac = win ? Math.max(0.03, Math.min(0.6, 0.35 / Math.max(0.2, ratio))) : Math.max(0.45, Math.min(0.9, 0.45 + 0.2 / Math.max(0.2, ratio)));
-  const defFrac = win ? Math.max(0.3, Math.min(1, 0.5 * ratio)) : Math.max(0.05, Math.min(0.5, 0.3 * ratio));
+  let ap: number, dp: number, win: boolean;
   const atkLoss: Troops = {}, defLoss: Troops = {};
-  for (const u of UNIT_IDS) {
-    if (troops[u]) { const l = Math.min(troops[u]!, Math.round(troops[u]! * atkFrac)); if (l > 0) { atkLoss[u] = l; troops[u] = troops[u]! - l; if (!troops[u]) delete troops[u]; } }
-    if (def.troops[u]) { const l = Math.min(def.troops[u]!, Math.round(def.troops[u]! * defFrac)); if (l > 0) defLoss[u] = l; }
+  const hook = structureCombatHook.current;
+  if (hook) {
+    const r = hook.fight(s, attacker, st, troops, def.troops, opts?.heroId ?? null);
+    ap = r.atkPower; dp = r.defPower; win = r.win;
+    for (const u of UNIT_IDS) {
+      if (r.atkLoss[u]) { const l = Math.min(troops[u] ?? 0, r.atkLoss[u]!); if (l > 0) { atkLoss[u] = l; troops[u] = troops[u]! - l; if (!troops[u]) delete troops[u]; } }
+      if (r.defLoss[u]) defLoss[u] = Math.min(def.troops[u] ?? 0, r.defLoss[u]!);
+    }
+  } else {
+    ap = atkPower(troops) * (0.92 + trand(s) * 0.16);
+    dp = Math.max(1, defPower(def.troops)) * (0.92 + trand(s) * 0.16);
+    win = ap > dp;
+    const ratio = ap / Math.max(1, dp);
+    const atkFrac = win ? Math.max(0.03, Math.min(0.6, 0.35 / Math.max(0.2, ratio))) : Math.max(0.45, Math.min(0.9, 0.45 + 0.2 / Math.max(0.2, ratio)));
+    const defFrac = win ? Math.max(0.3, Math.min(1, 0.5 * ratio)) : Math.max(0.05, Math.min(0.5, 0.3 * ratio));
+    for (const u of UNIT_IDS) {
+      if (troops[u]) { const l = Math.min(troops[u]!, Math.round(troops[u]! * atkFrac)); if (l > 0) { atkLoss[u] = l; troops[u] = troops[u]! - l; if (!troops[u]) delete troops[u]; } }
+      if (def.troops[u]) { const l = Math.min(def.troops[u]!, Math.round(def.troops[u]! * defFrac)); if (l > 0) defLoss[u] = l; }
+    }
   }
   if (!def.watch) {
     for (const u of UNIT_IDS) if (defLoss[u]) {
@@ -616,6 +676,7 @@ export function resolveStructureAttack(s: GameState, attacker: string, structure
   }
   let burning = st.status === 'burning';
   if (win && st.status === 'intact') { startBurning(s, st, attacker, now); burning = true; }
+  if (burning && win) territoryWarStats(s).burns++;
   const home = s.towns.find((t) => t.owner === attacker);
   if (home) for (const u of UNIT_IDS) if (atkLoss[u]) home.wounded[u] = (home.wounded[u] ?? 0) + Math.round(atkLoss[u]! * 0.5);
   if (attacker === 'player' || st.allianceKey === 'player') {
@@ -626,7 +687,7 @@ export function resolveStructureAttack(s: GameState, attacker: string, structure
       win: attacker === 'player' ? win : !win,
     });
   }
-  return { win, burning, atkLoss, defLoss };
+  return { win, burning, atkLoss, defLoss, atkPower: Math.round(ap), defPower: Math.round(dp) };
 }
 
 /** Station troops from a member's march into a structure's garrison; reinforcing a burning structure extinguishes it. */
@@ -826,9 +887,81 @@ export function activeBreaches(s: GameState, key: string, now: number): GateBrea
 }
 
 // ---------- bonuses ----------
+/** Alliance-wide timed buffs bought from the Alliance Treasury. */
+export const ALLIANCE_WAR_BANNER_BONUS = 0.08;
+export const ALLIANCE_HARVEST_BONUS = 0.15;
+export const ALLIANCE_DECREE_GAME_HOURS = 4;
+export const ALLIANCE_DECREE_COOLDOWN_GAME_HOURS = 12;
+export const ALLIANCE_DECREE_COST: Treasury = { wood: 6000, stone: 5000, gold: 2500 };
+
+export function allianceDecreeBuffs(s: GameState, owner: string, now: number = s.lastTick): { armyAttack: number; armyDefense: number; gather: number } {
+  const a = allianceTerritory(s, allianceKeyOf(s, owner));
+  if (!a) return { armyAttack: 0, armyDefense: 0, gather: 0 };
+  const war = (a.warBannerUntil ?? 0) > now;
+  return { armyAttack: war ? ALLIANCE_WAR_BANNER_BONUS : 0, armyDefense: war ? ALLIANCE_WAR_BANNER_BONUS : 0, gather: (a.harvestUntil ?? 0) > now ? ALLIANCE_HARVEST_BONUS : 0 };
+}
+
+function noteSpend(a: AllianceTerritory, c: Treasury) {
+  a.treasurySpent ??= {};
+  for (const k of TK) a.treasurySpent[k] = (a.treasurySpent[k] ?? 0) + c[k];
+}
+
+/** Cost of an Emergency Repair on a structure. */
+export function emergencyRepairCost(st: TerritoryStructure): Treasury {
+  if (st.status === 'ruined') return fortressRebuildCost();
+  return st.kind === 'fortress' ? { wood: 3000, stone: 2400, gold: 900 } : { wood: 1500, stone: 1200, gold: 400 };
+}
+
+/**
+ * Emergency Repair: spend Alliance Treasury resources to put out a burning Fortress / Watchpost,
+ * or to start rebuilding a burned-down Fortress.
+ */
+export function emergencyRepair(s: GameState, actor: string, structureId: string, now: number): string | null {
+  const st = structureById(s, structureId);
+  if (!st) return 'Structure not found.';
+  const key = allianceKeyOf(s, actor);
+  if (key !== st.allianceKey) return 'Only members of this alliance can repair it.';
+  const a = allianceTerritory(s, key)!;
+  if (st.status !== 'burning' && st.status !== 'ruined') return 'This structure is not damaged.';
+  const cost = emergencyRepairCost(st);
+  if (!canPay(a.treasury, cost)) return 'The Alliance Treasury needs ' + fmtT(cost) + ' for this repair.';
+  if (st.status === 'ruined') {
+    const err = rebuildFortress(s, actor, now);
+    if (err) return err;
+    noteSpend(a, cost);
+    return null;
+  }
+  payT(a.treasury, cost);
+  noteSpend(a, cost);
+  st.status = 'intact';
+  st.burnEndsAt = null;
+  st.burnStartedAt = null;
+  if (key === 'player' || actor === 'player') treport(s, 'Emergency Repair: ' + (st.kind === 'fortress' ? 'Alliance Fortress' : 'Frontier Watchpost'), ['Alliance engineers put out the fire using ' + fmtT(cost) + ' from the Alliance Treasury.'], now);
+  return null;
+}
+
+/** Proclaim an alliance-wide War Banner or Harvest Decree paid from the Alliance Treasury. */
+export function proclaimAllianceDecree(s: GameState, actor: string, kind: 'war' | 'harvest', now: number): string | null {
+  const key = allianceKeyOf(s, actor);
+  if (!key || !territoryAllianceKeys(s).includes(key)) return 'Found an alliance to use the Alliance Treasury.';
+  const a = allianceTerritory(s, key);
+  if (!a) return 'Your alliance has no territory yet.';
+  if ((a.decreeReadyAt ?? 0) > now) return 'Alliance decrees are on cooldown.';
+  if (kind === 'war' && (a.warBannerUntil ?? 0) > now) return 'The War Banner is already flying.';
+  if (kind === 'harvest' && (a.harvestUntil ?? 0) > now) return 'The Harvest Decree is already in effect.';
+  if (!canPay(a.treasury, ALLIANCE_DECREE_COST)) return 'The Alliance Treasury needs ' + fmtT(ALLIANCE_DECREE_COST) + '.';
+  payT(a.treasury, ALLIANCE_DECREE_COST);
+  noteSpend(a, ALLIANCE_DECREE_COST);
+  const dur = gameMinMs(s, ALLIANCE_DECREE_GAME_HOURS * 60);
+  if (kind === 'war') a.warBannerUntil = now + dur; else a.harvestUntil = now + dur;
+  a.decreeReadyAt = now + gameMinMs(s, ALLIANCE_DECREE_COOLDOWN_GAME_HOURS * 60);
+  if (key === 'player') treport(s, kind === 'war' ? 'Alliance War Banner raised' : 'Alliance Harvest Decree proclaimed', [kind === 'war' ? 'All alliance members gain +8% army attack and defense for 4 game hours.' : 'All alliance members gather 15% faster for 4 game hours.'], now);
+  return null;
+}
+
 export function territoryGatherMult(s: GameState, owner: string, node: { x?: number; y?: number }): number {
   if (typeof node.x !== 'number' || typeof node.y !== 'number') return 1;
-  return inOwnerTerritory(s, owner, node.x, node.y) ? 1 + TERRITORY_GATHER_BONUS : 1;
+  return (inOwnerTerritory(s, owner, node.x, node.y) ? 1 + TERRITORY_GATHER_BONUS : 1) + allianceDecreeBuffs(s, owner).gather;
 }
 
 export function territoryMarchMult(s: GameState, owner: string, sx: number, sy: number, tx: number, ty: number): number {
@@ -910,7 +1043,10 @@ export function botConsiderTerritory(s: GameState, botId: string, now: number) {
   if (typeof a.aiNextAt === 'number' && a.aiNextAt > now) return;
   a.aiNextAt = now + (4 + Math.floor(trand(s) * 4)) * MIN;
   aiDonate(s, key, now);
+  aiTreasurySink(s, key, botId, now);
+  aiBuilders(s, key, now);
   if (aiDefend(s, key, now)) return;
+  if (key !== 'player' && aiAttackTerritory(s, key, botId, now)) return;
   if (key !== 'player') aiExpand(s, key, now);
   else {
     const fort = a.structures.find((x) => x.kind === 'fortress');
@@ -1125,4 +1261,124 @@ export function territorySummaryFor(s: GameState, key: string, now: number) {
       garrison: countT(st.garrison),
     })),
   };
+}
+
+
+// ---------- contested territory: rival attacks, allied builders, treasury sinks ----------
+
+declare module './types' {
+  interface GameState {
+    /** Diagnostics for territory warfare (counts only). */
+    territoryWars?: { attacks: number; rallies: number; burns: number; repairs: number; decrees: number; builders: number };
+  }
+}
+export function territoryWarStats(s: GameState) {
+  return (s.territoryWars ??= { attacks: 0, rallies: 0, burns: 0, repairs: 0, decrees: 0, builders: 0 });
+}
+
+const botAwake = (s: GameState, id: string, now: number) => structureCombatHook.current?.awake(s, id, now) ?? true;
+const botPersonality = (s: GameState, id: string) => structureCombatHook.current?.personality(s, id) ?? null;
+
+/** Allied bots send builders to friendly structures under construction while they are awake. */
+function aiBuilders(s: GameState, key: string, now: number) {
+  const a = allianceTerritory(s, key);
+  if (!a) return;
+  for (const st of a.structures) {
+    if (st.status !== 'building' || st.builders.length >= BUILDER_MAX_ALLIES) continue;
+    for (const id of membersOfKey(s, key)) {
+      if (id === 'player' || st.builders.includes(id)) continue;
+      if (!botAwake(s, id, now)) continue;
+      if (st.builders.length >= BUILDER_MAX_ALLIES) break;
+      if (sendBuilders(s, id, st.id, now) === null) territoryWarStats(s).builders++;
+    }
+  }
+}
+
+/** Rival alliances spend surplus treasury on repairs and alliance decrees. */
+function aiTreasurySink(s: GameState, key: string, botId: string, now: number) {
+  const a = allianceTerritory(s, key);
+  if (!a) return;
+  const actor = key === 'player' ? botId : botId;
+  for (const st of a.structures) {
+    if (st.status !== 'burning' && st.status !== 'ruined') continue;
+    const before = st.status;
+    if (emergencyRepair(s, actor, st.id, now) === null && before) territoryWarStats(s).repairs++;
+  }
+  const surplus = TK.every((k) => a.treasury[k] >= ALLIANCE_DECREE_COST[k] * 3);
+  if (surplus && (a.decreeReadyAt ?? 0) <= now) {
+    const kind = (a.warBannerUntil ?? 0) > now ? 'harvest' : trand(s) < 0.6 ? 'war' : 'harvest';
+    if (proclaimAllianceDecree(s, actor, kind, now) === null) territoryWarStats(s).decrees++;
+  }
+}
+
+/** Enemy structures a rival alliance may strike: exposed posts first (burning, frontier watchposts, disconnected links). */
+function enemyStructureTargets(s: GameState, key: string, from: Point): { st: TerritoryStructure; score: number }[] {
+  const out: { st: TerritoryStructure; score: number }[] = [];
+  for (const other of s.territory?.alliances ?? []) {
+    if (other.allianceKey === key) continue;
+    for (const st of other.structures) {
+      if (!projects(st)) continue;
+      const d = dist(from.x, from.y, st.x, st.y);
+      if (d > 4200) continue;
+      let score = 2 - d / 3000;
+      if (st.status === 'burning') score += 1.5;
+      if (st.kind === 'watchpost') score += 0.8;
+      if (st.disconnectedAt) score += 0.6;
+      if (countT(st.garrison) < 20) score += 0.5;
+      out.push({ st, score });
+    }
+  }
+  return out.sort((a, b) => b.score - a.score);
+}
+
+/**
+ * Rival alliance territory warfare. Called only on an awake bot's own turn.
+ * Aggressive raiders and claimants strike more often; sometimes a second member joins as a rally.
+ */
+function aiAttackTerritory(s: GameState, key: string, botId: string, now: number): boolean {
+  const t = s.towns.find((x) => x.owner === botId);
+  if (!t || countT(t.troops) < 80) return false;
+  const pers = botPersonality(s, botId);
+  const chance = pers === 'raider' ? 0.55 : pers === 'claimant' ? 0.4 : pers === 'castellan' ? 0.2 : 0.1;
+  if (trand(s) >= chance) return false;
+  if (s.marches.some((m) => m.owner === botId && m.targetType === 'territory' && m.phase === 'outbound')) return false;
+  const targets = enemyStructureTargets(s, key, t);
+  if (!targets.length) return false;
+  const pick = targets[Math.floor(trand(s) * Math.min(3, targets.length))];
+  const st = pick.st;
+  const share = pers === 'raider' || pers === 'claimant' ? 0.6 : 0.45;
+  const send: Troops = {};
+  for (const u of UNIT_IDS) { const n = Math.floor((t.troops[u] ?? 0) * share); if (n > 0) send[u] = n; }
+  if (countT(send) < 30) return false;
+  for (const u of UNIT_IDS) if (send[u]) t.troops[u] = (t.troops[u] ?? 0) - send[u]!;
+  const speed = Math.max(1, s.speed / STANDARD_SPEED);
+  const travel = Math.max(30_000, (dist(t.x, t.y, st.x, st.y) / 90) * MIN / speed);
+  const march: GameState['marches'][number] = {
+    id: uid(s, 'x'), owner: botId, kind: 'attack', phase: 'outbound', fromTownId: t.id, targetId: st.id, targetType: 'territory',
+    sx: t.x, sy: t.y, tx: st.x, ty: st.y, departAt: now, arriveAt: now + travel, troops: send, heroId: null,
+    cargo: { food: 0, wood: 0, stone: 0, gold: 0 }, gatherStartAt: null, gatherDoneAt: null, label: 'Attacking',
+  };
+  // Rally: a second awake member contributes troops to the same strike.
+  if (trand(s) < 0.45) {
+    for (const id of membersOfKey(s, key)) {
+      if (id === botId || id === 'player') continue;
+      if (!botAwake(s, id, now)) continue;
+      const mt = s.towns.find((x) => x.owner === id);
+      if (!mt || countT(mt.troops) < 80) continue;
+      const join: Troops = {};
+      for (const u of UNIT_IDS) { const n = Math.floor((mt.troops[u] ?? 0) * 0.4); if (n > 0) join[u] = n; }
+      if (countT(join) < 20) continue;
+      for (const u of UNIT_IDS) if (join[u]) mt.troops[u] = (mt.troops[u] ?? 0) - join[u]!;
+      march.rallyAllies = [{ owner: id, troops: join }];
+      march.label = 'Rally';
+      territoryWarStats(s).rallies++;
+      break;
+    }
+  }
+  s.marches.push(march);
+  territoryWarStats(s).attacks++;
+  if (st.allianceKey === 'player') {
+    treport(s, 'Enemy army marching on your ' + (st.kind === 'fortress' ? 'Alliance Fortress' : 'Frontier Watchpost'), [allianceNameOf(s, key) + ' sent ' + (march.rallyAllies ? 'a rally' : 'an army') + ' against your ' + (st.kind === 'fortress' ? 'Alliance Fortress' : 'Frontier Watchpost') + '. Reinforce it!'], now);
+  }
+  return true;
 }

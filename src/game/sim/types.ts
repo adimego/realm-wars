@@ -164,6 +164,8 @@ export interface Siege {
   heroId: HeroId | null;
   relief: { owner: OwnerId; troops: Troops }[];
   alertedAt: number;
+  /** Allied contingents that joined a rally which turned into this siege (returned when it ends). */
+  rallyAllies?: { owner: OwnerId; troops: Troops }[];
 }
 
 /** Per-unit casualty row of a battle report breakdown. */

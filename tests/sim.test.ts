@@ -337,7 +337,8 @@ describe('sieges', () => {
     tick(s, siege.endsAt - 1000);
     expect(bot.owner).not.toBe('player');
     tick(s, siege.endsAt + 1);
-    expect(bot.owner).toBe('player');
+    expect(bot.owner).not.toBe('player');
+    expect(bot.vassalOf).toBe(playerTown(s).id);
     expect(s.sieges.length).toBe(0);
   });
 

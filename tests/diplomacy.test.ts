@@ -7,6 +7,7 @@ import {
   diplomacyVisibleText, rivalAllianceRows,
 } from '../src/game/sim/alliances';
 import { allianceKeyOf, gatesOf } from '../src/game/sim/kingdom';
+import { grantAssaultRights } from './assault';
 import { loadGame, SAVE_KEY, type StorageLike } from '../src/game/save/save';
 import type { GameState } from '../src/game/sim/types';
 
@@ -186,6 +187,8 @@ describe('rival coalitions', () => {
     gate.owner = 'player';
     gate.garrison = { militia: 40 };
     noteHoldingCaptured(s, 'player', gate.id, T0);
+    // Gates are alliance objectives: rival alliances need connected territory reaching them to counter-rally.
+    for (const ai of s.kingdom?.aiAlliances ?? []) grantAssaultRights(s, ai.members[0]);
     const c = s.alliance!.coalitions!.find((x) => x.againstKey === 'player');
     expect(c).toBeTruthy();
     expect(c!.members.length).toBeGreaterThan(0);

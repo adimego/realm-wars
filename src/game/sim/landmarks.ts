@@ -115,7 +115,11 @@ export function landmarkBuffs(s: GameState, owner: string): LandmarkBuffs {
       // The Grand Palace benefits the whole alliance that holds it.
       if (lm.owner === null) continue;
       if (lm.owner !== owner && !(palaceAlliance && palaceAlliance(s, lm.owner) === palaceAlliance(s, owner))) continue;
-    } else if (lm.owner !== owner) continue;
+    } else {
+      // Landmark buffs are shared by every member of the holding alliance.
+      if (lm.owner === null) continue;
+      if (lm.owner !== owner && !(palaceAlliance && palaceAlliance(s, lm.owner) !== null && palaceAlliance(s, lm.owner) === palaceAlliance(s, owner))) continue;
+    }
     const b = landmarkDef(lm).buffs;
     for (const k of Object.keys(b) as (keyof LandmarkBuffs)[]) out[k] += b[k] ?? 0;
   }

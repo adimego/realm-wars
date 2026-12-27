@@ -248,7 +248,11 @@ describe('territory: connectivity, gates & footholds', () => {
     const near = gates.find((g) => isTerritoryTouchingTarget(s, 'player', g.x, g.y));
     if (near) expect(territoryAssaultBlock(s, 'player', near.id)).toBeNull();
     // alliances without territory are not gated
+    // Unallied bot lords keep the original rules.
     expect(territoryAssaultBlock(s, 'nobody', far.id)).toBeNull();
+    // A solo player (no alliance founded) can no longer assault gates or landmarks.
+    if (!s.alliance?.founded) expect(territoryAssaultBlock(s, 'player', far.id)).toMatch(/alliance/);
+    else expect(territoryAssaultBlock(s, 'player', far.id)).not.toBeNull();
   });
 
   it('spawns a free foothold watchpost on the far side when an alliance captures a gate', () => {

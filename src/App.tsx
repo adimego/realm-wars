@@ -3,7 +3,7 @@ import './index.css';
 import { loadGame, saveGame, clearSave } from './game/save/save';
 import {
   tick, playerTown, upgradeBuilding, trainTroops, healWounded, startResearch, startMarch, recallMarch, sally, callForAid,
-  unlockHero, useSpeedup, claimQuest, buildingCost, buildingTimeMs, researchCost, healCost, storageCap, hospitalCap,
+  unlockHero, useSpeedup, buildingCost, buildingTimeMs, researchCost, healCost, storageCap, hospitalCap,
   marchSlots, energyMax, productionPerHour, travelMs, royalBuffsFor, heroBusy, siegeWeight, MIN,
   computeGatherCarryCapacity, gatherYield, unitCarry, selectTroopsForCarry, gatherDurationMs, troopCount, estimateHuntOutcome, type SpeedupTarget, type MarchRequest,
   constructLockReason, constructCastleReq, researchLockReason, cancelQueueJob, researchTimeMs,
@@ -11,12 +11,17 @@ import {
   troopCountOf, LANDMARK_TIER_NAMES,
 } from './game/sim/engine';
 import { unreadReports, markReportsSeen } from './game/sim/reports';
-import { claimableQuestCount, bestHuntSquad, bestAttackSquad, findNearestNode, findNearestMonster, energyTiming } from './game/sim/qol';
+import { ExpeditionPanel } from './ui/Expeditions';
+import { expeditionReady } from './game/sim/expeditions';
+import { chapterViews, claimChapterObjective, claimChapterChest, claimableChapterCount, type ChapterReward } from './game/sim/chapters';
+import { grantChapterXp, vassalsOfOwner, overlordOf, overlordLabel, vassalTributePerHour, tributeIncomePerHour, recallVassalGuard, canGuardVassal } from './game/sim/engine';
+import type { Town } from './game/sim/types';
+import { bestHuntSquad, bestAttackSquad, findNearestNode, findNearestMonster, energyTiming } from './game/sim/qol';
 import {
   getBuildingUpgradeEffects, tradeResources, marketRate, marketReceive, marketTradeAmount, freeTradeReady, FREE_TRADE_COOLDOWN_MS, warehouseProtection,
-  incomingThreats, watchtowerIntelLabel, watchtowerThreatIntel, watchtowerNextIntel, WATCH_INTEL_LEVELS, barracksTrainSpeedBonus, academyResearchSpeedBonus, BOUNTIES, bountyRewards, claimBounty, smithyDiscount,
+  incomingThreats, watchtowerIntelLabel, watchtowerThreatIntel, watchtowerNextIntel, WATCH_INTEL_LEVELS, barracksTrainSpeedBonus, academyResearchSpeedBonus, smithyDiscount,
   getResearchUpgradeEffects, embassyAid, embassyAidUsed, embassyAidMinutes, embassyGarrisonCap, stationedReliefPop,
-  TRIALS, runHeroTrial, heroTrialPower, TRIAL_DAILY_MS, unitUnlocked, unitLockText, isSiegeUnit, siegeTrainSpeedBonus,
+  unitUnlocked, unitLockText, isSiegeUnit, siegeTrainSpeedBonus,
 } from './game/sim/city';
 import {
   syncTutorialProgress, advanceTutorial, skipTutorial, restartTutorial, finishTutorial, tutorialNextAvailable, stepOneIsBarracks,
@@ -36,7 +41,7 @@ import { BattleBreakdown, reportHasDetail } from './ui/BattleReport';
 import { castleVisualTier, nextCastleTier } from './game/sim/castleTier';
 import { installAudioUnlock, isSfxEnabled, toggleSfx, onSfxChange, playClick, playCoin, playBuild, playHorn, playVictory, playDefeat } from './ui/sfx';
 import { AllianceEmbassy, CastleDiplomacy, RallyLauncher, AllyAidStatus, RequestReinforcementsButton, RallyCards, AllianceAlertsList, type FocusMap } from './ui/Alliance';
-import { isAlly, landmarkHeldByAlly, allianceTag, noteTrade, activeAlliedRallies, rallyTargetInfo } from './game/sim/alliances';
+import { isAlly, landmarkHeldByAlly, allianceTag, activeAlliedRallies, rallyTargetInfo } from './game/sim/alliances';
 import { PixiWorldMap, type PixiWorldMapHandle, type RelocateView, type PlaceView } from './ui/PixiWorldMap';
 import { TerritoryPanel, TerritoryPlaceBanner, placeHere, type PlaceMode } from './ui/Territory';
 import { canPlaceWatchpost, canPlaceFortress, nearestConnected, WATCHPOST_RADIUS, FORTRESS_RADIUS, connectedStructures, activeBreaches, structureById } from './game/sim/territory';
@@ -183,7 +188,7 @@ export default function App() {
   const p = playerTown(state);
   const unreadList = unreadReports(state);
   const unreadCount = unreadList.length;
-  const unclaimed = claimableQuestCount(state.quests);
+  const unclaimed = claimableChapterCount(state);
   const allianceBadge = allianceAttentionCount(state, now);
   const incoming = state.sieges.filter((g) => p.siegeId === g.id).length;
   const threats = incomingThreats(state);
@@ -445,10 +450,10 @@ const CONSTRUCT_UNLOCKS: Partial<Record<BuildingId, string>> = {
   watchtower: 'warnings about incoming enemy marches.',
   marketplace: 'trading one resource for another.',
   smithy: 'discounted hero gear forging.',
-  tavern: 'Hero Bounties with XP, medal and resource rewards.',
+  tavern: 'Hero Expeditions: send a hero and troops on timed missions for XP, forging materials, resources and speedups.',
   embassy: 'Kingdom Aid and allied reinforcement capacity.',
   siegeWorkshop: 'building Battering Rams and Catapults.',
-  heroMonument: 'the hero XP and power aura and Hero Stage Trials.',
+  heroMonument: 'the hero XP and power aura and Hero Expeditions.',
 };
 
 // ---------------- City ----------------
@@ -520,8 +525,7 @@ function CityView({ s, now, open, highlight, threat }: { s: GameState; now: numb
   const ref = useRef<HTMLDivElement>(null);
   const nudge: Partial<Record<BuildingId, string>> = {};
   if (p.buildings.hospital > 0 && UNIT_IDS.some((u) => (p.wounded[u] ?? 0) > 0)) nudge.hospital = 'Wounded troops waiting';
-  const bountyReady = s.city?.bountyReadyAt ?? [0, 0, 0];
-  if (p.buildings.tavern > 0 && BOUNTIES.some((b) => (bountyReady[b.id] ?? 0) <= now) && s.heroes.some((h) => h.unlocked)) nudge.tavern = 'Bounty ready';
+  if (p.buildings.tavern > 0 && expeditionReady(s, now) && s.heroes.some((h) => h.unlocked)) nudge.tavern = 'Expedition ready';
 
   // Size the painted plateau so the town fills the screen; on narrow phones it is wider than the
   // screen and can be swiped sideways.
@@ -660,7 +664,7 @@ function QueueSlots({ s, now, kind, act }: { s: GameState; now: number; kind: Qu
 
 const ACTION_LABEL: Partial<Record<BuildingId, string>> = {
   barracks: 'Train', hospital: 'Heal', academy: 'Research', herohall: 'Heroes', castle: 'Realm', walls: 'Defense',
-  warehouse: 'Storage', watchtower: 'Watch', marketplace: 'Trade', smithy: 'Forge', tavern: 'Bounties', embassy: 'Aid', siegeWorkshop: 'Siege', heroMonument: 'Trials',
+  warehouse: 'Storage', watchtower: 'Watch', marketplace: 'Trade', smithy: 'Forge', tavern: 'Expeditions', embassy: 'Aid', siegeWorkshop: 'Siege', heroMonument: 'Expeditions',
 };
 
 function BuildingPanel({ s, now, id, close, act, focusMap, openAlliance }: { s: GameState; now: number; id: BuildingId; close: () => void; act: Act; focusMap?: FocusMap; openAlliance?: (sub?: AllianceSubTab, rallyId?: string | null) => void }) {
@@ -828,10 +832,10 @@ function MarketplacePanel({ s, now, act }: { s: GameState; now: number; act: Act
           <b>→</b>
           <span><img src={asset(RES_ICON[get])} alt={get} style={{ width: 18, verticalAlign: 'middle' }} /> {fmt(receive)} {get}</span>
         </div>
-        <button className="btn" disabled={p.resources[give] < amount} onClick={() => act((st) => { const err = tradeResources(st, give, get, amount); if (!err) { noteTrade(st); playCoin(); } return err; }, `Traded ${fmt(amount)} ${give} for ${fmt(receive)} ${get}`)}>Trade</button>
+        <button className="btn" disabled={p.resources[give] < amount} onClick={() => act((st) => { const err = tradeResources(st, give, get, amount); if (!err) { playCoin(); } return err; }, `Traded ${fmt(amount)} ${give} for ${fmt(receive)} ${get}`)}>Trade</button>
         {lvl >= 25 && (
           <div style={{ marginTop: 6 }}>
-            <button className="btn gold" disabled={!freeReady || p.resources[give] < amount} onClick={() => act((st, t) => { const err = tradeResources(st, give, get, amount, t, true); if (!err) { noteTrade(st); playCoin(); } return err; }, `No-loss trade: ${fmt(amount)} ${give} for ${fmt(amount)} ${get}`)}>
+            <button className="btn gold" disabled={!freeReady || p.resources[give] < amount} onClick={() => act((st, t) => { const err = tradeResources(st, give, get, amount, t, true); if (!err) { playCoin(); } return err; }, `No-loss trade: ${fmt(amount)} ${give} for ${fmt(amount)} ${get}`)}>
               {freeReady ? `Daily no-loss trade (${fmt(amount)} ${give} → ${fmt(amount)} ${get})` : `No-loss trade ready in ${dur(freeWait)}`}
             </button>
           </div>
@@ -868,32 +872,11 @@ function SmithyPanel({ s, act }: { s: GameState; act: Act }) {
 }
 
 function TavernPanel({ s, now, act }: { s: GameState; now: number; act: Act }) {
-  const p = playerTown(s);
-  const lvl = p.buildings.tavern ?? 0;
-  const unlocked = s.heroes.filter((h) => h.unlocked);
-  const [hero, setHero] = useState<HeroId>(unlocked[0]?.id ?? 'warrior');
-  const ready = s.city?.bountyReadyAt ?? [0, 0, 0];
+  const lvl = playerTown(s).buildings.tavern ?? 0;
   return (
     <>
-      <div className="row between">
-        <span>Bounty reward bonus: <b>+{15 * lvl}%</b></span>
-        <span className="row">Hero {unlocked.map((h) => <button key={h.id} className={'btn small' + (hero === h.id ? ' gold' : '')} onClick={() => setHero(h.id)}>{HEROES[h.id].name}</button>)}</span>
-      </div>
-      {BOUNTIES.map((b) => {
-        const r = bountyRewards(lvl, b.id);
-        const wait = (ready[b.id] ?? 0) - now;
-        return (
-          <div className="card" key={b.id}>
-            <div className="row between"><b>{b.name}</b><span className="muted">cooldown {b.cooldownMin}m</span></div>
-            <div className="muted">{b.desc}</div>
-            <div style={{ fontSize: 13, margin: '4px 0' }}>
-              +{r.xp} hero XP{r.medals ? ` · +${r.medals} medals` : ''}{r.materials ? ` · +${r.materials} materials` : ''}{r.speedups ? ` · +${r.speedups}m speedups` : ''}
-              {RES.filter((k) => r.reward[k]).map((k) => <span key={k}> · +{fmt(r.reward[k]!)} {k}</span>)}
-            </div>
-            <button className="btn small" disabled={wait > 0} onClick={() => act((st, t) => claimBounty(st, b.id, hero, t), `${b.name} complete!`)}>{wait > 0 ? `Ready in ${dur(wait)}` : 'Send Hero'}</button>
-          </div>
-        );
-      })}
+      <p>Expedition reward bonus: <b>+{15 * lvl}%</b> from the Tavern.</p>
+      <ExpeditionPanel s={s} now={now} act={act} />
     </>
   );
 }
@@ -944,34 +927,11 @@ function EmbassyPanel({ s, now, act, focusMap, openAlliance }: { s: GameState; n
 }
 
 function MonumentPanel({ s, now, act }: { s: GameState; now: number; act: Act }) {
-  const p = playerTown(s);
-  const lvl = p.buildings.heroMonument ?? 0;
-  const c = s.city;
-  const cleared = c?.trialsCleared ?? 0;
-  const [msg, setMsg] = useState<string | null>(null);
+  const lvl = playerTown(s).buildings.heroMonument ?? 0;
   return (
     <>
-      <p>Hero XP aura: <b>+{4 * lvl}%</b> · Hero power aura: <b>+{2 * lvl}%</b> · Your heroes' trial power: <b>{fmt(heroTrialPower(s))}</b></p>
-      <h3 style={{ margin: '6px 0' }}>Hero Stage Trials</h3>
-      {msg && <div className="card" style={{ whiteSpace: 'pre-line' }}>{msg}</div>}
-      {TRIALS.map((t) => {
-        const done = t.stage <= cleared;
-        const locked = t.stage > cleared + 1;
-        const dailyAt = (c?.trialDailyAt?.[t.stage - 1] ?? 0) + TRIAL_DAILY_MS;
-        const dailyWait = done ? dailyAt - now : 0;
-        return (
-          <div className="card" key={t.stage}>
-            <div className="row between"><b>Stage {t.stage}: {t.name}</b><span className="muted">{done ? '✅ Cleared' : locked ? '🔒 Locked' : 'Available'}</span></div>
-            <div className="muted">{t.enemy} · power {fmt(t.power)}</div>
-            <div style={{ fontSize: 13 }}>First clear: +{t.medals} medals, +{t.materials} materials, +{t.xp} XP · Daily repeat: half rewards</div>
-            <button className="btn small" disabled={locked || dailyWait > 0} onClick={() => {
-              let text: string | null = null;
-              act((st, n) => { const r = runHeroTrial(st, t.stage, n); if (r.result) { text = (r.result.win ? '🏆 ' : '💥 ') + r.result.lines.join(' '); if (r.result.win) playVictory(); else playDefeat(); } return r.error; });
-              if (text) setMsg(text);
-            }}>{locked ? `Clear Stage ${t.stage - 1} first` : dailyWait > 0 ? `Daily reward in ${dur(dailyWait)}` : done ? 'Repeat (daily)' : 'Challenge'}</button>
-          </div>
-        );
-      })}
+      <p>Hero XP aura: <b>+{4 * lvl}%</b> · Hero power aura: <b>+{2 * lvl}%</b></p>
+      <ExpeditionPanel s={s} now={now} act={act} />
     </>
   );
 }
@@ -1374,6 +1334,7 @@ function TargetPanel({ s, now, targetId, targetType, close, act, showGate, onRel
         </div>
       )}
       {town && <RoyalBadge s={s} owner={town.owner} />}
+      {town && <VassalTownInfo s={s} town={town} act={act} />}
       {town && !mine && <p>Castle level {town.buildings.castle}, walls level {town.buildings.walls}.{townSiege ? ' Currently under siege.' : ''}</p>}
       {town && !mine && (() => { const bh = botHeroOf(s, town.owner); return bh ? <p className="rival-hero">🔭 Scout report · {isAlly(s, town.owner) ? 'Allied' : 'Rival'} hero: <b>{botHeroSummary(bh)}</b>{heroBusy(s, town.owner, bh.archetype) ? ' · away marching' : ' · defending the castle'}</p> : null; })()}
       {town && !mine && <CastleDiplomacy s={s} now={now} townId={town.id} act={act} />}
@@ -1647,22 +1608,47 @@ function HeroesScreen({ s, act }: { s: GameState; act: Act }) {
   );
 }
 
+function rewardText(r: ChapterReward): string {
+  const parts = [`⏩ ${r.speedups}m`];
+  for (const k of RES) if (r.resources[k]) parts.push(`${fmt(r.resources[k]!)} ${k}`);
+  if (r.heroXp) parts.push(`✨ ${r.heroXp} hero XP`);
+  if (r.materials) parts.push(`🧱 ${r.materials} materials`);
+  return parts.join(' · ');
+}
+
 function QuestsScreen({ s, act }: { s: GameState; act: Act }) {
+  const chapters = chapterViews(s);
+  const current = chapters.find((c) => c.unlocked && !c.complete) ?? chapters[chapters.length - 1];
   return (
-    <div className="list-screen">
-      <h2>Quests</h2>
-      <p className="muted">Quests reward speedups and resources. Nothing in Realm Wars can be bought.</p>
-      {s.quests.map((q) => (
-        <div className="card" key={q.id}>
-          <div className="row between"><b>{q.title}</b><span className="muted">{Math.min(q.progress, q.goal)}/{q.goal}</span></div>
-          <div className="muted">{q.desc}</div>
-          <Progress from={0} to={q.goal} now={q.progress} cls="green" />
-          <div className="row between" style={{ marginTop: 6 }}>
-            <span className="muted">Reward: ⏩ {q.rewardSpeedupMin}m {RES.filter((k) => q.reward[k]).map((k) => `· ${q.reward[k]} ${k}`).join(' ')}</span>
-            {q.claimed ? <span className="muted">Claimed</span> : <button className="btn small" disabled={q.progress < q.goal} onClick={() => { if (!act((st) => claimQuest(st, q.id), 'Reward claimed')) playCoin(); }}>Claim</button>}
+    <div className="list-screen chapters-screen">
+      <h2>📜 Chapters</h2>
+      <p className="muted">Six chapters lead from your first castle to the Grand Palace on Sunday Siege Day. Each objective and each completed chapter pays speedups, resources, hero XP and forging materials. Nothing in Realm Wars can be bought.</p>
+      {chapters.map((ch) => {
+        const locked = !ch.unlocked;
+        return (
+          <div className={'card chapter-card' + (locked ? ' locked' : '') + (ch.n === current.n ? ' current' : '')} key={ch.n}>
+            <div className="row between"><b>Chapter {ch.n}: {ch.title}</b><span className="muted">{locked ? '🔒 Locked' : ch.complete ? (ch.chestClaimed ? '✅ Complete' : '🎁 Chest ready') : ch.objectives.filter((o) => o.done).length + '/' + ch.objectives.length}</span></div>
+            <div className="muted">{ch.desc}</div>
+            {!locked && ch.objectives.map((o) => (
+              <div className="chapter-objective" key={o.id} style={{ borderTop: '1px solid rgba(255,255,255,0.08)', marginTop: 6, paddingTop: 6 }}>
+                <div className="row between"><span>{o.done ? '☑' : '☐'} <b>{o.title}</b></span><span className="muted">{Math.min(o.progress, o.goal)}/{o.goal}</span></div>
+                <div className="muted" style={{ fontSize: 12 }}>{o.desc}</div>
+                <Progress from={0} to={o.goal} now={Math.min(o.progress, o.goal)} cls="green" />
+                <div className="row between" style={{ marginTop: 4 }}>
+                  <span className="muted" style={{ fontSize: 12 }}>{rewardText(o.reward)}</span>
+                  {o.claimed ? <span className="muted">Claimed</span> : <button className="btn small" disabled={!o.done} onClick={() => { if (!act((st) => claimChapterObjective(st, o.id, (x, xp) => grantChapterXp(x, xp)), 'Reward claimed')) playCoin(); }}>Claim</button>}
+                </div>
+              </div>
+            ))}
+            {!locked && (
+              <div className="row between chapter-chest" style={{ marginTop: 8 }}>
+                <span>🎁 <b>Chapter Completion Chest</b> <span className="muted" style={{ fontSize: 12 }}>{rewardText(ch.chest)}</span></span>
+                {ch.chestClaimed ? <span className="muted">Opened</span> : <button className="btn small gold" disabled={!ch.complete || ch.objectives.some((o) => !o.claimed)} title={ch.objectives.some((o) => !o.claimed) ? 'Claim every objective first' : undefined} onClick={() => { if (!act((st) => claimChapterChest(st, ch.n, (x, xp) => grantChapterXp(x, xp)), 'Chapter chest opened!')) playCoin(); }}>Open Chest</button>}
+              </div>
+            )}
           </div>
-        </div>
-      ))}
+        );
+      })}
     </div>
   );
 }
@@ -2037,6 +2023,37 @@ function MapFinder({ s, onFind, close }: { s: GameState; onFind: (hit: { id: str
         </div>
       </div>
       <div className="muted" style={{ fontSize: 11 }}>Nearest to your castle. Landmark chips jump straight to that landmark.</div>
+    </div>
+  );
+}
+
+
+const resLine = (r: { food: number; wood: number; stone: number; gold: number }) => `${fmt(r.food)} food · ${fmt(r.wood)} wood · ${fmt(r.stone)} stone · ${fmt(r.gold)} gold`;
+
+/** Vassal Outpost status on a castle panel: overlord, tribute, stationed guards. */
+function VassalTownInfo({ s, town, act }: { s: GameState; town: Town; act: Act }) {
+  const overlord = overlordOf(s, town);
+  const mine = vassalsOfOwner(s, 'player');
+  const isMain = town.id === 'town_player' || (town.owner === 'player' && town === playerTown(s));
+  const guard = (town.vassalGuard ?? []).find((g) => g.owner === 'player');
+  if (!overlord && !(isMain && mine.length)) return null;
+  return (
+    <div className="card vassal-info">
+      {overlord && (
+        <>
+          <b>🏳️ Vassal Outpost</b> of <b>{overlordLabel(s, town)}</b>
+          <div className="muted" style={{ fontSize: 12 }}>Pays {resLine(vassalTributePerHour(s, town, productionPerHour))} per hour in tribute.{overlord.owner === 'player' ? ' Use it as a forward staging point: relocating within 600 px of it uses the shorter territory cooldown.' : ''}</div>
+          {guard && <div className="row between" style={{ marginTop: 4 }}><span>🛡️ Your guard: {UNIT_IDS.filter((u) => guard.troops[u]).map((u) => guard.troops[u] + ' ' + UNITS[u].name).join(', ')}</span><button className="btn small" onClick={() => act((st, t) => recallVassalGuard(st, 'player', town.id, t), 'Guard recalled')}>Recall</button></div>}
+          {canGuardVassal(s, town, 'player') && !guard && <div className="muted" style={{ fontSize: 12 }}>Send reinforcements to station a guard here.</div>}
+        </>
+      )}
+      {isMain && mine.length > 0 && (
+        <>
+          <b>🏳️ Your Vassal Outposts ({mine.length})</b>
+          <div className="muted" style={{ fontSize: 12 }}>Tribute per hour: {resLine(tributeIncomePerHour(s, 'player', productionPerHour))}</div>
+          {mine.map((v) => <div key={v.id} style={{ fontSize: 13 }}>• {v.name} · {zoneLabel(zoneAt(v.x, v.y))} · {resLine(vassalTributePerHour(s, v, productionPerHour))}/h</div>)}
+        </>
+      )}
     </div>
   );
 }

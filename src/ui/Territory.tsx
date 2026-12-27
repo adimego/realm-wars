@@ -1,14 +1,16 @@
 import { useState } from 'react';
 import type { GameState, Troops } from '../game/sim/types';
-import { playerTown, allianceKeyOf, allianceNameOf, startMarch, zoneLabel, zoneAt } from '../game/sim/engine';
+import { playerTown, heroBusy, allianceKeyOf, allianceNameOf, startMarch, zoneLabel, zoneAt } from '../game/sim/engine';
 import {
   structureById, isConnected, donateToTreasury, sendBuilders, extinguishStructure, demolishStructure, rebuildFortress,
   recallStructureGarrison, watchpostCost, fortressRebuildCost, territorySummaryFor, canPlaceWatchpost, canPlaceFortress,
   placeWatchpost, placeFortress, previewReaches, nearestConnected, wouldConnect, radiusOf, WATCHPOST_RADIUS, FORTRESS_RADIUS,
-  type TerritoryStructure,
+  type TerritoryStructure, allianceTerritory, emergencyRepair, emergencyRepairCost, proclaimAllianceDecree,
+  ALLIANCE_DECREE_COST, ALLIANCE_WAR_BANNER_BONUS, ALLIANCE_HARVEST_BONUS,
 } from '../game/sim/territory';
 import { UNIT_IDS, UNITS } from '../game/config/units';
 import type { Act } from './Alliance';
+import { RallyLauncher } from './Alliance';
 import { dur, fmt } from './format';
 import { territorySprite, territoryColorOf } from './pixi/territoryBorders';
 import { asset } from './assets';
@@ -73,6 +75,7 @@ export function TerritoryPanel({ s, now, id, close, act, onRelocateHere }: { s: 
                 {mine
                   ? <button type="button" className="btn gold small" disabled={total <= 0 || st.status === 'building'} onClick={() => send('reinforce')}>{st.status === 'burning' ? '🛡️ Reinforce & Extinguish' : '🛡️ Reinforce'}</button>
                   : <button type="button" className="btn red small" disabled={total <= 0 || st.status === 'building'} onClick={() => send('attack')}>⚔️ Attack</button>}
+                {!mine && st.status !== 'building' && <RallyLauncher s={s} targetId={st.id} troops={chosen} heroId={s.heroes.find((h) => h.unlocked && !heroBusy(s, 'player', h.id))?.id ?? null} act={act} onLaunched={close} />}
               </div>
             </div>
           )}
@@ -156,6 +159,31 @@ export function TerritorySection({ s, now, act, focusMap, onPlace }: { s: GameSt
           </button>
         ))}
       </div>
+      {(() => {
+        const at = allianceTerritory(s, 'player');
+        if (!at) return null;
+        const cd = (at.decreeReadyAt ?? 0) - now;
+        const damaged = at.structures.filter((x) => x.status === 'burning' || x.status === 'ruined');
+        return (
+          <div className="treasury-sink" style={{ marginTop: 8 }}>
+            <b>🏦 Treasury spending</b>
+            <div className="muted" style={{ fontSize: 12 }}>Alliance decrees cost {tres(ALLIANCE_DECREE_COST)} and last 4 game hours.</div>
+            <div className="row" style={{ gap: 6, flexWrap: 'wrap', marginTop: 4 }}>
+              <button type="button" className="btn small gold" disabled={cd > 0 || (at.warBannerUntil ?? 0) > now} onClick={() => act((st, t) => proclaimAllianceDecree(st, 'player', 'war', t), '🚩 Alliance War Banner raised')}>🚩 War Banner (+{Math.round(ALLIANCE_WAR_BANNER_BONUS * 100)}% attack & defense){(at.warBannerUntil ?? 0) > now ? ' · ' + dur((at.warBannerUntil ?? 0) - now) : ''}</button>
+              <button type="button" className="btn small gold" disabled={cd > 0 || (at.harvestUntil ?? 0) > now} onClick={() => act((st, t) => proclaimAllianceDecree(st, 'player', 'harvest', t), '🌾 Alliance Harvest Decree proclaimed')}>🌾 Harvest Decree (+{Math.round(ALLIANCE_HARVEST_BONUS * 100)}% gathering){(at.harvestUntil ?? 0) > now ? ' · ' + dur((at.harvestUntil ?? 0) - now) : ''}</button>
+            </div>
+            {cd > 0 && <div className="muted" style={{ fontSize: 12 }}>Next decree in {dur(cd)}</div>}
+            <div style={{ marginTop: 6 }}>
+              {damaged.length === 0 ? <div className="muted" style={{ fontSize: 12 }}>🧯 Emergency Repair: no structures are burning or burned down.</div> : damaged.map((st) => (
+                <div className="row between" key={st.id} style={{ marginTop: 3 }}>
+                  <span>🔥 {nameOf(st)} · {st.status === 'ruined' ? 'burned down' : 'burning'}</span>
+                  <button type="button" className="btn small" onClick={() => act((x, t) => emergencyRepair(x, 'player', st.id, t), '🧯 Emergency Repair complete')}>🧯 Repair ({tres(emergencyRepairCost(st))})</button>
+                </div>
+              ))}
+            </div>
+          </div>
+        );
+      })()}
       <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>Territory radius: Fortress {FORTRESS_RADIUS} px, Watchpost {WATCHPOST_RADIUS} px. Extend connected territory to within 120 px of a gate or landmark to assault it.</div>
     </div>
   );

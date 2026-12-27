@@ -32,7 +32,7 @@ export function publicView(s: GameState): PublicView {
     towns: s.towns.map((t) => ({ id: aliasTown(t.id), owner: anon(t.owner), name: t.name, x: t.x, y: t.y, castleLevel: t.buildings.castle, wallLevel: t.buildings.walls, besieged: !!t.siegeId, isPlayer: t.owner === 'player' })),
     nodes: s.nodes,
     monsters: s.monsters,
-    marches: s.marches.map((m) => ({ ...m, owner: anon(m.owner), fromTownId: aliasTown(m.fromTownId), targetId: m.targetType === 'town' ? aliasTown(m.targetId) : m.targetId })),
+    marches: s.marches.map((m) => ({ ...m, owner: anon(m.owner), ...(m.rallyAllies ? { rallyAllies: m.rallyAllies.map((j) => ({ ...j, owner: anon(j.owner) })) } : {}), fromTownId: aliasTown(m.fromTownId), targetId: m.targetType === 'town' ? aliasTown(m.targetId) : m.targetId })),
     sieges: s.sieges.map((g) => ({ ...g, id: 'siege', attackerMarchId: '', attacker: anon(g.attacker), targetTownId: aliasTown(g.targetTownId), relief: g.relief.map((r) => ({ ...r, owner: anon(r.owner) })) })),
     reports: s.reports,
     heroes: s.heroes,

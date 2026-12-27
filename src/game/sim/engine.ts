@@ -2,7 +2,7 @@ import { pathLength, pointAlongPath } from './pathing';
 // Pure TypeScript simulation for Realm Wars. No React imports allowed here.
 import { BUILDINGS, BUILDING_IDS, type BuildingId } from '../config/buildings';
 import { UNITS, UNIT_IDS, UNIT_CLASS_NAMES, COUNTERS, COUNTER_BONUS, type UnitId, type UnitClass } from '../config/units';
-import { HEROES, HERO_IDS, GEAR_MAX_TIER, GEAR_BONUS, RESEARCH, RESEARCH_IDS, heroXpForLevel, type HeroId, type GearSlot, type ResearchId } from '../config/heroes';
+import { HEROES, HERO_IDS, GEAR_MAX_TIER, RESEARCH, RESEARCH_IDS, heroXpForLevel, type HeroId, type GearSlot, type ResearchId } from '../config/heroes';
 import {
   researchProductionMult, researchGatherSpeedMult, researchCarryMult, researchBuildSpeedMult, researchTrainSpeedMult,
   researchHealSpeedMult, researchHospitalCapMult, researchHuntDamageMult, researchHuntXpMult, researchHuntRewardMult, researchEnergyBonus,
@@ -18,6 +18,12 @@ import type { GameState, Town, Res, Troops, March, MarchKind, Hero, Report, BotM
 import { migrateHeroesGear, heroStatBonuses, classBonusOf, skillLevel, cityHeroBonus, homeGarrisonBonus, botHeroOf, progressBotHero, botHeroSummary, emptyGear, type BonusMap } from './heroesGear';
 import { HERO_SKILLS, SLOT_STATS } from '../config/heroSkills';
 import type { ResearchLevels as RL } from '../config/research';
+import { processExpeditions, expeditionHeroBusy } from './expeditions';
+import { migrateChapters, noteChapterEvent } from './chapters';
+import { migrateVassals } from './vassals';
+import {
+  applyVassalConquest, processVassalTribute, canGuardVassal, stationVassalGuard, vassalGuardTroops,
+} from './vassals';
 import { landmarkBuffs, landmarkDef, landmarkDefenders, landmarksOf, troopCountOf, NEUTRAL_REGEN_MIN, LANDMARK_DEFS } from './landmarks';
 import type { Landmark, BattleDetail, BattleHeroImpact } from './types';
 import { casualtyRows, counterSwingText, spreadWounded } from './battleDetail';
@@ -35,6 +41,9 @@ export * from './kingdom';
 export * from './relocation';
 export * from './royal';
 export * from './territory';
+export * from './vassals';
+export * from './chapters';
+export * from './expeditions';
 
 export const MIN = 60_000;
 
@@ -883,8 +892,6 @@ export function heroBonus(h: Hero | undefined, s?: GameState): HeroBonus {
   const lv = h.level - 1;
   // Hero Monument power aura applies to the player's own heroes.
   const aura = s && s.heroes.includes(h) ? monumentPowerBonus(playerTown(s)) : 0;
-  // Smithy Lv 25 Endgame perk: hero gear bonus +5%.
-  const gearMult = s && s.heroes.includes(h) && (playerTown(s).buildings.smithy ?? 0) >= 25 ? 1.05 : 1;
   const st = heroStatBonuses(h);
   const cls = (side: 'attack' | 'defense') => {
     const out: Partial<Record<UnitClass, number>> = {};
@@ -892,9 +899,9 @@ export function heroBonus(h: Hero | undefined, s?: GameState): HeroBonus {
     return out;
   };
   return {
-    attack: (d.attackBonus * (1 + 0.12 * lv) + GEAR_BONUS.weapon * (h.gear.weapon ?? 0) * gearMult + (st.armyAttack ?? 0)) * (1 + aura),
-    defense: (d.defenseBonus * (1 + 0.12 * lv) + GEAR_BONUS.armor * (h.gear.armor ?? 0) * gearMult + (st.armyDefense ?? 0)) * (1 + aura),
-    march: d.marchBonus + 0.005 * lv * (d.marchBonus > 0 ? 3 : 1) + GEAR_BONUS.boots * (h.gear.boots ?? 0) * gearMult + (st.march ?? 0),
+    attack: (d.attackBonus * (1 + 0.12 * lv) + (st.armyAttack ?? 0)) * (1 + aura),
+    defense: (d.defenseBonus * (1 + 0.12 * lv) + (st.armyDefense ?? 0)) * (1 + aura),
+    march: d.marchBonus + 0.005 * lv * (d.marchBonus > 0 ? 3 : 1) + (st.march ?? 0),
     gather: d.gatherBonus * (1 + 0.1 * lv) + (st.gather ?? 0),
     hunt: d.huntBonus * (1 + 0.1 * lv) + (st.hunt ?? 0),
     woundReduce: (h.id === 'paladin' ? 0.01 * h.level : 0) + (st.woundReduce ?? 0),
@@ -906,7 +913,7 @@ export function heroBonus(h: Hero | undefined, s?: GameState): HeroBonus {
   };
 }
 export function heroBusy(s: GameState, owner: string, heroId: HeroId): boolean {
-  return s.marches.some((m) => m.owner === owner && m.heroId === heroId) || s.sieges.some((g) => g.attacker === owner && g.heroId === heroId) || (owner === 'player' && !!AH()?.heroBusy(s, heroId));
+  return s.marches.some((m) => m.owner === owner && m.heroId === heroId) || s.sieges.some((g) => g.attacker === owner && g.heroId === heroId) || (owner === 'player' && !!AH()?.heroBusy(s, heroId)) || (owner === 'player' && expeditionHeroBusy(s, heroId));
 }
 function grantXp(h: Hero | undefined, xp: number, s?: GameState): string[] {
   if (!h) return [];
@@ -1043,6 +1050,8 @@ export function startMarch(s: GameState, owner: string, req: MarchRequest, now: 
   };
   AH()?.tagMarch(s, owner, m);
   s.marches.push(m);
+  if (owner === 'player' && req.kind === 'scout' && tp.type === 'town') noteChapterEvent(s, 'scouts');
+  if (owner === 'player' && (tp.type === 'tower' || req.targetId === 'lm_citadel') && req.kind !== 'scout') noteChapterEvent(s, 'palaceFights');
   return null;
 }
 
@@ -1281,7 +1290,6 @@ export function heroBattleImpact(s: GameState, h: HeroLike | null | undefined, o
   const lv = h.level - 1;
   const aura = s.heroes.includes(h as Hero) ? monumentPowerBonus(playerTown(s)) : 0;
   const src = heroSourceStats(h);
-  const legacy = (slot: GearSlot) => GEAR_BONUS[slot] * (h.gear?.[slot] ?? 0);
   const scale = o.scale ?? 1;
   const power = (part: 'none' | 'base' | 'skill' | 'gear' | 'all') => {
     const useBase = part === 'base' || part === 'skill' || part === 'gear' || part === 'all';
@@ -1290,7 +1298,7 @@ export function heroBattleImpact(s: GameState, h: HeroLike | null | undefined, o
     let bonus = 0;
     const cls: Partial<Record<UnitClass, number>> = {};
     if (o.mode === 'defense') {
-      bonus = (useBase ? d.defenseBonus * (1 + 0.12 * lv) : 0) + (useGear ? legacy('armor') : 0) + (useSkill ? src.skills.armyDefense ?? 0 : 0) + (useGear ? src.gear.armyDefense ?? 0 : 0);
+      bonus = (useBase ? d.defenseBonus * (1 + 0.12 * lv) : 0) + (useSkill ? src.skills.armyDefense ?? 0 : 0) + (useGear ? src.gear.armyDefense ?? 0 : 0);
       bonus *= 1 + aura;
       bonus *= scale;
       if (o.garrisonScale) {
@@ -1300,7 +1308,7 @@ export function heroBattleImpact(s: GameState, h: HeroLike | null | undefined, o
       for (const c of ['infantry', 'archer', 'cavalry'] as UnitClass[]) cls[c] = ((useSkill ? classBonusOf(src.skills, c, 'defense') : 0) + (useGear ? classBonusOf(src.gear, c, 'defense') : 0)) * (1 + aura);
       return armyPower(o.troops, 'defense', bonus, 0, o.research, o.enemy, cls);
     }
-    bonus = (useBase ? d.attackBonus * (1 + 0.12 * lv) : 0) + (useGear ? legacy('weapon') : 0) + (useSkill ? src.skills.armyAttack ?? 0 : 0) + (useGear ? src.gear.armyAttack ?? 0 : 0);
+    bonus = (useBase ? d.attackBonus * (1 + 0.12 * lv) : 0) + (useSkill ? src.skills.armyAttack ?? 0 : 0) + (useGear ? src.gear.armyAttack ?? 0 : 0);
     if (o.mode === 'hunt') bonus += (useBase ? d.huntBonus * (1 + 0.1 * lv) : 0) + (useSkill ? src.skills.hunt ?? 0 : 0) + (useGear ? src.gear.hunt ?? 0 : 0);
     bonus *= 1 + aura;
     bonus *= scale;
@@ -1375,6 +1383,7 @@ function onArrive(s: GameState, m: March, now: number) {
   }
   if (m.kind === 'scout' && m.phase === 'outbound' && resolveScoutArrival(s, m, now)) return;
   if (AH()?.onArrive(s, m, now)) return;
+  if (m.targetType === 'territory' && m.kind !== 'scout') return arriveTerritory(s, m, now);
   if (m.kind === 'gather') return arriveGather(s, m, now);
   if (m.kind === 'hunt') return arriveHunt(s, m, now);
   if (m.kind === 'attack' || m.kind === 'scout') return arriveAttack(s, m, now);
@@ -1624,6 +1633,7 @@ function defenderTroops(s: GameState, town: Town): Troops {
   if (siege) for (const r of siege.relief) addTroops(d, r.troops);
   const extra = AH()?.defenderExtras(s, town);
   if (extra) addTroops(d, extra);
+  addTroops(d, vassalGuardTroops(town));
   return d;
 }
 
@@ -1765,6 +1775,12 @@ function arriveReinforce(s: GameState, m: March, now: number) {
   if (!town) { beginReturn(s, m, m.tx, m.ty, now); return; }
   const siege = town.siegeId ? s.sieges.find((g) => g.id === town.siegeId) : undefined;
   if (town.owner === m.owner) { addTroops(town.troops, m.troops); s.marches = s.marches.filter((x) => x.id !== m.id); return; }
+  if (canGuardVassal(s, town, m.owner) && troopCount(m.troops) > 0) {
+    stationVassalGuard(s, m.owner, town, m.troops);
+    if (isPlayer(m.owner) || isPlayer(town.owner)) report(s, 'info', 'Guard stationed at ' + town.name, [townName(s, m.owner) + ' stationed ' + troopList(m.troops) + ' to defend the vassal outpost ' + town.name + '.'], now);
+    s.marches = s.marches.filter((x) => x.id !== m.id);
+    return;
+  }
   if (siege && siege.attacker !== m.owner) {
     // Embassy: caps the allied reinforcements that can garrison the player's castle.
     const embassyCap = town.owner === 'player' ? embassyGarrisonCap(town.buildings.embassy ?? 0) : 0;
@@ -1802,28 +1818,62 @@ function endSiege(s: GameState, siege: Siege, now: number, outcome: 'conquered' 
   town.siegeId = null;
   s.sieges = s.sieges.filter((g) => g.id !== siege.id);
   if (outcome === 'conquered') {
-    const oldOwner = town.owner;
+    const change = applyVassalConquest(s, town, siege.attacker, now);
+    const lord = (t: Town | undefined) => (!t ? 'another lord' : t.owner === 'player' ? 'you' : t.name);
+    const overlordName = change.overlord ? (change.overlord.owner === 'player' ? 'your realm' : change.overlord.name) : '';
     if (isPlayer(siege.attacker)) {
-      town.owner = 'player';
-      town.name = town.name + ' (Conquered)';
       s.speedups += 30;
-      report(s, 'siege', `Conquered ${town.name}`, ['The siege succeeded and the castle is yours.', 'Earned speedups: 30 minutes.'], now, true);
-    } else if (isPlayer(oldOwner)) {
+      const lines = change.kind === 'liberated'
+        ? ['The siege succeeded and ' + town.name + ' is freed from ' + lord(change.prevOverlord) + "'s rule."]
+        : ['The siege succeeded: ' + town.name + ' is now a Vassal Outpost of your realm.', 'It pays hourly tribute into your stores and serves as a forward staging point. You can station troops there to defend it.'];
+      lines.push('Earned speedups: 30 minutes.');
+      report(s, 'siege', (change.kind === 'liberated' ? 'Liberated ' : 'Vassal Outpost: ') + town.name, lines, now, true);
+    } else if (isPlayer(town.owner)) {
       // Player lost: the town is sacked rather than removed, so the game continues.
       for (const k of RES_KEYS) town.resources[k] = Math.floor(town.resources[k] * 0.3);
       for (const b of BUILDING_IDS) town.buildings[b] = (town.buildings[b] ?? 0) <= 0 ? 0 : Math.max(1, town.buildings[b] - 1);
-      report(s, 'siege', 'Your castle fell to a siege', ['The besiegers sacked your stores and damaged your buildings. Rebuild and strike back!'], now, false);
+      const extra = change.kind === 'vassalized' || change.kind === 'transferred' ? ['Your castle is now a vassal of ' + overlordName + ' and pays it hourly tribute until you win it back or an ally liberates it.'] : [];
+      report(s, 'siege', 'Your castle fell to a siege', ['The besiegers sacked your stores and damaged your buildings. Rebuild and strike back!', ...extra], now, false);
+    } else if (change.prevOverlord?.owner === 'player') {
+      if (change.kind === 'transferred') report(s, 'siege', 'Vassal lost: ' + town.name, [townName(s, siege.attacker) + ' conquered ' + town.name + '; it now pays tribute to ' + overlordName + '.'], now, false);
+      else if (change.kind === 'liberated') report(s, 'siege', 'Vassal liberated: ' + town.name, [townName(s, siege.attacker) + ' freed ' + town.name + ' from your rule.'], now, false);
     }
-    if (march) { march.troops = siege.troops; beginReturn(s, march, town.x, town.y, now); }
-  } else {
-    if (march) { march.troops = siege.troops; beginReturn(s, march, town.x, town.y, now); }
   }
+  if (siege.rallyAllies?.length) {
+    // Rally siege: siege.troops holds the combined rally; split the survivors by contribution.
+    const combined: Troops = { ...siege.troops };
+    for (const j of siege.rallyAllies) addTroops(combined, j.troops);
+    for (const j of siege.rallyAllies) {
+      const back: Troops = {};
+      for (const u of UNIT_IDS) {
+        const c = combined[u] ?? 0;
+        if (c > 0 && j.troops[u]) back[u] = Math.min(j.troops[u]!, Math.round((siege.troops[u] ?? 0) * j.troops[u]! / c));
+      }
+      for (const u of UNIT_IDS) if (back[u]) { siege.troops[u] = Math.max(0, (siege.troops[u] ?? 0) - back[u]!); if (!siege.troops[u]) delete siege.troops[u]; }
+      j.troops = back;
+    }
+  }
+  if (march) { march.troops = siege.troops; beginReturn(s, march, town.x, town.y, now); }
   for (const r of siege.relief) {
     const rt = townOf(s, r.owner);
     if (rt) addTroops(rt.troops, r.troops);
   }
+  for (const j of siege.rallyAllies ?? []) {
+    if (troopCount(j.troops) > 0) sendRallyAllyHome(s, j.owner, town, j.troops, now);
+  }
   const bot = s.bots.find((b) => b.id === town.owner);
   if (bot) bot.pendingAlerts = bot.pendingAlerts.filter((a) => a !== siege.id);
+}
+
+/** Send an allied rally contingent home from a finished siege. */
+function sendRallyAllyHome(s: GameState, owner: string, from: Town, troops: Troops, now: number) {
+  const home = townOf(s, owner);
+  if (!home) return;
+  s.marches.push({
+    id: uid(s, 'x'), owner, kind: 'reinforce', phase: 'returning', fromTownId: home.id, targetId: home.id, targetType: 'town',
+    sx: from.x, sy: from.y, tx: home.x, ty: home.y, departAt: now, arriveAt: now + 2 * MIN, troops: { ...troops }, heroId: null,
+    cargo: zeroRes(), gatherStartAt: null, gatherDoneAt: null, label: 'Rally contingent returning',
+  });
 }
 
 /** Defender sally: the garrison (plus relief) attacks the besiegers. */
@@ -2606,6 +2656,9 @@ function nextEventTime(s: GameState, from: number, to: number): number {
 }
 
 function processEvents(s: GameState, now: number) {
+  processExpeditions(s, now, (st, h, xp) => grantXp(h, xp, st));
+  if (!s.vassalV1) migrateVassals(s);
+  if (s.chapters?.version !== 1) migrateChapters(s, () => {});
   for (const t of s.towns) completeQueues(s, t, now);
   for (const m of [...s.marches]) {
     if (m.phase === 'gathering' && m.gatherDoneAt !== null && m.gatherDoneAt <= now) {
@@ -2719,6 +2772,7 @@ export function tick(s: GameState, now: number): void {
     const dt = nt - t;
     prodStep++;
     for (const town of s.towns) produce(s, town, dt);
+    processVassalTribute(s, nt, productionPerHour, storageCap);
     // energy regen
     const emax = energyMax(s);
     if (s.energy < emax) s.energy = Math.min(emax, s.energy + dt / (ENERGY.regenRealMinutes * MIN) * (playerTown(s).buildings.herohall >= 24 ? 1.10 : 1));
@@ -3136,8 +3190,29 @@ function arriveTerritory(s: GameState, m: March, now: number) {
     reinforceStructure(s, m.owner, st.id, m.troops, now);
     m.troops = {};
     if (m.owner === 'player') report(s, 'info', 'Reinforced: ' + (st.kind === 'fortress' ? 'Alliance Fortress' : 'Frontier Watchpost'), ['Your troops joined the garrison.'], now);
-  } else if (m.kind === 'attack') {
-    resolveStructureAttack(s, m.owner, st.id, m.troops, now);
+  } else if (m.kind === 'attack' || m.allianceRole === 'rally') {
+    const allies = m.rallyAllies ?? [];
+    const combined: Troops = { ...m.troops };
+    for (const j of allies) addTroops(combined, j.troops);
+    const before: Troops = { ...combined };
+    resolveStructureAttack(s, m.owner, st.id, combined, now, { heroId: m.heroId });
+    if (allies.length) {
+      // Split survivors by contribution and send allied contingents home.
+      const leader: Troops = {};
+      for (const u of UNIT_IDS) {
+        const b = before[u] ?? 0;
+        const left = combined[u] ?? 0;
+        if (!b || !left) continue;
+        for (const j of allies) if (j.troops[u]) j.troops[u] = Math.floor(left * j.troops[u]! / b);
+        const allySum = allies.reduce((x, j) => x + (j.troops[u] ?? 0), 0);
+        const mine = Math.min(left - allySum, Math.round(left * (m.troops[u] ?? 0) / b));
+        if (mine > 0) leader[u] = mine;
+      }
+      for (const j of allies) if (troopCount(j.troops) > 0) sendRallyAllyHome(s, j.owner, { x: st.x, y: st.y } as Town, j.troops, now);
+      m.rallyAllies = undefined;
+      m.allianceRole = undefined;
+      m.troops = leader;
+    } else m.troops = combined;
   }
   beginReturn(s, m, st.x, st.y, now);
 }
@@ -3234,7 +3309,7 @@ import { botConsiderRelocation } from './relocation';
 import { royalBuffsFor, syncRoyal, botConsiderRoyal } from './royal';
 import {
   territoryAssaultBlock, territoryGatherMult, territoryMarchMult, territoryDefenseBonus, processTerritory, territoryNextEvent,
-  structureById, resolveStructureAttack, reinforceStructure, botConsiderTerritory,
+  structureById, resolveStructureAttack, reinforceStructure, botConsiderTerritory, structureCombatHook, membersOfKey, allianceDecreeBuffs, TERRITORY_DEFENSE_BONUS,
 } from './territory';
 
 // Install alliance hooks once the engine module is fully initialised.
@@ -3294,4 +3369,40 @@ export function migrateOverhaul(s: GameState): boolean {
   if (chest?.resources && chest.resources.food > 6000) for (const k of RES_KEYS) chest.resources[k] = Math.round(chest.resources[k] / 10);
   s.overhaulV1 = true;
   return true;
+}
+
+// ---------- full combat for alliance territory structures ----------
+structureCombatHook.current = {
+  fight(s, attacker, st, atk, def, heroId) {
+    const home = townOf(s, attacker);
+    const hero = marchHero(s, attacker, heroId as HeroId | null);
+    const hb = heroBonus(hero, s);
+    const dk = st.allianceKey;
+    const members = membersOfKey(s, dk);
+    // Defending side buffs come from the structure's alliance leader (public progression only).
+    const lead = members.map((id) => townOf(s, id)).find((t) => !!t);
+    const leadOwner = lead?.owner ?? dk;
+    const g = homeGarrisonBonus(s, leadOwner);
+    const ab = allianceDecreeBuffs(s, attacker);
+    const db = allianceDecreeBuffs(s, leadOwner);
+    const atkBonus = hb.attack + landmarkBuffs(s, attacker).armyAttack + royalBuffsFor(s, attacker).armyAttack + ab.armyAttack;
+    const fort = st.kind === 'fortress' ? 0.15 : 0.05;
+    const terr = st.status === 'intact' ? TERRITORY_DEFENSE_BONUS : 0;
+    const defBonus = fort + terr + g.bonus + landmarkBuffs(s, leadOwner).armyDefense + landmarkBuffs(s, leadOwner).garrisonDefense + royalBuffsFor(s, leadOwner).armyDefense + db.armyDefense;
+    const res = fight(s, atk, def, atkBonus, defBonus, siegeAttackBonus(home), home?.research, lead?.research, { atk: hb, def: g.hero ? heroBonus(g.hero as Hero, s) : undefined }, t5CombatBonus(home), t5CombatBonus(lead));
+    return { win: res.win, atkLoss: res.atkLoss, defLoss: res.defLoss, atkPower: res.atkPower, defPower: res.defPower };
+  },
+  awake(s, botId, now) {
+    const b = s.bots.find((x) => x.id === botId);
+    return !b || !botIsAsleep(b, now);
+  },
+  personality(s, botId) {
+    return s.bots.find((x) => x.id === botId)?.personality ?? null;
+  },
+};
+
+/** Grant hero XP to the player's strongest unlocked hero (chapter rewards). */
+export function grantChapterXp(s: GameState, xp: number): void {
+  const hs = s.heroes.filter((h) => h.unlocked).sort((a, b) => b.level - a.level);
+  if (hs[0]) grantXp(hs[0], xp, s);
 }

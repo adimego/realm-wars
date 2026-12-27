@@ -100,7 +100,7 @@ describe('alliance & diplomacy', () => {
     expect(sendGift(s, neutral.id, T0 + 11 * MIN)).toBeNull();
     const t = diploOf(s, 'bot6').trust;
     noteTrade(s);
-    expect(diploOf(s, 'bot6').trust).toBe(t + 1);
+    expect(diploOf(s, 'bot6').trust).toBe(t); // Marketplace trades no longer change diplomatic trust
   });
 
   it('invites Friendly lords, enforces Embassy capacity, and dismisses allies', () => {

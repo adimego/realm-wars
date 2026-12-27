@@ -110,10 +110,11 @@ describe('royal decrees', () => {
     expect(activateRoyalDecree(s, 'player', 'builders', FRI + cd)).toBeNull();
   });
 
-  it('a decree applies kingdom-wide, to rivals too', () => {
+  it('a decree applies to the Monarch and their alliance, not to rivals', () => {
     const s = game('player');
     activateRoyalDecree(s, 'player', 'harvest', FRI);
-    expect(royalBuffsFor(s, rivalOf(s), FRI).production).toBeCloseTo(0.35);
+    expect(royalBuffsFor(s, 'player', FRI).production).toBeGreaterThan(0);
+    expect(royalBuffsFor(s, rivalOf(s), FRI).production).toBe(0);
     expect(royalBuffsFor(s, rivalOf(s), FRI + gameHoursMs(s, 4)).production).toBe(0);
   });
 });
