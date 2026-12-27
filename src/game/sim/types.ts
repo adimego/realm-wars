@@ -5,6 +5,7 @@ import type { Personality } from '../config/ai';
 import type { NodeKind } from '../config/world';
 import type { AllianceState, MarchAllianceRole } from './allianceTypes';
 
+export interface Point { x: number; y: number }
 export interface Res { food: number; wood: number; stone: number; gold: number }
 export type Troops = Partial<Record<UnitId, number>>;
 
@@ -133,6 +134,8 @@ export interface March {
   targetType: 'node' | 'monster' | 'town' | 'landmark' | 'gate' | 'tower';
   sx: number; sy: number; // start
   tx: number; ty: number; // end
+  /** Terrain-valid, gate-routed polyline waypoints from (sx,sy) to (tx,ty). */
+  path?: Point[];
   departAt: number;
   arriveAt: number;
   troops: Troops;

@@ -7,6 +7,8 @@ import {
 import { isAlly, landmarkHeldByAlly, allianceTag } from '../../game/sim/alliances';
 import { castleVisualTier } from '../../game/sim/castleTier';
 import { MAP_W, MAP_H, NODE_NAMES } from '../../game/config/world';
+import { ZONES, zoneCenter } from '../../game/sim/kingdom';
+import { pathLength, pointAlongPath } from '../../game/sim/pathing';
 
 import { asset, NODE_ART, LANDMARK_ART, monsterArt, castleTierArt, marchArt, STRONGHOLD_ART } from '../assets';
 import { dur } from '../format';
@@ -145,6 +147,7 @@ interface Obj {
   pad: number;
   hit: Hit | null;
   ringR: number;
+  objKind?: 'node' | 'monster' | 'boss' | 'castle' | 'landmark' | 'gate' | 'tower';
   anim?: ObjAnim;
 }
 
@@ -183,6 +186,11 @@ export class WorldScene {
   private routeGlow = new Graphics();
   private objects = new Container();
   private labels = new Container();
+  private strategicLayer = new Container();
+  private zoneLabelsLayer = new Container();
+  private viewZoom = 0.7;
+  private strategicBadges: { id: string; x: number; y: number; root: Container }[] = [];
+  private zoneLabelsBuilt = false;
   private marchLayer = new Container();
   private highlight = new Container();
   private fx: Fx;
@@ -236,7 +244,7 @@ export class WorldScene {
     this.siegeGlowLayer.eventMode = 'none';
     this.ghost.eventMode = 'none'; this.ghost.visible = false;
     this.ghost.addChild(this.ghostRing, this.ghostBody);
-    this.world.addChild(this.ground, this.clouds, this.routeGlow, this.routes, this.objects, this.marchLayer, this.siegeGlowLayer, this.pool.layer, this.highlight, this.ghost, this.labels);
+    this.world.addChild(this.ground, this.clouds, this.routeGlow, this.routes, this.objects, this.marchLayer, this.siegeGlowLayer, this.pool.layer, this.highlight, this.ghost, this.labels, this.zoneLabelsLayer, this.strategicLayer);
   }
 
   texture(path: string): Texture {
@@ -273,7 +281,7 @@ export class WorldScene {
   setInput(inp: SceneInput) {
     this.input = inp;
     const sig = staticSig(inp);
-    if (sig !== this.staticSig) { this.staticSig = sig; this.rebuildStatic(inp); }
+    if (sig !== this.staticSig) { this.staticSig = sig; this.rebuildStatic(inp); this.buildStrategicBadges(inp.s); }
     const rs = routesSig(inp.s);
     if (rs !== this.routeSig) { this.routeSig = rs; this.drawRoutes(inp.s); }
     this.syncMarches(inp);
@@ -319,7 +327,7 @@ export class WorldScene {
       lb.position.set(n.x, n.y + top + 7 + ps.h / 2);
       const hit: Hit = { id: n.id, type: 'node', x0: n.x - w * 0.55, x1: n.x + w * 0.55, y0: n.y + top - h - 6, y1: lb.y + ps.h / 2 + 2, depth: n.y };
       this.hits.push(hit);
-      this.add({ id: n.id, root, label: lb, x: n.x, y: n.y, pad: 120, hit, ringR: Math.max(w, h) * 0.75 }, n.y);
+      this.add({ id: n.id, root, label: lb, x: n.x, y: n.y, pad: 120, hit, ringR: Math.max(w, h) * 0.75, objKind: 'node' }, n.y);
       void NODE_NAMES;
     }
 
@@ -342,7 +350,7 @@ export class WorldScene {
       lb.position.set(m.x, m.y + top + 7 + ps.h / 2);
       const hit: Hit = { id: m.id, type: 'monster', x0: m.x - w * 0.55, x1: m.x + w * 0.55, y0: m.y + top - h - 4, y1: lb.y + ps.h / 2 + 2, depth: m.y };
       this.hits.push(hit);
-      this.add({ id: m.id, root, label: lb, x: m.x, y: m.y, pad: 140, hit, ringR: Math.max(w, h) * 0.78, anim }, m.y);
+      this.add({ id: m.id, root, label: lb, x: m.x, y: m.y, pad: 140, hit, ringR: Math.max(w, h) * 0.78, objKind: m.boss ? 'boss' : 'monster', anim }, m.y);
     }
 
     // Towns / castles
@@ -396,7 +404,7 @@ export class WorldScene {
       lb.position.set(t.x, t.y + top - 6 + ps.h / 2);
       const hit: Hit = { id: t.id, type: 'town', x0: t.x - w * 0.52, x1: t.x + w * 0.52, y0: t.y + top - h - 4, y1: lb.y + ps.h / 2 + 2, depth: t.y };
       this.hits.push(hit);
-      this.add({ id: t.id, root, label: lb, x: t.x, y: t.y, pad: 160, hit, ringR: Math.max(w, h) * 0.75, anim }, t.y);
+      this.add({ id: t.id, root, label: lb, x: t.x, y: t.y, pad: 160, hit, ringR: Math.max(w, h) * 0.75, objKind: 'castle', anim }, t.y);
     }
 
     // Landmarks
@@ -443,7 +451,7 @@ export class WorldScene {
         lb.position.set(lm.x, lm.y - 250 - ps.h / 2);
         const hit: Hit = { id: lm.id, type: 'landmark', x0: lm.x - 250, x1: lm.x + 250, y0: lm.y - 250 - ps.h, y1: lm.y + 190, depth: lm.y };
         this.hits.push(hit);
-        this.add({ id: lm.id, root, label: lb, x: lm.x, y: lm.y, pad: 560, hit, ringR: 250 }, lm.y);
+        this.add({ id: lm.id, root, label: lb, x: lm.x, y: lm.y, pad: 560, hit, ringR: 250, objKind: 'landmark' }, lm.y);
         continue;
       }
       const w = def.tier === 'sanctum' ? 108 : 88;
@@ -460,7 +468,7 @@ export class WorldScene {
       lb.position.set(lm.x, lm.y + top + 2 + ps.h / 2);
       const hit: Hit = { id: lm.id, type: 'landmark', x0: lm.x - Math.max(w, ps.w) * 0.55, x1: lm.x + Math.max(w, ps.w) * 0.55, y0: lm.y + top - h - 4, y1: lb.y + ps.h / 2 + 2, depth: lm.y };
       this.hits.push(hit);
-      this.add({ id: lm.id, root, label: lb, x: lm.x, y: lm.y, pad: 260, hit, ringR: Math.max(w, h) * 0.8, anim: lmAnim }, lm.y);
+      this.add({ id: lm.id, root, label: lb, x: lm.x, y: lm.y, pad: 260, hit, ringR: Math.max(w, h) * 0.8, objKind: 'landmark', anim: lmAnim }, lm.y);
     }
 
     // Gates
@@ -486,7 +494,7 @@ export class WorldScene {
       lb.position.set(g.x, g.y - 78 - ps.h / 2);
       const hit: Hit = { id: g.id, type: 'gate', x0: g.x - Math.max(96, ps.w * 0.52), x1: g.x + Math.max(96, ps.w * 0.52), y0: g.y - 78 - ps.h, y1: g.y + 58, depth: g.y };
       this.hits.push(hit);
-      this.add({ id: g.id, root, label: lb, x: g.x, y: g.y, pad: 220, hit, ringR: 92, anim: gAnim }, g.y);
+      this.add({ id: g.id, root, label: lb, x: g.x, y: g.y, pad: 220, hit, ringR: 92, objKind: 'gate', anim: gAnim }, g.y);
     }
 
     // Watch-towers
@@ -516,7 +524,7 @@ export class WorldScene {
       lb.position.set(t.x, t.y + top - 6 + ps.h / 2);
       const hit: Hit = { id: t.id, type: 'tower', x0: t.x - Math.max(w, ps.w) * 0.55, x1: t.x + Math.max(w, ps.w) * 0.55, y0: t.y + top - h - 4, y1: lb.y + ps.h / 2 + 2, depth: t.y };
       this.hits.push(hit);
-      this.add({ id: t.id, root, label: lb, x: t.x, y: t.y, pad: 200, hit, ringR: Math.max(w, h) * 0.7, anim: tAnim }, t.y);
+      this.add({ id: t.id, root, label: lb, x: t.x, y: t.y, pad: 200, hit, ringR: Math.max(w, h) * 0.7, objKind: 'tower', anim: tAnim }, t.y);
     }
     this.highlightKey = '';
     this.collectSieges(s);
@@ -565,11 +573,18 @@ export class WorldScene {
   private syncChunks() {
     const c = this.cull;
     if (!c) return;
+    // Strategic overview (zoom < 0.35): render only the 2400x1800 overview layer, skip detail chunks!
+    if (this.viewZoom < 0.35) {
+      this.chunkLayer.visible = false;
+      if (this.overview) this.overview.visible = true;
+      return;
+    }
+    this.chunkLayer.visible = true;
     const CH = 900;
     const x0 = Math.max(0, Math.floor(c.x0 / CH) - 1);
     const y0 = Math.max(0, Math.floor(c.y0 / CH) - 1);
-    const x1 = Math.min(7, Math.floor((c.x1 - 1) / CH) + 1);
-    const y1 = Math.min(5, Math.floor((c.y1 - 1) / CH) + 1);
+    const x1 = Math.min(15, Math.floor((c.x1 - 1) / CH) + 1);
+    const y1 = Math.min(11, Math.floor((c.y1 - 1) / CH) + 1);
     const want = new Set<string>();
     this.chunkClock++;
     for (let cy = y0; cy <= y1; cy++) for (let cx = x0; cx <= x1; cx++) {
@@ -603,7 +618,102 @@ export class WorldScene {
     if (this.overview) this.overview.visible = true;
   }
 
-  setViewZoom(_z: number) { /* zoomed-out zone tint removed */ }
+  private buildZoneLabels() {
+    if (this.zoneLabelsBuilt) return;
+    this.zoneLabelsBuilt = true;
+    for (const z of ZONES) {
+      const c = zoneCenter(z.id);
+      const wrap = new Container();
+      wrap.position.set(c.x, c.y);
+      const title = mkText(z.name.toUpperCase(), z.center ? 16 : 13, z.center ? '#fff4c2' : '#f7f1de', '900');
+      title.anchor.set(0.5);
+      const sh = mkText(z.name.toUpperCase(), z.center ? 16 : 13, '#1a1208', '900');
+      sh.anchor.set(0.5); sh.position.set(0, 1.5); sh.alpha = 0.72;
+      wrap.addChild(sh, title);
+      this.zoneLabelsLayer.addChild(wrap);
+    }
+  }
+
+  private buildStrategicBadges(s: GameState) {
+    for (const b of this.strategicBadges) b.root.destroy({ children: true });
+    this.strategicBadges = [];
+    this.strategicLayer.removeChildren();
+    this.buildZoneLabels();
+    for (const t of s.towns) {
+      const mine = t.owner === 'player';
+      const ally = !mine && isAlly(s, t.owner);
+      const lvl = t.buildings.castle;
+      const ringCol = mine ? 0x3b82f6 : ally ? 0x2dd4bf : 0xe85642;
+      const fillCol = mine ? 0x102a56 : ally ? 0x0f3b36 : 0x4a1712;
+      const root = new Container();
+      root.position.set(t.x, t.y);
+      const g = new Graphics();
+      // Fixed-screen-size badge (~52px diameter when scaled by 1/viewZoom)
+      g.circle(0, 0, 22).fill({ color: fillCol, alpha: 0.92 }).stroke({ color: ringCol, width: 4.5, alpha: 0.98 });
+      g.circle(0, 0, 26).stroke({ color: 0x000000, width: 2, alpha: 0.35 });
+      if (t.siegeId) g.circle(0, 0, 27).stroke({ color: 0xff6b2c, width: 3.5, alpha: 0.95 });
+      root.addChild(g);
+      const lbl = mkText((mine ? '★' : '') + lvl, 13, '#fff9e6', '900');
+      lbl.anchor.set(0.5);
+      root.addChild(lbl);
+      this.strategicLayer.addChild(root);
+      this.strategicBadges.push({ id: t.id, x: t.x, y: t.y, root });
+    }
+    this.applyLod();
+  }
+
+  setViewZoom(z: number) {
+    if (Math.abs(z - this.viewZoom) < 0.002) return;
+    this.viewZoom = z;
+    this.applyLod();
+    this.syncChunks();
+  }
+
+  private applyLod() {
+    const z = this.viewZoom;
+    const strategic = z < 0.35;
+    const midFade = z >= 0.35 && z < 0.55 ? (z - 0.35) / 0.20 : z >= 0.55 ? 1 : 0;
+    const invScale = 1 / Math.max(0.06, z);
+
+    this.strategicLayer.visible = strategic;
+    if (strategic) {
+      for (const b of this.strategicBadges) b.root.scale.set(invScale);
+    }
+
+    // Subtle fixed-screen-scale zone names below zoom 0.55
+    this.zoneLabelsLayer.visible = z < 0.55;
+    if (this.zoneLabelsLayer.visible) {
+      this.zoneLabelsLayer.alpha = strategic ? 0.78 : Math.max(0, (0.55 - z) / 0.20) * 0.72;
+      for (const child of this.zoneLabelsLayer.children) child.scale.set(invScale);
+    }
+
+    const c = this.cull;
+    for (const o of this.objs.values()) {
+      const inBounds = !c || (o.x >= c.x0 - o.pad && o.x <= c.x1 + o.pad && o.y >= c.y0 - o.pad && o.y <= c.y1 + o.pad);
+      if (o.objKind === 'node' || o.objKind === 'monster') {
+        if (strategic) {
+          o.root.visible = false;
+          if (o.label) o.label.visible = false;
+        } else {
+          o.root.visible = inBounds;
+          o.root.alpha = 0.65 + 0.35 * midFade;
+          if (o.label) {
+            o.label.visible = inBounds && midFade > 0.04;
+            o.label.alpha = midFade;
+          }
+        }
+      } else if (o.objKind === 'castle') {
+        o.root.visible = inBounds && !strategic;
+        o.root.alpha = 1;
+        if (o.label) { o.label.visible = inBounds && !strategic; o.label.alpha = 1; }
+      } else {
+        // Bosses, landmarks, Grand Palace, watch-towers, and gates stay visible at all zoom levels
+        o.root.visible = inBounds;
+        o.root.alpha = 1;
+        if (o.label) { o.label.visible = inBounds; o.label.alpha = strategic ? 0.85 : 1; }
+      }
+    }
+  }
 
   /** Slow drifting cloud shadows + sunlight glints on streams (built once). */
   private buildAtmosphere() {
@@ -641,26 +751,37 @@ export class WorldScene {
   private animateRoutes(s: GameState, time: number) {
     const g = this.routeGlow;
     g.clear();
-    const off = this.reducedMotion ? 0 : (time / 1100) * 22;
+    const strategic = this.viewZoom < 0.35;
+    const step = strategic ? 70 : 28;
+    const off = this.reducedMotion ? 0 : (time / 1100) * step;
     for (const m of s.marches) {
       if (m.phase === 'gathering' || m.phase === 'besieging') continue;
       const mine = m.owner === 'player';
-      const color = mine ? (m.phase === 'returning' ? 0x8fd3ff : 0xffd23a) : 0xff9a80;
-      const len = Math.hypot(m.tx - m.sx, m.ty - m.sy) || 1;
-      const ux = (m.tx - m.sx) / len, uy = (m.ty - m.sy) / len;
-      g.moveTo(m.sx, m.sy).lineTo(m.tx, m.ty).stroke({ color, width: mine ? 12 : 8, alpha: 0.28, cap: 'round' });
-      const step = 22;
-      for (let d = (off % step) - step; d < len; d += step) {
-        const dd = Math.max(0, d);
-        if (dd > len) continue;
-        g.circle(m.sx + ux * dd, m.sy + uy * dd, mine ? 4.5 : 3).fill({ color, alpha: 0.98 });
+      const ally = !mine && isAlly(s, m.owner);
+      // In strategic overview, prioritize player & allied marches
+      if (strategic && !mine && !ally) continue;
+      const color = mine ? (m.phase === 'returning' ? 0x8fd3ff : 0xffd23a) : ally ? 0x5eead4 : 0xff9a80;
+      const pts = m.path && m.path.length >= 2 ? m.path : [{ x: m.sx, y: m.sy }, { x: m.tx, y: m.ty }];
+      const totalLen = pathLength(pts) || 1;
+      // Stroke full polyline through every gate waypoint
+      g.moveTo(pts[0].x, pts[0].y);
+      for (let i = 1; i < pts.length; i++) g.lineTo(pts[i].x, pts[i].y);
+      const lineW = strategic ? (mine ? 18 : 12) : (mine ? 12 : 8);
+      g.stroke({ color, width: lineW, alpha: strategic ? 0.55 : 0.28, cap: 'round', join: 'round' });
+      if (!strategic) {
+        for (let d = (off % step); d < totalLen; d += step) {
+          const pt = pointAlongPath(pts, d / totalLen);
+          g.circle(pt.x, pt.y, mine ? 4.5 : 3).fill({ color, alpha: 0.98 });
+        }
       }
-      // moving arrowhead waypoint travelling along the route
-      const ad = this.reducedMotion ? len * 0.5 : ((time / 2400) % 1) * len;
-      const ax = m.sx + ux * ad, ay = m.sy + uy * ad;
+      // Moving arrowhead travelling along the polyline
+      const frac = this.reducedMotion ? 0.5 : (time / 2400) % 1;
+      const ap = pointAlongPath(pts, frac);
+      const dlen = Math.hypot(ap.dx, ap.dy) || 1;
+      const ux = ap.dx / dlen, uy = ap.dy / dlen;
       const px = -uy, py = ux;
-      const L = mine ? 13 : 10, W = mine ? 8 : 6;
-      g.poly([ax + ux * L, ay + uy * L, ax - ux * L * 0.4 + px * W, ay - uy * L * 0.4 + py * W, ax - ux * L * 0.4 - px * W, ay - uy * L * 0.4 - py * W]).fill({ color: 0xffffff, alpha: 0.85 }).stroke({ color, width: 2, alpha: 0.9 });
+      const L = (mine ? 13 : 10) * (strategic ? 1.8 : 1), W = (mine ? 8 : 6) * (strategic ? 1.8 : 1);
+      g.poly([ap.x + ux * L, ap.y + uy * L, ap.x - ux * L * 0.4 + px * W, ap.y - uy * L * 0.4 + py * W, ap.x - ux * L * 0.4 - px * W, ap.y - uy * L * 0.4 - py * W]).fill({ color: 0xffffff, alpha: 0.88 }).stroke({ color, width: 2, alpha: 0.9 });
     }
   }
 
@@ -711,7 +832,10 @@ export class WorldScene {
     for (const m of inp.s.marches) {
       const e = this.marches.get(m.id); if (!e) continue;
       const f = m.phase === 'gathering' || m.phase === 'besieging' ? 1 : Math.max(0, Math.min(1, (now - m.departAt) / Math.max(1, m.arriveAt - m.departAt)));
-      const x = m.sx + (m.tx - m.sx) * f, y = m.sy + (m.ty - m.sy) * f;
+      const hasPath = m.path && m.path.length >= 2;
+      const pp = hasPath ? pointAlongPath(m.path!, f) : { x: m.sx + (m.tx - m.sx) * f, y: m.sy + (m.ty - m.sy) * f, dx: m.tx - m.sx, dy: m.ty - m.sy };
+      const x = pp.x, y = pp.y;
+      if (Math.abs(pp.dx) > 0.1) e.sprite.scale.x = (pp.dx < 0 ? -1 : 1) * Math.abs(e.sprite.scale.x);
       // anchor like the DOM marcher: translate(-50%, -78%)
       const h = e.sprite.height + 16;
       e.root.position.set(x, y);
@@ -753,12 +877,7 @@ export class WorldScene {
   }
 
   private applyCull() {
-    const c = this.cull;
-    for (const o of this.objs.values()) {
-      const vis = !c || (o.x >= c.x0 - o.pad && o.x <= c.x1 + o.pad && o.y >= c.y0 - o.pad && o.y <= c.y1 + o.pad);
-      o.root.visible = vis;
-      if (o.label) o.label.visible = vis;
-    }
+    this.applyLod();
     this.syncChunks();
   }
 
@@ -971,7 +1090,8 @@ export class WorldScene {
     for (const m of inp.s.marches) {
       seen.add(m.id);
       const f = m.phase === 'gathering' || m.phase === 'besieging' ? 1 : Math.max(0, Math.min(1, (now - m.departAt) / Math.max(1, m.arriveAt - m.departAt)));
-      this.prevMarches.set(m.id, { x: m.sx + (m.tx - m.sx) * f, y: m.sy + (m.ty - m.sy) * f, tx: m.tx, ty: m.ty, kind: m.kind, phase: m.phase, f });
+      const pp = m.path && m.path.length >= 2 ? pointAlongPath(m.path, f) : { x: m.sx + (m.tx - m.sx) * f, y: m.sy + (m.ty - m.sy) * f };
+      this.prevMarches.set(m.id, { x: pp.x, y: pp.y, tx: m.tx, ty: m.ty, kind: m.kind, phase: m.phase, f });
     }
     for (const [id, pm] of this.prevMarches) {
       if (seen.has(id)) continue;
@@ -986,8 +1106,21 @@ export class WorldScene {
 
   /** Topmost map object under a world point (later/deeper objects win, like DOM z-order). */
   hitTest(wx: number, wy: number): { id: string; type: MapTargetType } | null {
+    if (this.viewZoom < 0.35) {
+      const badgeR = 32 / Math.max(0.06, this.viewZoom);
+      let bestBadge: { id: string; d: number } | null = null;
+      for (const b of this.strategicBadges) {
+        const d = Math.hypot(wx - b.x, wy - b.y);
+        if (d <= badgeR && (!bestBadge || d < bestBadge.d)) bestBadge = { id: b.id, d };
+      }
+      if (bestBadge) return { id: bestBadge.id, type: 'town' };
+    }
     let best: Hit | null = null;
     for (const h of this.hits) {
+      if (this.viewZoom < 0.35) {
+        const obj = this.objs.get(h.id);
+        if (obj && (obj.objKind === 'node' || obj.objKind === 'monster')) continue;
+      }
       if (wx < h.x0 || wx > h.x1 || wy < h.y0 || wy > h.y1) continue;
       if (!best || h.depth >= best.depth) best = h;
     }

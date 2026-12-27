@@ -232,7 +232,7 @@ export function gearStatText(slot: GearSlot, tier: number): string {
 }
 
 // ======================= rival bot heroes =======================
-const BOT_HERO_NAMES = ['Sir Aldric', 'Lady Morwen', 'Captain Bramwell', 'Dame Ysolde', 'Lord Cedric', 'Warden Thessa', 'Sir Osric', 'Lady Rowena', 'Marshal Garrick', 'Huntress Elowen', 'Sir Torvald', 'Lady Maelis', 'Captain Rhogar', 'Dame Isolde', 'Lord Fenwick', 'Warden Brynja', 'Sir Hadrian', 'Lady Cerys', 'Marshal Oswin', 'Huntress Sable', 'Sir Leoric', 'Lady Anwen', 'Captain Draven', 'Dame Meriel', 'Lord Garron', 'Warden Elspeth', 'Sir Corwin', 'Lady Thyra', 'Marshal Edric', 'Huntress Nessa'];
+const BOT_HERO_NAMES = ['Sir Aldric', 'Lady Morwen', 'Captain Bramwell', 'Dame Ysolde', 'Lord Cedric', 'Warden Thessa', 'Sir Osric', 'Lady Rowena', 'Marshal Garrick', 'Huntress Elowen', 'Sir Torvald', 'Lady Maelis', 'Captain Rhogar', 'Dame Isolde', 'Lord Fenwick', 'Warden Brynja', 'Sir Hadrian', 'Lady Cerys', 'Marshal Oswin', 'Huntress Sable', 'Sir Leoric', 'Lady Anwen', 'Captain Draven', 'Dame Meriel', 'Lord Garron', 'Warden Elspeth', 'Sir Corwin', 'Lady Thyra', 'Marshal Edric', 'Huntress Nessa', 'Sir Kaelen', 'Lady Seraphina', 'Captain Wulfric', 'Dame Lyra', 'Lord Baelor', 'Warden Astrid'];
 const BOT_ARCHETYPES: HeroId[] = ['warrior', 'ranger', 'paladin', 'wizard'];
 
 export function botHeroOf(s: GameState, owner: string): BotHero | undefined {

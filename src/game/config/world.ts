@@ -4,12 +4,12 @@ import { maskBlockedAt } from './zoneMask';
 /** Standard speed: 1 real minute = 20 game minutes. */
 export const STANDARD_SPEED = 20;
 
-/** Each kingdom zone is the size of the original world map. */
-export const ZONE_W = 2400;
-export const ZONE_H = 1800;
-/** The 9-zone kingdom: a 3x3 grid of zones. */
-export const MAP_W = ZONE_W * 3;
-export const MAP_H = ZONE_H * 3;
+/** Nominal zone cell scale for the 14,400 x 10,800 13-zone 3-ring kingdom. */
+export const ZONE_W = 3600;
+export const ZONE_H = 2700;
+/** The 13-zone 3-ring kingdom continent (2x width/height = 4x area of legacy map). */
+export const MAP_W = 14400;
+export const MAP_H = 10800;
 
 export const SIEGE = {
   /** Minimum siege weight (ram 1, catapult 2, commander hero 4). */
@@ -271,12 +271,12 @@ function footprintHitsBarrier(x: number, y: number, f: { halfW: number; up: numb
   return false;
 }
 
-export const GRAND_PALACE_CENTER = { x: 3600, y: 2055 };
+export const GRAND_PALACE_CENTER = { x: 7259, y: 5448 };
 /**
  * Clear radius (map px) around the Grand Palace centre reserved for the giant plaza (outer radius 270)
  * and the monumental palace footprint (terraced base ~334 px sideways, front stairs ~285 px below centre).
  */
-export const GRAND_PALACE_CLEAR_RADIUS = 345;
+export const GRAND_PALACE_CLEAR_RADIUS = 1050;
 
 /** True if an entity of `kind` placed at (x, y) would overlap the Grand Palace plaza or the palace footprint. */
 export function footprintHitsPalace(x: number, y: number, kind: MapPlaceKind): boolean {
@@ -303,9 +303,9 @@ export function footprintInWater(x: number, y: number, kind: MapPlaceKind): bool
 
 /** Minimum centre-to-centre distance (map px) between map entities. */
 export const MAP_SPACING = {
-  castleCastle: 290,
-  castleOther: 210,
-  otherOther: 125,
+  castleCastle: 420,
+  castleOther: 300,
+  otherOther: 185,
 };
 
 export function minSpacing(a: MapPlaceKind, b: MapPlaceKind): number {

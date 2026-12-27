@@ -142,7 +142,7 @@ export function relocateTown(s: GameState, owner: string, x: number, y: number, 
   return { ok: true };
 }
 
-const RING_RANK = { corner: 0, middle: 1, center: 2 } as const;
+const RING_RANK = { outer: 0, middle: 1, center: 2 } as const;
 
 /** Higher-tier zones a bot's alliance has opened that the bot could stage forward into. */
 export function forwardZonesFor(s: GameState, owner: string): number[] {

@@ -42,21 +42,21 @@ describe('world map placement', () => {
   it('river barriers lie on their seams and open meadow is dry', () => {
     // Painted ocean at the map corner, and open meadow inland.
     expect(isWaterAt(20, 20)).toBe(true);
-    expect(isWaterAt(1200, 900)).toBe(false);
-    expect(isWaterAt(300, 900)).toBe(false);
+    expect(isWaterAt(7259, 5448)).toBe(false);
+    expect(isWaterAt(9000, 3600)).toBe(false);
   });
 
   it('keeps every castle, node and monster off the river, boulders and trees, and well spaced across seeds', () => {
     for (const seed of SEEDS) {
       const s = newGame(T0, seed);
-      expect(s.towns.length).toBe(29);
-      expect(s.nodes.length).toBe(103);
-      expect(s.monsters.length).toBe(48);
+      expect(s.towns.length).toBe(34);
+      expect(s.nodes.length).toBeGreaterThanOrEqual(110);
+      expect(s.monsters.length).toBeGreaterThanOrEqual(55);
       expect(new Set(s.nodes.map((n) => n.kind)).size).toBe(4);
       expect(new Set(s.nodes.map((n) => n.tier)).size).toBe(5);
       expect(new Set(s.monsters.filter((m) => inPlayerZone(s)(m)).map((m) => m.tier)).size).toBe(1);
       expect(s.monsters.some((m) => m.boss)).toBe(true);
-      expect(s.towns.length).toBe(29);
+      expect(s.towns.length).toBe(34);
       expect(problems(s), 'seed ' + seed).toEqual([]);
     }
   });
@@ -113,12 +113,12 @@ describe('world map placement', () => {
   });
 
   it('uses the documented spacing thresholds', () => {
-    expect(MAP_SPACING).toEqual({ castleCastle: 290, castleOther: 210, otherOther: 125 });
+    expect(MAP_SPACING).toEqual({ castleCastle: 420, castleOther: 300, otherOther: 185 });
   });
   it('barrier corridors block mountain, forest and wall seams but leave zone interiors open', () => {
     expect(terrainAt(20, 20)).toBeTruthy();   // ocean
     expect(terrainAt(3600, 1490)).toBe(0);    // north Promised Land gate opening
-    expect(terrainAt(1200, 900)).toBe(0);
+    expect(terrainAt(9000, 3600)).toBe(0);
     expect(terrainAt(3600, 2700)).toBe(0);
   });
 

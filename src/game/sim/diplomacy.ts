@@ -13,8 +13,9 @@ import {
 } from './alliances';
 import {
   allianceKeyOf, allianceNameOf, gatesOf, strongholdById, strongholdDefenders, strongholdDefensePower, heldBySameAlliance,
-  crossZoneBlock, palaceLockReason, zoneAt, GRAND_PALACE_ID,
+  crossZoneBlock, computeMarchPathForState, palaceLockReason, zoneAt, GRAND_PALACE_ID,
 } from './kingdom';
+import { pathLength } from './pathing';
 import { landmarksOf, landmarkDef, landmarkDefenders } from './landmarks';
 import { gameHoursMs } from './royal';
 import {
@@ -440,8 +441,8 @@ function sendHome(s: GameState, owner: string, from: { x: number; y: number }, t
   if (!home || troopCount(troops) === 0) return;
   s.marches.push({
     id: uid(s, 'x'), owner, kind: 'reinforce', phase: 'returning', fromTownId: home.id, targetId: home.id, targetType: 'town',
-    sx: from.x, sy: from.y, tx: home.x, ty: home.y, departAt: now,
-    arriveAt: now + travelMs(s, owner, dist(from.x, from.y, home.x, home.y), troops, undefined),
+    sx: from.x, sy: from.y, tx: home.x, ty: home.y, path: computeMarchPathForState(s, owner, from.x, from.y, home.x, home.y, undefined, true), departAt: now,
+    arriveAt: now + travelMs(s, owner, pathLength(computeMarchPathForState(s, owner, from.x, from.y, home.x, home.y, undefined, true)), troops, undefined),
     troops: copyT(troops), heroId: null, cargo: zeroRes(), gatherStartAt: null, gatherDoneAt: null, label,
   });
 }
@@ -588,8 +589,8 @@ function departBotRally(s: GameState, r: AlliedRally | CounterRally, now: number
   const m: March = {
     id: uid(s, 'x'), owner: r.leaderId, kind: isTown ? 'attack' : 'capture', phase: 'outbound', fromTownId: lt.id, targetId: r.targetId,
     targetType: info?.type === 'landmark' ? 'landmark' : info?.type === 'gate' || info?.type === 'tower' ? info.type : 'town',
-    sx: lt.x, sy: lt.y, tx: info?.x ?? lt.x, ty: info?.y ?? lt.y, departAt: now,
-    arriveAt: now + travelMs(s, r.leaderId, dist(lt.x, lt.y, info?.x ?? lt.x, info?.y ?? lt.y), combined, marchHero(s, r.leaderId, r.heroId), 'capture'),
+    sx: lt.x, sy: lt.y, tx: info?.x ?? lt.x, ty: info?.y ?? lt.y, path: computeMarchPathForState(s, r.leaderId, lt.x, lt.y, info?.x ?? lt.x, info?.y ?? lt.y, r.targetId, false), departAt: now,
+    arriveAt: now + travelMs(s, r.leaderId, pathLength(computeMarchPathForState(s, r.leaderId, lt.x, lt.y, info?.x ?? lt.x, info?.y ?? lt.y, r.targetId, false)), combined, marchHero(s, r.leaderId, r.heroId), 'capture'),
     troops: copyT(r.troops), heroId: r.heroId, cargo: zeroRes(), gatherStartAt: null, gatherDoneAt: null,
     label: role === 'alliedRally' ? 'Allied Rally' : 'Counter-Rally', allianceRole: role, rallyId: r.id,
     rallyAllies: r.joined.map((j) => ({ owner: j.owner, troops: copyT(j.troops) })),

@@ -11,13 +11,14 @@ import type { HeroId } from '../config/heroes';
 import { embassyGarrisonCap, watchtowerDefenseBonus, embassyAllySlots } from './city';
 export { embassyAllySlots };
 import { researchCityDefenseBonus } from '../config/research';
+import { pathLength } from './pathing';
 import { landmarksOf, landmarkDef, landmarkDefenders } from './landmarks';
 import { royalBuffsFor } from './royal';
 import {
   diplomacyValidatePlayer, diplomacyAllowsBotTarget, diplomacyBlocksArrival, diplomacyOnArrive, diplomacyBotTurn,
   diplomacyProcess, diplomacyNextEvent, playerNapBlock, noteHoldingCaptured, migrateDiplomacy,
 } from './diplomacy';
-import { strongholdById, strongholdDefenders, strongholdDefensePower, heldBySameAlliance, holderLabelOf, crossZoneBlock, palaceLockReason, rallyPrepMult, accruePoints, palaceTowerBonus, GRAND_PALACE_ID } from './kingdom';
+import { strongholdById, strongholdDefenders, strongholdDefensePower, heldBySameAlliance, holderLabelOf, crossZoneBlock, computeMarchPathForState, palaceLockReason, rallyPrepMult, accruePoints, palaceTowerBonus, GRAND_PALACE_ID } from './kingdom';
 import {
   rand, playerTown, townOf, townById, troopCount, troopPop, startMarch, travelMs, marchHero, heroBonus, heroBusy, makeBattleDetail, heroBattleImpact,
   armyAttackPower, armyDefensePower, cityDefenseBonus, huntBasePower, HUNT_ROLL_MIN, HUNT_ROLL_SPAN,
@@ -65,7 +66,6 @@ function report(s: GameState, kind: Report['kind'], title: string, lines: string
   return r;
 }
 const lordName = (s: GameState, owner: string) => (owner === 'player' ? 'You' : townOf(s, owner)?.name ?? 'A lord');
-const dist = (ax: number, ay: number, bx: number, by: number) => Math.hypot(ax - bx, ay - by);
 const goHome = (s: GameState, m: March, x: number, y: number, now: number) => allianceHooks.current!.beginReturn(s, m, x, y, now);
 
 // ---------- state ----------
@@ -292,8 +292,8 @@ function sendTroopsHomeMarch(s: GameState, owner: string, from: { x: number; y: 
   if (!home || troopCount(troops) === 0) return;
   const m: March = {
     id: uid(s, 'x'), owner, kind: 'reinforce', phase: 'returning', fromTownId: home.id, targetId: home.id, targetType: 'town',
-    sx: from.x, sy: from.y, tx: home.x, ty: home.y, departAt: now,
-    arriveAt: now + travelMs(s, owner, dist(from.x, from.y, home.x, home.y), troops, undefined),
+    sx: from.x, sy: from.y, tx: home.x, ty: home.y, path: computeMarchPathForState(s, owner, from.x, from.y, home.x, home.y, undefined, true), departAt: now,
+    arriveAt: now + travelMs(s, owner, pathLength(computeMarchPathForState(s, owner, from.x, from.y, home.x, home.y, undefined, true)), troops, undefined),
     troops: copyT(troops), heroId: null, cargo: zeroRes(), gatherStartAt: null, gatherDoneAt: null, label,
   };
   s.marches.push(m);
@@ -715,8 +715,8 @@ function departRally(s: GameState, r: Rally, now: number) {
   const m: March = {
     id: uid(s, 'x'), owner: 'player', kind, phase: 'outbound', fromTownId: p.id, targetId: r.targetId,
     targetType: info.type === 'monster' ? 'monster' : info.type === 'landmark' ? 'landmark' : info.type === 'gate' || info.type === 'tower' ? info.type : 'town',
-    sx: p.x, sy: p.y, tx: info.x, ty: info.y, departAt: now,
-    arriveAt: now + travelMs(s, 'player', dist(p.x, p.y, info.x, info.y), combined, hero, kind),
+    sx: p.x, sy: p.y, tx: info.x, ty: info.y, path: computeMarchPathForState(s, 'player', p.x, p.y, info.x, info.y, r.targetId, false), departAt: now,
+    arriveAt: now + travelMs(s, 'player', pathLength(computeMarchPathForState(s, 'player', p.x, p.y, info.x, info.y, r.targetId, false)), combined, hero, kind),
     troops: copyT(r.troops), heroId: r.heroId, cargo: zeroRes(), gatherStartAt: null, gatherDoneAt: null,
     label: 'Rally', allianceRole: 'rally', rallyId: r.id,
     rallyAllies: r.joined.map((j) => ({ owner: j.owner, troops: copyT(j.troops) })),

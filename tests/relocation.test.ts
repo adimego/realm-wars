@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   newGame, playerTown, zoneAt, zoneBounds, gatesOf, openSpotNear, startMarch,
   relocationBlockReason, relocationCooldownLeft, canRelocateTo, relocateTown, relocationZones,
-  forwardZonesFor, botConsiderRelocation, reachableZones,
+  forwardZonesFor, botConsiderRelocation, reachableZones, PROMISED_LAND,
 } from '../src/game/sim/engine';
 import { footprintOnBlocked, GRAND_PALACE_CENTER, MAP_W } from '../src/game/config/world';
 import { loadGame, saveGame, type StorageLike } from '../src/game/save/save';
@@ -71,12 +71,14 @@ describe('castle relocation', () => {
     const p = playerTown(s);
     for (const g of gatesOf(s)) g.owner = null;
     for (const g of gatesOf(s)) if (g.kind === 'border') g.owner = 'player';
-    const spot = spotIn(s, 8, 500, 0);
+    const spot = spotIn(s, PROMISED_LAND, 1200, 0);
     expect(canRelocateTo(s, 'player', spot.x, spot.y, FRI).ok).toBe(false);
-    gatesOf(s).find((g) => g.kind === 'promised')!.owner = 'player';
-    expect(reachableZones(s, 'player', zoneAt(p.x, p.y)).has(8)).toBe(true);
-    const ok = spotIn(s, 8, 600, 0);
-    expect(canRelocateTo(s, 'player', ok.x, ok.y, FRI)).toEqual({ ok: true, zone: 8 });
+    const hz = zoneAt(p.x, p.y);
+    const mid = adjacentMiddle(s, hz).mid;
+    gatesOf(s).find((g) => g.kind === 'promised' && (g.a === mid || g.b === mid))!.owner = 'player';
+    expect(reachableZones(s, 'player', hz).has(PROMISED_LAND)).toBe(true);
+    const ok = spotIn(s, PROMISED_LAND, 1200, 0);
+    expect(canRelocateTo(s, 'player', ok.x, ok.y, FRI)).toEqual({ ok: true, zone: PROMISED_LAND });
   });
 
   it('rejects water, the Grand Palace plaza, map edges and overlaps with other objects', () => {

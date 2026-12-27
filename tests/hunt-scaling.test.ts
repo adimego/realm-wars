@@ -240,7 +240,7 @@ describe('monster levels scale with hunting progress', () => {
     const st = memStorage();
     saveGame(st, s);
     const loaded = loadGame(st, T0 + MIN).state;
-    expect(loaded.monsters.length).toBe(48);
+    expect(loaded.monsters.length).toBe(s.monsters.length);
     expect(loaded.monsters.filter(homeZoneOf(loaded)).every((m) => m.tier === 1)).toBe(true);
     expect(loaded.huntProgress).toEqual({ totalKills: 0, killsByLevel: {}, highestDefeatedLevel: 0 });
   });

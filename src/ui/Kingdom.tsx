@@ -89,21 +89,20 @@ export function KingdomOverview({ s, now, onGo, close, onRelocate }: { s: GameSt
   const home = zoneAt(p.x, p.y);
   const relocZones = onRelocate ? relocationZones(s, 'player') : [];
   const relocWhy = onRelocate ? relocationBlockReason(s, 'player', now ?? s.lastTick) : null;
-  const cell = (gx: number, gy: number) => ZONES.find((z) => z.gx === gx && z.gy === gy)!;
+  
   return (
     <div className="kingdom-overview" role="dialog" aria-label="Kingdom Overview">
       <div className="detail-title"><span>🗺️</span><b>Kingdom Overview</b><button type="button" className="detail-close" onClick={close} aria-label="Close">✕</button></div>
       <div className="ko-grid">
         <span className="ko-palace-mark" aria-hidden="true">👑</span>
-        {[0, 1, 2].map((gy) => [0, 1, 2].map((gx) => {
-          const z = cell(gx, gy);
+        {[...ZONES].sort((a, b) => (a.center ? -1 : b.center ? 1 : a.ring === b.ring ? a.id - b.id : a.ring === 'middle' ? -1 : 1)).map((z) => {
           const lm = (s.landmarks ?? []).find((l) => zoneAt(l.x, l.y) === z.id);
           const c = zoneCenter(z.id);
           return (
             <div key={z.id} className={'ko-zone biome-' + z.key + (z.center ? ' center' : '') + (home === z.id ? ' home' : '')}>
             <button type="button" className="ko-zone-go" onClick={() => { onGo(c.x, c.y); close(); }} aria-label={'Go to ' + z.name}>
               <b>{z.name}</b>
-              <small className={'ko-tier tier-' + z.ring}>{z.ring === 'corner' ? '① ' : z.ring === 'middle' ? '② ' : '③ '}{ZONE_RING_LABEL[z.ring]}</small>
+              <small className={'ko-tier tier-' + z.ring}>{z.ring === 'outer' ? '① ' : z.ring === 'middle' ? '② ' : '③ '}{ZONE_RING_LABEL[z.ring]}</small>
               <small>{z.center ? '👑 ' : '⚑ '}{lm ? landmarkDef(lm).name : '—'}</small>
               <small className="ko-holder">{lm ? holderLabelOf(s, lm.owner) : ''}</small>
               {home === z.id && <span className="ko-you">🏰 You</span>}
@@ -111,7 +110,7 @@ export function KingdomOverview({ s, now, onGo, close, onRelocate }: { s: GameSt
             {onRelocate && relocZones.includes(z.id) && <button type="button" className="ko-reloc" disabled={!!relocWhy} title={relocWhy ?? 'Relocate your castle to ' + z.name} onClick={() => onRelocate(z.id)}>🏰 Relocate Here</button>}
             </div>
           );
-        }))}
+        })}
         {gatesOf(s).map((g) => {
           const za = zoneById(g.a), zb = zoneById(g.b);
           const mx = ((za.gx + zb.gx) / 2) * (100 / 3) + 100 / 6;

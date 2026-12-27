@@ -9,7 +9,7 @@ import { zoneAt } from '../src/game/sim/kingdom';
 import { loadGame, saveGame, SAVE_KEY, type StorageLike } from '../src/game/save/save';
 import { incomingThreats, gearCosts } from '../src/game/sim/city';
 import { trainTroops, startResearch } from '../src/game/sim/engine';
-import { footprintOnBlocked } from '../src/game/config/world';
+import { footprintOnBlocked, MAP_W, MAP_H } from '../src/game/config/world';
 import type { GameState } from '../src/game/sim/types';
 
 const T0 = new Date(2026, 5, 1, 12, 0, 0).getTime();
@@ -35,7 +35,7 @@ function strongPlayer(s: GameState) {
 }
 
 describe('open-map spawning (kingdom zones removed)', () => {
-  const onMap = (e: { x: number; y: number }) => e.x >= 0 && e.x <= 7200 && e.y >= 0 && e.y <= 5400;
+  const onMap = (e: { x: number; y: number }) => e.x >= 0 && e.x <= MAP_W && e.y >= 0 && e.y <= MAP_H;
 
   it('spreads resource nodes across the whole map on open ground', () => {
     let outer = 0, total = 0;
@@ -105,8 +105,8 @@ describe('landmark generation', () => {
       const zoneOf = (e: { x: number; y: number }) => zoneAt(e.x, e.y);
       const outer = lms.filter((l) => l.key !== 'citadel').map(zoneOf);
       expect(new Set(outer).size).toBe(8);
-      expect(outer.includes(8)).toBe(false);
-      expect(zoneOf(L.citadel)).toBe(8);
+      expect(outer.includes(12)).toBe(false);
+      expect(zoneOf(L.citadel)).toBe(12);
       quadHits += 4;
     }
     expect(quadHits).toBeGreaterThanOrEqual(SEEDS.length * 4 * 0.7);
@@ -178,6 +178,7 @@ describe('capture, garrison and ownership', () => {
 
   it('a losing attack reduces the neutral garrison, which then slowly regenerates', () => {
     const s = newGame(T0, 3);
+    for (const b of s.bots) { b.sleepStart = 0; b.sleepEnd = 24; }
     strongPlayer(s);
     const lm = s.landmarks!.find((l) => l.key !== 'citadel' && inPlayerZone(s)(l))!;
     const pt = playerTown(s);

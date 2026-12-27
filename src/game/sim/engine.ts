@@ -1,3 +1,4 @@
+import { pathLength, pointAlongPath } from './pathing';
 // Pure TypeScript simulation for Realm Wars. No React imports allowed here.
 import { BUILDINGS, BUILDING_IDS, type BuildingId } from '../config/buildings';
 import { UNITS, UNIT_IDS, UNIT_CLASS_NAMES, COUNTERS, COUNTER_BONUS, type UnitId, type UnitClass } from '../config/units';
@@ -21,7 +22,7 @@ import { landmarkBuffs, landmarkDef, landmarkDefenders, landmarksOf, troopCountO
 import type { Landmark, BattleDetail, BattleHeroImpact } from './types';
 import { casualtyRows, counterSwingText, spreadWounded } from './battleDetail';
 import {
-  ensureKingdom, palaceStatus, zoneLabel, processPalaceEvent, processStrongholdRegen, crossZoneBlock, strongholdById, strongholdDefenders, strongholdDefensePower,
+  ensureKingdom, palaceStatus, zoneLabel, processPalaceEvent, processStrongholdRegen, crossZoneBlock, computeMarchPathForState, strongholdById, strongholdDefenders, strongholdDefensePower,
   palaceLockReason, palaceTowerBonus, heldBySameAlliance, allianceKeyOf, holderLabelOf, gatesOf, zoneAt, reachableZones, accruePoints,
   GRAND_PALACE_ID, countT as kCount, type StrongholdLike,
 } from './kingdom';
@@ -923,7 +924,7 @@ export function marchSpeed(s: GameState, owner: string, troops: Troops, hero: He
   for (const u of UNIT_IDS) if ((troops[u] ?? 0) > 0) slowest = Math.min(slowest, UNITS[u].speed * (isCavalry(u) ? researchCavalrySpeedMult(r) : 1));
   if (!isFinite(slowest)) slowest = 50;
   const research = researchMarchSpeedMult(r) * (kind === 'scout' ? researchScoutSpeedMult(r) * SCOUT_SPEED_MULT : 1);
-  return slowest * research * (1 + heroBonus(hero, s).march) * (1 + landmarkBuffs(s, owner).march + royalBuffsFor(s, owner).march) * (s.speed / STANDARD_SPEED);
+  return slowest * 1.75 * research * (1 + heroBonus(hero, s).march) * (1 + landmarkBuffs(s, owner).march + royalBuffsFor(s, owner).march) * (s.speed / STANDARD_SPEED);
 }
 export function travelMs(s: GameState, owner: string, d: number, troops: Troops, hero: Hero | undefined, kind?: MarchKind): number {
   return Math.max(8_000, (d / marchSpeed(s, owner, troops, hero, kind)) * MIN);
@@ -1018,9 +1019,10 @@ export function startMarch(s: GameState, owner: string, req: MarchRequest, now: 
     const m = s.monsters.find((m) => m.id === req.targetId)!;
     s.energy -= m.boss ? MARCH.bossEnergy : MARCH.huntEnergy;
   }
+  const path = computeMarchPathForState(s, owner, town.x, town.y, tp.x, tp.y, req.targetId, req.kind === 'scout');
   const m: March = {
     id: uid(s, 'x'), owner, kind: req.kind, phase: 'outbound', fromTownId: town.id, targetId: req.targetId, targetType: tp.type,
-    sx: town.x, sy: town.y, tx: tp.x, ty: tp.y, departAt: now, arriveAt: now + travelMs(s, owner, dist(town.x, town.y, tp.x, tp.y), troops, hero, req.kind),
+    sx: town.x, sy: town.y, tx: tp.x, ty: tp.y, path, departAt: now, arriveAt: now + travelMs(s, owner, pathLength(path), troops, hero, req.kind),
     troops, heroId: req.heroId, cargo: zeroRes(), gatherStartAt: null, gatherDoneAt: null, label: '',
   };
   AH()?.tagMarch(s, owner, m);
@@ -1046,18 +1048,24 @@ export function recallMarch(s: GameState, owner: string, marchId: string, now: n
 export function marchPosition(m: March, now: number): { x: number; y: number } {
   if (m.phase === 'gathering' || m.phase === 'besieging') return { x: m.tx, y: m.ty };
   const f = clamp((now - m.departAt) / Math.max(1, m.arriveAt - m.departAt), 0, 1);
+  if (m.path && m.path.length >= 2) {
+    const p = pointAlongPath(m.path, f);
+    return { x: p.x, y: p.y };
+  }
   return { x: m.sx + (m.tx - m.sx) * f, y: m.sy + (m.ty - m.sy) * f };
 }
 
 export function beginReturn(s: GameState, m: March, x: number, y: number, now: number) {
   const home = townById(s, m.fromTownId)!;
   const hero = marchHero(s, m.owner, m.heroId);
+  const retPath = computeMarchPathForState(s, m.owner, x, y, home.x, home.y, undefined, true);
   m.phase = 'returning';
   m.sx = x; m.sy = y; m.tx = home.x; m.ty = home.y;
+  m.path = retPath;
   m.departAt = now;
   // Landmark marches may return with only the hero (troops stayed as the garrison); they still travel the distance.
   const travellers = troopCount(m.troops) > 0 || m.targetType === 'landmark';
-  m.arriveAt = now + (travellers ? travelMs(s, m.owner, dist(x, y, home.x, home.y), m.troops, hero, m.kind) : 1000);
+  m.arriveAt = now + (travellers ? travelMs(s, m.owner, pathLength(retPath), m.troops, hero, m.kind) : 1000);
 }
 
 // ---------- combat ----------
@@ -2943,7 +2951,7 @@ export function recallLandmarkGarrison(s: GameState, owner: string, landmarkId: 
   lm.garrison = {};
   const m: March = {
     id: uid(s, 'x'), owner, kind: 'reinforce', phase: 'returning', fromTownId: home.id, targetId: lm.id, targetType: 'landmark',
-    sx: lm.x, sy: lm.y, tx: home.x, ty: home.y, departAt: now, arriveAt: now + travelMs(s, owner, dist(lm.x, lm.y, home.x, home.y), troops, undefined),
+    sx: lm.x, sy: lm.y, tx: home.x, ty: home.y, path: computeMarchPathForState(s, owner, lm.x, lm.y, home.x, home.y, undefined, true), departAt: now, arriveAt: now + travelMs(s, owner, pathLength(computeMarchPathForState(s, owner, lm.x, lm.y, home.x, home.y, undefined, true)), troops, undefined),
     troops, heroId: null, cargo: zeroRes(), gatherStartAt: null, gatherDoneAt: null, label: 'Garrison returning',
   };
   s.marches.push(m);
@@ -3115,7 +3123,7 @@ export function recallStronghold(s: GameState, owner: string, id: string, now: n
   sh.garrison = {};
   s.marches.push({
     id: uid(s, 'x'), owner, kind: 'reinforce', phase: 'returning', fromTownId: home.id, targetId: sh.id, targetType: f.kind,
-    sx: sh.x, sy: sh.y, tx: home.x, ty: home.y, departAt: now, arriveAt: now + travelMs(s, owner, dist(sh.x, sh.y, home.x, home.y), troops, undefined),
+    sx: sh.x, sy: sh.y, tx: home.x, ty: home.y, path: computeMarchPathForState(s, owner, sh.x, sh.y, home.x, home.y, undefined, true), departAt: now, arriveAt: now + travelMs(s, owner, pathLength(computeMarchPathForState(s, owner, sh.x, sh.y, home.x, home.y, undefined, true)), troops, undefined),
     troops, heroId: null, cargo: zeroRes(), gatherStartAt: null, gatherDoneAt: null, label: 'Garrison returning',
   });
   return null;

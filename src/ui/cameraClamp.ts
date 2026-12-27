@@ -2,7 +2,7 @@ import { MAP_W, MAP_H } from '../game/config/world';
 
 export interface CameraView { x: number; y: number; z: number }
 
-export const BASE_MIN_ZOOM = 0.12;
+export const BASE_MIN_ZOOM = 0.06;
 export const MAX_ZOOM = 1.6;
 
 /** Smallest zoom that still fills the viewport with map, so zooming out never shows past the border. */
