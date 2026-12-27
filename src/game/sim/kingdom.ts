@@ -711,6 +711,37 @@ export const CANONICAL_GATE_SPECS: readonly CanonicalGateSpec[] = [
   { id: 'gate_p11', kind: 'promised' as GateKind, a: 11, b: 12, x: 5938, y: 4186, barrierType: 'wall' as BarrierType },
 ];
 
+// Painted archway centers of the 20 gatehouses blended into the background map.
+// Simulation keeps the canonical pass coordinates (march routing and the zero-leak border mask depend on them);
+// the overworld draws each gate's hotspot ring, floating banner and click hitbox on the painted archway.
+export const PAINTED_GATE_CENTERS: Readonly<Record<string, { x: number; y: number }>> = {
+  gate_o7_0: { x: 7237, y: 1011 },
+  gate_o0_1: { x: 11261, y: 2164 },
+  gate_o1_2: { x: 12897, y: 5371 },
+  gate_o2_3: { x: 11277, y: 8497 },
+  gate_o3_4: { x: 7201, y: 9816 },
+  gate_o4_5: { x: 3285, y: 8564 },
+  gate_o5_6: { x: 1637, y: 5233 },
+  gate_o6_7: { x: 3353, y: 2163 },
+  gate_m0_8: { x: 8640, y: 1908 },
+  gate_m1_8: { x: 11230, y: 3550 },
+  gate_m2_9: { x: 11321, y: 6990 },
+  gate_m3_9: { x: 8704, y: 8641 },
+  gate_m4_10: { x: 5798, y: 8816 },
+  gate_m5_10: { x: 3287, y: 6940 },
+  gate_m6_11: { x: 3297, y: 3608 },
+  gate_m7_11: { x: 5848, y: 1953 },
+  gate_p8: { x: 8453, y: 4044 },
+  gate_p9: { x: 8575, y: 6505 },
+  gate_p10: { x: 5956, y: 6504 },
+  gate_p11: { x: 5969, y: 4057 },
+};
+
+/** Where a gate's painted gatehouse archway sits on the background map (falls back to its simulation position). */
+export function paintedGateCenter(g: { id: string; x: number; y: number }): { x: number; y: number } {
+  return PAINTED_GATE_CENTERS[g.id] ?? { x: g.x, y: g.y };
+}
+
 export const BORDER_BARRIERS: Record<string, BarrierType> = Object.fromEntries(
   CANONICAL_GATE_SPECS.map((g) => [g.id, g.barrierType])
 );

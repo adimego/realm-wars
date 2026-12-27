@@ -16,6 +16,7 @@ import { RallyTroopPicker, cleanTroops, shareOfGarrison } from './RallyTroops';
 import { dur, fmt } from './format';
 import { LordLink, AllianceLink, type ProfileNav } from './Profiles';
 import { allianceKeyOf } from '../game/sim/kingdom';
+import { TerritorySection } from './Territory';
 
 export type AllianceSubTab = 'members' | 'rallies' | 'diplomacy';
 
@@ -68,6 +69,7 @@ export interface AllianceScreenProps {
   browseTargets: () => void;
   reinforce: (townId: string) => void;
   nav?: ProfileNav;
+  onPlaceTerritory?: (kind: 'fortress' | 'watchpost') => void;
 }
 
 export function AllianceScreen(props: AllianceScreenProps) {
@@ -111,7 +113,7 @@ function lordPower(s: GameState, owner: string): number {
   return Math.round(p);
 }
 
-function MembersTab({ s, now, act, focusMap, reinforce, nav }: AllianceScreenProps) {
+function MembersTab({ s, now, act, focusMap, reinforce, nav, onPlaceTerritory }: AllianceScreenProps) {
   const a = allianceOf(s);
   const lvl = embassyLevel(s);
   const slots = embassyAllySlots(lvl);
@@ -151,6 +153,8 @@ function MembersTab({ s, now, act, focusMap, reinforce, nav }: AllianceScreenPro
           {Math.max(0, slots - allies.length) > 0 && <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>Invite Friendly lords below to fill {Math.max(0, slots - allies.length)} open ally slot{slots - allies.length === 1 ? '' : 's'}.</div>}
         </div>
       )}
+
+      {onPlaceTerritory && <TerritorySection s={s} now={now} act={act} focusMap={(x, y, id) => focusMap(x, y, id ?? null)} onPlace={onPlaceTerritory} />}
 
       <h3 className="ally-h">👥 Roster</h3>
       <div className="card ally-card allied member-card">

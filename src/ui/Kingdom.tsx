@@ -17,6 +17,7 @@ import {
 import { ZONE_W, ZONE_H } from '../game/config/world';
 import { UNITS, UNIT_IDS, type UnitId } from '../game/config/units';
 import { HEROES, type HeroId } from '../game/config/heroes';
+import { gateTerritoryStatus } from '../game/sim/territory';
 import { asset, STRONGHOLD_ART, gateArt } from './assets';
 import { fmt, dur } from './format';
 import { RallyLauncher, type Act } from './Alliance';
@@ -239,6 +240,7 @@ export function StrongholdPanel({ s, now, id, close, act, onShowGate, nav }: { s
           </div>
           <div className="card lm-buff">{gate ? <><b>Passage:</b> only members of the alliance holding this gate may march troops between {zoneById(gate.a).name} and {zoneById(gate.b).name}.</> : <><b>Siege bonus:</b> each Watch-Tower held by an alliance grants +6% Palace Attack & Defense during the Sunday Siege Day.</>}</div>
           {lock && <div className="card gate-block">🛡️ {lock}</div>}
+          {gate && (() => { const ts = gateTerritoryStatus(s, gate.id); return ts.label ? <div className={'card ' + (ts.touching ? 'lm-buff' : 'gate-block')}>{ts.touching ? '⚑ ' : '🗺️ '}{ts.label}</div> : null; })()}
           {block && <GateBlockNotice s={s} x={sh.x} y={sh.y} targetId={sh.id} onShowGate={onShowGate} />}
           <div className="card">
             {hidden ? (

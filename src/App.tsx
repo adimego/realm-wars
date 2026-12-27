@@ -37,7 +37,9 @@ import { castleVisualTier, nextCastleTier } from './game/sim/castleTier';
 import { installAudioUnlock, isSfxEnabled, toggleSfx, onSfxChange, playClick, playCoin, playBuild, playHorn, playVictory, playDefeat } from './ui/sfx';
 import { AllianceEmbassy, CastleDiplomacy, RallyLauncher, AllyAidStatus, RequestReinforcementsButton, RallyCards, AllianceAlertsList, type FocusMap } from './ui/Alliance';
 import { isAlly, landmarkHeldByAlly, allianceTag, noteTrade, activeAlliedRallies, rallyTargetInfo } from './game/sim/alliances';
-import { PixiWorldMap, type PixiWorldMapHandle, type RelocateView } from './ui/PixiWorldMap';
+import { PixiWorldMap, type PixiWorldMapHandle, type RelocateView, type PlaceView } from './ui/PixiWorldMap';
+import { TerritoryPanel, TerritoryPlaceBanner, placeHere, type PlaceMode } from './ui/Territory';
+import { canPlaceWatchpost, canPlaceFortress, nearestConnected, WATCHPOST_RADIUS, FORTRESS_RADIUS, connectedStructures, activeBreaches, structureById } from './game/sim/territory';
 import { zoneAt, relocationBlockReason, canRelocateTo, relocateTown, relocationZones, zoneLabel, zoneCenter } from './game/sim/engine';
 import { KingdomOverview, PalaceEventHud, PalaceEventPanel, RoyalCourtPanel, RoyalBadge, StrongholdPanel, GateBlockNotice, PalacePreviewSettings } from './ui/Kingdom';
 import { palaceLockReason } from './game/sim/engine';
@@ -54,6 +56,7 @@ type Panel =
   | { kind: 'march'; targetId: string; targetType: 'node' | 'monster' | 'town' }
   | { kind: 'landmark'; id: string }
   | { kind: 'stronghold'; id: string }
+  | { kind: 'territory'; id: string }
   | { kind: 'palaceEvent' }
   | { kind: 'speedups' }
   | null;
@@ -70,6 +73,8 @@ export default function App() {
   const [focusRallyId, setFocusRallyId] = useState<string | null>(null);
   const [panel, setPanel] = useState<Panel>(null);
   const [reloc, setReloc] = useState<RelocateMode>({ active: false, pick: null });
+  const [placeMode, setPlaceMode] = useState<PlaceMode>({ active: false, kind: 'watchpost', pick: null });
+  const startPlace = (kind: 'fortress' | 'watchpost') => { setPanel(null); setReloc({ active: false, pick: null }); setScreen('map'); screenRef.current = 'map'; setPlaceMode({ active: true, kind, pick: null }); };
   const [relocReq, setRelocReq] = useState<{ zone: number; n: number } | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [now, setNow] = useState(Date.now());
@@ -236,12 +241,12 @@ export default function App() {
       </div>
       <div className="stage">
         {screen === 'city' && <CityView s={state} now={now} open={(id) => setPanel({ kind: 'building', id })} highlight={cityHighlight} threat={threats.length > 0} />}
-        {screen === 'map' && <MapView s={state} now={now} openTarget={(targetId, targetType) => setPanel(targetType === 'landmark' ? { kind: 'landmark', id: targetId } : targetType === 'gate' || targetType === 'tower' ? { kind: 'stronghold', id: targetId } : { kind: 'march', targetId, targetType })} act={act} highlightId={mapHighlight?.id ?? mapHighlightId} focusReq={focusReq} reloc={reloc} setReloc={setReloc} relocFocus={relocReq} requestRelocZone={setRelocReq} />}
+        {screen === 'map' && <MapView s={state} now={now} openTarget={(targetId, targetType) => setPanel(targetType === 'landmark' ? { kind: 'landmark', id: targetId } : targetType === 'gate' || targetType === 'tower' ? { kind: 'stronghold', id: targetId } : targetType === 'territory' ? { kind: 'territory', id: targetId } : { kind: 'march', targetId, targetType: targetType as 'node' | 'monster' | 'town' })} act={act} highlightId={mapHighlight?.id ?? mapHighlightId} focusReq={focusReq} reloc={reloc} setReloc={setReloc} relocFocus={relocReq} placeMode={placeMode} setPlaceMode={setPlaceMode} requestRelocZone={setRelocReq} />}
         {screen === 'heroes' && <HeroesScreen s={state} act={act} />}
         {screen === 'quests' && <QuestsScreen s={state} act={act} />}
         {screen === 'reports' && <ReportsScreen s={state} now={now} unreadIds={freshReportIds} act={act}
           jump={(x, y, id, open) => { focusAllianceTarget(x, y, id); if (open && id) openMapTarget(id); }} />}
-        {screen === 'alliance' && <AllianceScreen s={state} now={now} act={act} focusMap={focusAllianceTarget} sub={allianceSub} setSub={setAllianceSub} focusRallyId={focusRallyId} nav={profileNav}
+        {screen === 'alliance' && <AllianceScreen s={state} now={now} act={act} focusMap={focusAllianceTarget} sub={allianceSub} setSub={setAllianceSub} focusRallyId={focusRallyId} nav={profileNav} onPlaceTerritory={startPlace}
           goCity={() => { setScreen('city'); screenRef.current = 'city'; setPanel(null); }}
           browseTargets={() => { setScreen('map'); screenRef.current = 'map'; setPanel(null); }}
           reinforce={(townId) => { const t = state.towns.find((x) => x.id === townId); if (t) focusAllianceTarget(t.x, t.y, t.id); openMapTarget(townId); }} />}
@@ -292,6 +297,7 @@ export default function App() {
 
         {panel?.kind === 'building' && <BuildingPanel s={state} now={now} id={panel.id} close={() => setPanel(null)} act={act} focusMap={focusAllianceTarget} openAlliance={openAlliance} />}
         {panel?.kind === 'landmark' && <LandmarkPanel s={state} now={now} id={panel.id} close={() => setPanel(null)} act={act} showGate={showGate} nav={profileNav} />}
+        {panel?.kind === 'territory' && <TerritoryPanel s={state} now={now} id={panel.id} close={() => setPanel(null)} act={act} onRelocateHere={() => { setPanel(null); setScreen('map'); setReloc({ active: true, pick: null }); }} />}
         {panel?.kind === 'stronghold' && <StrongholdPanel s={state} now={now} id={panel.id} close={() => setPanel(null)} act={act} onShowGate={showGate} nav={profileNav} />}
         {panel?.kind === 'march' && <TargetPanel s={state} now={now} targetId={panel.targetId} targetType={panel.targetType} close={() => setPanel(null)} act={act} showGate={showGate} onRelocate={() => { setPanel(null); setScreen('map'); setReloc({ active: true, pick: null }); }} nav={profileNav} />}
         {panel?.kind === 'credits' && <CreditsModal close={() => setPanel(null)} />}
@@ -1193,7 +1199,7 @@ function RealmPanel({ s, now, act }: { s: GameState; now: number; act: Act }) {
 }
 
 // ---------------- World map ----------------
-function RelocateBanner({ s, now, pick, onCancel, onConfirm }: { s: GameState; now: number; pick: { x: number; y: number } | null; onCancel: () => void; onConfirm: () => void }) {
+function RelocateBanner({ s, now, pick, onCancel, onConfirm, onTerritory, onFoothold }: { s: GameState; now: number; pick: { x: number; y: number } | null; onCancel: () => void; onConfirm: () => void; onTerritory?: () => void; onFoothold?: () => void }) {
   const block = relocationBlockReason(s, 'player', now);
   const chk = pick && !block ? canRelocateTo(s, 'player', pick.x, pick.y, now) : null;
   const valid = !!chk && chk.ok;
@@ -1211,17 +1217,21 @@ function RelocateBanner({ s, now, pick, onCancel, onConfirm }: { s: GameState; n
         <button type="button" className="btn gold small" disabled={!valid} onClick={onConfirm}>Confirm Relocation</button>
         <button type="button" className="btn small" onClick={onCancel}>Cancel</button>
       </div>
-      {!block && <div className="reloc-note muted">Free · 4h game-time cooldown · green ring = open spot</div>}
+      <div className="reloc-actions">
+        {onTerritory && connectedStructures(s, 'player').length > 0 && <button type="button" className="btn small blue" onClick={onTerritory}>🗺️ Move to Alliance Territory</button>}
+        {onFoothold && activeBreaches(s, 'player', now).length > 0 && <button type="button" className="btn small gold" onClick={onFoothold}>⚑ Jump to New Foothold (Free!)</button>}
+      </div>
+      {!block && <div className="reloc-note muted">Free · 4h game-time cooldown (2h inside alliance territory) · green ring = open spot</div>}
     </div>
   );
 }
 
-type MapTargetType = 'node' | 'monster' | 'town' | 'landmark' | 'gate' | 'tower';
+type MapTargetType = 'node' | 'monster' | 'town' | 'landmark' | 'gate' | 'tower' | 'territory';
 type OpenTarget = (id: string, type: MapTargetType) => void;
 
 export interface RelocateMode { active: boolean; pick: { x: number; y: number } | null }
 
-function MapView({ s, now, openTarget, act, highlightId, focusReq, reloc, setReloc, relocFocus, requestRelocZone }: { s: GameState; now: number; openTarget: OpenTarget; act: Act; highlightId?: string | null; focusReq?: { x: number; y: number; n: number } | null; reloc: RelocateMode; setReloc: (r: RelocateMode) => void; relocFocus: { zone: number; n: number } | null; requestRelocZone: (r: { zone: number; n: number }) => void }) {
+function MapView({ s, now, openTarget, act, highlightId, focusReq, reloc, setReloc, relocFocus, requestRelocZone, placeMode, setPlaceMode }: { s: GameState; now: number; openTarget: OpenTarget; act: Act; highlightId?: string | null; focusReq?: { x: number; y: number; n: number } | null; reloc: RelocateMode; setReloc: (r: RelocateMode) => void; relocFocus: { zone: number; n: number } | null; requestRelocZone: (r: { zone: number; n: number }) => void; placeMode: PlaceMode; setPlaceMode: (p: PlaceMode) => void }) {
   // The PixiJS renderer owns the camera (pan, inertia, wheel/pinch zoom); the React HUD drives it through this handle.
   const mapRef = useRef<PixiWorldMapHandle>(null);
   const myMarches = s.marches.filter((m) => m.owner === 'player');
@@ -1233,6 +1243,17 @@ function MapView({ s, now, openTarget, act, highlightId, focusReq, reloc, setRel
   const [courtOpen, setCourtOpen] = useState(false);
   const [zoneFocus, setZoneFocus] = useState<{ zone: number; n: number } | null>(null);
   const me = playerTown(s);
+  const [landTap, setLandTap] = useState<{ x: number; y: number } | null>(null);
+  const placeView: PlaceView | null = placeMode.active ? {
+    active: true, pick: placeMode.pick, radius: placeMode.kind === 'fortress' ? FORTRESS_RADIUS : WATCHPOST_RADIUS,
+    valid: (x, y) => (placeMode.kind === 'fortress' ? canPlaceFortress(s, 'player', x, y) : canPlaceWatchpost(s, 'player', x, y, now)).ok,
+    link: (x, y) => { if (placeMode.kind === 'fortress') return null; const n = nearestConnected(s, 'player', x, y); return n ? { x: n.x, y: n.y } : null; },
+  } : null;
+  const confirmPlace = () => {
+    let ok = false;
+    const err = act((st, t) => { const e = placeHere(st, placeMode, t); ok = !e; return e; }, placeMode.kind === 'fortress' ? 'Alliance Fortress construction started' : 'Frontier Watchpost construction started');
+    if (!err && ok) { playBuild(); if (placeMode.pick) mapRef.current?.focus(placeMode.pick.x, placeMode.pick.y, 0.6); setPlaceMode({ ...placeMode, active: false, pick: null }); }
+  };
   const relocView: RelocateView | null = reloc.active ? { active: true, pick: reloc.pick, valid: (x, y) => canRelocateTo(s, 'player', x, y, now).ok, art: castleTierArt(me.buildings.castle), level: me.buildings.castle } : null;
   useEffect(() => {
     if (relocFocus && relocFocus !== zoneFocus) { setZoneFocus(relocFocus); const c = zoneCenter(relocFocus.zone); mapRef.current?.focus(c.x, c.y); }
@@ -1247,8 +1268,21 @@ function MapView({ s, now, openTarget, act, highlightId, focusReq, reloc, setRel
   };
   return (
     <div className={'map' + (reloc.active ? ' relocating' : '')}>
-      <PixiWorldMap ref={mapRef} s={s} now={now} highlightId={found?.id ?? highlightId} focusReq={focusReq} open={openTarget} relocate={relocView} onRelocatePick={(x, y) => setReloc({ active: true, pick: { x, y } })} />
-      {reloc.active && <RelocateBanner s={s} now={now} pick={reloc.pick} onCancel={() => setReloc({ active: false, pick: null })} onConfirm={confirmReloc} />}
+      <PixiWorldMap ref={mapRef} s={s} now={now} highlightId={found?.id ?? highlightId} focusReq={focusReq} open={openTarget} relocate={relocView} onRelocatePick={(x, y) => setReloc({ active: true, pick: { x, y } })}
+        place={placeView} onPlacePick={(x, y) => setPlaceMode({ ...placeMode, active: true, pick: { x, y } })}
+        onEmptyTap={(x, y) => { if (!reloc.active && s.alliance?.founded) setLandTap({ x, y }); else setLandTap(null); }} />
+      {landTap && !reloc.active && !placeMode.active && (
+        <div className="reloc-banner" onPointerDown={(e) => e.stopPropagation()}>
+          <div className="reloc-actions">
+            <button type="button" className="btn gold small" onClick={() => { setPlaceMode({ active: true, kind: 'watchpost', pick: landTap }); setLandTap(null); }}>🗼 Build Watchpost Here</button>
+            <button type="button" className="btn small" onClick={() => setLandTap(null)}>Cancel</button>
+          </div>
+        </div>
+      )}
+      {placeMode.active && <TerritoryPlaceBanner s={s} now={now} mode={placeMode} onCancel={() => setPlaceMode({ ...placeMode, active: false, pick: null })} onConfirm={confirmPlace} />}
+      {reloc.active && <RelocateBanner s={s} now={now} pick={reloc.pick} onCancel={() => setReloc({ active: false, pick: null })} onConfirm={confirmReloc}
+        onTerritory={() => { const st = connectedStructures(s, 'player')[0]; if (st) { mapRef.current?.focus(st.x, st.y, 0.6); } }}
+        onFoothold={() => { const b = activeBreaches(s, 'player', now)[0]; const st = b?.footholdId ? structureById(s, b.footholdId) : undefined; if (st) mapRef.current?.focus(st.x, st.y, 0.7); }} />}
       <div className="march-tray">
         {myMarches.map((m) => (
           <div className="queue-chip row" key={m.id}>

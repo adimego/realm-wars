@@ -1,0 +1,1128 @@
+// Hybrid Alliance Fortress & Frontier Watchposts territory system.
+// Pure TypeScript, no React. Must not import engine.ts (engine imports this module).
+import {
+  MAP_W, MAP_H, MAP_EDGE_MARGIN, STANDARD_SPEED, footprintOnBlocked, isWaterAt, inStreamWater,
+} from '../config/world';
+import { maskBlockedAt } from '../config/zoneMask';
+import { UNITS, UNIT_IDS } from '../config/units';
+import type { GameState, Troops, Town, Point } from './types';
+import {
+  zoneAt, zoneLabel, zoneCenter, allianceKeyOf, allianceNameOf, gatesOf, reachableZones, openSpotNear,
+  type Gate,
+} from './kingdom';
+import { landmarksOf } from './landmarks';
+
+const MIN = 60_000;
+const HOUR = 60 * MIN;
+
+// ---------- constants (approved design) ----------
+export const FORTRESS_RADIUS = 560;
+export const WATCHPOST_RADIUS = 460;
+/** Two structures link when their circles overlap by at least this many px. */
+export const LINK_OVERLAP = 80;
+/** Connected territory must reach within this distance of a Gate / Landmark to assault it. */
+export const TARGET_ATTACH_RANGE = 120;
+/** Structures must stand at least this far from any gate or landmark. */
+export const STRUCTURE_CLEARANCE = 300;
+export const WATCHPOST_CAP_BASE = 3;
+export const WATCHPOST_CAP_MAX = 12;
+export const FOOTHOLD_DISTANCE = 250;
+export const FORTRESS_BUILD_GAME_MIN = 1200; // 60 real min at Standard speed
+export const WATCHPOST_BUILD_GAME_MIN = 800; // 40 real min
+export const WATCHPOST_BUILD_STEP_GAME_MIN = 100; // +5 real min per existing post
+export const WATCHPOST_BUILD_CAP_GAME_MIN = 1500; // 75 real min
+export const WATCHPOST_COST_BASE = { wood: 6000, stone: 4500, gold: 1500 };
+export const WATCHPOST_COST_GROWTH = 1.35;
+export const BUILDER_CUT = 0.10;
+export const BUILDER_MAX_ALLIES = 4;
+export const BURN_WATCHPOST_GAME_MIN = 400; // 20 real min
+export const BURN_FORTRESS_GAME_MIN = 600; // 30 real min
+export const DISCONNECT_CRUMBLE_GAME_MIN = 1200; // 60 real min
+export const FOOTHOLD_EXEMPT_GAME_MIN = 28800; // 24 real hours
+export const GATE_BREACH_FREE_GAME_MIN = 600; // 30 real min
+export const TERRITORY_RELOCATE_COOLDOWN_GAME_MIN = 120; // 6 real min
+export const BURN_REFUND_SHARE = 0.5;
+export const INCOME_FORTRESS = { wood: 300, stone: 200, gold: 100 };
+export const INCOME_WATCHPOST = { wood: 150, stone: 100, gold: 40 };
+export const INCOME_GATE = { wood: 100, stone: 80, gold: 40 };
+export const TERRITORY_GATHER_BONUS = 0.15;
+export const TERRITORY_MARCH_BONUS = 0.10;
+export const TERRITORY_DEFENSE_BONUS = 0.10;
+/** Small local watch defending a structure whose garrison is empty. */
+export const STRUCTURE_WATCH: Troops = { militia: 30, archer: 12 };
+
+// ---------- types ----------
+export interface Treasury { wood: number; stone: number; gold: number }
+export type StructureKind = 'fortress' | 'watchpost';
+/** building = under construction; intact = standing; burning = garrison defeated, fire timer running; ruined = burned-down Fortress awaiting rebuild. */
+export type StructureStatus = 'building' | 'intact' | 'burning' | 'ruined';
+
+export interface TerritoryStructure {
+  id: string;
+  allianceKey: string;
+  kind: StructureKind;
+  x: number;
+  y: number;
+  zone: number;
+  status: StructureStatus;
+  buildStartedAt: number;
+  buildEndsAt: number;
+  /** Distinct allied lords whose builders helped (max 4). */
+  builders: string[];
+  garrison: Troops;
+  /** Troops stationed by each member, so they can be sent home. */
+  garrisonBy: { owner: string; troops: Troops }[];
+  burnEndsAt: number | null;
+  burnStartedAt: number | null;
+  /** When this completed structure lost its link to the Fortress (null while connected). */
+  disconnectedAt: number | null;
+  /** Foothold Watchposts are exempt from the cap until this time. */
+  footholdUntil: number | null;
+  /** Gate this foothold is linked across. */
+  linkedGateId: string | null;
+  /** Treasury cost paid (for the burn-down refund). */
+  cost: Treasury;
+  placedAt: number;
+}
+
+export interface GateBreach { gateId: string; at: number; until: number; footholdId: string | null; zone: number }
+
+export interface AllianceTerritory {
+  allianceKey: string;
+  treasury: Treasury;
+  structures: TerritoryStructure[];
+  incomeAt: number;
+  breaches: GateBreach[];
+  /** Gate id -> alliance key holding it at the last check (detects captures). */
+  gateHolders?: Record<string, string | null>;
+  /** Internal AI cadence (never shown). */
+  aiNextAt?: number;
+}
+
+export interface TerritoryState {
+  version: 1;
+  alliances: AllianceTerritory[];
+}
+
+declare module './types' {
+  interface GameState {
+    /** Alliance Fortresses, Frontier Watchposts and Alliance Treasuries (absent in saves made before territory). */
+    territory?: TerritoryState;
+  }
+}
+
+// ---------- helpers ----------
+function trand(s: GameState): number {
+  let t = (s.rngState = (s.rngState + 0x6d2b79f5) >>> 0);
+  t = Math.imul(t ^ (t >>> 15), t | 1);
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+}
+
+const zeroT = (): Treasury => ({ wood: 0, stone: 0, gold: 0 });
+const TK: (keyof Treasury)[] = ['wood', 'stone', 'gold'];
+const dist = (ax: number, ay: number, bx: number, by: number) => Math.hypot(ax - bx, ay - by);
+const countT = (t: Troops | undefined) => (t ? UNIT_IDS.reduce((a, u) => a + (t[u] ?? 0), 0) : 0);
+const defPower = (t: Troops) => UNIT_IDS.reduce((a, u) => a + (t[u] ?? 0) * UNITS[u].defense, 0);
+const atkPower = (t: Troops) => UNIT_IDS.reduce((a, u) => a + (t[u] ?? 0) * UNITS[u].attack, 0);
+
+/** Real milliseconds for a duration expressed in game minutes at Standard speed (scales with game speed). */
+export function gameMinMs(s: GameState, gameMin: number): number {
+  return (gameMin / Math.max(1, s.speed || STANDARD_SPEED)) * MIN;
+}
+
+function uid(s: GameState, p: string): string { return p + (s.nextId++).toString(36); }
+
+function treport(s: GameState, title: string, lines: string[], at: number) {
+  s.reports.push({ id: 'r' + (s.nextId++).toString(36), at, kind: 'info', title, lines });
+  if (s.reports.length > 200) s.reports.splice(0, s.reports.length - 200);
+}
+
+const fmtT = (t: Partial<Treasury>) => TK.filter((k) => (t[k] ?? 0) > 0).map((k) => Math.round(t[k]!) + ' ' + k).join(', ') || 'nothing';
+
+export function radiusOf(st: { kind: StructureKind }): number {
+  return st.kind === 'fortress' ? FORTRESS_RADIUS : WATCHPOST_RADIUS;
+}
+
+/** Completed structures project territory (burning ones still stand). */
+export function projects(st: TerritoryStructure): boolean {
+  return st.status === 'intact' || st.status === 'burning';
+}
+
+export function territoryState(s: GameState): TerritoryState {
+  if (!s.territory || s.territory.version !== 1 || !Array.isArray(s.territory.alliances)) s.territory = { version: 1, alliances: [] };
+  return s.territory;
+}
+
+export function allianceTerritory(s: GameState, key: string | null): AllianceTerritory | undefined {
+  if (!key || !s.territory) return undefined;
+  return s.territory.alliances.find((a) => a.allianceKey === key);
+}
+
+function ensureAllianceTerritory(s: GameState, key: string, now: number): AllianceTerritory {
+  const ts = territoryState(s);
+  let a = ts.alliances.find((x) => x.allianceKey === key);
+  if (!a) { a = { allianceKey: key, treasury: zeroT(), structures: [], incomeAt: now, breaches: [] }; ts.alliances.push(a); }
+  if (!a.treasury) a.treasury = zeroT();
+  if (!Array.isArray(a.structures)) a.structures = [];
+  if (!Array.isArray(a.breaches)) a.breaches = [];
+  return a;
+}
+
+export function allStructures(s: GameState): TerritoryStructure[] {
+  return s.territory ? s.territory.alliances.flatMap((a) => a.structures) : [];
+}
+
+export function structureById(s: GameState, id: string): TerritoryStructure | undefined {
+  return allStructures(s).find((x) => x.id === id);
+}
+
+/** Keys of every alliance that can hold territory: the player's alliance (once founded) and each rival AI alliance. */
+export function territoryAllianceKeys(s: GameState): string[] {
+  const keys: string[] = [];
+  if (s.alliance?.founded) keys.push('player');
+  for (const ai of s.kingdom?.aiAlliances ?? []) keys.push(ai.id);
+  return keys;
+}
+
+export function membersOfKey(s: GameState, key: string): string[] {
+  if (key === 'player') return ['player', ...(s.alliance?.members ?? [])];
+  const ai = s.kingdom?.aiAlliances.find((a) => a.id === key);
+  if (ai) return [...ai.members];
+  return s.towns.some((t) => t.owner === key) ? [key] : [];
+}
+
+function leaderOfKey(s: GameState, key: string): Town | undefined {
+  if (key === 'player') return s.towns.find((t) => t.owner === 'player');
+  const ai = s.kingdom?.aiAlliances.find((a) => a.id === key);
+  const ids = ai ? ai.members : [key];
+  const towns = ids.map((id) => s.towns.find((t) => t.owner === id)).filter((t): t is Town => !!t);
+  towns.sort((a, b) => b.buildings.castle - a.buildings.castle);
+  return towns[0];
+}
+
+function embassyOfKey(s: GameState, key: string): number {
+  let best = 0;
+  for (const id of membersOfKey(s, key)) best = Math.max(best, s.towns.find((t) => t.owner === id)?.buildings.embassy ?? 0);
+  return best;
+}
+
+export function landmarksHeldByKey(s: GameState, key: string): number {
+  return landmarksOf(s).filter((l) => l.owner !== null && allianceKeyOf(s, l.owner) === key).length;
+}
+
+export function gatesHeldByKey(s: GameState, key: string): Gate[] {
+  return gatesOf(s).filter((g) => g.owner !== null && allianceKeyOf(s, g.owner) === key);
+}
+
+/** Watchpost cap: 3 base, +1 at Embassy Lv 5/10/15/20, +1 per 2 members, +1 per landmark held (max +2), capped at 12. */
+export function watchpostCap(s: GameState, key: string): number {
+  const emb = embassyOfKey(s, key);
+  const embBonus = [5, 10, 15, 20].filter((l) => emb >= l).length;
+  const memBonus = Math.floor(membersOfKey(s, key).length / 2);
+  const lmBonus = Math.min(2, landmarksHeldByKey(s, key));
+  return Math.min(WATCHPOST_CAP_MAX, WATCHPOST_CAP_BASE + embBonus + memBonus + lmBonus);
+}
+
+export function isCapExempt(st: TerritoryStructure, now: number): boolean {
+  return st.kind === 'watchpost' && typeof st.footholdUntil === 'number' && st.footholdUntil > now;
+}
+
+/** Watchposts counting against the cap (footholds are exempt for their first 24 real hours). */
+export function watchpostCount(s: GameState, key: string, now: number): number {
+  const a = allianceTerritory(s, key);
+  if (!a) return 0;
+  return a.structures.filter((x) => x.kind === 'watchpost' && !isCapExempt(x, now)).length;
+}
+
+/** Cost of the next Watchpost for an alliance. */
+export function watchpostCost(s: GameState, key: string): Treasury {
+  const a = allianceTerritory(s, key);
+  const n = a ? a.structures.filter((x) => x.kind === 'watchpost').length : 0;
+  const m = Math.pow(WATCHPOST_COST_GROWTH, n);
+  return { wood: Math.round(WATCHPOST_COST_BASE.wood * m), stone: Math.round(WATCHPOST_COST_BASE.stone * m), gold: Math.round(WATCHPOST_COST_BASE.gold * m) };
+}
+
+/** Build duration (real ms) of the next Watchpost. */
+export function watchpostBuildMs(s: GameState, key: string): number {
+  const a = allianceTerritory(s, key);
+  const n = a ? a.structures.filter((x) => x.kind === 'watchpost').length : 0;
+  return gameMinMs(s, Math.min(WATCHPOST_BUILD_CAP_GAME_MIN, WATCHPOST_BUILD_GAME_MIN + WATCHPOST_BUILD_STEP_GAME_MIN * n));
+}
+
+export function fortressRebuildCost(): Treasury {
+  return { wood: WATCHPOST_COST_BASE.wood * BURN_REFUND_SHARE, stone: WATCHPOST_COST_BASE.stone * BURN_REFUND_SHARE, gold: WATCHPOST_COST_BASE.gold * BURN_REFUND_SHARE };
+}
+
+function canPay(t: Treasury, c: Treasury): boolean { return TK.every((k) => t[k] >= c[k]); }
+function payT(t: Treasury, c: Treasury) { for (const k of TK) t[k] -= c[k]; }
+function addTres(t: Treasury, c: Partial<Treasury>, mult = 1) { for (const k of TK) t[k] += (c[k] ?? 0) * mult; }
+
+// ---------- connectivity ----------
+function touchesGate(st: TerritoryStructure, g: Gate): boolean {
+  if (st.linkedGateId === g.id) return true;
+  return dist(st.x, st.y, g.x, g.y) <= radiusOf(st) + TARGET_ATTACH_RANGE;
+}
+
+/** Whether two structures of the same alliance link (circle overlap, or across a gate the alliance holds). */
+export function structuresLink(s: GameState, a: TerritoryStructure, b: TerritoryStructure): boolean {
+  if (a.allianceKey !== b.allianceKey) return false;
+  if (dist(a.x, a.y, b.x, b.y) <= radiusOf(a) + radiusOf(b) - LINK_OVERLAP) return true;
+  // A foothold is linked across its gate to the alliance's structures on the other side of that gate.
+  for (const [fh, other] of [[a, b], [b, a]] as const) {
+    if (!fh.linkedGateId) continue;
+    const g = gatesOf(s).find((x) => x.id === fh.linkedGateId);
+    if (!g || g.owner === null || allianceKeyOf(s, g.owner) !== a.allianceKey) continue;
+    if (other.zone !== fh.zone && (other.zone === g.a || other.zone === g.b)) return true;
+  }
+  for (const g of gatesOf(s)) {
+    if (g.owner === null || allianceKeyOf(s, g.owner) !== a.allianceKey) continue;
+    if (touchesGate(a, g) && touchesGate(b, g)) return true;
+  }
+  return false;
+}
+
+export interface Connectivity { connected: Set<string>; fortress: TerritoryStructure | null }
+
+/** BFS from the alliance's standing Fortress. */
+export function connectivityOf(s: GameState, key: string): Connectivity {
+  const a = allianceTerritory(s, key);
+  const connected = new Set<string>();
+  if (!a) return { connected, fortress: null };
+  const fort = a.structures.find((x) => x.kind === 'fortress') ?? null;
+  if (!fort || !projects(fort)) return { connected, fortress: fort };
+  const live = a.structures.filter(projects);
+  connected.add(fort.id);
+  const queue = [fort];
+  while (queue.length) {
+    const cur = queue.shift()!;
+    for (const o of live) {
+      if (connected.has(o.id)) continue;
+      if (structuresLink(s, cur, o)) { connected.add(o.id); queue.push(o); }
+    }
+  }
+  return { connected, fortress: fort };
+}
+
+export function isConnected(s: GameState, st: TerritoryStructure): boolean {
+  return connectivityOf(s, st.allianceKey).connected.has(st.id);
+}
+
+export function connectedStructures(s: GameState, key: string): TerritoryStructure[] {
+  const a = allianceTerritory(s, key);
+  if (!a) return [];
+  const c = connectivityOf(s, key).connected;
+  return a.structures.filter((x) => c.has(x.id));
+}
+
+/** True if (x, y) lies inside the alliance's connected territory. */
+export function inConnectedTerritory(s: GameState, key: string | null, x: number, y: number): boolean {
+  if (!key) return false;
+  for (const st of connectedStructures(s, key)) if (dist(st.x, st.y, x, y) <= radiusOf(st)) return true;
+  return false;
+}
+
+export function inOwnerTerritory(s: GameState, owner: string, x: number, y: number): boolean {
+  return inConnectedTerritory(s, allianceKeyOf(s, owner), x, y);
+}
+
+/** Distance from the alliance's connected territory edge to a point (negative = inside). Infinity if no connected territory. */
+export function territoryGapTo(s: GameState, key: string, x: number, y: number): number {
+  let best = Infinity;
+  for (const st of connectedStructures(s, key)) best = Math.min(best, dist(st.x, st.y, x, y) - radiusOf(st));
+  return best;
+}
+
+/** An alliance may assault a Gate / Landmark only when its connected territory reaches within 120 px. */
+export function isTerritoryTouchingTarget(s: GameState, key: string | null, x: number, y: number): boolean {
+  if (!key) return false;
+  return territoryGapTo(s, key, x, y) <= TARGET_ATTACH_RANGE;
+}
+
+/**
+ * Territory gate for assaults on gates and landmarks. Only enforced for alliances that have a territory
+ * network (a Fortress record), so a lord without an alliance keeps the original rules.
+ */
+export function territoryAssaultBlock(s: GameState, owner: string, targetId: string): string | null {
+  const g = gatesOf(s).find((x) => x.id === targetId);
+  const lm = g ? undefined : landmarksOf(s).find((x) => x.id === targetId);
+  const t = g ?? lm;
+  if (!t) return null;
+  const key = allianceKeyOf(s, owner);
+  const a = allianceTerritory(s, key);
+  if (!a || !a.structures.some((x) => x.kind === 'fortress')) return null;
+  if (t.owner !== null && allianceKeyOf(s, t.owner) === key) return null;
+  if (isTerritoryTouchingTarget(s, key, t.x, t.y)) return null;
+  const noun = g ? 'gate' : 'landmark';
+  return 'Your alliance\'s connected territory must reach within ' + TARGET_ATTACH_RANGE + ' px of this ' + noun + ' before it can be assaulted. Extend Frontier Watchposts toward it first.';
+}
+
+/** Territory status text for a gate from the player's point of view. */
+export function gateTerritoryStatus(s: GameState, gateId: string): { touching: boolean; label: string | null } {
+  const g = gatesOf(s).find((x) => x.id === gateId);
+  if (!g) return { touching: false, label: null };
+  const key = allianceKeyOf(s, 'player');
+  const a = allianceTerritory(s, key);
+  if (!a || !a.structures.some((x) => x.kind === 'fortress')) return { touching: false, label: null };
+  if (g.owner !== null && allianceKeyOf(s, g.owner) === key) return { touching: true, label: null };
+  const touching = isTerritoryTouchingTarget(s, key!, g.x, g.y);
+  return { touching, label: touching ? 'Gate Connected — Ready to Assault' : 'Extend territory to this gate to assault it' };
+}
+
+// ---------- placement ----------
+export type PlaceCheck = { ok: true } | { ok: false; reason: string };
+
+export function structureTerrainReason(x: number, y: number): string | null {
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return 'Pick a spot on the map.';
+  const e = MAP_EDGE_MARGIN.other;
+  if (x < e || y < e || x > MAP_W - e || y > MAP_H - e) return 'Too close to the edge of the kingdom.';
+  if (maskBlockedAt(x, y) || isWaterAt(x, y) || inStreamWater(x, y) || footprintOnBlocked(x, y, 'other')) return 'Structures must stand on open land, clear of mountains, water and barriers.';
+  return null;
+}
+
+function clearOfCastles(s: GameState, x: number, y: number): boolean {
+  return !s.towns.some((t) => dist(t.x, t.y, x, y) < 170);
+}
+
+function clearOfTargets(s: GameState, x: number, y: number): string | null {
+  for (const g of gatesOf(s)) if (dist(g.x, g.y, x, y) < STRUCTURE_CLEARANCE) return 'Structures must stand at least ' + STRUCTURE_CLEARANCE + ' px from a gate.';
+  for (const l of landmarksOf(s)) if (dist(l.x, l.y, x, y) < STRUCTURE_CLEARANCE) return 'Structures must stand at least ' + STRUCTURE_CLEARANCE + ' px from a landmark.';
+  return null;
+}
+
+function clearOfStructures(s: GameState, x: number, y: number, skipId?: string): boolean {
+  return !allStructures(s).some((o) => o.id !== skipId && dist(o.x, o.y, x, y) < 190);
+}
+
+/** Zones an alliance may build in: zones reachable from its Fortress (or leader) through gates it holds. */
+export function allianceAccessibleZones(s: GameState, key: string): Set<number> {
+  const a = allianceTerritory(s, key);
+  const fort = a?.structures.find((x) => x.kind === 'fortress');
+  const anchor = fort ? fort.zone : (() => { const l = leaderOfKey(s, key); return l ? zoneAt(l.x, l.y) : 0; })();
+  const rep = membersOfKey(s, key)[0] ?? key;
+  const zones = s.kingdom ? reachableZones(s, rep, anchor) : new Set<number>([anchor]);
+  // Territory already established in a zone (e.g. a foothold) keeps that zone accessible.
+  for (const st of a?.structures ?? []) if (projects(st)) zones.add(st.zone);
+  return zones;
+}
+
+/** Would a new Watchpost at (x, y) link into the alliance's connected network? */
+export function wouldConnect(s: GameState, key: string, x: number, y: number): boolean {
+  const conn = connectedStructures(s, key);
+  if (!conn.length) return false;
+  const fake: TerritoryStructure = {
+    id: '__preview', allianceKey: key, kind: 'watchpost', x, y, zone: zoneAt(x, y), status: 'intact', buildStartedAt: 0, buildEndsAt: 0,
+    builders: [], garrison: {}, garrisonBy: [], burnEndsAt: null, burnStartedAt: null, disconnectedAt: null, footholdUntil: null, linkedGateId: null, cost: zeroT(), placedAt: 0,
+  };
+  return conn.some((c) => structuresLink(s, c, fake));
+}
+
+/** Nearest connected structure to (x, y) for drawing the placement connection line. */
+export function nearestConnected(s: GameState, key: string, x: number, y: number): TerritoryStructure | null {
+  let best: TerritoryStructure | null = null, bd = Infinity;
+  for (const c of connectedStructures(s, key)) { const d = dist(c.x, c.y, x, y); if (d < bd) { bd = d; best = c; } }
+  return best;
+}
+
+/** Gates / landmarks a prospective Watchpost at (x, y) would bring within assault range. */
+export function previewReaches(s: GameState, x: number, y: number): { id: string; name: string; kind: 'gate' | 'landmark' }[] {
+  const out: { id: string; name: string; kind: 'gate' | 'landmark' }[] = [];
+  for (const g of gatesOf(s)) if (dist(g.x, g.y, x, y) - WATCHPOST_RADIUS <= TARGET_ATTACH_RANGE) out.push({ id: g.id, name: g.name, kind: 'gate' });
+  for (const l of landmarksOf(s)) if (dist(l.x, l.y, x, y) - WATCHPOST_RADIUS <= TARGET_ATTACH_RANGE) out.push({ id: l.id, name: l.id, kind: 'landmark' });
+  return out;
+}
+
+function actorKey(s: GameState, actor: string): string | null { return allianceKeyOf(s, actor); }
+
+/** Full placement validation for a Watchpost (does not check treasury funds). */
+export function canPlaceWatchpost(s: GameState, actor: string, x: number, y: number, now: number): PlaceCheck {
+  const key = actorKey(s, actor);
+  if (!key || !territoryAllianceKeys(s).includes(key)) return { ok: false, reason: 'Found an alliance to build Frontier Watchposts.' };
+  const a = allianceTerritory(s, key);
+  const fort = a?.structures.find((f) => f.kind === 'fortress');
+  if (!a || !fort) return { ok: false, reason: 'Your alliance needs an Alliance Fortress first.' };
+  if (!projects(fort)) return { ok: false, reason: fort.status === 'ruined' ? 'Your Alliance Fortress has burned down — rebuild it first.' : 'Your Alliance Fortress is still under construction.' };
+  const terr = structureTerrainReason(x, y);
+  if (terr) return { ok: false, reason: terr };
+  const zone = zoneAt(x, y);
+  if (!allianceAccessibleZones(s, key).has(zone)) return { ok: false, reason: zoneLabel(zone) + ' is closed: your alliance must hold the connecting gate.' };
+  const clr = clearOfTargets(s, x, y);
+  if (clr) return { ok: false, reason: clr };
+  if (!clearOfCastles(s, x, y)) return { ok: false, reason: 'Too close to a castle — pick a more open spot.' };
+  if (!clearOfStructures(s, x, y)) return { ok: false, reason: 'Too close to another alliance structure.' };
+  if (watchpostCount(s, key, now) >= watchpostCap(s, key)) return { ok: false, reason: 'Watchpost cap reached (' + watchpostCount(s, key, now) + ' / ' + watchpostCap(s, key) + ').' };
+  if (!wouldConnect(s, key, x, y)) return { ok: false, reason: 'Must overlap your alliance\'s connected territory (or link across a gate you hold).' };
+  return { ok: true };
+}
+
+/** Placement validation for a new Fortress (only when the alliance has none). */
+export function canPlaceFortress(s: GameState, actor: string, x: number, y: number): PlaceCheck {
+  const key = actorKey(s, actor);
+  if (!key || !territoryAllianceKeys(s).includes(key)) return { ok: false, reason: 'Found an alliance to raise an Alliance Fortress.' };
+  const a = allianceTerritory(s, key);
+  if (a?.structures.some((f) => f.kind === 'fortress')) return { ok: false, reason: 'Your alliance already has an Alliance Fortress.' };
+  const terr = structureTerrainReason(x, y);
+  if (terr) return { ok: false, reason: terr };
+  const clr = clearOfTargets(s, x, y);
+  if (clr) return { ok: false, reason: clr };
+  if (!clearOfCastles(s, x, y)) return { ok: false, reason: 'Too close to a castle — pick a more open spot.' };
+  if (!clearOfStructures(s, x, y)) return { ok: false, reason: 'Too close to another alliance structure.' };
+  return { ok: true };
+}
+
+function newStructure(s: GameState, key: string, kind: StructureKind, x: number, y: number, now: number, buildMs: number, cost: Treasury): TerritoryStructure {
+  return {
+    id: uid(s, kind === 'fortress' ? 'af' : 'wp'), allianceKey: key, kind, x: Math.round(x), y: Math.round(y), zone: zoneAt(x, y),
+    status: buildMs > 0 ? 'building' : 'intact', buildStartedAt: now, buildEndsAt: now + buildMs, builders: [], garrison: {}, garrisonBy: [],
+    burnEndsAt: null, burnStartedAt: null, disconnectedAt: null, footholdUntil: null, linkedGateId: null, cost: { ...cost }, placedAt: now,
+  };
+}
+
+/** Place the free Alliance Fortress (60 real min build). */
+export function placeFortress(s: GameState, actor: string, x: number, y: number, now: number): string | null {
+  const chk = canPlaceFortress(s, actor, x, y);
+  if (!chk.ok) return chk.reason;
+  const key = actorKey(s, actor)!;
+  const a = ensureAllianceTerritory(s, key, now);
+  a.structures.push(newStructure(s, key, 'fortress', x, y, now, gameMinMs(s, FORTRESS_BUILD_GAME_MIN), zeroT()));
+  if (key === 'player') treport(s, 'Alliance Fortress construction started', ['Your free Alliance Fortress is rising. It projects territory within ' + FORTRESS_RADIUS + ' px once complete.'], now);
+  return null;
+}
+
+/** Build a Frontier Watchpost paid from the Alliance Treasury. */
+export function placeWatchpost(s: GameState, actor: string, x: number, y: number, now: number): string | null {
+  const chk = canPlaceWatchpost(s, actor, x, y, now);
+  if (!chk.ok) return chk.reason;
+  const key = actorKey(s, actor)!;
+  const a = allianceTerritory(s, key)!;
+  const cost = watchpostCost(s, key);
+  if (!canPay(a.treasury, cost)) return 'The Alliance Treasury needs ' + fmtT(cost) + ' for the next Watchpost.';
+  const ms = watchpostBuildMs(s, key);
+  payT(a.treasury, cost);
+  a.structures.push(newStructure(s, key, 'watchpost', x, y, now, ms, cost));
+  if (key === 'player' && actor === 'player') treport(s, 'Frontier Watchpost construction started', ['Paid ' + fmtT(cost) + ' from the Alliance Treasury.'], now);
+  return null;
+}
+
+/** Allied builder help: each distinct ally cuts 10% off the remaining build time (max 4 allies). */
+export function sendBuilders(s: GameState, actor: string, structureId: string, now: number): string | null {
+  const st = structureById(s, structureId);
+  if (!st) return 'Structure not found.';
+  if (allianceKeyOf(s, actor) !== st.allianceKey) return 'Only members of this alliance can send builders.';
+  if (st.status !== 'building') return 'This structure is not under construction.';
+  if (st.builders.includes(actor)) return 'Your builders are already helping here.';
+  if (st.builders.length >= BUILDER_MAX_ALLIES) return 'Four allied builder groups are already helping (maximum 40%).';
+  st.builders.push(actor);
+  st.buildEndsAt = now + Math.max(0, st.buildEndsAt - now) * (1 - BUILDER_CUT);
+  return null;
+}
+
+// ---------- treasury ----------
+export function donateToTreasury(s: GameState, actor: string, amount: Partial<Treasury>, now: number): string | null {
+  const key = allianceKeyOf(s, actor);
+  if (!key || !territoryAllianceKeys(s).includes(key)) return 'Found an alliance to use the Alliance Treasury.';
+  const t = s.towns.find((x) => x.owner === actor);
+  if (!t) return 'Castle not found.';
+  const give: Treasury = { wood: Math.max(0, Math.floor(amount.wood ?? 0)), stone: Math.max(0, Math.floor(amount.stone ?? 0)), gold: Math.max(0, Math.floor(amount.gold ?? 0)) };
+  if (TK.every((k) => give[k] === 0)) return 'Choose resources to donate.';
+  for (const k of TK) if (t.resources[k] < give[k]) return 'Not enough ' + k + '.';
+  const a = ensureAllianceTerritory(s, key, now);
+  for (const k of TK) t.resources[k] -= give[k];
+  addTres(a.treasury, give);
+  return null;
+}
+
+/** Passive hourly income (per real hour at Standard speed) from connected structures and held gates. */
+export function treasuryIncomePerHour(s: GameState, key: string): Treasury {
+  const out = zeroT();
+  const conn = connectedStructures(s, key);
+  for (const st of conn) addTres(out, st.kind === 'fortress' ? INCOME_FORTRESS : INCOME_WATCHPOST);
+  if (conn.length) addTres(out, INCOME_GATE, gatesHeldByKey(s, key).length);
+  return out;
+}
+
+function accrueIncome(s: GameState, a: AllianceTerritory, now: number) {
+  if (typeof a.incomeAt !== 'number') { a.incomeAt = now; return; }
+  const dt = now - a.incomeAt;
+  if (dt <= 0) return;
+  a.incomeAt = now;
+  const hours = (dt / HOUR) * (Math.max(1, s.speed || STANDARD_SPEED) / STANDARD_SPEED);
+  addTres(a.treasury, treasuryIncomePerHour(s, a.allianceKey), hours);
+}
+
+// ---------- garrisons, burning, extinguish ----------
+export function structureDefenders(st: TerritoryStructure): { troops: Troops; watch: boolean } {
+  if (countT(st.garrison) > 0) return { troops: st.garrison, watch: false };
+  return { troops: { ...STRUCTURE_WATCH }, watch: true };
+}
+
+function returnGarrison(s: GameState, st: TerritoryStructure, share: number, now: number) {
+  for (const g of st.garrisonBy ?? []) {
+    const home = s.towns.find((t) => t.owner === g.owner);
+    if (!home) continue;
+    const back: Troops = {};
+    for (const u of UNIT_IDS) { const n = Math.floor((g.troops[u] ?? 0) * share); if (n > 0) back[u] = n; }
+    if (!countT(back)) continue;
+    s.marches.push({
+      id: uid(s, 'x'), owner: g.owner, kind: 'reinforce', phase: 'returning', fromTownId: home.id, targetId: home.id, targetType: 'town',
+      sx: st.x, sy: st.y, tx: home.x, ty: home.y, departAt: now, arriveAt: now + 2 * MIN, troops: back, heroId: null,
+      cargo: { food: 0, wood: 0, stone: 0, gold: 0 }, gatherStartAt: null, gatherDoneAt: null, label: 'Garrison returning',
+    });
+  }
+  st.garrisonBy = [];
+  st.garrison = {};
+}
+
+function startBurning(s: GameState, st: TerritoryStructure, attacker: string, now: number) {
+  st.status = 'burning';
+  st.burnStartedAt = now;
+  st.burnEndsAt = now + gameMinMs(s, st.kind === 'fortress' ? BURN_FORTRESS_GAME_MIN : BURN_WATCHPOST_GAME_MIN);
+  returnGarrison(s, st, 0.5, now);
+  const mine = st.allianceKey === 'player';
+  const byMine = allianceKeyOf(s, attacker) === 'player';
+  if (mine || byMine) {
+    const name = st.kind === 'fortress' ? 'Alliance Fortress' : 'Frontier Watchpost';
+    treport(s, name + ' is burning!', [mine
+      ? 'An enemy broke the garrison. Reinforce it before the fire consumes it to extinguish the flames.'
+      : 'The garrison was defeated and the ' + name.toLowerCase() + ' of ' + allianceNameOf(s, st.allianceKey) + ' is burning.'], now);
+  }
+}
+
+export interface StructureAttackResult { win: boolean; burning: boolean; atkLoss: Troops; defLoss: Troops }
+
+/** Resolve an attack on a Fortress / Watchpost. Defeating the garrison sets it Burning. Mutates the attacking troops. */
+export function resolveStructureAttack(s: GameState, attacker: string, structureId: string, troops: Troops, now: number): StructureAttackResult | null {
+  const st = structureById(s, structureId);
+  if (!st || !projects(st)) return null;
+  if (allianceKeyOf(s, attacker) === st.allianceKey) return null;
+  const def = structureDefenders(st);
+  const ap = atkPower(troops) * (0.92 + trand(s) * 0.16);
+  const dp = Math.max(1, defPower(def.troops)) * (0.92 + trand(s) * 0.16);
+  const win = ap > dp;
+  const ratio = ap / Math.max(1, dp);
+  const atkFrac = win ? Math.max(0.03, Math.min(0.6, 0.35 / Math.max(0.2, ratio))) : Math.max(0.45, Math.min(0.9, 0.45 + 0.2 / Math.max(0.2, ratio)));
+  const defFrac = win ? Math.max(0.3, Math.min(1, 0.5 * ratio)) : Math.max(0.05, Math.min(0.5, 0.3 * ratio));
+  const atkLoss: Troops = {}, defLoss: Troops = {};
+  for (const u of UNIT_IDS) {
+    if (troops[u]) { const l = Math.min(troops[u]!, Math.round(troops[u]! * atkFrac)); if (l > 0) { atkLoss[u] = l; troops[u] = troops[u]! - l; if (!troops[u]) delete troops[u]; } }
+    if (def.troops[u]) { const l = Math.min(def.troops[u]!, Math.round(def.troops[u]! * defFrac)); if (l > 0) defLoss[u] = l; }
+  }
+  if (!def.watch) {
+    for (const u of UNIT_IDS) if (defLoss[u]) {
+      const before = st.garrison[u] ?? 0;
+      st.garrison[u] = Math.max(0, before - defLoss[u]!);
+      for (const g of st.garrisonBy) if (before > 0 && g.troops[u]) g.troops[u] = Math.max(0, g.troops[u]! - Math.round(defLoss[u]! * ((g.troops[u] ?? 0) / before)));
+    }
+  }
+  let burning = st.status === 'burning';
+  if (win && st.status === 'intact') { startBurning(s, st, attacker, now); burning = true; }
+  const home = s.towns.find((t) => t.owner === attacker);
+  if (home) for (const u of UNIT_IDS) if (atkLoss[u]) home.wounded[u] = (home.wounded[u] ?? 0) + Math.round(atkLoss[u]! * 0.5);
+  if (attacker === 'player' || st.allianceKey === 'player') {
+    const name = st.kind === 'fortress' ? 'Alliance Fortress' : 'Frontier Watchpost';
+    s.reports.push({
+      id: 'r' + (s.nextId++).toString(36), at: now, kind: 'battle', title: 'Battle at ' + allianceNameOf(s, st.allianceKey) + ' ' + name,
+      lines: ['Attack power ' + Math.round(ap) + ' vs defense ' + Math.round(dp) + (def.watch ? ' (small local watch)' : '') + '.', win ? (burning ? 'The garrison was defeated — the structure is burning.' : 'The attackers won.') : 'The garrison held.'],
+      win: attacker === 'player' ? win : !win,
+    });
+  }
+  return { win, burning, atkLoss, defLoss };
+}
+
+/** Station troops from a member's march into a structure's garrison; reinforcing a burning structure extinguishes it. */
+export function reinforceStructure(s: GameState, owner: string, structureId: string, troops: Troops, now: number): string | null {
+  const st = structureById(s, structureId);
+  if (!st) return 'Structure not found.';
+  if (allianceKeyOf(s, owner) !== st.allianceKey) return 'You can only reinforce your own alliance\'s structures.';
+  if (st.status === 'ruined') return 'This Fortress has burned down — rebuild it first.';
+  if (!countT(troops)) return 'Choose at least one troop.';
+  for (const u of UNIT_IDS) if (troops[u]) st.garrison[u] = (st.garrison[u] ?? 0) + troops[u]!;
+  const by = st.garrisonBy.find((g) => g.owner === owner);
+  if (by) { for (const u of UNIT_IDS) if (troops[u]) by.troops[u] = (by.troops[u] ?? 0) + troops[u]!; } else st.garrisonBy.push({ owner, troops: { ...troops } });
+  if (st.status === 'burning') extinguish(s, st, now);
+  return null;
+}
+
+function extinguish(s: GameState, st: TerritoryStructure, now: number) {
+  st.status = 'intact';
+  st.burnEndsAt = null;
+  st.burnStartedAt = null;
+  if (st.allianceKey === 'player') treport(s, (st.kind === 'fortress' ? 'Alliance Fortress' : 'Frontier Watchpost') + ' extinguished', ['Allied reinforcements put out the fire.'], now);
+}
+
+/** Player/ally action: extinguish a burning structure (sends no troops itself if already reinforced; requires a garrison present). */
+export function extinguishStructure(s: GameState, actor: string, structureId: string, now: number): string | null {
+  const st = structureById(s, structureId);
+  if (!st) return 'Structure not found.';
+  if (allianceKeyOf(s, actor) !== st.allianceKey) return 'Only members of this alliance can extinguish it.';
+  if (st.status !== 'burning') return 'This structure is not burning.';
+  if (countT(st.garrison) === 0) return 'Send reinforcements to the structure to put out the fire.';
+  extinguish(s, st, now);
+  return null;
+}
+
+/** Recall the actor's stationed troops from a structure. */
+export function recallStructureGarrison(s: GameState, actor: string, structureId: string, now: number): string | null {
+  const st = structureById(s, structureId);
+  if (!st) return 'Structure not found.';
+  const mine = st.garrisonBy.find((g) => g.owner === actor);
+  if (!mine || !countT(mine.troops)) return 'You have no troops stationed here.';
+  const home = s.towns.find((t) => t.owner === actor);
+  if (!home) return 'Castle not found.';
+  for (const u of UNIT_IDS) if (mine.troops[u]) { st.garrison[u] = Math.max(0, (st.garrison[u] ?? 0) - mine.troops[u]!); if (!st.garrison[u]) delete st.garrison[u]; }
+  st.garrisonBy = st.garrisonBy.filter((g) => g !== mine);
+  s.marches.push({
+    id: uid(s, 'x'), owner: actor, kind: 'reinforce', phase: 'returning', fromTownId: home.id, targetId: home.id, targetType: 'town',
+    sx: st.x, sy: st.y, tx: home.x, ty: home.y, departAt: now, arriveAt: now + 2 * MIN, troops: { ...mine.troops }, heroId: null,
+    cargo: { food: 0, wood: 0, stone: 0, gold: 0 }, gatherStartAt: null, gatherDoneAt: null, label: 'Garrison returning',
+  });
+  return null;
+}
+
+/** Demolish one of your alliance's Watchposts (no refund). */
+export function demolishStructure(s: GameState, actor: string, structureId: string, now: number): string | null {
+  const st = structureById(s, structureId);
+  if (!st) return 'Structure not found.';
+  if (allianceKeyOf(s, actor) !== st.allianceKey) return 'Only members of this alliance can demolish it.';
+  if (st.kind === 'fortress') return 'The Alliance Fortress cannot be demolished.';
+  const a = allianceTerritory(s, st.allianceKey)!;
+  returnGarrison(s, st, 1, now);
+  a.structures = a.structures.filter((x) => x.id !== st.id);
+  refreshConnectivity(s, a, now);
+  return null;
+}
+
+/** Rebuild a burned-down Fortress in place (costs 50% of the 1st Watchpost, 60 real min build). */
+export function rebuildFortress(s: GameState, actor: string, now: number): string | null {
+  const key = allianceKeyOf(s, actor);
+  const a = allianceTerritory(s, key);
+  const fort = a?.structures.find((x) => x.kind === 'fortress');
+  if (!a || !fort) return 'Your alliance has no Alliance Fortress.';
+  if (fort.status !== 'ruined') return 'The Alliance Fortress does not need rebuilding.';
+  const cost = fortressRebuildCost();
+  if (!canPay(a.treasury, cost)) return 'The Alliance Treasury needs ' + fmtT(cost) + ' to rebuild the Fortress.';
+  payT(a.treasury, cost);
+  fort.status = 'building';
+  fort.buildStartedAt = now;
+  fort.buildEndsAt = now + gameMinMs(s, FORTRESS_BUILD_GAME_MIN);
+  fort.builders = [];
+  return null;
+}
+
+/** Repair = rebuild alias used by the UI. */
+export const repairFortress = rebuildFortress;
+
+function removeStructure(s: GameState, a: AllianceTerritory, st: TerritoryStructure, now: number) {
+  returnGarrison(s, st, 0.5, now);
+  a.structures = a.structures.filter((x) => x.id !== st.id);
+}
+
+function refreshConnectivity(s: GameState, a: AllianceTerritory, now: number) {
+  const c = connectivityOf(s, a.allianceKey).connected;
+  for (const st of a.structures) {
+    if (!projects(st)) { if (st.status === 'building') st.disconnectedAt = null; continue; }
+    if (c.has(st.id)) st.disconnectedAt = null;
+    else if (st.disconnectedAt === null || typeof st.disconnectedAt !== 'number') st.disconnectedAt = now;
+  }
+}
+
+// ---------- footholds ----------
+function spotOpen(s: GameState, x: number, y: number, zone: number): boolean {
+  if (zoneAt(x, y) !== zone) return false;
+  if (structureTerrainReason(x, y)) return false;
+  if (!clearOfCastles(s, x, y) || !clearOfStructures(s, x, y)) return false;
+  return true;
+}
+
+/** Open land ~250 px on the far side of a gate (the side away from the alliance's connected territory / Fortress). */
+export function footholdSpot(s: GameState, key: string, g: Gate): Point | null {
+  const conn = connectedStructures(s, key);
+  const a = allianceTerritory(s, key);
+  const fort = a?.structures.find((x) => x.kind === 'fortress');
+  const sideGap = (z: number) => {
+    const c = zoneCenter(z);
+    let best = Infinity;
+    for (const st of conn) if (st.zone === z) best = Math.min(best, dist(st.x, st.y, g.x, g.y));
+    if (!isFinite(best) && fort) best = dist(fort.x, fort.y, g.x, g.y) + (fort.zone === z ? 0 : 5000);
+    return isFinite(best) ? best : dist(c.x, c.y, g.x, g.y);
+  };
+  const far = sideGap(g.a) <= sideGap(g.b) ? g.b : g.a;
+  const c = zoneCenter(far);
+  let dx = c.x - g.x, dy = c.y - g.y;
+  const len = Math.hypot(dx, dy) || 1;
+  dx /= len; dy /= len;
+  for (const d of [FOOTHOLD_DISTANCE, 300, 340, 380, 220]) {
+    for (const rot of [0, 0.35, -0.35, 0.7, -0.7, 1.05, -1.05]) {
+      const rx = dx * Math.cos(rot) - dy * Math.sin(rot), ry = dx * Math.sin(rot) + dy * Math.cos(rot);
+      const px = Math.round(g.x + rx * d), py = Math.round(g.y + ry * d);
+      if (spotOpen(s, px, py, far)) return { x: px, y: py };
+    }
+  }
+  const near = openSpotNear(s, g.x + dx * FOOTHOLD_DISTANCE, g.y + dy * FOOTHOLD_DISTANCE, 'other', far);
+  return zoneAt(near.x, near.y) === far && !structureTerrainReason(near.x, near.y) ? near : null;
+}
+
+/** Spawn the free foothold Watchpost after a gate capture and open the 30-minute free relocation window. */
+export function onGateCaptured(s: GameState, g: Gate, now: number): TerritoryStructure | null {
+  if (g.owner === null) return null;
+  const key = allianceKeyOf(s, g.owner);
+  if (!key || !territoryAllianceKeys(s).includes(key)) return null;
+  const a = ensureAllianceTerritory(s, key, now);
+  if (!a.structures.some((x) => x.kind === 'fortress')) return null;
+  const existing = a.structures.find((x) => x.linkedGateId === g.id);
+  const spot = existing ? null : footholdSpot(s, key, g);
+  let fh: TerritoryStructure | null = existing ?? null;
+  if (!fh && spot) {
+    fh = newStructure(s, key, 'watchpost', spot.x, spot.y, now, 0, zeroT());
+    fh.linkedGateId = g.id;
+    fh.footholdUntil = now + gameMinMs(s, FOOTHOLD_EXEMPT_GAME_MIN);
+    a.structures.push(fh);
+  }
+  const farZone = fh ? fh.zone : (g.a === (a.structures.find((x) => x.kind === 'fortress')?.zone) ? g.b : g.a);
+  a.breaches = a.breaches.filter((b) => b.gateId !== g.id);
+  a.breaches.push({ gateId: g.id, at: now, until: now + gameMinMs(s, GATE_BREACH_FREE_GAME_MIN), footholdId: fh?.id ?? null, zone: farZone });
+  refreshConnectivity(s, a, now);
+  if (key === 'player') treport(s, 'Foothold established beyond ' + g.name, [fh ? 'A free foothold Watchpost now stands on the far side of the gate.' : 'The gate is open to your alliance.', 'For 30 real minutes, relocating into the new foothold territory is free with no cooldown.'], now);
+  return fh;
+}
+
+function detectGateCaptures(s: GameState, now: number) {
+  const gates = gatesOf(s);
+  if (!gates.length || !s.territory) return;
+  for (const a of s.territory.alliances) {
+    if (!a.gateHolders) {
+      a.gateHolders = {};
+      for (const g of gates) a.gateHolders[g.id] = g.owner === null ? null : allianceKeyOf(s, g.owner);
+    }
+  }
+  for (const g of gates) {
+    const holder = g.owner === null ? null : allianceKeyOf(s, g.owner);
+    let captured = false;
+    for (const a of s.territory.alliances) {
+      const prev = a.gateHolders![g.id] ?? null;
+      if (holder && holder === a.allianceKey && prev !== holder) captured = true;
+      a.gateHolders![g.id] = holder;
+    }
+    if (captured) onGateCaptured(s, g, now);
+  }
+}
+
+/** Active free-relocation breach for an owner into (x, y), if any. */
+export function freeBreachAt(s: GameState, owner: string, x: number, y: number, now: number): GateBreach | null {
+  const key = allianceKeyOf(s, owner);
+  const a = allianceTerritory(s, key);
+  if (!a || !key) return null;
+  for (const b of a.breaches) {
+    if (b.until <= now) continue;
+    const fh = b.footholdId ? a.structures.find((x2) => x2.id === b.footholdId) : undefined;
+    if (fh && dist(fh.x, fh.y, x, y) <= radiusOf(fh) && inConnectedTerritory(s, key, x, y)) return b;
+    if (!fh && zoneAt(x, y) === b.zone && inConnectedTerritory(s, key, x, y)) return b;
+  }
+  return null;
+}
+
+export function activeBreaches(s: GameState, key: string, now: number): GateBreach[] {
+  return (allianceTerritory(s, key)?.breaches ?? []).filter((b) => b.until > now);
+}
+
+// ---------- bonuses ----------
+export function territoryGatherMult(s: GameState, owner: string, node: { x?: number; y?: number }): number {
+  if (typeof node.x !== 'number' || typeof node.y !== 'number') return 1;
+  return inOwnerTerritory(s, owner, node.x, node.y) ? 1 + TERRITORY_GATHER_BONUS : 1;
+}
+
+export function territoryMarchMult(s: GameState, owner: string, sx: number, sy: number, tx: number, ty: number): number {
+  const key = allianceKeyOf(s, owner);
+  if (!key || !allianceTerritory(s, key)) return 1;
+  return inConnectedTerritory(s, key, sx, sy) || inConnectedTerritory(s, key, tx, ty) ? 1 + TERRITORY_MARCH_BONUS : 1;
+}
+
+export function territoryDefenseBonus(s: GameState, town: { owner: string; x: number; y: number }): number {
+  return inOwnerTerritory(s, town.owner, town.x, town.y) ? TERRITORY_DEFENSE_BONUS : 0;
+}
+
+// ---------- processing ----------
+function completeBuilds(s: GameState, a: AllianceTerritory, now: number) {
+  for (const st of a.structures) {
+    if (st.status === 'building' && st.buildEndsAt <= now) {
+      st.status = 'intact';
+      if (a.allianceKey === 'player') treport(s, (st.kind === 'fortress' ? 'Alliance Fortress' : 'Frontier Watchpost') + ' completed', ['It now projects alliance territory' + (st.kind === 'fortress' ? ' within ' + FORTRESS_RADIUS + ' px.' : ' within ' + WATCHPOST_RADIUS + ' px.')], now);
+    }
+  }
+}
+
+function processBurns(s: GameState, a: AllianceTerritory, now: number) {
+  for (const st of [...a.structures]) {
+    if (st.status !== 'burning' || st.burnEndsAt === null || st.burnEndsAt > now) continue;
+    if (st.kind === 'watchpost') {
+      const refund = { wood: Math.round(st.cost.wood * BURN_REFUND_SHARE), stone: Math.round(st.cost.stone * BURN_REFUND_SHARE), gold: Math.round(st.cost.gold * BURN_REFUND_SHARE) };
+      addTres(a.treasury, refund);
+      removeStructure(s, a, st, now);
+      if (a.allianceKey === 'player') treport(s, 'Frontier Watchpost burned down', ['50% of its cost (' + fmtT(refund) + ') was refunded to the Alliance Treasury.'], now);
+    } else {
+      st.status = 'ruined';
+      st.burnEndsAt = null;
+      returnGarrison(s, st, 0.5, now);
+      if (a.allianceKey === 'player') treport(s, 'Alliance Fortress burned down', ['Your whole territory network is disconnected until the Fortress is rebuilt.'], now);
+    }
+  }
+}
+
+function processCrumble(s: GameState, a: AllianceTerritory, now: number) {
+  const limit = gameMinMs(s, DISCONNECT_CRUMBLE_GAME_MIN);
+  for (const st of [...a.structures]) {
+    if (st.kind !== 'watchpost' || typeof st.disconnectedAt !== 'number' || st.disconnectedAt === null) continue;
+    if (now - st.disconnectedAt >= limit) {
+      removeStructure(s, a, st, now);
+      if (a.allianceKey === 'player') treport(s, 'Disconnected Watchpost crumbled', ['A Frontier Watchpost cut off from your Alliance Fortress crumbled after 60 real minutes.'], now);
+    }
+  }
+}
+
+/** Advance territory timers: income, construction, burning, footholds, gate captures, crumbling and alliance AI. */
+export function processTerritory(s: GameState, now: number) {
+  if (!s.kingdom) return;
+  bootstrapTerritory(s, now);
+  const ts = s.territory;
+  if (!ts) return;
+  detectGateCaptures(s, now);
+  for (const a of ts.alliances) {
+    accrueIncome(s, a, now);
+    completeBuilds(s, a, now);
+    processBurns(s, a, now);
+    a.breaches = a.breaches.filter((b) => b.until > now);
+    refreshConnectivity(s, a, now);
+    processCrumble(s, a, now);
+    refreshConnectivity(s, a, now);
+  }
+}
+
+/**
+ * Alliance territory decisions for one bot, called only from that bot's own turn (awake bots only),
+ * so sleeping bots never act. Allied members of the player's alliance only defend / donate.
+ */
+export function botConsiderTerritory(s: GameState, botId: string, now: number) {
+  if (!s.territory) return;
+  const key = allianceKeyOf(s, botId);
+  if (!key) return;
+  const a = allianceTerritory(s, key);
+  if (!a) return;
+  if (typeof a.aiNextAt === 'number' && a.aiNextAt > now) return;
+  a.aiNextAt = now + (4 + Math.floor(trand(s) * 4)) * MIN;
+  aiDonate(s, key, now);
+  if (aiDefend(s, key, now)) return;
+  if (key !== 'player') aiExpand(s, key, now);
+  else {
+    const fort = a.structures.find((x) => x.kind === 'fortress');
+    if (fort?.status === 'ruined') rebuildFortress(s, botId, now);
+  }
+}
+
+export function territoryNextEvent(s: GameState, t: number, limit: number): number {
+  let best = limit;
+  for (const a of s.territory?.alliances ?? []) {
+    for (const st of a.structures) {
+      if (st.status === 'building' && st.buildEndsAt > t && st.buildEndsAt < best) best = st.buildEndsAt;
+      if (st.status === 'burning' && st.burnEndsAt !== null && st.burnEndsAt > t && st.burnEndsAt < best) best = st.burnEndsAt;
+    }
+  }
+  return best;
+}
+
+// ---------- bootstrap ----------
+function findFortressSpot(s: GameState, key: string): Point | null {
+  const leader = leaderOfKey(s, key);
+  if (!leader) return null;
+  const zone = zoneAt(leader.x, leader.y);
+  for (const r of [380, 460, 540, 320, 620, 700]) {
+    for (let i = 0; i < 16; i++) {
+      const ang = (i / 16) * Math.PI * 2;
+      const x = Math.round(leader.x + Math.cos(ang) * r), y = Math.round(leader.y + Math.sin(ang) * r);
+      if (!spotOpen(s, x, y, zone) || clearOfTargets(s, x, y)) continue;
+      return { x, y };
+    }
+  }
+  const p = openSpotNear(s, leader.x + 400, leader.y, 'other', zone);
+  return structureTerrainReason(p.x, p.y) ? null : p;
+}
+
+function nearestGateFor(s: GameState, key: string, from: Point): Gate | null {
+  const zones = allianceAccessibleZones(s, key);
+  let best: Gate | null = null, bd = Infinity;
+  for (const g of gatesOf(s)) {
+    if (!zones.has(g.a) && !zones.has(g.b)) continue;
+    const held = g.owner !== null && allianceKeyOf(s, g.owner) === key;
+    const d = dist(from.x, from.y, g.x, g.y) + (held ? 100000 : 0);
+    if (d < bd) { bd = d; best = g; }
+  }
+  return best;
+}
+
+/** Seed a free intact Fortress near the leader plus one linked Watchpost aimed at the nearest gate. */
+export function seedAllianceTerritory(s: GameState, key: string, now: number): boolean {
+  const a = ensureAllianceTerritory(s, key, now);
+  if (a.structures.some((x) => x.kind === 'fortress')) return false;
+  const spot = findFortressSpot(s, key);
+  if (!spot) return false;
+  const fort = newStructure(s, key, 'fortress', spot.x, spot.y, now, 0, zeroT());
+  a.structures.push(fort);
+  const gate = nearestGateFor(s, key, fort);
+  if (gate) {
+    const dx = gate.x - fort.x, dy = gate.y - fort.y;
+    const len = Math.hypot(dx, dy) || 1;
+    for (const d of [700, 640, 760, 560, 820, 480]) {
+      let placed = false;
+      for (const rot of [0, 0.3, -0.3, 0.6, -0.6, 0.9, -0.9, 1.3, -1.3]) {
+        const rx = (dx / len) * Math.cos(rot) - (dy / len) * Math.sin(rot), ry = (dx / len) * Math.sin(rot) + (dy / len) * Math.cos(rot);
+        const x = Math.round(fort.x + rx * d), y = Math.round(fort.y + ry * d);
+        if (!spotOpen(s, x, y, fort.zone) || clearOfTargets(s, x, y)) continue;
+        if (!wouldConnect(s, key, x, y)) continue;
+        a.structures.push(newStructure(s, key, 'watchpost', x, y, now, 0, { ...WATCHPOST_COST_BASE }));
+        placed = true;
+        break;
+      }
+      if (placed) break;
+    }
+  }
+  a.gateHolders = {};
+  for (const g of gatesOf(s)) a.gateHolders[g.id] = g.owner === null ? null : allianceKeyOf(s, g.owner);
+  refreshConnectivity(s, a, now);
+  return true;
+}
+
+/** Create territory records for active alliances that lack them (older saves, newly founded alliances). Never moves castles. */
+export function bootstrapTerritory(s: GameState, now: number): number {
+  if (!s.kingdom) return 0;
+  territoryState(s);
+  let n = 0;
+  for (const key of territoryAllianceKeys(s)) {
+    const a = allianceTerritory(s, key);
+    if (a && a.structures.some((x) => x.kind === 'fortress')) continue;
+    // A player alliance that simply has not placed its free Fortress yet is left alone once it has a record.
+    if (a && key === 'player' && a.structures.length === 0 && (a as AllianceTerritory & { declinedSeed?: boolean }).declinedSeed) continue;
+    if (seedAllianceTerritory(s, key, now)) n++;
+  }
+  return n;
+}
+
+// ---------- alliance AI (rival alliances and allied members) ----------
+function aiDonate(s: GameState, key: string, now: number) {
+  const a = allianceTerritory(s, key);
+  if (!a) return;
+  for (const id of membersOfKey(s, key)) {
+    if (id === 'player') continue;
+    const t = s.towns.find((x) => x.owner === id);
+    if (!t) continue;
+    const give: Treasury = { wood: 0, stone: 0, gold: 0 };
+    for (const k of TK) { const spare = t.resources[k] - 4000; if (spare > 1500) give[k] = Math.floor(spare * 0.15); }
+    if (TK.some((k) => give[k] > 0)) donateToTreasury(s, id, give, now);
+  }
+}
+
+function aiDefend(s: GameState, key: string, now: number): boolean {
+  const a = allianceTerritory(s, key);
+  if (!a) return false;
+  let acted = false;
+  for (const st of a.structures) {
+    if (st.status !== 'burning' && !(projects(st) && countT(st.garrison) < 20)) continue;
+    if (st.status !== 'burning' && trand(s) > 0.25) continue;
+    for (const id of membersOfKey(s, key)) {
+      if (id === 'player') continue;
+      const t = s.towns.find((x) => x.owner === id);
+      if (!t || countT(t.troops) < 60) continue;
+      if (s.marches.some((m) => m.owner === id && m.targetId === st.id)) continue;
+      const send: Troops = {};
+      for (const u of UNIT_IDS) { const n = Math.floor((t.troops[u] ?? 0) * 0.3); if (n > 0) send[u] = n; }
+      if (countT(send) < 10) continue;
+      for (const u of UNIT_IDS) if (send[u]) t.troops[u] = (t.troops[u] ?? 0) - send[u]!;
+      s.marches.push({
+        id: uid(s, 'x'), owner: id, kind: 'reinforce', phase: 'outbound', fromTownId: t.id, targetId: st.id, targetType: 'territory',
+        sx: t.x, sy: t.y, tx: st.x, ty: st.y, departAt: now, arriveAt: now + Math.max(20_000, (dist(t.x, t.y, st.x, st.y) / 90) * MIN / Math.max(1, s.speed / STANDARD_SPEED)),
+        troops: send, heroId: null, cargo: { food: 0, wood: 0, stone: 0, gold: 0 }, gatherStartAt: null, gatherDoneAt: null, label: 'Reinforcing',
+      });
+      acted = true;
+      break;
+    }
+    if (acted) break;
+  }
+  return acted;
+}
+
+/** Candidate Watchpost spots that extend the network toward (tx, ty). */
+function expansionCandidates(s: GameState, key: string, tx: number, ty: number): Point[] {
+  const conn = connectedStructures(s, key);
+  const out: { p: Point; score: number }[] = [];
+  const step = radiusOf({ kind: 'watchpost' }) + WATCHPOST_RADIUS - LINK_OVERLAP - 40;
+  for (const c of conn) {
+    const base = Math.atan2(ty - c.y, tx - c.x);
+    for (const d of [step, step - 120, step - 240]) {
+      for (const rot of [0, 0.25, -0.25, 0.5, -0.5, 0.8, -0.8, 1.1, -1.1]) {
+        const x = Math.round(c.x + Math.cos(base + rot) * d), y = Math.round(c.y + Math.sin(base + rot) * d);
+        out.push({ p: { x, y }, score: dist(x, y, tx, ty) });
+      }
+    }
+  }
+  out.sort((p, q) => p.score - q.score);
+  return out.map((o) => o.p);
+}
+
+function aiExpand(s: GameState, key: string, now: number): boolean {
+  const a = allianceTerritory(s, key);
+  if (!a) return false;
+  const fort = a.structures.find((x) => x.kind === 'fortress');
+  if (!fort) return false;
+  if (fort.status === 'ruined') { rebuildFortress(s, membersOfKey(s, key).find((m) => m !== 'player') ?? key, now); return true; }
+  if (a.structures.some((x) => x.status === 'building')) return false;
+  // Rebuild severed links first: aim a new post between the Fortress network and a disconnected post.
+  const conn = connectivityOf(s, key).connected;
+  const cut = a.structures.find((x) => projects(x) && !conn.has(x.id));
+  const zones = allianceAccessibleZones(s, key);
+  let target: Point | null = cut ? { x: cut.x, y: cut.y } : null;
+  if (!target) {
+    // Prefer unheld gates bordering accessible zones, then unheld landmarks in accessible zones.
+    let bd = Infinity;
+    for (const g of gatesOf(s)) {
+      if (g.owner !== null && allianceKeyOf(s, g.owner) === key) continue;
+      if (!zones.has(g.a) && !zones.has(g.b)) continue;
+      if (isTerritoryTouchingTarget(s, key, g.x, g.y)) continue;
+      const d = territoryGapTo(s, key, g.x, g.y);
+      if (d < bd) { bd = d; target = { x: g.x, y: g.y }; }
+    }
+    if (!target) {
+      for (const l of landmarksOf(s)) {
+        if (l.owner !== null && allianceKeyOf(s, l.owner) === key) continue;
+        if (!zones.has(zoneAt(l.x, l.y)) || isTerritoryTouchingTarget(s, key, l.x, l.y)) continue;
+        const d = territoryGapTo(s, key, l.x, l.y);
+        if (d < bd) { bd = d; target = { x: l.x, y: l.y }; }
+      }
+    }
+  }
+  if (!target) return false;
+  if (watchpostCount(s, key, now) >= watchpostCap(s, key)) return false;
+  const cost = watchpostCost(s, key);
+  if (!canPay(a.treasury, cost)) return false;
+  const actor = membersOfKey(s, key).find((m) => m !== 'player') ?? (key === 'player' ? 'player' : key);
+  if (key === 'player') return false; // the player's alliance expands only by player decision
+  for (const p of expansionCandidates(s, key, target.x, target.y)) {
+    if (!canPlaceWatchpost(s, actor, p.x, p.y, now).ok) continue;
+    return placeWatchpost(s, actor, p.x, p.y, now) === null;
+  }
+  return false;
+}
+
+/** Rival attack on an enemy structure: used by tests and future rally hooks. */
+export function territorySummaryFor(s: GameState, key: string, now: number) {
+  const a = allianceTerritory(s, key);
+  const conn = a ? connectivityOf(s, key).connected : new Set<string>();
+  return {
+    treasury: a ? { ...a.treasury } : zeroT(),
+    income: treasuryIncomePerHour(s, key),
+    cap: watchpostCap(s, key),
+    count: watchpostCount(s, key, now),
+    structures: (a?.structures ?? []).map((st) => ({
+      id: st.id, kind: st.kind, x: st.x, y: st.y, status: st.status, connected: conn.has(st.id),
+      buildEndsAt: st.buildEndsAt, burnEndsAt: st.burnEndsAt, disconnectedAt: st.disconnectedAt, foothold: isCapExempt(st, now),
+      garrison: countT(st.garrison),
+    })),
+  };
+}

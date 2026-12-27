@@ -11,6 +11,11 @@ import {
   zoneAt, zoneLabel, zoneById, reachableZones, crossZoneBlock, gatesOf, towersOf, openSpotNear, zoneBounds,
 } from './kingdom';
 import { landmarksOf } from './landmarks';
+import {
+  activeBreaches, allianceTerritory, inConnectedTerritory, freeBreachAt, connectedStructures, radiusOf,
+  TERRITORY_RELOCATE_COOLDOWN_GAME_MIN,
+} from './territory';
+import { allianceKeyOf } from './kingdom';
 
 const MIN = 60_000;
 /** Relocation cooldown in game minutes (4 game hours = 12 real minutes at Standard speed). */
@@ -39,6 +44,36 @@ function fmtLeft(ms: number): string {
 export function relocationBlockReason(s: GameState, owner: string, now: number): string | null {
   const t = s.towns.find((x) => x.owner === owner);
   if (!t) return 'Castle not found.';
+  const st = relocationStateBlock(s, owner, now);
+  if (st) return st;
+  // Territory relocation has a shorter cooldown, and a fresh gate breach allows a free jump.
+  if (hasAllianceTerritory(s, owner) || activeBreachFor(s, owner, now)) return cooldownBlock(s, owner, now, true) && !activeBreachFor(s, owner, now) ? cooldownBlock(s, owner, now, true) : null;
+  return cooldownBlock(s, owner, now, false);
+}
+
+function cooldownBlock(s: GameState, owner: string, now: number, territoryRate: boolean): string | null {
+  const t = s.towns.find((x) => x.owner === owner);
+  if (!t || typeof t.lastRelocatedAt !== 'number') return null;
+  const full = relocationCooldownMs(s);
+  const need = territoryRate ? Math.min(full, (TERRITORY_RELOCATE_COOLDOWN_GAME_MIN / Math.max(1, s.speed || STANDARD_SPEED)) * MIN) : full;
+  const left = Math.max(0, t.lastRelocatedAt + need - now);
+  return left > 0 ? 'Relocation cooldown: ready in ' + fmtLeft(left) + '.' : null;
+}
+
+function activeBreachFor(s: GameState, owner: string, now: number): boolean {
+  const key = allianceKeyOf(s, owner);
+  return !!key && activeBreaches(s, key, now).length > 0;
+}
+
+/** True when the owner's alliance has connected territory to relocate into. */
+export function hasAllianceTerritory(s: GameState, owner: string): boolean {
+  const key = allianceKeyOf(s, owner);
+  return !!key && connectedStructures(s, key).length > 0;
+}
+
+function relocationStateBlock(s: GameState, owner: string, _now: number): string | null {
+  const t = s.towns.find((x) => x.owner === owner);
+  if (!t) return 'Castle not found.';
   if (t.siegeId && s.sieges.some((g) => g.id === t.siegeId)) return 'Your castle is under siege — it cannot be relocated during a siege.';
   if (s.sieges.some((g) => g.attacker === owner)) return 'Your army is besieging an enemy castle — wait for the siege to end.';
   const out = s.marches.filter((m) => m.owner === owner);
@@ -51,8 +86,6 @@ export function relocationBlockReason(s: GameState, owner: string, now: number):
   if (owner === 'player' && s.alliance?.rallies?.some((r) => r.phase === 'prep')) return 'A rally is gathering at your castle — wait for it to depart and return.';
   // Allied contingents riding to join a rally at the player's castle.
   if (owner === 'player' && s.marches.some((m) => m.allianceRole === 'rallyJoin' && m.phase !== 'returning')) return 'Allies are riding to join your rally — wait for the rally to finish.';
-  const left = relocationCooldownLeft(s, owner, now);
-  if (left > 0) return 'Relocation cooldown: ready in ' + fmtLeft(left) + '.';
   return null;
 }
 
@@ -86,11 +119,18 @@ export function relocationTerrainReason(x: number, y: number): string | null {
 
 /** Full validation for relocating `owner`'s castle to (x, y). */
 export function canRelocateTo(s: GameState, owner: string, x: number, y: number, now: number): RelocateCheck {
-  const why = relocationBlockReason(s, owner, now);
-  if (why) return { ok: false, reason: why };
+  const stateWhy = relocationStateBlock(s, owner, now);
+  if (stateWhy) return { ok: false, reason: stateWhy };
   const t = s.towns.find((o) => o.owner === owner)!;
   const terr = relocationTerrainReason(x, y);
   if (terr) return { ok: false, reason: terr };
+  const key = allianceKeyOf(s, owner);
+  const inTerritory = !!key && !!allianceTerritory(s, key) && inConnectedTerritory(s, key, x, y);
+  const freeJump = !!freeBreachAt(s, owner, x, y, now);
+  if (!freeJump) {
+    const cd = cooldownBlock(s, owner, now, inTerritory);
+    if (cd) return { ok: false, reason: cd };
+  }
   const zone = zoneAt(x, y);
   if (s.kingdom) {
     const from = zoneAt(t.x, t.y);
@@ -132,10 +172,15 @@ export function relocateTown(s: GameState, owner: string, x: number, y: number, 
   t.x = Math.round(x); t.y = Math.round(y);
   t.lastRelocatedAt = now;
   retargetMarches(s, t, ox, oy);
+  const freeJump = !!freeBreachAt(s, owner, x, y, now);
+  if (freeJump) t.lastRelocatedAt = undefined;
   if (owner === 'player') {
+    const key = allianceKeyOf(s, owner);
+    const inTerr = !!key && inConnectedTerritory(s, key, x, y);
     s.reports.push({
       id: 'r' + (s.nextId++).toString(36), at: now, kind: 'info', title: 'Castle relocated',
-      lines: ['Your castle moved from ' + zoneLabel(fromZone) + ' to ' + zoneLabel(chk.zone) + '.', 'Relocation is free; the next relocation is available after a 4 game-hour cooldown.'],
+      lines: ['Your castle moved from ' + zoneLabel(fromZone) + ' to ' + zoneLabel(chk.zone) + '.',
+        freeJump ? 'Free foothold jump after capturing the gate — no cooldown.' : inTerr ? 'Relocation is free; inside alliance territory the next relocation is available after a 2 game-hour cooldown.' : 'Relocation is free; the next relocation is available after a 4 game-hour cooldown.'],
     });
     if (s.reports.length > 200) s.reports.splice(0, s.reports.length - 200);
   }
@@ -175,12 +220,36 @@ export const BOT_FORWARD_STAGE_CHANCE = 0.12;
 export function botConsiderRelocation(s: GameState, owner: string, now: number, rng: () => number): boolean {
   if (!s.kingdom) return false;
   if (relocationBlockReason(s, owner, now)) return false;
-  const zones = forwardZonesFor(s, owner);
+  let zones = forwardZonesFor(s, owner);
   if (!zones.length) return false;
+  const key = allianceKeyOf(s, owner);
+  const territorial = !!key && !!allianceTerritory(s, key);
+  if (territorial) {
+    // Synced staging: only move forward into zones where the alliance already has connected territory.
+    zones = zones.filter((z) => connectedStructures(s, key!).some((st) => st.zone === z));
+    if (!zones.length) return false;
+  }
   if (rng() >= BOT_FORWARD_STAGE_CHANCE) return false;
   for (const z of zones) {
-    const spot = findRelocationSpot(s, owner, z, now, rng);
+    const spot = territorial ? findTerritorySpot(s, owner, z, key!, now, rng) : findRelocationSpot(s, owner, z, now, rng);
     if (spot) return relocateTown(s, owner, spot.x, spot.y, now).ok;
   }
   return false;
+}
+
+/** Open land inside the alliance's connected territory in `zone`, preferring spots near its structures. */
+function findTerritorySpot(s: GameState, owner: string, zone: number, key: string, now: number, rng: () => number): { x: number; y: number } | null {
+  const posts = connectedStructures(s, key).filter((st) => st.zone === zone);
+  for (const post of posts) {
+    for (let i = 0; i < 24; i++) {
+      const ang = rng() * Math.PI * 2, r = 220 + rng() * Math.max(60, radiusOf(post) - 260);
+      const px = post.x + Math.cos(ang) * r, py = post.y + Math.sin(ang) * r;
+      if (zoneAt(px, py) !== zone) continue;
+      const spot = openSpotNear(s, px, py, 'castle', zone);
+      if (zoneAt(spot.x, spot.y) !== zone) continue;
+      if (!inConnectedTerritory(s, key, spot.x, spot.y)) continue;
+      if (canRelocateTo(s, owner, spot.x, spot.y, now).ok) return spot;
+    }
+  }
+  return null;
 }

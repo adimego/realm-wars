@@ -13,8 +13,11 @@ import { pathLength, pointAlongPath } from '../../game/sim/pathing';
 import { asset, NODE_ART, LANDMARK_ART, monsterArt, castleTierArt, marchArt, STRONGHOLD_ART } from '../assets';
 import { dur } from '../format';
 import { ParticlePool, makeMotionTextures, mulberry, type MotionTextures } from './motion';
+import { territoryOutlines, territoryColorOf, territorySprite, TERRITORY_HEX } from './territoryBorders';
+import { allStructures, connectivityOf, radiusOf, gateTerritoryStatus, structureById } from '../../game/sim/territory';
+import { allianceNameOf, paintedGateCenter } from '../../game/sim/kingdom';
 
-export type MapTargetType = 'node' | 'monster' | 'town' | 'landmark' | 'gate' | 'tower';
+export type MapTargetType = 'node' | 'monster' | 'town' | 'landmark' | 'gate' | 'tower' | 'territory';
 
 const FONT = "'Trebuchet MS', 'Segoe UI', system-ui, sans-serif";
 const DPR = () => Math.min(2, (typeof window !== 'undefined' && window.devicePixelRatio) || 1);
@@ -147,7 +150,7 @@ interface Obj {
   pad: number;
   hit: Hit | null;
   ringR: number;
-  objKind?: 'node' | 'monster' | 'boss' | 'castle' | 'landmark' | 'gate' | 'tower';
+  objKind?: 'node' | 'monster' | 'boss' | 'castle' | 'landmark' | 'gate' | 'tower' | 'territory';
   anim?: ObjAnim;
 }
 
@@ -182,6 +185,8 @@ export interface SceneInput { s: GameState; now: number; highlightId: string | n
 export class WorldScene {
   readonly world = new Container();
   private ground = new Container();
+  private territoryLayer = new Container();
+  private territoryDyn: { st: string; ring: Graphics; flame: Container; bar: Graphics; startedAt: number; endsAt: number }[] = [];
   private routes = new Graphics();
   private routeGlow = new Graphics();
   private objects = new Container();
@@ -244,7 +249,7 @@ export class WorldScene {
     this.siegeGlowLayer.eventMode = 'none';
     this.ghost.eventMode = 'none'; this.ghost.visible = false;
     this.ghost.addChild(this.ghostRing, this.ghostBody);
-    this.world.addChild(this.ground, this.clouds, this.routeGlow, this.routes, this.objects, this.marchLayer, this.siegeGlowLayer, this.pool.layer, this.highlight, this.ghost, this.labels, this.zoneLabelsLayer, this.strategicLayer);
+    this.world.addChild(this.ground, this.territoryLayer, this.clouds, this.routeGlow, this.routes, this.objects, this.marchLayer, this.siegeGlowLayer, this.pool.layer, this.highlight, this.ghost, this.labels, this.zoneLabelsLayer, this.strategicLayer);
   }
 
   texture(path: string): Texture {
@@ -474,10 +479,13 @@ export class WorldScene {
     // Gates
     for (const g of gatesOf(s)) {
       const tone = ownerTone(s, g.owner);
+      // Anchor the hotspot, banner and hitbox on the gatehouse painted into the background.
+      const pc = paintedGateCenter(g);
+      const gx = pc.x, gy = pc.y;
       // Painted bridge / gatehouse is the structure. Only a hotspot ring and floating banner are drawn.
       const lb = pill('⛩ ' + (g.kind === 'promised' ? 'Promised Land Gate' : BARRIER_GATE_LABEL[barrierTypeOf(g)]), strongholdPill(tone), holderLabelOf(s, g.owner), 9);
       const ps = pillSize(lb);
-      const root = new Container(); root.position.set(g.x, g.y);
+      const root = new Container(); root.position.set(gx, gy);
       const haloCol = tone === 'mine' ? 0x468ce6 : tone === 'ally' ? 0x3cc8b4 : tone === 'rival' ? 0xeb5a46 : 0xfad670;
       const ring = new Graphics();
       ring.ellipse(0, 0, 78, 46).stroke({ color: haloCol, width: 3, alpha: 0.55 });
@@ -491,10 +499,18 @@ export class WorldScene {
         root.addChild(glow);
         gAnim = { kind: 'gate', glow, phase: hashPhase(g.id) };
       }
-      lb.position.set(g.x, g.y - 78 - ps.h / 2);
-      const hit: Hit = { id: g.id, type: 'gate', x0: g.x - Math.max(96, ps.w * 0.52), x1: g.x + Math.max(96, ps.w * 0.52), y0: g.y - 78 - ps.h, y1: g.y + 58, depth: g.y };
+      lb.position.set(gx, gy - 78 - ps.h / 2);
+      const gts = gateTerritoryStatus(s, g.id);
+      if (gts.touching && gts.label) {
+        const badge = pill('⚑ ' + gts.label, PILL.gold);
+        const bs = pillSize(badge);
+        badge.position.set(gx, gy - 78 - ps.h - bs.h / 2 - 3);
+        root.addChild(badge);
+        ring.ellipse(0, 0, 92, 56).stroke({ color: 0x5be36a, width: 4, alpha: 0.8 });
+      }
+      const hit: Hit = { id: g.id, type: 'gate', x0: gx - Math.max(96, ps.w * 0.52), x1: gx + Math.max(96, ps.w * 0.52), y0: gy - 78 - ps.h, y1: gy + 58, depth: gy };
       this.hits.push(hit);
-      this.add({ id: g.id, root, label: lb, x: g.x, y: g.y, pad: 220, hit, ringR: 92, objKind: 'gate', anim: gAnim }, g.y);
+      this.add({ id: g.id, root, label: lb, x: gx, y: gy, pad: 220, hit, ringR: 92, objKind: 'gate', anim: gAnim }, gy);
     }
 
     // Watch-towers
@@ -526,8 +542,106 @@ export class WorldScene {
       this.hits.push(hit);
       this.add({ id: t.id, root, label: lb, x: t.x, y: t.y, pad: 200, hit, ringR: Math.max(w, h) * 0.7, objKind: 'tower', anim: tAnim }, t.y);
     }
+    // Alliance Fortresses & Frontier Watchposts
+    this.territoryDyn = [];
+    for (const st of allStructures(s)) {
+      const color = territoryColorOf(s, st.allianceKey);
+      const conn = connectivityOf(s, st.allianceKey).connected.has(st.id);
+      const w = st.kind === 'fortress' ? 190 : 104;
+      const sp = this.sprite(territorySprite(st.kind, color), w);
+      const h = sp.height || w;
+      const root = new Container(); root.position.set(st.x, st.y);
+      sp.anchor.set(0.5, 1);
+      sp.y = h * 0.28;
+      if (st.status === 'building') sp.alpha = 0.6;
+      if (st.status === 'ruined') { sp.alpha = 0.45; sp.tint = 0x8a8a8a; }
+      else if (!conn && st.status !== 'building') sp.tint = 0xc8c8c8;
+      root.addChild(sp);
+      const who = allianceNameOf(s, st.allianceKey);
+      const state = st.status === 'building' ? 'Building' : st.status === 'burning' ? '🔥 Burning' : st.status === 'ruined' ? 'Burned down' : !conn ? 'Disconnected' : st.footholdUntil && st.footholdUntil > s.lastTick ? 'Foothold' : 'Connected';
+      const tone: PillStyle = st.allianceKey === 'player' ? PILL.lmMine : PILL.lmRival;
+      const lb = pill((st.kind === 'fortress' ? '🏰 ' : '🗼 ') + (st.kind === 'fortress' ? 'Alliance Fortress' : 'Frontier Watchpost'), tone, who + ' · ' + state, 9);
+      const ps = pillSize(lb);
+      lb.position.set(st.x, st.y + h * 0.28 + 4 + ps.h / 2);
+      if (st.status === 'building') {
+        const ring = new Graphics();
+        root.addChild(ring);
+        this.territoryDyn.push({ st: st.id, ring, flame: new Container(), bar: new Graphics(), startedAt: st.buildStartedAt, endsAt: st.buildEndsAt });
+      }
+      if (st.status === 'burning') {
+        const flame = new Container();
+        const glow = new Sprite(this.mt.soft); glow.anchor.set(0.5);
+        glow.width = w * 0.9; glow.height = w * 0.9; glow.tint = 0xff6a1e; glow.alpha = 0.55; glow.blendMode = 'add';
+        glow.position.set(0, -h * 0.25);
+        flame.addChild(glow);
+        const fg = new Graphics();
+        for (const [fx, fy, fs] of [[-w * 0.18, -h * 0.05, 1], [w * 0.12, -h * 0.12, 1.25], [0, -h * 0.3, 0.9]] as const) {
+          fg.moveTo(fx, fy).quadraticCurveTo(fx - 9 * fs, fy - 12 * fs, fx - 2 * fs, fy - 24 * fs).quadraticCurveTo(fx + 1 * fs, fy - 14 * fs, fx + 7 * fs, fy - 30 * fs)
+            .quadraticCurveTo(fx + 12 * fs, fy - 12 * fs, fx + 8 * fs, fy).quadraticCurveTo(fx, fy + 5 * fs, fx, fy).fill({ color: 0xff8a1f, alpha: 0.92 });
+          fg.ellipse(fx + 2 * fs, fy - 6 * fs, 3.5 * fs, 8 * fs).fill({ color: 0xffe27a, alpha: 0.95 });
+        }
+        flame.addChild(fg);
+        root.addChild(flame);
+        const bar = new Graphics();
+        bar.position.set(0, -h * 0.72 - 14);
+        root.addChild(bar);
+        this.territoryDyn.push({ st: st.id, ring: new Graphics(), flame, bar, startedAt: st.burnStartedAt ?? s.lastTick, endsAt: st.burnEndsAt ?? s.lastTick });
+      }
+      const hit: Hit = { id: st.id, type: 'territory', x0: st.x - w * 0.5, x1: st.x + w * 0.5, y0: st.y + h * 0.28 - h, y1: lb.y + ps.h / 2 + 2, depth: st.y };
+      this.hits.push(hit);
+      this.add({ id: st.id, root, label: lb, x: st.x, y: st.y, pad: 260, hit, ringR: w * 0.6, objKind: 'territory' }, st.y);
+    }
+    this.drawTerritoryBorders(s);
     this.highlightKey = '';
     this.collectSieges(s);
+  }
+
+  /** Merged outer territory outlines: crisp alliance-coloured stroke + light tint; disconnected posts get dashed grey. */
+  private drawTerritoryBorders(s: GameState) {
+    this.territoryLayer.removeChildren().forEach((c) => c.destroy());
+    this.territoryLayer.eventMode = 'none';
+    for (const o of territoryOutlines(s)) {
+      const col = TERRITORY_HEX[territoryColorOf(s, o.key)];
+      if (o.connected.loops.length) {
+        const g = new Graphics();
+        for (const r of o.connected.fill) g.rect(r[0], r[1], r[2] + 0.5, r[3] + 0.5);
+        g.fill({ color: col, alpha: 0.11 });
+        for (const lp of o.connected.loops) g.poly(lp, true);
+        g.stroke({ color: col, width: 7, alpha: 0.95, join: 'round' });
+        for (const lp of o.connected.loops) g.poly(lp, true);
+        g.stroke({ color: 0xffffff, width: 2, alpha: 0.35, join: 'round' });
+        this.territoryLayer.addChild(g);
+      }
+      if (o.disconnected.loops.length) {
+        const g = new Graphics();
+        for (const r of o.disconnected.fill) g.rect(r[0], r[1], r[2] + 0.5, r[3] + 0.5);
+        g.fill({ color: 0x9a9a9a, alpha: 0.06 });
+        for (const lp of o.disconnected.loops) dashedLoop(g, lp, 34, 22);
+        g.stroke({ color: 0xbdbdbd, width: 6, alpha: 0.85 });
+        this.territoryLayer.addChild(g);
+      }
+    }
+  }
+
+  /** Animate build progress rings and burning countdown bars. */
+  private animateTerritory(s: GameState, now: number) {
+    for (const d of this.territoryDyn) {
+      const st = structureById(s, d.st);
+      if (!st) continue;
+      const f = Math.max(0, Math.min(1, (now - d.startedAt) / Math.max(1, d.endsAt - d.startedAt)));
+      if (st.status === 'building') {
+        const r = radiusOf(st) * 0.22;
+        d.ring.clear();
+        d.ring.circle(0, 0, r).stroke({ color: 0x1b1b1b, width: 8, alpha: 0.35 });
+        d.ring.moveTo(0, -r).arc(0, 0, r, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * f).stroke({ color: 0xffd24a, width: 8, alpha: 0.95 });
+      } else if (st.status === 'burning') {
+        const w = 90;
+        d.bar.clear();
+        d.bar.roundRect(-w / 2, -5, w, 10, 5).fill({ color: 0x2a0c06, alpha: 0.8 });
+        d.bar.roundRect(-w / 2 + 1.5, -3.5, Math.max(0, (w - 3) * (1 - f)), 7, 3.5).fill({ color: 0xff5a2a, alpha: 0.95 });
+        if (!this.reducedMotion) d.flame.alpha = 0.8 + 0.2 * Math.sin(now / 120);
+      }
+    }
   }
 
   /** Siege / battle sites: besieged towns, plus landmarks, gates, towers and the palace during Open Siege / Final Stand. */
@@ -886,6 +1000,7 @@ export class WorldScene {
     const dt = this.lastFrameT < 0 ? 16.7 : Math.max(0, Math.min(50, time - this.lastFrameT));
     this.lastFrameT = time;
     this.animateRoutes(inp.s, time);
+    this.animateTerritory(inp.s, inp.now + Math.max(0, extraMs));
     this.positionMarches(inp, extraMs);
     if (this.ring.visible) {
       const k = this.reducedMotion ? 0 : (Math.sin((time / 1300) * Math.PI * 2) + 1) / 2;
@@ -1158,6 +1273,28 @@ export class WorldScene {
     this.ghostRing.ellipse(0, -6, r * 1.45, r * 0.74).stroke({ color: col, width: 10, alpha: 0.3 });
   }
 
+  private placeGhost: Graphics | null = null;
+  /** Territory placement preview: green/red radius ring plus a connection line to the nearest connected structure. */
+  setPlacementGhost(g: { x: number; y: number; valid: boolean; radius: number; link: { x: number; y: number } | null } | null) {
+    if (!this.placeGhost) { this.placeGhost = new Graphics(); this.placeGhost.eventMode = 'none'; this.ghost.addChild(this.placeGhost); }
+    const pg = this.placeGhost;
+    pg.clear();
+    if (!g) { pg.visible = false; return; }
+    this.ghost.visible = true;
+    this.ghostKey = 'territory';
+    this.ghostBody.removeChildren().forEach((c) => c.destroy({ children: true }));
+    this.ghostRing.clear();
+    pg.visible = true;
+    this.ghost.position.set(g.x, g.y);
+    const col = g.valid ? 0x3ddc5a : 0xff3b30;
+    pg.circle(0, 0, g.radius).fill({ color: col, alpha: 0.10 });
+    pg.circle(0, 0, g.radius).stroke({ color: col, width: 6, alpha: 0.95 });
+    pg.circle(0, 0, 26).fill({ color: col, alpha: 0.55 });
+    if (g.link) {
+      pg.moveTo(0, 0).lineTo(g.link.x - g.x, g.link.y - g.y).stroke({ color: g.valid ? 0xd8ffd8 : 0xffd0c8, width: 5, alpha: 0.85 });
+    }
+  }
+
   destroy() {
     this.world.destroy({ children: true });
     for (const t of Object.values(this.mt)) t.destroy(true);
@@ -1189,6 +1326,8 @@ function staticSig(inp: SceneInput) {
   for (const lm of s.landmarks ?? []) out += '+l' + lm.id + ',' + lm.x + ',' + lm.y + ',' + (lm.owner ?? 'n') + (landmarkHeldByAlly(s, lm) ? 'A' : '');
   for (const g of gatesOf(s)) out += '+g' + g.id + ',' + g.x + ',' + g.y + ',' + (g.owner ?? 'n') + ',' + (g.barrierType ?? '');
   for (const t of towersOf(s)) out += '+w' + t.id + ',' + t.x + ',' + t.y + ',' + (t.owner ?? 'n');
+  for (const st of allStructures(s)) out += '+T' + st.id + ',' + st.x + ',' + st.y + ',' + st.status + ',' + (st.disconnectedAt ?? '') + ',' + st.allianceKey;
+  for (const g of gatesOf(s)) { const q = gateTerritoryStatus(s, g.id); out += q.touching && q.label ? 'R' : ''; }
   void allianceKeyOf; void playerTown;
   return out;
 }
@@ -1222,3 +1361,21 @@ export async function createApp(canvas: HTMLCanvasElement, w: number, h: number)
 }
 
 export const MAP_SIZE = { w: MAP_W, h: MAP_H };
+
+/** Draw a closed polygon as dashes. */
+function dashedLoop(g: Graphics, lp: number[], dash: number, gap: number) {
+  const n = lp.length / 2;
+  let on = true, left = dash;
+  for (let i = 0; i < n; i++) {
+    let x = lp[i * 2], y = lp[i * 2 + 1];
+    const ex = lp[((i + 1) % n) * 2], ey = lp[((i + 1) % n) * 2 + 1];
+    let seg = Math.hypot(ex - x, ey - y);
+    while (seg > 0.01) {
+      const step = Math.min(left, seg);
+      const nx = x + (ex - x) * (step / seg), ny = y + (ey - y) * (step / seg);
+      if (on) { g.moveTo(x, y); g.lineTo(nx, ny); }
+      x = nx; y = ny; seg -= step; left -= step;
+      if (left <= 0.01) { on = !on; left = on ? dash : gap; }
+    }
+  }
+}

@@ -24,6 +24,19 @@ interface Props {
   /** Relocation placement mode: taps pick a spot instead of opening panels. */
   relocate?: RelocateView | null;
   onRelocatePick?: (x: number, y: number) => void;
+  /** Territory structure placement mode. */
+  place?: PlaceView | null;
+  onPlacePick?: (x: number, y: number) => void;
+  /** Tap on open land (no map object). */
+  onEmptyTap?: (x: number, y: number) => void;
+}
+
+export interface PlaceView {
+  active: boolean;
+  pick: { x: number; y: number } | null;
+  radius: number;
+  valid: (x: number, y: number) => boolean;
+  link: (x: number, y: number) => { x: number; y: number } | null;
 }
 
 export interface RelocateView {
@@ -40,7 +53,7 @@ export interface RelocateView {
  * PixiJS (WebGL, Canvas fallback) World Map renderer. The camera lives in refs and is applied
  * straight to the Pixi world container every animation frame, so panning never re-renders React.
  */
-export const PixiWorldMap = forwardRef<PixiWorldMapHandle, Props>(function PixiWorldMap({ s, now, highlightId, focusReq, open, relocate, onRelocatePick }, ref) {
+export const PixiWorldMap = forwardRef<PixiWorldMapHandle, Props>(function PixiWorldMap({ s, now, highlightId, focusReq, open, relocate, onRelocatePick, place, onPlacePick, onEmptyTap }, ref) {
   const hostRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const p0 = playerTown(s);
@@ -50,9 +63,9 @@ export const PixiWorldMap = forwardRef<PixiWorldMapHandle, Props>(function PixiW
   const appRef = useRef<Awaited<ReturnType<typeof createApp>>['app'] | null>(null);
   const dirty = useRef(true);
   const inertia = useRef({ vx: 0, vy: 0, active: false });
-  const props = useRef({ s, now, highlightId: highlightId ?? null, open, nowAt: performance.now(), relocate: relocate ?? null, onRelocatePick });
+  const props = useRef({ s, now, highlightId: highlightId ?? null, open, nowAt: performance.now(), relocate: relocate ?? null, onRelocatePick, place: place ?? null, onPlacePick, onEmptyTap });
   if (now !== props.current.now) props.current.nowAt = performance.now();
-  props.current = { ...props.current, s, now, highlightId: highlightId ?? null, open, relocate: relocate ?? null, onRelocatePick };
+  props.current = { ...props.current, s, now, highlightId: highlightId ?? null, open, relocate: relocate ?? null, onRelocatePick, place: place ?? null, onPlacePick, onEmptyTap };
   const stateDirty = useRef(true);
   stateDirty.current = true;
 
@@ -101,6 +114,7 @@ export const PixiWorldMap = forwardRef<PixiWorldMapHandle, Props>(function PixiW
       for (const k of ['attack', 'gather', 'reinforce', 'scout']) paths.add('map/marches/' + k + '.webp');
       for (const k of [1, 2, 3, 4]) paths.add('city/castle_t' + k + '.webp');
       for (const k of ['citadel', 'gate_forest', 'gate_mountain', 'gate_outer', 'gate_promised', 'gate_river', 'sanctum_fury', 'sanctum_iron', 'shrine_forge', 'shrine_harvest', 'shrine_march', 'shrine_plenty', 'shrine_valor', 'shrine_wisdom', 'watch_tower']) paths.add('map/landmarks/' + k + '.webp');
+      for (const k of ['alliance_fortress', 'alliance_fortress_red', 'alliance_fortress_green', 'alliance_fortress_purple', 'alliance_fortress_amber', 'frontier_watchpost', 'frontier_watchpost_red', 'frontier_watchpost_green', 'frontier_watchpost_purple', 'frontier_watchpost_amber']) paths.add('map/territory/' + k + '.webp');
       await scene.load([...paths]);
       if (cancelled) return;
       stateDirty.current = true;
@@ -108,6 +122,14 @@ export const PixiWorldMap = forwardRef<PixiWorldMapHandle, Props>(function PixiW
 
       const hover = { x: 0, y: 0, on: false };
       const updateGhost = () => {
+        const pl = props.current.place;
+        if (pl && pl.active) {
+          scene.setRelocationGhost(null);
+          const at = hover.on ? hover : pl.pick;
+          scene.setPlacementGhost(at ? { x: at.x, y: at.y, valid: pl.valid(at.x, at.y), radius: pl.radius, link: pl.link(at.x, at.y) } : null);
+          return;
+        }
+        scene.setPlacementGhost(null);
         const rl = props.current.relocate;
         if (!rl || !rl.active) { scene.setRelocationGhost(null); canvas.dataset.reloc = ''; return; }
         const at = hover.on ? hover : rl.pick;
@@ -242,6 +264,11 @@ export const PixiWorldMap = forwardRef<PixiWorldMapHandle, Props>(function PixiW
         }
         if (wasTap) {
           const { x: wx, y: wy } = worldAt(e);
+          if (props.current.place?.active) {
+            hover.on = false;
+            props.current.onPlacePick?.(Math.round(wx), Math.round(wy));
+            return;
+          }
           if (props.current.relocate?.active) {
             hover.on = false;
             props.current.onRelocatePick?.(Math.round(wx), Math.round(wy));
@@ -249,6 +276,7 @@ export const PixiWorldMap = forwardRef<PixiWorldMapHandle, Props>(function PixiW
           }
           const hit = scene.hitTest(wx, wy);
           if (hit) props.current.open(hit.id, hit.type);
+          else props.current.onEmptyTap?.(Math.round(wx), Math.round(wy));
         }
       };
       const wheel = (e: WheelEvent) => {
