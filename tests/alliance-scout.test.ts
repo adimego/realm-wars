@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { newGame, tick, playerTown, townOf, MIN } from '../src/game/sim/engine';
 import { allianceOf, createAlliance, diploOf, inviteToAlliance } from '../src/game/sim/alliances';
 import { ensureDiplomacy, startAlliedRally, joinAlliedRally } from '../src/game/sim/diplomacy';
+import { activeAlliedRallies, activeRallies, activeCounterRallies } from '../src/game/sim/alliances';
 import { sendScout, buildScoutIntel, scoutIntelTier, resolveScoutArrival, sendAllyResources } from '../src/game/sim/scout';
 import { allianceUnlocked, allianceAttentionCount } from '../src/ui/AllianceScreen';
 import { landmarksOf } from '../src/game/sim/landmarks';
@@ -130,7 +131,8 @@ describe('alliance tab and rally joining', () => {
     expect(allianceAttentionCount(s, T0)).toBeGreaterThan(0);
     expect(joinAlliedRally(s, r.id, { militia: 50, archer: 20 }, null, T0)).toBeNull();
     expect(s.marches.some((m) => m.owner === 'player' && m.allianceRole === 'alliedRallyJoin' && m.rallyId === r.id)).toBe(true);
-    expect(allianceAttentionCount(s, T0)).toBe(0);
+    // The joined rally is still listed in the Rallies view, so it stays counted there.
+    expect(allianceAttentionCount(s, T0)).toBe(1);
     const alert = (s.alliance!.alerts ?? []).find((a) => a.title.startsWith('Allied Rally'));
     if (alert) expect(alert.text).not.toMatch(/Embassy/);
   });
@@ -145,5 +147,30 @@ describe('alliance tab and rally joining', () => {
     const before = townOf(s, 'bot1')!.resources.food;
     expect(sendAllyResources(s, 'bot1', T0)).toBeNull();
     expect(townOf(s, 'bot1')!.resources.food).toBe(before + 150);
+  });
+});
+
+describe('alliance badge counts match the Rallies view', () => {
+  it('Rallies badge equals the rallies listed, and nav badge = Rallies + Diplomacy badges', async () => {
+    const { allianceRallyList, allianceRalliesBadge, allianceDiplomacyBadge, allianceAttentionCount } = await import('../src/ui/AllianceScreen');
+    const s = setup();
+    createAlliance(s, 'Test', 'TST', T0);
+    for (const id of ['bot1', 'bot2']) { diploOf(s, id).trust = 80; inviteToAlliance(s, id, T0); }
+    ensureDiplomacy(s);
+    expect(startAlliedRally(s, 'bot1', null, T0)).toBeNull();
+    // Two pending incoming pact offers must not inflate the Rallies badge.
+    s.alliance!.pactProposals = [
+      { id: 'p1', otherKey: 'bot5', direction: 'incoming', createdAt: T0, expiresAt: T0 + 60 * MIN } as never,
+      { id: 'p2', otherKey: 'bot6', direction: 'incoming', createdAt: T0, expiresAt: T0 + 60 * MIN } as never,
+    ];
+    const listed = activeAlliedRallies(s).length + activeRallies(s).length + activeCounterRallies(s).length;
+    expect(allianceRallyList(s, T0).length).toBe(listed);
+    expect(allianceRalliesBadge(s, T0)).toBe(listed);
+    expect(allianceDiplomacyBadge(s)).toBe(2);
+    expect(allianceAttentionCount(s, T0)).toBe(allianceRalliesBadge(s, T0) + allianceDiplomacyBadge(s));
+    // With no rallies at all, the Rallies badge is 0 even if offers are pending.
+    s.alliance!.alliedRallies = [];
+    expect(allianceRalliesBadge(s, T0)).toBe(0);
+    expect(allianceAttentionCount(s, T0)).toBe(2);
   });
 });

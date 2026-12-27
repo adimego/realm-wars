@@ -23,14 +23,39 @@ export function allianceUnlocked(s: GameState): boolean {
   return p.buildings.castle >= 5 || (p.buildings.embassy ?? 0) > 0 || !!s.alliance?.founded;
 }
 
-/** Count of things waiting on the player: joinable allied rallies + incoming pact offers. */
-export function allianceAttentionCount(s: GameState, now: number): number {
+export type RallyListKind = 'allied' | 'mine' | 'incoming';
+export interface RallyListEntry { id: string; kind: RallyListKind; status: 'Gathering' | 'Marching' | 'Incoming'; joinable: boolean }
+
+/**
+ * Single source of truth for the Rallies sub-tab: every rally card rendered there
+ * (allied rallies you can join or joined, rallies you launched, incoming enemy rallies).
+ */
+export function allianceRallyList(s: GameState, now: number): RallyListEntry[] {
+  const out: RallyListEntry[] = [];
+  for (const r of activeAlliedRallies(s)) {
+    const joined = r.joined.some((j) => j.owner === 'player')
+      || s.marches.some((m) => m.owner === 'player' && m.allianceRole === 'alliedRallyJoin' && m.rallyId === r.id);
+    out.push({ id: r.id, kind: 'allied', status: r.phase === 'prep' ? 'Gathering' : 'Marching', joinable: r.phase === 'prep' && r.departsAt > now && !joined });
+  }
+  for (const r of activeRallies(s)) out.push({ id: r.id, kind: 'mine', status: r.phase === 'prep' ? 'Gathering' : 'Marching', joinable: false });
+  for (const r of activeCounterRallies(s)) out.push({ id: r.id, kind: 'incoming', status: 'Incoming', joinable: false });
+  return out;
+}
+
+/** Rallies sub-tab badge: exactly the number of rally cards shown in the Rallies view. */
+export function allianceRalliesBadge(s: GameState, now: number): number {
+  return allianceUnlocked(s) ? allianceRallyList(s, now).length : 0;
+}
+
+/** Diplomacy sub-tab badge: pending incoming pact offers. */
+export function allianceDiplomacyBadge(s: GameState): number {
   if (!allianceUnlocked(s)) return 0;
-  const joinable = activeAlliedRallies(s).filter((r) => r.phase === 'prep' && r.departsAt > now
-    && !r.joined.some((j) => j.owner === 'player')
-    && !s.marches.some((m) => m.owner === 'player' && m.allianceRole === 'alliedRallyJoin' && m.rallyId === r.id)).length;
-  const offers = (s.alliance?.pactProposals ?? []).filter((p) => p.direction === 'incoming').length;
-  return joinable + offers;
+  return (s.alliance?.pactProposals ?? []).filter((p) => p.direction === 'incoming').length;
+}
+
+/** Alliance nav badge: Rallies badge + Diplomacy badge. */
+export function allianceAttentionCount(s: GameState, now: number): number {
+  return allianceRalliesBadge(s, now) + allianceDiplomacyBadge(s);
 }
 
 export interface AllianceScreenProps {
@@ -56,13 +81,15 @@ export function AllianceScreen(props: AllianceScreenProps) {
       </div>
     );
   }
-  const rallyBadge = allianceAttentionCount(s, props.now);
+  const rallyBadge = allianceRalliesBadge(s, props.now);
+  const diploBadge = allianceDiplomacyBadge(s);
   return (
     <div className="list-screen alliance-screen">
       <div className="alliance-subtabs" role="tablist" aria-label="Alliance sections">
         {([['members', '👥 Members'], ['rallies', '⚔️ Rallies'], ['diplomacy', '🕊️ Diplomacy']] as [AllianceSubTab, string][]).map(([id, label]) => (
           <button key={id} role="tab" aria-selected={sub === id} className={'alliance-subtab' + (sub === id ? ' active' : '')} onClick={() => setSub(id)}>
-            {label}{id === 'rallies' && rallyBadge > 0 && <span className="badge report-badge">{rallyBadge}</span>}
+            {label}{id === 'rallies' && rallyBadge > 0 && <span className="badge report-badge subtab-badge" aria-label={rallyBadge + ' rallies'}>{rallyBadge}</span>}
+            {id === 'diplomacy' && diploBadge > 0 && <span className="badge report-badge subtab-badge" aria-label={diploBadge + ' pending offers'}>{diploBadge}</span>}
           </button>
         ))}
       </div>
@@ -223,8 +250,8 @@ function RalliesTab({ s, now, act, focusMap, focusRallyId, browseTargets }: Alli
         const eta = leader ? travelMs(s, 'player', Math.hypot(leader.x - p.x, leader.y - p.y), sendTotal > 0 ? send : p.troops, undefined, 'reinforce') : 0;
         const canJoin = r.phase === 'prep' && !youJoined && !inbound;
         return (
-          <div className={'card diplo-card allied-rally rally-join-card' + (focusRallyId === r.id ? ' rally-focus' : '')} key={r.id} data-rally={r.id} ref={(el) => { refs.current[r.id] = el; }}>
-            <div className="diplo-line"><b>🏳️ {leader?.name ?? 'Ally'}'s rally → {info?.name ?? 'Target'}</b><span className="diplo-timer">{r.phase === 'prep' ? 'Departs in ' + dur(Math.max(0, r.departsAt - now)) : 'Marching'}</span></div>
+          <div data-rally-card={r.id} className={'card diplo-card allied-rally rally-join-card' + (focusRallyId === r.id ? ' rally-focus' : '')} key={r.id} data-rally={r.id} ref={(el) => { refs.current[r.id] = el; }}>
+            <div className="diplo-line"><b><span className={'rally-status st-' + (r.phase === 'prep' ? 'gathering' : 'marching')}>{r.phase === 'prep' ? 'Gathering' : 'Marching'}</span> 🏳️ {leader?.name ?? 'Ally'}'s rally → {info?.name ?? 'Target'}</b><span className="diplo-timer">{r.phase === 'prep' ? 'Departs in ' + dur(Math.max(0, r.departsAt - now)) : 'Marching'}</span></div>
             <div className="muted diplo-msg">Leader: <b>{leader?.name ?? 'Ally'}</b> · Target: <b>{info?.name ?? 'Target'}</b>{leader ? ' · Your march to the rally: ~' + dur(eta) : ''}</div>
             <div className="rally-fill" aria-label={'Rally troops ' + combined + ' of ' + capacity}>
               <div className="rally-fill-bar"><div className="rally-fill-inner" style={{ width: Math.min(100, Math.round((combined / Math.max(1, capacity)) * 100)) + '%' }} /></div>
@@ -251,8 +278,8 @@ function RalliesTab({ s, now, act, focusMap, focusRallyId, browseTargets }: Alli
       {mine.map((r) => {
         const info = rallyTargetInfo(s, r.targetId);
         return (
-          <div className="card diplo-card" key={r.id}>
-            <div className="diplo-line"><b>Your rally → {info?.name ?? 'Target'}</b><span className="diplo-timer">{r.phase === 'prep' ? 'Departs in ' + dur(Math.max(0, r.departsAt - now)) : 'Marching'}</span></div>
+          <div className="card diplo-card" data-rally-card={r.id} key={r.id}>
+            <div className="diplo-line"><b><span className={'rally-status st-' + (r.phase === 'prep' ? 'gathering' : 'marching')}>{r.phase === 'prep' ? 'Gathering' : 'Marching'}</span> Your rally → {info?.name ?? 'Target'}</b><span className="diplo-timer">{r.phase === 'prep' ? 'Departs in ' + dur(Math.max(0, r.departsAt - now)) : 'Marching'}</span></div>
             <div className="muted diplo-msg">Combined {fmt(troopCount(rallyCombinedTroops(r)))} troops · Allied lords joined: {r.joined.length ? r.joined.map((j) => (s.towns.find((t) => t.owner === j.owner)?.name ?? 'Ally') + ' (' + troopCount(j.troops) + ')').join(', ') : 'none yet'}</div>
             <div className="row diplo-actions">
               {info && <button className="btn small blue" onClick={() => focusMap(info.x, info.y, r.targetId)}>🗺️ Jump to Target</button>}
@@ -267,8 +294,8 @@ function RalliesTab({ s, now, act, focusMap, focusRallyId, browseTargets }: Alli
       {counters.map((r) => {
         const info = rallyTargetInfo(s, r.targetId);
         return (
-          <div className="card diplo-card counter" key={r.id}>
-            <div className="diplo-line"><b>🔥 Enemy rally → {info?.name ?? 'Target'}</b><span className="diplo-timer">{r.phase === 'prep' ? 'Departs in ' + dur(Math.max(0, r.departsAt - now)) : 'Marching'}</span></div>
+          <div className="card diplo-card counter" data-rally-card={r.id} key={r.id}>
+            <div className="diplo-line"><b><span className="rally-status st-incoming">Incoming</span> 🔥 Enemy rally → {info?.name ?? 'Target'}</b><span className="diplo-timer">{r.phase === 'prep' ? 'Departs in ' + dur(Math.max(0, r.departsAt - now)) : 'Marching'}</span></div>
             <div className="muted diplo-msg">Led by {s.towns.find((t) => t.owner === r.leaderId)?.name ?? 'a rival'} · {fmt(troopCount(alliedRallyCombined(r)))} troops{r.joined.length ? ' · ' + r.joined.length + ' contingent' + (r.joined.length > 1 ? 's' : '') + ' joined' : ''}</div>
             {info && <div className="row diplo-actions"><button className="btn small blue" onClick={() => focusMap(info.x, info.y, r.targetId)}>🗺️ Jump to Target</button></div>}
           </div>

@@ -1711,7 +1711,7 @@ button.res:active { transform: translateY(1px); }
 .tier-pill.t5 { background: linear-gradient(180deg, #f3d9ff, #a64fd6); border-color: #5e2280; color: #2e0a40; }
 
 /* ---------- Alliance tab, rally join cards, scout reports ---------- */
-.navbar .navbtn { font-size: 12px; padding: 7px 1px; white-space: nowrap; overflow: hidden; }
+.navbar .navbtn { font-size: 12px; padding: 7px 1px; white-space: nowrap; overflow: visible; }
 @media (max-width: 420px) { .navbar { gap: 3px; padding-left: 3px; padding-right: 3px; } .navbar .navbtn { font-size: 10.5px; letter-spacing: -0.1px; } }
 .alliance-screen { padding: 10px; }
 .alliance-subtabs { display: flex; gap: 6px; margin-bottom: 10px; }
@@ -1745,3 +1745,12 @@ button.res:active { transform: translateY(1px); }
 .scout-next { color: #7a4a12; }
 .scout-actions { flex-wrap: wrap; margin-top: 8px; }
 .scout-age { font-size: 11px; margin-top: 4px; text-align: right; }
+
+/* Badge pills must never be clipped by the nav button or the stage above it. */
+.navbar { overflow: visible; position: relative; }
+.navbar .navbtn { overflow: visible; }
+.navbar .navbtn .badge { top: 1px; right: 2px; z-index: 3; min-width: 16px; text-align: center; line-height: 14px; padding: 1px 5px; overflow: visible; box-shadow: 0 1px 2px rgba(0,0,0,.4); }
+.alliance-subtab { overflow: visible; }
+.alliance-subtab .subtab-badge { position: absolute; top: -8px; right: -4px; z-index: 3; }
+.rally-status { display: inline-block; font-size: 10px; font-weight: 900; text-transform: uppercase; letter-spacing: .3px; padding: 1px 6px; border-radius: 999px; color: #fff; margin-right: 4px; vertical-align: middle; }
+.st-gathering { background: #2d86cf; } .st-marching { background: #7a5a2a; } .st-incoming { background: #b3302a; }
