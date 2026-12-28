@@ -1810,3 +1810,37 @@ button.res:active { transform: translateY(1px); }
 .ally-tag.rival { color: #8c2f1e; background: #fbe6df; }
 .diplo-line .profile-link, .diplo-msg .profile-link, .profile-link .profile-chev { white-space: nowrap; }
 .diplo-line .profile-link { flex: 0 1 auto; }
+
+/* ---------- Account & cloud save ---------- */
+.topbar .account-btn { display: inline-flex; align-items: center; gap: 2px; white-space: nowrap; }
+.topbar .account-btn.signed-in { padding-left: 8px; padding-right: 8px; }
+.topbar .account-btn.conflict, .topbar .account-btn.status-error { outline: 2px solid #d8432c; }
+.account-panel { width: min(460px, 100%); }
+.account-tabs { display: flex; gap: 4px; margin-bottom: 10px; }
+.account-tabs .tab { flex: 1; border-bottom: 2px solid #8a4f22; border-radius: 10px; cursor: pointer; }
+.account-tabs .tab.active { background: #fff5dc; box-shadow: inset 0 -3px 0 #d9a441; }
+.account-form { display: flex; flex-direction: column; gap: 10px; }
+.account-form label { display: flex; flex-direction: column; gap: 4px; font-weight: 700; color: #4a2a08; }
+.account-form input { width: 100%; box-sizing: border-box; padding: 9px 10px; border-radius: 10px; border: 2px solid #8a4f22; background: #fffaf0; font: inherit; font-size: 16px; }
+.account-form input:focus { outline: 3px solid #f2b42a; }
+.account-submit { margin-top: 2px; padding: 10px 12px; }
+.account-hint { margin: 10px 0 2px; font-size: 13px; }
+.account-local { margin: 2px 0 0; font-size: 13px; }
+.account-note { margin: 8px 0; padding: 8px 10px; border-radius: 10px; font-weight: 700; }
+.account-note.ok { background: #e4f5cf; border: 2px solid #4ea62c; color: #234d10; }
+.account-note.err { background: #fde0d8; border: 2px solid #d8432c; color: #6e1c0d; }
+.account-signed { display: flex; flex-direction: column; gap: 4px; margin-bottom: 10px; }
+.account-email { overflow-wrap: anywhere; }
+.account-sync { font-weight: 700; color: #5e3314; }
+.account-sync.status-offline, .account-sync.status-error { color: #a3321c; }
+.account-save-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 8px 0; }
+.account-save-card { background: #fffaf0; border: 2px solid #d9a441; border-radius: 12px; padding: 8px 10px; font-size: 14px; }
+.account-save-title { font-weight: 800; color: #6d3c17; margin-bottom: 4px; }
+.account-actions { gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+.account-conflict { background: #fff1cc; border: 2px solid #d9a441; border-radius: 12px; padding: 10px; margin-bottom: 10px; }
+.account-conflict h3 { margin: 0 0 4px; }
+.account-conflict p { margin: 0 0 6px; }
+@media (max-width: 420px) {
+  .topbar .account-btn-label { display: none; }
+  .account-save-cards { grid-template-columns: 1fr 1fr; }
+}

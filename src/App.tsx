@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import './index.css';
 import { loadGame, saveGame, clearSave } from './game/save/save';
+import { CloudSaveManager } from './game/save/cloudSave';
+import { getCloudBackend, emailRedirectUrl } from './game/save/supabase';
+import { AccountButton, AccountModal } from './ui/AccountModal';
 import {
   tick, playerTown, upgradeBuilding, trainTroops, healWounded, startResearch, startMarch, recallMarch,
   unlockHero, useSpeedup, buildingCost, buildingTimeMs, researchCost, healCost, storageCap, hospitalCap,
@@ -81,6 +84,20 @@ export default function App() {
   const startPlace = (kind: 'fortress' | 'watchpost') => { setPanel(null); setReloc({ active: false, pick: null }); setScreen('map'); screenRef.current = 'map'; setPlaceMode({ active: true, kind, pick: null }); };
   const [relocReq, setRelocReq] = useState<{ zone: number; n: number } | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const [accountOpen, setAccountOpen] = useState(false);
+  const notifyRef = useRef<(msg: string) => void>(() => {});
+  const cloudRef = useRef<CloudSaveManager | null>(null);
+  if (!cloudRef.current) {
+    cloudRef.current = new CloudSaveManager({
+      backend: getCloudBackend(),
+      storage: localStorage,
+      getState: () => stateRef.current,
+      applyState: (st) => { stateRef.current = st; setState(st); },
+      notify: (msg) => notifyRef.current(msg),
+      redirectTo: emailRedirectUrl,
+    });
+  }
+  const cloud = cloudRef.current;
   const [now, setNow] = useState(Date.now());
   // Reports that were unread when the Reports screen was opened (highlighted on that visit).
   const [freshReportIds, setFreshReportIds] = useState<Set<string>>(() => new Set());
@@ -156,6 +173,7 @@ export default function App() {
     setToast(msg);
     window.setTimeout(() => setToast((t) => (t === msg ? null : t)), 2600);
   }, []);
+  notifyRef.current = (msg) => notify(msg);
 
   // simulation loop
   useEffect(() => {
@@ -166,12 +184,18 @@ export default function App() {
       setNow(t);
       force((x) => x + 1);
     }, 500);
-    const save = window.setInterval(() => saveGame(localStorage, stateRef.current), 5000);
-    const onHide = () => saveGame(localStorage, stateRef.current);
+    const save = window.setInterval(() => { saveGame(localStorage, stateRef.current); cloud.markDirty(); }, 5000);
+    const onHide = () => { saveGame(localStorage, stateRef.current); cloud.markDirty(); };
+    const onVis = () => { if (document.visibilityState === 'hidden') { onHide(); cloud.flush(); } };
+    const onPageHide = () => { onHide(); cloud.flush(); };
+    const onOnline = () => cloud.onOnline();
     window.addEventListener('beforeunload', onHide);
-    document.addEventListener('visibilitychange', onHide);
-    return () => { clearInterval(iv); clearInterval(save); window.removeEventListener('beforeunload', onHide); document.removeEventListener('visibilitychange', onHide); };
-  }, []);
+    window.addEventListener('pagehide', onPageHide);
+    window.addEventListener('online', onOnline);
+    document.addEventListener('visibilitychange', onVis);
+    void cloud.start();
+    return () => { clearInterval(iv); clearInterval(save); window.removeEventListener('beforeunload', onHide); window.removeEventListener('pagehide', onPageHide); window.removeEventListener('online', onOnline); document.removeEventListener('visibilitychange', onVis); };
+  }, [cloud]);
 
   const act = useCallback((fn: (s: GameState, now: number) => string | null, okMsg?: string) => {
     const t = Date.now();
@@ -179,7 +203,7 @@ export default function App() {
     const err = fn(stateRef.current, t);
     if (err) notify(err); else if (okMsg) notify(okMsg);
     syncTutorialProgress(stateRef.current, screenRef.current);
-    saveGame(localStorage, stateRef.current);
+    saveGame(localStorage, stateRef.current); cloud.markDirty();
     force((x) => x + 1);
     return err;
   }, [notify]);
@@ -193,7 +217,7 @@ export default function App() {
 
   // Reports that arrive while the player is viewing the Reports screen count as read (and stay read after reload).
   useEffect(() => {
-    if (screen === 'reports' && markReportsSeen(stateRef.current)) saveGame(localStorage, stateRef.current);
+    if (screen === 'reports' && markReportsSeen(stateRef.current)) saveGame(localStorage, stateRef.current); cloud.markDirty();
   });
 
   const tut = state.tutorial;
@@ -214,7 +238,7 @@ export default function App() {
   const tutorialAction = (fn: (st: GameState) => void) => {
     fn(stateRef.current);
     syncTutorialProgress(stateRef.current, screenRef.current);
-    saveGame(localStorage, stateRef.current);
+    saveGame(localStorage, stateRef.current); cloud.markDirty();
     force((x) => x + 1);
   };
 
@@ -240,6 +264,7 @@ export default function App() {
         )}
         <button className="iconbtn" onClick={() => setPanel({ kind: 'speedups' })} title="Speedups (earned in play)">⏩ {state.speedups}m</button>
         <button className="iconbtn sfx-toggle" onClick={() => toggleSfx()} title={sfxOn ? 'Sound: On (tap to mute)' : 'Sound: Off (tap to unmute)'} aria-label={sfxOn ? 'Sound: On' : 'Sound: Off'} aria-pressed={sfxOn}>{sfxOn ? '🔊' : '🔇'}</button>
+        <AccountButton manager={cloud} open={() => setAccountOpen(true)} />
         <button className="iconbtn" onClick={() => setPanel({ kind: 'settings' })} title="Settings">☰</button>
       </div>
       <div className="stage">
@@ -296,6 +321,12 @@ export default function App() {
         )}
         {detail && <ResourceDetail s={state} now={now} which={detail} close={() => setDetail(null)} />}
         {toast && <div className="toast">{toast}</div>}
+        {accountOpen && (
+          <AccountModal manager={cloud} close={() => setAccountOpen(false)} localSummary={() => {
+            const st = stateRef.current; const pt = playerTown(st);
+            return { lordName: pt.name, castleLevel: pt.buildings.castle, savedAt: st.lastTick ?? null };
+          }} />
+        )}
 
         {panel?.kind === 'building' && <BuildingPanel s={state} now={now} id={panel.id} close={() => setPanel(null)} act={act} focusMap={focusAllianceTarget} openAlliance={openAlliance} />}
         {panel?.kind === 'landmark' && <LandmarkPanel s={state} now={now} id={panel.id} close={() => setPanel(null)} act={act} showGate={showGate} nav={profileNav} />}
@@ -315,7 +346,7 @@ export default function App() {
             </div>
             <PalacePreviewSettings s={state} now={now} act={act} />
             <div className="row">
-              <button className="btn red" onClick={() => { if (confirm('Start a new realm? Your current progress will be lost.')) { clearSave(localStorage); setState(loadGame(localStorage, Date.now()).state); setScreen('city'); setPanel(null); } }}>New Game</button>
+              <button className="btn red" onClick={() => { if (confirm('Start a new realm? Your current progress will be lost.')) { clearSave(localStorage); const fresh = loadGame(localStorage, Date.now()).state; stateRef.current = fresh; setState(fresh); cloud.markDirty(); setScreen('city'); setPanel(null); } }}>New Game</button>
             </div>
           </Modal>
         )}
@@ -326,7 +357,7 @@ export default function App() {
             setScreen(id); screenRef.current = id;
             if (id === 'reports') {
               setFreshReportIds(new Set(unreadReports(stateRef.current).map((r) => r.id)));
-              if (markReportsSeen(stateRef.current)) saveGame(localStorage, stateRef.current);
+              if (markReportsSeen(stateRef.current)) saveGame(localStorage, stateRef.current); cloud.markDirty();
             } else if (freshReportIds.size) setFreshReportIds(new Set());
             syncTutorialProgress(stateRef.current, id); force((x) => x + 1);
           }} aria-label={id === 'reports' && unreadCount > 0 ? 'Reports, ' + unreadCount + ' new' : id === 'quests' && unclaimed > 0 ? 'Quests, ' + unclaimed + ' ready to claim' : undefined}>
