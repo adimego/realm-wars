@@ -1,4 +1,5 @@
 import type { GameState } from '../src/game/sim/types';
+import { validReportIds } from '../src/game/sim/reports';
 import { isPalacePreviewCommand, PALACE_PREVIEW_DISABLED, type AllianceChatMessage, type PlayerCommand } from '../src/game/sim/multiplayer';
 
 export const MAX_WS_PAYLOAD_BYTES = 16 * 1024;
@@ -72,6 +73,10 @@ export function validatePlayerCommand(raw: unknown): { ok: true; command: Player
     case 'recall_march':
       if (typeof c.marchId !== 'string' || !c.marchId || c.marchId.length > 80) return { ok: false, error: 'Invalid marchId.' };
       return { ok: true, command: { type: 'recall_march', marchId: c.marchId } };
+
+    case 'mark_reports_seen':
+      if (!validReportIds(c.reportIds)) return { ok: false, error: 'Invalid report ids.' };
+      return { ok: true, command: { type: 'mark_reports_seen', reportIds: [...c.reportIds] } };
 
     case 'heal_wounded':
       return { ok: true, command: { type: 'heal_wounded' } };

@@ -20,7 +20,7 @@ import {
   type MarchRequest, type SpeedupTarget,
 } from './engine';
 import { migrateCityBuildings } from './city';
-import { migrateReportsSeen } from './reports';
+import { migrateReportsSeen, validReportIds } from './reports';
 import { migrateTutorial } from './tutorial';
 import { claimChapterObjective, claimChapterChest, type ChapterState } from './chapters';
 import { createAlliance, leaveAlliance, allianceOf } from './alliances';
@@ -551,7 +551,8 @@ export type PlayerCommand =
   | { type: 'claim_chapter_objective'; objectiveId: string }
   | { type: 'claim_chapter_chest'; chapter: number }
   | { type: 'use_speedup'; target: SpeedupTarget; minutes: number }
-  | { type: 'unlock_hero'; heroId: HeroId };
+  | { type: 'unlock_hero'; heroId: HeroId }
+  | { type: 'mark_reports_seen'; reportIds: string[] };
 
 export type CommandResult = { ok: true } | { ok: false; error: string };
 
@@ -629,6 +630,14 @@ export function applyPlayerCommand(world: MultiplayerWorld, userId: string, comm
       case 'unlock_hero':
         if (typeof command.heroId !== 'string') return fail('Choose a hero.');
         return withPlayer(world, userId, (s) => fromErr(unlockHero(s, command.heroId)));
+      case 'mark_reports_seen': {
+        if (!validReportIds(command.reportIds)) return fail('Invalid report ids.');
+        const requested = new Set(command.reportIds);
+        const previous = new Set(Array.isArray(rec.reportsSeenIds) ? rec.reportsSeenIds : rec.reports.map((r) => r.id));
+        // Only this authenticated player's own reports can be marked; unknown or trimmed ids are ignored.
+        rec.reportsSeenIds = rec.reports.filter((r) => previous.has(r.id) || requested.has(r.id)).map((r) => r.id);
+        return ok;
+      }
       case 'rename_lord': {
         const name = cleanLordName(command.name, '');
         if (!name) return fail('Enter a lord name.');

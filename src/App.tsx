@@ -114,8 +114,8 @@ export default function App() {
   }
   const cloud = cloudRef.current;
   const [now, setNow] = useState(Date.now());
-  // Reports that were unread when the Reports screen was opened (highlighted on that visit).
-  const [freshReportIds, setFreshReportIds] = useState<Set<string>>(() => new Set());
+  // Multiplayer reports viewed locally, kept hidden while the server records them as seen.
+  const mpReportReads = useRef<{ client: MultiplayerClient; ids: Set<string>; sent: Set<string>; pending: boolean; retryAt: number } | null>(null);
   const [focusReq, setFocusReq] = useState<{ x: number; y: number; n: number } | null>(null);
   const openAlliance = (sub: AllianceSubTab = 'members', rallyId: string | null = null) => {
     setPanel(null);
@@ -277,7 +277,9 @@ export default function App() {
   }, [cloud]);
 
   const p = playerTown(state);
-  const unreadList = unreadReports(state);
+  const reportReads = mpReportReads.current;
+  const unreadList = unreadReports(state).filter((r) =>
+    !(isMp && reportReads && reportReads.client === mpClientRef.current && reportReads.ids.has(r.id)));
   const unreadCount = unreadList.length;
   const unclaimed = claimableChapterCount(state);
   const allianceBadge = allianceAttentionCount(state, now);
@@ -288,7 +290,45 @@ export default function App() {
     if (modeRef.current === 'solo' && screen === 'reports' && markReportsSeen(soloStateRef.current)) {
       saveGame(localStorage, soloStateRef.current);
       cloud.markDirty();
+      force((x) => x + 1);
     }
+    if (modeRef.current !== 'multiplayer') return;
+    const client = mpClientRef.current;
+    if (!client) return;
+    let reads = mpReportReads.current;
+    if (!reads || reads.client !== client) {
+      reads = { client, ids: new Set<string>(), sent: new Set<string>(), pending: false, retryAt: 0 };
+      mpReportReads.current = reads;
+    }
+    const snap = client.getSnapshot();
+    if (!snap.state) return;
+    const unread = unreadReports(snap.state);
+    let changed = false;
+    if (screen === 'reports') {
+      for (const r of unread) {
+        if (!reads.ids.has(r.id)) { reads.ids.add(r.id); changed = true; }
+      }
+    }
+    if (changed) force((x) => x + 1);
+    // The server is authoritative once it confirms; forget local tracking for confirmed or removed reports.
+    const unreadIds = new Set(unread.map((r) => r.id));
+    for (const id of reads.ids) {
+      if (!unreadIds.has(id)) { reads.ids.delete(id); reads.sent.delete(id); }
+    }
+    if (reads.pending || snap.status !== 'connected' || Date.now() < reads.retryAt) return;
+    const current = reads;
+    const ids = unread.filter((r) => current.ids.has(r.id) && !current.sent.has(r.id)).slice(0, 100).map((r) => r.id);
+    if (!ids.length) return;
+    current.pending = true;
+    for (const id of ids) current.sent.add(id);
+    void client.sendCommand({ type: 'mark_reports_seen', reportIds: ids }).then((res) => {
+      current.pending = false;
+      if (!res.ok) {
+        for (const id of ids) current.sent.delete(id);
+        current.retryAt = Date.now() + 5000;
+      }
+      if (mpClientRef.current === client) force((x) => x + 1);
+    });
   });
 
   const tut = state.tutorial;
@@ -404,7 +444,7 @@ export default function App() {
         {screen === 'map' && <MapView s={state} now={now} openTarget={(targetId, targetType) => setPanel(targetType === 'landmark' ? { kind: 'landmark', id: targetId } : targetType === 'gate' || targetType === 'tower' ? { kind: 'stronghold', id: targetId } : targetType === 'territory' ? { kind: 'territory', id: targetId } : { kind: 'march', targetId, targetType: targetType as 'node' | 'monster' | 'town' })} act={act} dispatchAction={dispatchAction} highlightId={mapHighlight?.id ?? mapHighlightId} focusReq={focusReq} reloc={reloc} setReloc={setReloc} relocFocus={relocReq} placeMode={placeMode} setPlaceMode={setPlaceMode} requestRelocZone={setRelocReq} />}
         {screen === 'heroes' && <HeroesScreen s={state} act={act} dispatchAction={dispatchAction} />}
         {screen === 'quests' && <QuestsScreen s={state} dispatchAction={dispatchAction} />}
-        {screen === 'reports' && <ReportsScreen s={state} now={now} unreadIds={freshReportIds} act={act}
+        {screen === 'reports' && <ReportsScreen s={state} now={now} act={act}
           jump={(x, y, id, open) => { focusAllianceTarget(x, y, id); if (open && id) openMapTarget(id); }} />}
         {screen === 'alliance' && (isMp
           ? <MultiplayerAlliancePanel s={state} alliances={mpSnap?.alliances ?? []} chat={mpSnap?.allianceChat ?? []} sendCommand={sendMpCommand} />
@@ -528,9 +568,8 @@ export default function App() {
           <button key={id} data-nav={id} className={'navbtn' + (screen === id ? ' active' : '') + (navHighlight.includes(id) ? ' tutorial-pulse' : '')} onClick={() => {
             setScreen(id); screenRef.current = id;
             if (id === 'reports') {
-              setFreshReportIds(new Set(unreadReports(stateRef.current).map((r) => r.id)));
               if (modeRef.current === 'solo' && markReportsSeen(soloStateRef.current)) { saveGame(localStorage, soloStateRef.current); cloud.markDirty(); }
-            } else if (freshReportIds.size) setFreshReportIds(new Set());
+            }
             if (modeRef.current === 'solo') syncTutorialProgress(soloStateRef.current, id);
             force((x) => x + 1);
           }} aria-label={id === 'reports' && unreadCount > 0 ? 'Reports, ' + unreadCount + ' new' : id === 'quests' && unclaimed > 0 ? 'Quests, ' + unclaimed + ' ready to claim' : undefined}>
@@ -1883,7 +1922,7 @@ function ScoutReportCard({ intel, now, act, jump }: { intel: ScoutIntel; now: nu
   );
 }
 
-function ReportsScreen({ s, now, unreadIds, act, jump }: { s: GameState; now: number; unreadIds: Set<string>; act: Act; jump: ScoutJump }) {
+function ReportsScreen({ s, now, act, jump }: { s: GameState; now: number; act: Act; jump: ScoutJump }) {
   // Detailed battle reports start expanded; older reports (no breakdown) simply show their lines.
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
   const toggle = (id: string) => setCollapsed((c) => { const n = new Set(c); if (n.has(id)) n.delete(id); else n.add(id); return n; });
@@ -1894,9 +1933,9 @@ function ReportsScreen({ s, now, unreadIds, act, jump }: { s: GameState; now: nu
         const detailed = reportHasDetail(r);
         const open = detailed && !collapsed.has(r.id);
         return (
-          <div className={'card report' + (r.win === true ? ' win' : r.win === false ? ' loss' : '') + (unreadIds.has(r.id) ? ' unread' : '') + (detailed ? ' detailed' : '')} key={r.id}>
+          <div className={'card report' + (r.win === true ? ' win' : r.win === false ? ' loss' : '') + (detailed ? ' detailed' : '')} key={r.id}>
             <div className="row between">
-              <b>{unreadIds.has(r.id) && <span className="report-new">NEW</span>}{r.title}</b>
+              <b>{r.title}</b>
               <span className="row" style={{ gap: 6 }}>
                 <span className="muted">{new Date(r.at).toLocaleDateString()} {clock(r.at)}</span>
                 {detailed && <button type="button" className="btn small report-toggle" aria-expanded={open} onClick={() => toggle(r.id)}>{open ? 'Hide details ▴' : 'Details ▾'}</button>}

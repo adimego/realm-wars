@@ -28,3 +28,9 @@ export function markReportsSeen(s: GameState): boolean {
   s.reportsSeenIds = ids;
   return true;
 }
+
+/** Validate the report ids sent by a multiplayer client when marking reports as seen. */
+export function validReportIds(ids: unknown): ids is string[] {
+  return Array.isArray(ids) && ids.length <= 100 &&
+    ids.every((id) => typeof id === 'string' && id.length > 0 && id.length <= 80);
+}
