@@ -726,6 +726,8 @@ export function projectStateForPlayer(world: MultiplayerWorld, userId: string): 
       // Other humans never reveal private stores, queues or garrisons. Bot towns keep the same public fields solo mode shows.
       if (humanKeys.has(t.owner)) hideTownPrivate(t);
     }
+    // Public human/AI flag for map colouring: only a boolean, derived from the realm's player entries.
+    for (const t of view.towns) t.isHuman = t.owner === 'player' || humanKeys.has(t.owner);
     view.bots = redactBots(view.bots);
     if (view.kingdom?.aiPolitics) view.kingdom.aiPolitics = { nextFoundAt: 0 };
     if (view.alliance) {

@@ -80,6 +80,7 @@ const PILL = {
   gold: { bg: '#ffe08a', fg: '#3a2008', border: '#8a5414', size: 11 },
   mine: { bg: '#2a568f', fg: '#fdf6e3', border: '#17365c', size: 11 },
   rival: { bg: '#a8281a', fg: '#fdf6e3', border: '#7a1f10', size: 11 },
+  human: { bg: '#ffd21f', fg: '#3a2600', border: '#8a5a00', size: 11, borderW: 2 },
   ally: { bg: '#1f8a7c', fg: '#fffbe8', border: '#e0b64a', size: 11 },
   mon: { bg: '#efe3c6', fg: '#3b2712', border: '#8a6a3a', size: 11 },
   boss: { bg: '#ffd24a', fg: '#4a2a00', border: '#9a6410', size: 12, borderW: 2 },
@@ -362,13 +363,15 @@ export class WorldScene {
     for (const t of s.towns) {
       const mine = t.owner === 'player';
       const ally = !mine && isAlly(s, t.owner);
+      // Multiplayer: other real players get a yellow marker + label (yellow wins over ally colour).
+      const human = !mine && !!s.multiplayer && t.isHuman === true;
       const lvl = t.buildings.castle;
       const w = 96 + lvl * 4;
       const sp = this.sprite(castleTierArt(lvl), w);
       const h = sp.height;
       const root = new Container(); root.position.set(t.x, t.y);
       const text = (mine ? (tag ? '[' + tag + '] ★ ' : '★ ') : ally && tag ? '[' + tag + '] 🤝 ' : '') + lvl;
-      const lb = pill(text, mine ? PILL.mine : ally ? PILL.ally : PILL.rival);
+      const lb = pill(text, mine ? PILL.mine : human ? PILL.human : ally ? PILL.ally : PILL.rival, human ? t.name : undefined);
       const cr = crest(lvl);
       const ps = pillSize(lb);
       lb.addChild(cr);
@@ -385,6 +388,13 @@ export class WorldScene {
         root.addChild(halo);
       }
       root.addChild(sp);
+      if (human) {
+        // Bright yellow ground ring marking another real player's castle.
+        const hr = new Graphics();
+        hr.ellipse(0, top - 2, w * 0.56, w * 0.25).stroke({ color: 0x5a3a00, width: 8, alpha: 0.55 });
+        hr.ellipse(0, top - 2, w * 0.56, w * 0.25).stroke({ color: 0xffd21f, width: 5, alpha: 1 });
+        root.addChild(hr);
+      }
       // Reigning Monarch: a crisp golden crown floating above the castle.
       if (s.landmarks?.some((l) => l.id === 'lm_citadel' && l.owner === t.owner)) {
         const crown = new Graphics();
@@ -749,9 +759,10 @@ export class WorldScene {
     for (const t of s.towns) {
       const mine = t.owner === 'player';
       const ally = !mine && isAlly(s, t.owner);
+      const human = !mine && !!s.multiplayer && t.isHuman === true;
       const lvl = t.buildings.castle;
-      const ringCol = mine ? 0x3b82f6 : ally ? 0x2dd4bf : 0xe85642;
-      const fillCol = mine ? 0x102a56 : ally ? 0x0f3b36 : 0x4a1712;
+      const ringCol = mine ? 0x3b82f6 : human ? 0xffd21f : ally ? 0x2dd4bf : 0xe85642;
+      const fillCol = mine ? 0x102a56 : human ? 0x6b4e00 : ally ? 0x0f3b36 : 0x4a1712;
       const root = new Container();
       root.position.set(t.x, t.y);
       const g = new Graphics();
@@ -1314,7 +1325,7 @@ function staticSig(inp: SceneInput) {
   let out = palaceStatus(s, s.lastTick).phase + '|' + (allianceTag(s) ?? '');
   for (const n of s.nodes) if (n.respawnAt === null) out += '+n' + n.id + ',' + n.kind + ',' + n.tier + ',' + n.x + ',' + n.y + ',' + (n.gathererMarchId ? 1 : 0);
   for (const m of s.monsters) if (m.alive) out += '+m' + m.id + ',' + m.kind + ',' + (m.art ?? '') + ',' + (m.boss ? 1 : 0) + ',' + m.level + ',' + m.x + ',' + m.y;
-  for (const t of s.towns) out += '+t' + t.id + ',' + t.owner + ',' + t.x + ',' + t.y + ',' + t.buildings.castle + ',' + 0 + ',' + (isAlly(s, t.owner) ? 'A' : '');
+  for (const t of s.towns) out += '+t' + t.id + ',' + t.owner + ',' + t.x + ',' + t.y + ',' + t.buildings.castle + ',' + 0 + ',' + (isAlly(s, t.owner) ? 'A' : '') + (t.isHuman ? 'H' : '');
   for (const lm of s.landmarks ?? []) out += '+l' + lm.id + ',' + lm.x + ',' + lm.y + ',' + (lm.owner ?? 'n') + (landmarkHeldByAlly(s, lm) ? 'A' : '');
   for (const g of gatesOf(s)) out += '+g' + g.id + ',' + g.x + ',' + g.y + ',' + (g.owner ?? 'n') + ',' + (g.barrierType ?? '');
   for (const t of towersOf(s)) out += '+w' + t.id + ',' + t.x + ',' + t.y + ',' + (t.owner ?? 'n');

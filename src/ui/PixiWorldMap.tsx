@@ -322,6 +322,11 @@ export const PixiWorldMap = forwardRef<PixiWorldMapHandle, Props>(function PixiW
   return (
     <div ref={hostRef} className="pixi-map-host" aria-label="World Map">
       <canvas ref={canvasRef} className="pixi-map" />
+      {s.multiplayer && (
+        <div className="mp-human-legend" title="Castles of other real players are shown in yellow. AI castles keep their usual colours.">
+          <i />Yellow = player
+        </div>
+      )}
     </div>
   );
 });

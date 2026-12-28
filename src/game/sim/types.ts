@@ -43,6 +43,8 @@ export interface Town {
   grandfatheredUnits?: UnitId[];
   /** When this castle last relocated (absent if it never relocated). */
   lastRelocatedAt?: number;
+  /** Multiplayer projection only: true when this castle belongs to a real (human) player. Never stored. */
+  isHuman?: boolean;
 }
 
 /** SECRET bot mind. Never expose to the UI. */
