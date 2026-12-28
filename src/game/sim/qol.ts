@@ -62,7 +62,7 @@ export function bestHuntSquad(s: GameState, monster: Monster): BestSquad {
   return { heroId, troops: res.troops, winChance: chance(res.troops), confident: res.ok };
 }
 
-/** Best Squad for attacks and sieges: the strongest free hero and every available troop (siege engines included). */
+/** Best Squad for castle attacks: the strongest free hero and every available troop (siege engines included). */
 export function bestAttackSquad(s: GameState): { heroId: HeroId | null; troops: Troops } {
   const p = playerTown(s);
   const troops: Troops = {};

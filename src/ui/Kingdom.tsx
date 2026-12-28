@@ -15,7 +15,6 @@ import {
   type RoyalTitleId,
 } from '../game/sim/engine';
 import { ZONE_W, ZONE_H } from '../game/config/world';
-import { vassalsOfOwner, tributeIncomePerHour, vassalTributePerHour, productionPerHour, zoneLabel } from '../game/sim/engine';
 import { UNITS, UNIT_IDS, type UnitId } from '../game/config/units';
 import { HEROES, type HeroId } from '../game/config/heroes';
 import { gateTerritoryStatus } from '../game/sim/territory';
@@ -120,18 +119,6 @@ export function KingdomOverview({ s, now, onGo, close, onRelocate }: { s: GameSt
           return <span key={g.id} className={'ko-gate' + (g.kind === 'promised' ? ' promised' : '')} title={g.name + ': ' + holderLabelOf(s, g.owner)} style={{ left: mx + '%', top: my + '%', background: toneColor(ownerTone(s, g.owner)) }} />;
         })}
       </div>
-      {(() => {
-        const vs = vassalsOfOwner(s, 'player');
-        return (
-          <div className="ko-vassals card" style={{ marginTop: 6 }}>
-            <b>🏳️ Vassal Outposts ({vs.length})</b>
-            {vs.length === 0 ? <div className="muted" style={{ fontSize: 12 }}>Win a siege against a castle to make it your Vassal Outpost. Vassals pay hourly tribute and serve as forward staging points.</div> : <>
-              <div className="muted" style={{ fontSize: 12 }}>Tribute per hour: {resLineK(tributeIncomePerHour(s, 'player', productionPerHour))}</div>
-              {vs.map((v) => <button type="button" key={v.id} className="btn small" style={{ display: 'block', marginTop: 3, width: '100%', textAlign: 'left' }} onClick={() => { onGo(v.x, v.y); close(); }}>🏳️ {v.name} · {zoneLabel(zoneAt(v.x, v.y))} · {resLineK(vassalTributePerHour(s, v, productionPerHour))}/h</button>)}
-            </>}
-          </div>
-        );
-      })()}
       <div className="ko-path" aria-label="Kingdom progression">① Corner Start → ② Middle Zone → ③ Promised Land</div>
       <div className="ko-legend"><span><i style={{ background: '#3f6fa8' }} />Your alliance</span><span><i style={{ background: '#2f8f8a' }} />Ally</span><span><i style={{ background: '#a8432f' }} />Rival</span><span><i style={{ background: '#b89a62' }} />Neutral</span></div>
       <div className="muted ko-palace">👑 Grand Palace: <b>{palace ? holderLabelOf(s, palace.owner) : 'Neutral'}</b> · dots are gates, colored by holder. Tap a zone to travel there. <b>Relocate Here</b> moves your castle into a zone you can reach.</div>
@@ -438,4 +425,3 @@ export function RoyalCourtPanel({ s, now, close, act }: { s: GameState; now: num
   );
 }
 
-const resLineK = (r: { food: number; wood: number; stone: number; gold: number }) => `${fmt(r.food)} food · ${fmt(r.wood)} wood · ${fmt(r.stone)} stone · ${fmt(r.gold)} gold`;

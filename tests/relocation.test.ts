@@ -117,7 +117,7 @@ describe('castle relocation', () => {
     expect(canRelocateTo(s, 'player', gate.x, gate.y, FRI).ok).toBe(false);
   });
 
-  it('rejects relocation while armies are out or the castle is under siege', () => {
+  it('rejects relocation while armies are out', () => {
     const s = newGame(FRI, 15);
     const p = playerTown(s);
     const z = zoneAt(p.x, p.y);
@@ -132,10 +132,6 @@ describe('castle relocation', () => {
     s.marches = s.marches.filter((m) => m.owner !== 'player');
     node.gathererMarchId = null;
     expect(relocationBlockReason(s, 'player', FRI)).toBeNull();
-    p.siegeId = 'sg_test';
-    s.sieges.push({ id: 'sg_test', attacker: s.towns.find((t) => t.owner !== 'player')!.owner, attackerMarchId: 'm_x', targetTownId: p.id, startedAt: FRI, endsAt: FRI + 60 * MIN, troops: { militia: 5 }, heroId: null, relief: [], alertedAt: FRI });
-    expect(relocationBlockReason(s, 'player', FRI)).toMatch(/siege/);
-    expect(relocateTown(s, 'player', spot.x, spot.y, FRI).ok).toBe(false);
   });
 
   it('keeps saves backward compatible: old saves without lastRelocatedAt load and can relocate', () => {

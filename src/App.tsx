@@ -2,9 +2,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import './index.css';
 import { loadGame, saveGame, clearSave } from './game/save/save';
 import {
-  tick, playerTown, upgradeBuilding, trainTroops, healWounded, startResearch, startMarch, recallMarch, sally, callForAid,
+  tick, playerTown, upgradeBuilding, trainTroops, healWounded, startResearch, startMarch, recallMarch,
   unlockHero, useSpeedup, buildingCost, buildingTimeMs, researchCost, healCost, storageCap, hospitalCap,
-  marchSlots, energyMax, productionPerHour, travelMs, royalBuffsFor, heroBusy, siegeWeight, MIN,
+  marchSlots, energyMax, productionPerHour, travelMs, royalBuffsFor, heroBusy, MIN,
   computeGatherCarryCapacity, gatherYield, unitCarry, selectTroopsForCarry, gatherDurationMs, troopCount, estimateHuntOutcome, type SpeedupTarget, type MarchRequest,
   constructLockReason, constructCastleReq, researchLockReason, cancelQueueJob, researchTimeMs,
   landmarkBuffs, landmarkDef, landmarkDefenders, estimateLandmarkCapture, recallLandmarkGarrison,
@@ -14,13 +14,12 @@ import { unreadReports, markReportsSeen } from './game/sim/reports';
 import { ExpeditionPanel } from './ui/Expeditions';
 import { expeditionReady } from './game/sim/expeditions';
 import { chapterViews, claimChapterObjective, claimChapterChest, claimableChapterCount, type ChapterReward } from './game/sim/chapters';
-import { grantChapterXp, vassalsOfOwner, overlordOf, overlordLabel, vassalTributePerHour, tributeIncomePerHour, recallVassalGuard, canGuardVassal } from './game/sim/engine';
-import type { Town } from './game/sim/types';
+import { grantChapterXp } from './game/sim/engine';
 import { bestHuntSquad, bestAttackSquad, findNearestNode, findNearestMonster, energyTiming } from './game/sim/qol';
 import {
   getBuildingUpgradeEffects, tradeResources, marketRate, marketReceive, marketTradeAmount, freeTradeReady, FREE_TRADE_COOLDOWN_MS, warehouseProtection,
   incomingThreats, watchtowerIntelLabel, watchtowerThreatIntel, watchtowerNextIntel, WATCH_INTEL_LEVELS, barracksTrainSpeedBonus, academyResearchSpeedBonus, smithyDiscount,
-  getResearchUpgradeEffects, embassyAid, embassyAidUsed, embassyAidMinutes, embassyGarrisonCap, stationedReliefPop,
+  getResearchUpgradeEffects, embassyAid, embassyAidUsed, embassyAidMinutes, embassyGarrisonCap,
   unitUnlocked, unitLockText, isSiegeUnit, siegeTrainSpeedBonus,
 } from './game/sim/city';
 import {
@@ -32,7 +31,7 @@ import { BUILDINGS, BUILDING_IDS, type BuildingId } from './game/config/building
 import { UNITS, UNIT_IDS, UNIT_CLASS_NAMES, unitsOfClass, type UnitId, type UnitClass } from './game/config/units';
 import { HEROES, RESEARCH, RESEARCH_BRANCHES, researchInBranch, heroXpForLevel, type HeroId, type ResearchId, type ResearchBranch } from './game/config/heroes';
 import { researchCarryMult, rlvl } from './game/config/research';
-import { NODE_NAMES, SIEGE, MARCH, MONSTER_BY_KIND, MONSTER_TIER_NAMES, tierForLevel } from './game/config/world';
+import { NODE_NAMES, MARCH, MONSTER_BY_KIND, MONSTER_TIER_NAMES, tierForLevel } from './game/config/world';
 import { HeroSkills, HeroGearSlots, GearBag, HeroPowerLine } from './ui/HeroGear';
 import { botHeroOf, botHeroSummary, cityHeroBonus } from './game/sim/engine';
 import { asset, RES_ICON, CREDITS, NODE_ART, LANDMARK_ART, monsterArt, castleTierArt } from './ui/assets';
@@ -190,7 +189,6 @@ export default function App() {
   const unreadCount = unreadList.length;
   const unclaimed = claimableChapterCount(state);
   const allianceBadge = allianceAttentionCount(state, now);
-  const incoming = state.sieges.filter((g) => p.siegeId === g.id).length;
   const threats = incomingThreats(state);
 
   // Reports that arrive while the player is viewing the Reports screen count as read (and stay read after reload).
@@ -298,7 +296,6 @@ export default function App() {
         )}
         {detail && <ResourceDetail s={state} now={now} which={detail} close={() => setDetail(null)} />}
         {toast && <div className="toast">{toast}</div>}
-        {incoming > 0 && screen !== 'city' && <div className="toast" style={{ top: 44, background: 'rgba(150,30,20,.92)' }}>Your castle is under siege!</div>}
 
         {panel?.kind === 'building' && <BuildingPanel s={state} now={now} id={panel.id} close={() => setPanel(null)} act={act} focusMap={focusAllianceTarget} openAlliance={openAlliance} />}
         {panel?.kind === 'landmark' && <LandmarkPanel s={state} now={now} id={panel.id} close={() => setPanel(null)} act={act} showGate={showGate} nav={profileNav} />}
@@ -335,7 +332,7 @@ export default function App() {
           }} aria-label={id === 'reports' && unreadCount > 0 ? 'Reports, ' + unreadCount + ' new' : id === 'quests' && unclaimed > 0 ? 'Quests, ' + unclaimed + ' ready to claim' : undefined}>
             {label}
             {id === 'quests' && unclaimed > 0 && <span className="badge report-badge" aria-hidden="true">{unclaimed > 9 ? '9+' : unclaimed}</span>}
-            {id === 'city' && incoming > 0 && <span className="badge">!</span>}
+            {id === 'city' && threats.length > 0 && <span className="badge">!</span>}
             {id === 'reports' && unreadCount > 0 && <span className="badge report-badge" aria-hidden="true">{unreadCount > 9 ? '9+' : unreadCount}</span>}
             {id === 'alliance' && allianceBadge > 0 && <span className="badge report-badge alliance-badge" aria-hidden="true">{allianceBadge > 9 ? '9+' : allianceBadge}</span>}
           </button>
@@ -442,7 +439,7 @@ function Progress({ from, to, now, cls }: { from: number; to: number; now: numbe
 
 const CONSTRUCT_UNLOCKS: Partial<Record<BuildingId, string>> = {
   barracks: 'training troops for your army.',
-  walls: 'stronger defenses and longer sieges against your castle.',
+  walls: 'stronger defenses for your castle against enemy attacks.',
   hospital: 'healing wounded troops after hunts and battles.',
   herohall: 'more hero energy and Hero Hall perks.',
   academy: 'researching economy, military and march technologies.',
@@ -705,7 +702,7 @@ function BuildingPanel({ s, now, id, close, act, focusMap, openAlliance }: { s: 
                   </div>
                 );
               })()}
-              {def.produces && <p>Production: <b>{fmt(productionPerHour(p, def.produces) * s.speed)}</b> {def.produces} per hour{p.siegeId ? ' (reduced while besieged)' : ''}.</p>}
+              {def.produces && <p>Production: <b>{fmt(productionPerHour(p, def.produces) * s.speed)}</b> {def.produces} per hour.</p>}
               {id === 'hospital' && <p>Beds: <b>{hospitalCap(p)}</b></p>}
               {id === 'warehouse' && lvl > 0 && <p>Protected from raids: <b>{fmt(warehouseProtection(p))}</b> of each resource.</p>}
               {lvl === 0 && <p className="unlock-hint">🔨 Construct the {def.name} to unlock: {CONSTRUCT_UNLOCKS[id] ?? def.desc}</p>}
@@ -775,8 +772,8 @@ function WatchtowerPanel({ s, now, act }: { s: GameState; now: number; act: Act 
         const heroText = (() => {
           if (!v.heroKnown) return null;
           if (!t.heroName) return 'none';
-          const m = s.marches.find((x) => x.id === t.id) ?? s.sieges.find((x) => x.id === t.id);
-          const owner = m ? ('owner' in m ? m.owner : m.attacker) : null;
+          const m = s.marches.find((x) => x.id === t.id);
+          const owner = m ? m.owner : null;
           const bh = owner && owner !== 'player' ? botHeroOf(s, owner) : undefined;
           return bh ? `${bh.name} (Lv ${bh.level})` : t.heroName;
         })();
@@ -792,7 +789,7 @@ function WatchtowerPanel({ s, now, act }: { s: GameState; now: number; act: Act 
         if (heroText !== null) details.push(`Hero: ${heroText}`);
         return (
           <div className="card" key={t.id} style={{ borderColor: '#e2503b' }}>
-            <div className="row between"><b>⚠️ {t.kind === 'besieging' ? 'Siege underway' : 'Incoming ' + (v.kind ? v.kind.toLowerCase() : 'enemy march')}</b><span>{t.kind === 'besieging' ? 'falls in ' : 'arrives in '}{dur(t.arriveAt - now)}</span></div>
+            <div className="row between"><b>⚠️ {'Incoming ' + (v.kind ? v.kind.toLowerCase() : 'enemy march')}</b><span>{'arrives in '}{dur(t.arriveAt - now)}</span></div>
             {details.length > 0 && <div className="muted">{details.join(' · ')}</div>}
             {v.next && <div className="muted" style={{ fontSize: 12 }}>Upgrade the Watchtower to Lv {v.next.level} to reveal: {v.next.name}.</div>}
           </div>
@@ -912,7 +909,7 @@ function EmbassyPanel({ s, now, act, focusMap, openAlliance }: { s: GameState; n
       })()}
       <AllianceEmbassy s={s} now={now} act={act} focusMap={focusMap} openAlliance={openAlliance} />
       <h3 className="ally-h">🏛️ Kingdom Aid</h3>
-      <p>Kingdom Aid shaves <b>{embassyAidMinutes(lvl) + (lvl >= 25 ? 10 : 0)}m</b> off an active construction or research, once per queue item.{lvl >= 22 ? " From Lv 22 it also works on training." : ""}{lvl >= 25 ? " Lv 25 adds 10 extra minutes." : ""} Reinforcement capacity: <b>{fmt(embassyGarrisonCap(lvl))}</b> pop{p.siegeId ? ` (stationed ${fmt(stationedReliefPop(s))})` : ''}.</p>
+      <p>Kingdom Aid shaves <b>{embassyAidMinutes(lvl) + (lvl >= 25 ? 10 : 0)}m</b> off an active construction or research, once per queue item.{lvl >= 22 ? " From Lv 22 it also works on training." : ""}{lvl >= 25 ? " Lv 25 adds 10 extra minutes." : ""} Reinforcement capacity: <b>{fmt(embassyGarrisonCap(lvl))}</b> pop.</p>
       {rows.map(([k, label, job]) => {
         const used = embassyAidUsed(s, k);
         return (
@@ -950,7 +947,7 @@ function TrainPanel({ s, now, act, siegeOnly }: { s: GameState; now: number; act
     <>
       <QueueSlots s={s} now={now} kind="train" act={act} />
       {siegeOnly ? (
-        <p className="train-intro">Siege Workshop Lv {p.buildings.siegeWorkshop ?? 0}: siege attack <b>+{4 * (p.buildings.siegeWorkshop ?? 0)}%</b>, siege training speed <b>+{5 * (p.buildings.siegeWorkshop ?? 0)}%</b>. Siege engines ignore troop counters and add <b>Siege Weight</b> for sieges.</p>
+        <p className="train-intro">Siege Workshop Lv {p.buildings.siegeWorkshop ?? 0}: siege attack <b>+{4 * (p.buildings.siegeWorkshop ?? 0)}%</b>, siege training speed <b>+{5 * (p.buildings.siegeWorkshop ?? 0)}%</b>. Siege engines ignore troop counters and are built to break enemy walls and structures.</p>
       ) : (
         <>
           <p className="train-intro">Barracks Lv {p.buildings.barracks}: training speed <b>+{Math.round(barracksTrainSpeedBonus(p.buildings.barracks) * 100)}%</b>.</p>
@@ -1134,26 +1131,14 @@ function HeroHallPanel({ s }: { s: GameState }) {
   );
 }
 
-function RealmPanel({ s, now, act }: { s: GameState; now: number; act: Act }) {
+function RealmPanel({ s }: { s: GameState; now: number; act: Act }) {
   const p = playerTown(s);
-  const siege = p.siegeId ? s.sieges.find((g) => g.id === p.siegeId) : undefined;
   const mine = s.towns.filter((t) => t.owner === 'player');
   return (
     <>
-      <p>March slots: <b>{s.marches.filter((m) => m.owner === 'player' && m.phase !== 'returning').length + s.sieges.filter((g) => g.attacker === 'player').length}/{marchSlots(s, 'player')}</b>. Storage per resource: <b>{fmt(storageCap(p))}</b>.</p>
+      <p>March slots: <b>{s.marches.filter((m) => m.owner === 'player' && m.phase !== 'returning').length}/{marchSlots(s, 'player')}</b>. Storage per resource: <b>{fmt(storageCap(p))}</b>.</p>
       <p>Castles held: <b>{mine.length}</b></p>
-      {siege && (
-        <div className="card" style={{ borderColor: '#e2503b' }}>
-          <b>🔥 Your castle is under siege!</b>
-          <div className="muted">Falls in {dur(siege.endsAt - now)}. Besiegers: {UNIT_IDS.filter((u) => (siege.troops[u] ?? 0) > 0).map((u) => `${siege.troops[u]} ${UNITS[u].name}`).join(', ')}. Relief forces: {siege.relief.length}.</div>
-          <Progress from={siege.startedAt} to={siege.endsAt} now={now} cls="red" />
-          <div className="row" style={{ marginTop: 6 }}>
-            <button className="btn red small" onClick={() => act((st, t) => sally(st, 'player', t))}>Sally out</button>
-            <button className="btn blue small" onClick={() => act((st, t) => callForAid(st, 'player', t), 'Messengers sent')}>Call for aid</button>
-          </div>
-        </div>
-      )}
-      <p className="muted">Send relief to a besieged castle from the World Map.</p>
+      <p className="muted">Attack rival castles from the World Map to win battles and plunder their stores.</p>
     </>
   );
 }
@@ -1246,11 +1231,10 @@ function MapView({ s, now, openTarget, act, highlightId, focusReq, reloc, setRel
       <div className="march-tray">
         {myMarches.map((m) => (
           <div className="queue-chip row" key={m.id}>
-            <span>{m.kind} · {m.phase} · {m.phase === 'gathering' && m.gatherDoneAt ? dur(m.gatherDoneAt - now) : m.phase === 'besieging' ? '' : dur(m.arriveAt - now)}</span>
-            {m.phase !== 'returning' && m.phase !== 'besieging' && <button className="btn small red" onPointerDown={(e) => e.stopPropagation()} onClick={() => act((st, t) => recallMarch(st, 'player', m.id, t))}>Recall</button>}
+            <span>{m.kind} · {m.phase} · {m.phase === 'gathering' && m.gatherDoneAt ? dur(m.gatherDoneAt - now) : dur(m.arriveAt - now)}</span>
+            {m.phase !== 'returning' && <button className="btn small red" onPointerDown={(e) => e.stopPropagation()} onClick={() => act((st, t) => recallMarch(st, 'player', m.id, t))}>Recall</button>}
           </div>
         ))}
-        {s.sieges.filter((g) => g.attacker === 'player').map((g) => <div className="queue-chip" key={g.id}>🔥 Sieging · {dur(g.endsAt - now)}</div>)}
       </div>
       <LandmarkBuffPill s={s} />
       <PalaceEventHud s={s} now={now} onJump={() => mapRef.current?.jumpToPalace()} onOpen={() => setEventOpen(true)} onCourt={() => setCourtOpen(true)} />
@@ -1306,7 +1290,6 @@ function TargetPanel({ s, now, targetId, targetType, close, act, showGate, onRel
   const title = node ? `${NODE_NAMES[node.kind]} · Level ${node.tier}` : mon ? `${mon.name} · Level ${mon.level}` : town!.name;
   const icon = node ? NODE_ART[node.kind] : mon ? monsterArt(mon) : castleTierArt(town!.buildings.castle);
   const mine = town?.owner === 'player';
-  const townSiege = town?.siegeId ? s.sieges.find((g) => g.id === town.siegeId) : undefined;
   return (
     <Modal title={title} close={close} icon={icon} className="target-sheet">
       <GateBlockNotice s={s} x={pos.x} y={pos.y} targetId={targetId} onShowGate={showGate} />
@@ -1334,20 +1317,11 @@ function TargetPanel({ s, now, targetId, targetType, close, act, showGate, onRel
         </div>
       )}
       {town && <RoyalBadge s={s} owner={town.owner} />}
-      {town && <VassalTownInfo s={s} town={town} act={act} />}
-      {town && !mine && <p>Castle level {town.buildings.castle}, walls level {town.buildings.walls}.{townSiege ? ' Currently under siege.' : ''}</p>}
+      {town && !mine && <p>Castle level {town.buildings.castle}, walls level {town.buildings.walls}.</p>}
       {town && !mine && (() => { const bh = botHeroOf(s, town.owner); return bh ? <p className="rival-hero">🔭 Scout report · {isAlly(s, town.owner) ? 'Allied' : 'Rival'} hero: <b>{botHeroSummary(bh)}</b>{heroBusy(s, town.owner, bh.archetype) ? ' · away marching' : ' · defending the castle'}</p> : null; })()}
       {town && !mine && <CastleDiplomacy s={s} now={now} townId={town.id} act={act} />}
       {town && !mine && isAlly(s, town.owner) && <AllyAidStatus s={s} targetId={town.id} act={act} />}
-      {town && mine && townSiege && (
-        <div className="card"><b>Under siege · falls in {dur(townSiege.endsAt - now)}</b>
-          <div className="row" style={{ marginTop: 6 }}>
-            <button className="btn red small" onClick={() => act((st, t) => sally(st, 'player', t))}>Sally out</button>
-            <button className="btn blue small" onClick={() => act((st, t) => callForAid(st, 'player', t), 'Messengers sent')}>Call for aid</button>
-          </div>
-        </div>
-      )}
-      {town && mine && !townSiege ? <p>This is your castle.</p> : null}
+      {town && mine ? <p>This is your castle.</p> : null}
       {town && mine && onRelocate && (() => {
         const why = relocationBlockReason(s, 'player', now);
         const zones = relocationZones(s, 'player').filter((z) => z !== zoneAt(town.x, town.y));
@@ -1362,7 +1336,7 @@ function TargetPanel({ s, now, targetId, targetType, close, act, showGate, onRel
           </div>
         );
       })()}
-      {town && mine && !townSiege ? null : (
+      {town && mine ? null : (
         <>
           <div className="card troop-card">
             <b>Troops</b>
@@ -1418,7 +1392,6 @@ function TargetPanel({ s, now, targetId, targetType, close, act, showGate, onRel
               {mon && <button className="btn small best-squad" title="Pick your best free hero and just enough troops for a high-confidence win" onClick={() => { const b = bestHuntSquad(s, mon); setHero(b.heroId); setTroops(b.troops); }}>⭐ Best Squad</button>}
               {town && !mine && <button className="btn small best-squad" title="Pick your strongest free hero and all available troops" onClick={() => { const b = bestAttackSquad(s); setHero(b.heroId); setTroops(b.troops); }}>⭐ Best Squad</button>}
               {node && <button className="btn small" title="Send just enough of your best haulers to carry everything left in this node" onClick={() => setTroops(selectTroopsForCarry(p.troops, node.amount, researchCarryMult(p.research)))}>Fill Node</button>}
-              {(targetType === 'town') && <span className="muted">Siege weight: {siegeWeight(chosen, hero)} (need {SIEGE.minWeight})</span>}
             </div>
           </div>
           <div className="card hero-pick">
@@ -1432,21 +1405,18 @@ function TargetPanel({ s, now, targetId, targetType, close, act, showGate, onRel
               ))}
             </div>
           </div>
-          <p className="muted">Travel time: about {dur(travel)} · March slots {s.marches.filter((m) => m.owner === 'player' && m.phase !== 'returning').length + s.sieges.filter((g) => g.attacker === 'player').length}/{marchSlots(s, 'player')}</p>
+          <p className="muted">Travel time: about {dur(travel)} · March slots {s.marches.filter((m) => m.owner === 'player' && m.phase !== 'returning').length}/{marchSlots(s, 'player')}</p>
           <div className="row target-actions">
             {node && <button className="btn" onClick={() => send('gather')}>Gather</button>}
             {mon && <button className="btn" onClick={() => send('hunt')}>Hunt</button>}
             {town && !mine && !isAlly(s, town.owner) && <button className="btn red" onClick={() => send('attack')}>Attack</button>}
-            {town && !mine && !isAlly(s, town.owner) && <button className="btn" onClick={() => send('siege')}>Besiege</button>}
             {town && !mine && isAlly(s, town.owner) && <button className="btn blue" onClick={() => send('reinforce')}>🛡️ Reinforce Ally</button>}
             {town && !mine && <button className="btn blue scout-btn" onClick={() => { const err = act((st, t) => sendScout(st, town.id, t), '🔭 Scouts dispatched to ' + town.name); if (!err) close(); }}>🔭 Scout</button>}
-            {town && townSiege && townSiege.attacker !== 'player' && !mine && <button className="btn blue" onClick={() => send('reinforce')}>Send relief</button>}
-            {town && mine && townSiege && <button className="btn blue" onClick={() => send('reinforce')}>Reinforce</button>}
           </div>
           {mon && <RallyLauncher s={s} targetId={mon.id} troops={chosen} heroId={hero} act={act} onLaunched={close} />}
           {town && !mine && !isAlly(s, town.owner) && <RallyLauncher s={s} targetId={town.id} troops={chosen} heroId={hero} act={act} onLaunched={close} />}
           {town && !mine && isAlly(s, town.owner) && <p className="muted">🤝 This lord is your ally. Send reinforcements to help defend their castle; recall them anytime.</p>}
-          {town && !mine && !isAlly(s, town.owner) && <p className="muted">A siege needs siege engines or a commander hero and takes at least 20 minutes. The defender can sally or call for aid.</p>}
+          {town && !mine && !isAlly(s, town.owner) && <p className="muted">Attacks and rallies are fought the moment your army arrives. Win the battle to plunder the castle's stores; resources protected by its Warehouse cannot be taken.</p>}
         </>
       )}
       <span style={{ display: 'none' }}>{now}</span>
@@ -1551,7 +1521,7 @@ function LandmarkPanel({ s, now, id, close, act, showGate, nav }: { s: GameState
         </div>
         <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>Your hero returns home after the march; surviving troops stay as the garrison.</div>
       </div>
-      <p className="muted">Travel time: about {dur(travel)} · March slots {s.marches.filter((m) => m.owner === 'player' && m.phase !== 'returning').length + s.sieges.filter((g) => g.attacker === 'player').length}/{marchSlots(s, 'player')}</p>
+      <p className="muted">Travel time: about {dur(travel)} · March slots {s.marches.filter((m) => m.owner === 'player' && m.phase !== 'returning').length}/{marchSlots(s, 'player')}</p>
       {allyHeld && <AllyAidStatus s={s} targetId={lm.id} act={act} />}
       {!mine && !allyHeld && <RallyLauncher s={s} targetId={lm.id} troops={chosen} heroId={hero} act={act} onLaunched={close} />}
       {mine && <p className="muted lm-recall-note">Recall Garrison sends your stationed troops home. You keep the landmark: a small local watch holds it until an enemy defeats it.</p>}
@@ -1784,12 +1754,10 @@ function ActivityHud({ s, now, open, setOpen, openBuilding, speedup, focusMarch,
 }) {
   const p = playerTown(s);
   const marches = s.marches.filter((m) => m.owner === 'player');
-  const sieges = s.sieges.filter((g) => g.attacker === 'player');
-  const underSiege = p.siegeId ? s.sieges.find((g) => g.id === p.siegeId) : undefined;
   const allyRallies = (s.alliance?.rallies ?? []).length;
   const alliedCalls = activeAlliedRallies(s).filter((r) => r.phase === 'prep');
   const allyAlerts = (s.alliance?.alerts ?? []).length;
-  const active = p.buildQueue.length + p.researchQueue.length + p.trainQueue.length + p.healQueue.length + marches.length + sieges.length + allyRallies + allyAlerts + alliedCalls.length;
+  const active = p.buildQueue.length + p.researchQueue.length + p.trainQueue.length + p.healQueue.length + marches.length + allyRallies + allyAlerts + alliedCalls.length;
   const canSpeed = s.speedups >= 1;
   const idle: { id: BuildingId; label: string }[] = [];
   if (p.buildQueue.length === 0) idle.push({ id: 'castle', label: 'Builder idle' });
@@ -1798,8 +1766,8 @@ function ActivityHud({ s, now, open, setOpen, openBuilding, speedup, focusMarch,
 
   if (!open) {
     return (
-      <button type="button" className={'activity-pill' + (underSiege ? ' danger' : '')} onClick={() => setOpen(true)} aria-expanded={false} aria-label={'Activity: ' + active + ' active'}>
-        {underSiege ? '🔥' : '⏱'} {active > 0 ? active + ' active' : 'Activity'}{idle.length > 0 && !underSiege && <span className="activity-idle-dot" aria-hidden="true" />}
+      <button type="button" className="activity-pill" onClick={() => setOpen(true)} aria-expanded={false} aria-label={'Activity: ' + active + ' active'}>
+        {'⏱'} {active > 0 ? active + ' active' : 'Activity'}{idle.length > 0 && <span className="activity-idle-dot" aria-hidden="true" />}
       </button>
     );
   }
@@ -1848,7 +1816,6 @@ function ActivityHud({ s, now, open, setOpen, openBuilding, speedup, focusMarch,
           <AllianceAlertsList s={s} now={now} act={act} focusMap={(x, y, id) => focusMarch(x, y, id)} openRally={(id) => openAlliance('rallies', id)} />
         </div>
       )}
-      {underSiege && <div className="activity-row danger"><button type="button" className="activity-main" onClick={() => openBuilding('castle')}><span className="activity-ico">🔥</span><span className="activity-text">Under siege</span><b className="activity-time">{dur(underSiege.endsAt - now)}</b></button></div>}
       {p.buildQueue.map((j) => jobRow('b' + j.building, '🔨', BUILDINGS[j.building].name + ' → Lv ' + j.toLevel, j.endsAt - now, 'build', j.building))}
       {p.buildNext && nextRow('bn', '🔨', 'Next up: ' + BUILDINGS[p.buildNext.building].name + ' → Lv ' + p.buildNext.toLevel, 'build', p.buildNext.building)}
       {p.researchQueue.map((j, i) => jobRow('r' + i, '📚', RESEARCH[j.research].name + ' → Lv ' + j.toLevel, j.endsAt - now, 'research', 'academy'))}
@@ -1857,10 +1824,10 @@ function ActivityHud({ s, now, open, setOpen, openBuilding, speedup, focusMarch,
       {p.trainNext && nextRow('tn', '⚔️', 'Next up: ' + p.trainNext.count + ' ' + UNITS[p.trainNext.unit].name, 'train', UNITS[p.trainNext.unit].trainedIn === 'siegeWorkshop' ? 'siegeWorkshop' : 'barracks')}
       {p.healQueue.map((j, i) => jobRow('h' + i, '✚', 'Healing wounded', j.endsAt - now, 'heal', 'hospital'))}
       {marches.map((m) => {
-        const f = m.phase === 'gathering' || m.phase === 'besieging' ? 1 : Math.max(0, Math.min(1, (now - m.departAt) / Math.max(1, m.arriveAt - m.departAt)));
+        const f = m.phase === 'gathering' ? 1 : Math.max(0, Math.min(1, (now - m.departAt) / Math.max(1, m.arriveAt - m.departAt)));
         const x = m.sx + (m.tx - m.sx) * f, y = m.sy + (m.ty - m.sy) * f;
-        const verb = m.phase === 'returning' ? 'Returning' : m.phase === 'gathering' ? 'Gathering' : m.phase === 'besieging' ? 'Besieging' : m.kind === 'hunt' ? 'Hunting' : m.kind === 'gather' ? 'Marching to' : 'Marching to';
-        const left = m.phase === 'gathering' && m.gatherDoneAt ? m.gatherDoneAt - now : m.phase === 'besieging' ? null : m.arriveAt - now;
+        const verb = m.phase === 'returning' ? 'Returning' : m.phase === 'gathering' ? 'Gathering' : m.kind === 'hunt' ? 'Hunting' : m.kind === 'gather' ? 'Marching to' : 'Marching to';
+        const left = m.phase === 'gathering' && m.gatherDoneAt ? m.gatherDoneAt - now : m.arriveAt - now;
         return (
           <div className="activity-row" key={m.id}>
             <button type="button" className="activity-main" onClick={() => focusMarch(x, y, m.phase === 'returning' ? null : m.targetId)} title="Show on World Map">
@@ -1869,17 +1836,7 @@ function ActivityHud({ s, now, open, setOpen, openBuilding, speedup, focusMarch,
           </div>
         );
       })}
-      {sieges.map((g) => {
-        const t = s.towns.find((x) => x.id === g.targetTownId);
-        return (
-          <div className="activity-row" key={g.id}>
-            <button type="button" className="activity-main" onClick={() => t && focusMarch(t.x, t.y, t.id)} title="Show on World Map">
-              <span className="activity-ico">🔥</span><span className="activity-text">Sieging {t?.name ?? 'castle'}</span><b className="activity-time">{dur(g.endsAt - now)}</b>
-            </button>
-          </div>
-        );
-      })}
-      {active === 0 && !underSiege && <div className="activity-empty muted">Nothing in progress.</div>}
+      {active === 0 && <div className="activity-empty muted">Nothing in progress.</div>}
       {idle.length > 0 && (
         <div className="activity-idle">
           {idle.map((it) => <button type="button" key={it.label} className="activity-idle-chip" onClick={() => openBuilding(it.id)}><span className="activity-idle-dot" aria-hidden="true" />{it.label}</button>)}
@@ -1916,7 +1873,7 @@ function ResourceDetail({ s, now, which, close }: { s: GameState; now: number; w
     const techLvl = rlvl(p.research, tech);
     const lmProd = landmarkBuffs(s, 'player').production;
     const royalProd = royalBuffsFor(s, 'player').production;
-    const base = lvl > 0 ? total / ((1 + 0.10 * techLvl) * (1 + lmProd + royalProd) * (p.siegeId ? SIEGE.besiegedProduction : 1)) : 0;
+    const base = lvl > 0 ? total / ((1 + 0.10 * techLvl) * (1 + lmProd + royalProd)) : 0;
     const cap = storageCap(p);
     const prot = warehouseProtection(p);
     const name = which[0].toUpperCase() + which.slice(1);
@@ -1928,7 +1885,6 @@ function ResourceDetail({ s, now, which, close }: { s: GameState; now: number; w
         <div className="detail-row"><span>Warehouse protection</span><b>{fmt(prot)} safe from raids</b></div>
         <div className="detail-row"><span>{BUILDINGS[b].name} Lv {lvl} (base)</span><b>+{fmt(base)}/h</b></div>
         <div className="detail-row"><span>{RESEARCH[tech as ResearchId]?.name ?? tech} Lv {techLvl}</span><b>+{techLvl * 10}%</b></div>
-        {p.siegeId && <div className="detail-row"><span>Under siege</span><b>×{SIEGE.besiegedProduction}</b></div>}
         {s.speed !== 1 && <div className="detail-row"><span>World speed</span><b>×{s.speed}</b></div>}
         {heroProd > 0 && <div className="detail-row"><span>Hero skills (at home)</span><b>+{+(heroProd * 100).toFixed(1)}%</b></div>}
         {landmarkBuffs(s, 'player').production > 0 && <div className="detail-row"><span>Landmarks held</span><b>+{Math.round(landmarkBuffs(s, 'player').production * 100)}%</b></div>}
@@ -2028,32 +1984,3 @@ function MapFinder({ s, onFind, close }: { s: GameState; onFind: (hit: { id: str
 }
 
 
-const resLine = (r: { food: number; wood: number; stone: number; gold: number }) => `${fmt(r.food)} food · ${fmt(r.wood)} wood · ${fmt(r.stone)} stone · ${fmt(r.gold)} gold`;
-
-/** Vassal Outpost status on a castle panel: overlord, tribute, stationed guards. */
-function VassalTownInfo({ s, town, act }: { s: GameState; town: Town; act: Act }) {
-  const overlord = overlordOf(s, town);
-  const mine = vassalsOfOwner(s, 'player');
-  const isMain = town.id === 'town_player' || (town.owner === 'player' && town === playerTown(s));
-  const guard = (town.vassalGuard ?? []).find((g) => g.owner === 'player');
-  if (!overlord && !(isMain && mine.length)) return null;
-  return (
-    <div className="card vassal-info">
-      {overlord && (
-        <>
-          <b>🏳️ Vassal Outpost</b> of <b>{overlordLabel(s, town)}</b>
-          <div className="muted" style={{ fontSize: 12 }}>Pays {resLine(vassalTributePerHour(s, town, productionPerHour))} per hour in tribute.{overlord.owner === 'player' ? ' Use it as a forward staging point: relocating within 600 px of it uses the shorter territory cooldown.' : ''}</div>
-          {guard && <div className="row between" style={{ marginTop: 4 }}><span>🛡️ Your guard: {UNIT_IDS.filter((u) => guard.troops[u]).map((u) => guard.troops[u] + ' ' + UNITS[u].name).join(', ')}</span><button className="btn small" onClick={() => act((st, t) => recallVassalGuard(st, 'player', town.id, t), 'Guard recalled')}>Recall</button></div>}
-          {canGuardVassal(s, town, 'player') && !guard && <div className="muted" style={{ fontSize: 12 }}>Send reinforcements to station a guard here.</div>}
-        </>
-      )}
-      {isMain && mine.length > 0 && (
-        <>
-          <b>🏳️ Your Vassal Outposts ({mine.length})</b>
-          <div className="muted" style={{ fontSize: 12 }}>Tribute per hour: {resLine(tributeIncomePerHour(s, 'player', productionPerHour))}</div>
-          {mine.map((v) => <div key={v.id} style={{ fontSize: 13 }}>• {v.name} · {zoneLabel(zoneAt(v.x, v.y))} · {resLine(vassalTributePerHour(s, v, productionPerHour))}/h</div>)}
-        </>
-      )}
-    </div>
-  );
-}

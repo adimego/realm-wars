@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { grantAssaultRights } from './assault';
 import { inPlayerZone } from './homezone';
 import {
-  newGame, tick, startMarch, playerTown, townOf, sally, MIN, launchRally, createAlliance, inviteToAlliance, diploOf,
+  newGame, tick, startMarch, playerTown, townOf, MIN, launchRally, createAlliance, inviteToAlliance, diploOf,
 } from '../src/game/sim/engine';
 import { castleVisualTier, nextCastleTier, CASTLE_TIERS } from '../src/game/sim/castleTier';
 import { hasBattleDetail, casualtyRows, counterSwingText, spreadWounded } from '../src/game/sim/battleDetail';
@@ -117,39 +117,34 @@ describe('structured battle details', () => {
     expect(r.battleDetail!.counters.text).toMatch(/Counter Disadvantage/);
   });
 
-  it('records siege assaults and sallies', () => {
+  it('records legacy siege marches as direct castle battles (no siege or sally reports)', () => {
     const s = newGame(T0, 11);
     strongPlayer(s);
     const bot = s.towns.find((t) => t.owner !== 'player' && t.buildings.castle <= 2 && inPlayerZone(s)(t))!;
     bot.troops = { militia: 5 };
     bot.buildings.walls = 2;
-    bot.x = playerTown(s).x + 300; bot.y = playerTown(s).y + 40; // close by, so the siege lands before the rival upgrades its walls
+    bot.x = playerTown(s).x + 300; bot.y = playerTown(s).y + 40; // close by, so the attack lands before the rival upgrades its walls
     expect(startMarch(s, 'player', { kind: 'siege', targetId: bot.id, troops: { militia: 300, ram: 4 }, heroId: 'warrior' }, T0)).toBeNull();
-    advanceUntil(s, () => s.reports.some((r) => r.kind === 'siege' && /Siege (begun|of)/.test(r.title)));
-    const r = detailed(s, (x) => x.kind === 'siege');
+    advanceUntil(s, () => s.reports.some((r) => r.title === 'Battle at ' + bot.name));
+    const r = detailed(s, (x) => x.title === 'Battle at ' + bot.name);
     checkDetailShape(r);
-    expect(r.battleDetail!.battle).toBe('siege');
+    expect(r.battleDetail!.battle).toBe('attack');
     expect(r.battleDetail!.defense.wallsPct).toBe(8);
+    expect(s.sieges.length).toBe(0);
 
-    // Sally: a rival besieges the player.
+    // A rival attacks the player: also a direct battle, defended by the player.
     const s2 = newGame(T0, 3);
     const p2 = playerTown(s2);
     p2.troops = { militia: 120, spearman: 40 };
     const b2 = s2.towns.find((t) => t.owner !== 'player' && inPlayerZone(s2)(t))!;
-    const err = startMarch(s2, b2.owner, { kind: 'siege', targetId: p2.id, troops: { militia: 200, ram: 6 }, heroId: null }, T0);
     b2.troops = { militia: 200, ram: 6 };
-    const err2 = err ? startMarch(s2, b2.owner, { kind: 'siege', targetId: p2.id, troops: { militia: 200, ram: 6 }, heroId: null }, T0) : null;
-    void err2;
-    if (true) {
-      advanceUntil(s2, () => !!playerTown(s2).siegeId, 15_000, 1500);
-      if (playerTown(s2).siegeId) {
-        expect(sally(s2, 'player', s2.lastTick)).toBeNull();
-        const sr = detailed(s2, (x) => x.title.startsWith('Sally at'));
-        checkDetailShape(sr);
-        expect(sr.battleDetail!.battle).toBe('sally');
-        expect(sr.battleDetail!.playerSide).toBe('attacker');
-      } else throw new Error('siege on player never started');
-    }
+    expect(startMarch(s2, b2.owner, { kind: 'attack', targetId: p2.id, troops: { militia: 200, ram: 6 }, heroId: null }, T0)).toBeNull();
+    advanceUntil(s2, () => s2.reports.some((x) => x.title === 'Battle at ' + p2.name), 15_000, 1500);
+    const sr = detailed(s2, (x) => x.title === 'Battle at ' + p2.name);
+    checkDetailShape(sr);
+    expect(sr.battleDetail!.battle).toBe('attack');
+    expect(sr.battleDetail!.playerSide).toBe('defender');
+    expect(s2.reports.some((x) => /siege|sally|besieg/i.test(x.title))).toBe(false);
   });
 
   it('records landmark captures with fortification info', () => {

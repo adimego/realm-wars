@@ -22,27 +22,30 @@ function found(s: GameState, allies: string[] = ['bot1']) {
 }
 
 describe('Part 1: vassal outposts', () => {
-  it('a completed player siege turns the castle into a vassal outpost that pays hourly tribute', () => {
+  it('a direct castle attack plunders the castle and never turns it into a vassal outpost', () => {
     const s = fresh(11);
     const p = playerTown(s);
     p.troops = { militia: 3000, ram: 20 };
     for (const h of s.heroes) h.unlocked = true;
     const bot = s.towns.find((t) => t.owner !== 'player' && inPlayerZone(s)(t) && t.buildings.castle <= 2)!;
     bot.troops = { militia: 5 };
-    expect(startMarch(s, 'player', { kind: 'siege', targetId: bot.id, troops: { militia: 300, ram: 4 }, heroId: 'warrior' }, T0)).toBeNull();
+    bot.resources = { food: 5000, wood: 5000, stone: 5000, gold: 5000 };
+    expect(startMarch(s, 'player', { kind: 'attack', targetId: bot.id, troops: { militia: 300, ram: 4 }, heroId: 'warrior' }, T0)).toBeNull();
     let t = T0;
-    for (let i = 0; i < 400 && s.sieges.length === 0; i++) { t += 15_000; tick(s, t); }
-    expect(s.sieges.length).toBe(1);
-    tick(s, s.sieges[0].endsAt + 1);
+    for (let i = 0; i < 400 && !s.reports.some((r) => r.title === 'Battle at ' + bot.name); i++) { t += 15_000; tick(s, t); }
+    const rep = s.reports.find((r) => r.title === 'Battle at ' + bot.name)!;
+    expect(rep.win).toBe(true);
+    expect(rep.lines.join(' ')).toMatch(/plundered/);
+    expect(s.sieges.length).toBe(0);
+    expect(bot.siegeId).toBeNull();
     expect(bot.owner).not.toBe('player');
-    expect(bot.vassalOf).toBe(p.id);
-    expect(vassalsOfOwner(s, 'player').map((v) => v.id)).toContain(bot.id);
-    p.resources = { food: 0, wood: 0, stone: 0, gold: 0 };
+    expect(bot.vassalOf).toBeUndefined();
+    expect(vassalsOfOwner(s, 'player')).toHaveLength(0);
     tick(s, s.lastTick + 60 * MIN);
-    expect(p.tributeTotal?.wood ?? 0).toBeGreaterThan(0);
+    expect(bot.vassalOf).toBeUndefined();
   });
 
-  it("a bot siege that conquers the player's city sacks it but never vassalizes it", () => {
+  it("a bot attack on the player's city fights and plunders it but never vassalizes or sacks it", () => {
     const s = fresh(5);
     const p = playerTown(s);
     p.troops = {};
@@ -52,19 +55,15 @@ describe('Part 1: vassal outposts', () => {
     bot.troops = { militia: 5000, ram: 40 };
     expect(startMarch(s, bot.owner, { kind: 'siege', targetId: p.id, troops: { militia: 4000, ram: 30 }, heroId: null }, T0)).toBeNull();
     let t = T0;
-    for (let i = 0; i < 2000 && s.sieges.length === 0; i++) { t += 15_000; tick(s, t); }
-    expect(s.sieges.length).toBe(1);
-    expect(s.sieges[0].targetTownId).toBe(p.id);
-    const castleBefore = p.buildings.castle;
-    const foodBefore = p.resources.food;
-    tick(s, s.sieges[0].endsAt + 1);
+    for (let i = 0; i < 2000 && !s.reports.some((r) => r.title === 'Battle at ' + p.name); i++) { t += 15_000; tick(s, t); }
+    const rep = s.reports.find((r) => r.title === 'Battle at ' + p.name)!;
+    expect(rep).toBeTruthy();
     expect(s.sieges.length).toBe(0);
+    expect(p.siegeId).toBeNull();
     expect(p.owner).toBe('player');
     expect(p.vassalOf ?? null).toBeNull();
-    expect(p.resources.food).toBeLessThan(foodBefore * 0.5);
-    expect(p.buildings.castle).toBe(castleBefore - 1);
-    expect(s.reports.some((r) => r.title === 'Your castle fell to a siege')).toBe(true);
-    expect(s.reports.some((r) => /vassal of/.test(r.lines.join(' ')))).toBe(false);
+    expect(p.buildings.castle).toBe(4);
+    expect(s.reports.some((r) => /siege|vassal/i.test(r.title))).toBe(false);
     // Direct conquest call is also refused for the player's city.
     expect(applyVassalConquest(s, p, bot.owner, s.lastTick).kind).toBe('none');
     expect(p.vassalOf ?? null).toBeNull();
@@ -119,8 +118,8 @@ describe('Part 1: vassal outposts', () => {
   });
 });
 
-describe('Part 1: siege rallies', () => {
-  it('a winning town rally with siege engines starts a timed siege', () => {
+describe('Part 1: castle rallies', () => {
+  it('a winning town rally resolves immediately as a battle + plunder and marches home (no timed siege)', () => {
     const s = fresh(5);
     found(s);
     const p = playerTown(s);
@@ -128,15 +127,24 @@ describe('Part 1: siege rallies', () => {
     for (const h of s.heroes) h.unlocked = true;
     const target = s.towns.find((t) => t.owner !== 'player' && t.owner !== 'bot1')!;
     target.troops = { militia: 10, spearman: 10 };
+    target.resources = { food: 20000, wood: 20000, stone: 20000, gold: 20000 };
     expect(launchRally(s, target.id, { militia: 3000, ram: 20 }, 'warrior', 2, s.lastTick)).toBeNull();
     let t = s.lastTick;
-    for (let i = 0; i < 800 && s.sieges.length === 0 && !s.reports.some((r) => /Rally Battle/.test(r.title)); i++) { t += 15_000; tick(s, t); }
+    for (let i = 0; i < 800 && !s.reports.some((r) => /Rally Battle/.test(r.title)); i++) { t += 15_000; tick(s, t); }
     const rep = s.reports.find((r) => /Rally Battle/.test(r.title));
     expect(rep).toBeTruthy();
+    expect(rep!.win).toBe(true);
+    expect(rep!.title).not.toMatch(/siege/i);
+    expect(rep!.lines.join(' ')).toMatch(/plundered/);
+    expect(rep!.lines.join(' ')).not.toMatch(/siege/i);
     // Lv 1 defenders field only Militia/Archers, so counter lines appear only when classes actually clash; the battle detail records the counter rules.
     expect(JSON.stringify(rep!.battleDetail ?? {}) + rep!.lines.join(' ')).toMatch(/counter/i);
-    expect(s.sieges.length).toBe(1);
-    expect(s.sieges[0].targetTownId).toBe(target.id);
+    expect(s.sieges.length).toBe(0);
+    expect(target.siegeId).toBeNull();
+    expect(s.marches.some((m) => m.phase === 'besieging')).toBe(false);
+    expect(target.vassalOf).toBeUndefined();
+    for (let i = 0; i < 800 && s.marches.some((m) => m.owner === 'player'); i++) { t += 15_000; tick(s, t); }
+    expect(s.marches.some((m) => m.owner === 'player')).toBe(false);
   });
 
   it('rally plunder respects Warehouse protection', () => {

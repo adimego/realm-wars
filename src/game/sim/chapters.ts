@@ -14,7 +14,7 @@ export interface ChapterState {
   /** Claimed chapter chest numbers. */
   chests: number[];
   /** Event counters that cannot be derived from live state. */
-  counters: { scouts: number; rallies: number; relocations: number; palaceFights: number; stageMoves: number };
+  counters: { scouts: number; rallies: number; relocations: number; palaceFights: number; stageMoves: number; castleWins?: number };
 }
 
 export interface ChapterReward { speedups: number; resources: Partial<Res>; heroXp: number; materials: number }
@@ -37,7 +37,7 @@ export const CHAPTERS: ChapterDef[] = [
   { n: 2, title: 'Raise Your Banner', desc: 'Build an Embassy, found or join an alliance, scout a neighbour and study at the Academy.', chest: R(45, { food: 2500, wood: 2500, stone: 1800, gold: 600 }, 150, 10) },
   { n: 3, title: 'Claim the Frontier', desc: 'Place your Alliance Fortress, raise a Frontier Watchpost and link territory toward a gate.', chest: R(60, { food: 4000, wood: 4000, stone: 3000, gold: 1000 }, 200, 14) },
   { n: 4, title: 'Breach the Gate', desc: 'Connect territory to a mountain pass gate, capture it and stage your castle forward.', chest: R(90, { food: 6000, wood: 6000, stone: 4500, gold: 1500 }, 300, 20) },
-  { n: 5, title: 'Contest the Middle Ring', desc: 'Hold a landmark, conquer a Vassal Outpost and launch a rally.', chest: R(120, { food: 9000, wood: 9000, stone: 7000, gold: 2500 }, 400, 28) },
+  { n: 5, title: 'Contest the Middle Ring', desc: 'Hold a landmark, win a battle against a rival castle and launch a rally.', chest: R(120, { food: 9000, wood: 9000, stone: 7000, gold: 2500 }, 400, 28) },
   { n: 6, title: 'Grand Palace Siege Day', desc: 'Stage into the Center Ring, contest a Palace Watch-Tower or the Grand Palace, and forge Epic gear or unlock T4 troops.', chest: R(240, { food: 15000, wood: 15000, stone: 12000, gold: 5000 }, 800, 50) },
 ];
 
@@ -61,10 +61,10 @@ export const CHAPTER_OBJECTIVES: ChapterObjective[] = [
   { id: 'c4_stage', chapter: 4, title: 'Forward Staging', desc: 'Relocate your castle to stage forward.', goal: 1, reward: R(20, { food: 1500 }) },
 
   { id: 'c5_landmark', chapter: 5, title: 'Hold a Landmark', desc: 'Capture or hold a landmark (you or your alliance).', goal: 1, reward: R(30, { gold: 1000 }, 120) },
-  { id: 'c5_vassal', chapter: 5, title: 'Vassal Outpost', desc: 'Conquer a castle and make it your Vassal Outpost.', goal: 1, reward: R(30, { food: 3000, wood: 3000 }) },
+  { id: 'c5_vassal', chapter: 5, title: 'Castle Raid', desc: 'Win a battle against a rival castle (attack or rally) and plunder its stores.', goal: 1, reward: R(30, { food: 3000, wood: 3000 }) },
   { id: 'c5_rally', chapter: 5, title: 'Call the Banners', desc: 'Launch an alliance rally.', goal: 1, reward: R(30, { gold: 600 }) },
 
-  { id: 'c6_center', chapter: 6, title: 'Enter the Center', desc: 'Stage your castle, a vassal or alliance territory in the Center Ring.', goal: 1, reward: R(45, { stone: 4000 }) },
+  { id: 'c6_center', chapter: 6, title: 'Enter the Center', desc: 'Stage your castle or alliance territory in the Center Ring.', goal: 1, reward: R(45, { stone: 4000 }) },
   { id: 'c6_palace', chapter: 6, title: 'Contest the Palace', desc: 'Fight for a Palace Watch-Tower or the Grand Palace.', goal: 1, reward: R(60, { gold: 2000 }, 200) },
   { id: 'c6_power', chapter: 6, title: 'War Machine', desc: 'Forge Epic gear (tier 4) or unlock T4 troops.', goal: 1, reward: R(45, { gold: 1500 }, 0, 20) },
 ];
@@ -119,7 +119,7 @@ export function objectiveProgress(s: GameState, id: string): number {
     case 'c4_gate': return gates.some((g) => heldByPlayerSide(s, g.owner)) ? 1 : 0;
     case 'c4_stage': return typeof p.lastRelocatedAt === 'number' || c.counters.relocations > 0 || c.counters.stageMoves > 0 ? 1 : 0;
     case 'c5_landmark': return landmarksOf(s).some((l) => l.id !== GRAND_PALACE_ID && heldByPlayerSide(s, l.owner)) ? 1 : 0;
-    case 'c5_vassal': return vassalsOfOwner(s, 'player').length;
+    case 'c5_vassal': return Math.max((c.counters.castleWins ?? 0) > 0 ? 1 : 0, vassalsOfOwner(s, 'player').length > 0 ? 1 : 0);
     case 'c5_rally': return Math.max(c.counters.rallies, (s.alliance?.rallies?.length ?? 0) > 0 ? 1 : 0);
     case 'c6_center': {
       const center = (x: number, y: number) => zoneById(zoneAt(x, y)).ring === 'center' || zoneAt(x, y) === PROMISED_LAND;

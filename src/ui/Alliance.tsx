@@ -163,7 +163,7 @@ export function AllianceEmbassy({ s, now, act, focusMap, openAlliance }: { s: Ga
               <button className="btn small gold" onClick={() => act((st, t) => sendAlliesHome(st, g.id, t), 'Ally sent home')}>Send Home</button>
             </div>
           ))}
-          <div className="muted" style={{ fontSize: 12 }}>Stationed allies fight alongside your garrison against incoming attacks and sieges.</div>
+          <div className="muted" style={{ fontSize: 12 }}>Stationed allies fight alongside your garrison against incoming attacks.</div>
         </div>
       )}
       {a.playerAid.length > 0 && (

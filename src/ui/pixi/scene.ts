@@ -367,7 +367,7 @@ export class WorldScene {
       const sp = this.sprite(castleTierArt(lvl), w);
       const h = sp.height;
       const root = new Container(); root.position.set(t.x, t.y);
-      const text = (mine ? (tag ? '[' + tag + '] ★ ' : '★ ') : ally && tag ? '[' + tag + '] 🤝 ' : '') + lvl + (t.siegeId ? ' 🔥' : '');
+      const text = (mine ? (tag ? '[' + tag + '] ★ ' : '★ ') : ally && tag ? '[' + tag + '] 🤝 ' : '') + lvl;
       const lb = pill(text, mine ? PILL.mine : ally ? PILL.ally : PILL.rival);
       const cr = crest(lvl);
       const ps = pillSize(lb);
@@ -384,7 +384,6 @@ export class WorldScene {
         halo.y = top - h * 0.17;
         root.addChild(halo);
       }
-      if (t.siegeId) { const glow = this.shadow(w * 1.4, w * 1.4, 0xff5020, 0.6); glow.y = top - h * 0.55; root.addChild(glow); }
       root.addChild(sp);
       // Reigning Monarch: a crisp golden crown floating above the castle.
       if (s.landmarks?.some((l) => l.id === 'lm_citadel' && l.owner === t.owner)) {
@@ -644,7 +643,7 @@ export class WorldScene {
     }
   }
 
-  /** Siege / battle sites: besieged towns, plus landmarks, gates, towers and the palace during Open Siege / Final Stand. */
+  /** Battle sites: the Grand Palace during the Sunday Open Siege / Final Stand. */
   private collectSieges(s: GameState) {
     const prev = new Map(this.siegeSpots.map((q) => [q.id, q]));
     const out: SiegeSpot[] = [];
@@ -652,12 +651,6 @@ export class WorldScene {
       const old = prev.get(id);
       out.push({ id, x, y, r, acc: old?.acc ?? Math.random() * 200, volley: old?.volley ?? Math.random() * 1500 });
     };
-    for (const t of s.towns) if (t.siegeId) keep(t.id, t.x, t.y - 30, 60);
-    for (const m of s.marches) {
-      if (m.phase !== 'besieging') continue;
-      if (m.targetType === 'town') continue; // covered by town.siegeId
-      keep('b_' + m.targetId, m.tx, m.ty - 20, 50);
-    }
     const phase = palaceStatus(s, s.lastTick).phase;
     if (phase === 'siege' || phase === 'final') {
       for (const lm of s.landmarks ?? []) if (lm.id === 'lm_citadel') keep('palace', lm.x, lm.y + 40, 250);
@@ -765,7 +758,6 @@ export class WorldScene {
       // Fixed-screen-size badge (~52px diameter when scaled by 1/viewZoom)
       g.circle(0, 0, 22).fill({ color: fillCol, alpha: 0.92 }).stroke({ color: ringCol, width: 4.5, alpha: 0.98 });
       g.circle(0, 0, 26).stroke({ color: 0x000000, width: 2, alpha: 0.35 });
-      if (t.siegeId) g.circle(0, 0, 27).stroke({ color: 0xff6b2c, width: 3.5, alpha: 0.95 });
       root.addChild(g);
       const lbl = mkText((mine ? '★' : '') + lvl, 13, '#fff9e6', '900');
       lbl.anchor.set(0.5);
@@ -857,7 +849,7 @@ export class WorldScene {
 
   // -------------------------------------------------------------- routes
   private drawRoutes(_s: GameState) {
-    // The dashed red siege ring around besieged castles was removed: the fire glow, smoke and arrow volleys mark a siege.
+    // Individual castles have no siege visuals: battle effects are reserved for the Grand Palace on Siege Day.
     // March paths are animated each frame in animateRoutes.
     this.routes.clear();
   }
@@ -1322,7 +1314,7 @@ function staticSig(inp: SceneInput) {
   let out = palaceStatus(s, s.lastTick).phase + '|' + (allianceTag(s) ?? '');
   for (const n of s.nodes) if (n.respawnAt === null) out += '+n' + n.id + ',' + n.kind + ',' + n.tier + ',' + n.x + ',' + n.y + ',' + (n.gathererMarchId ? 1 : 0);
   for (const m of s.monsters) if (m.alive) out += '+m' + m.id + ',' + m.kind + ',' + (m.art ?? '') + ',' + (m.boss ? 1 : 0) + ',' + m.level + ',' + m.x + ',' + m.y;
-  for (const t of s.towns) out += '+t' + t.id + ',' + t.owner + ',' + t.x + ',' + t.y + ',' + t.buildings.castle + ',' + (t.siegeId ? 1 : 0) + ',' + (isAlly(s, t.owner) ? 'A' : '');
+  for (const t of s.towns) out += '+t' + t.id + ',' + t.owner + ',' + t.x + ',' + t.y + ',' + t.buildings.castle + ',' + 0 + ',' + (isAlly(s, t.owner) ? 'A' : '');
   for (const lm of s.landmarks ?? []) out += '+l' + lm.id + ',' + lm.x + ',' + lm.y + ',' + (lm.owner ?? 'n') + (landmarkHeldByAlly(s, lm) ? 'A' : '');
   for (const g of gatesOf(s)) out += '+g' + g.id + ',' + g.x + ',' + g.y + ',' + (g.owner ?? 'n') + ',' + (g.barrierType ?? '');
   for (const t of towersOf(s)) out += '+w' + t.id + ',' + t.x + ',' + t.y + ',' + (t.owner ?? 'n');

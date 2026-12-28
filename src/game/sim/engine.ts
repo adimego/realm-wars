@@ -6,15 +6,15 @@ import { HEROES, HERO_IDS, GEAR_MAX_TIER, RESEARCH, RESEARCH_IDS, heroXpForLevel
 import {
   researchProductionMult, researchGatherSpeedMult, researchCarryMult, researchBuildSpeedMult, researchTrainSpeedMult,
   researchHealSpeedMult, researchHospitalCapMult, researchHuntDamageMult, researchHuntXpMult, researchHuntRewardMult, researchEnergyBonus,
-  researchMarchSpeedMult, researchCavalrySpeedMult, researchScoutSpeedMult, researchSiegeProgressMult, researchSiegeResistanceMult,
+  researchMarchSpeedMult, researchCavalrySpeedMult, researchScoutSpeedMult,
   researchCityDefenseBonus, researchMarchSlotBonus, researchUnitAttackMult, researchUnitDefenseMult, isCavalry, type ResearchLevels,
 } from '../config/research';
-import { PERSONALITIES, WAKE_SPREAD, GROGGY_MIN_REAL_MIN, GROGGY_MAX_REAL_MIN, type Personality } from '../config/ai';
-import { STANDARD_SPEED, MAP_W, MAP_H, SIEGE, NODE_KINDS, NODE_NAMES, NODE_TIER_RATE, NODE_BASE_AMOUNT, NODE_GATHER_PER_MIN, NODE_RESPAWN_REAL_MIN, MONSTERS, MONSTER_POWER, BOSS_POWER_MULT, APEX_BOSSES, MONSTER_BY_KIND, monsterPool, regularLevels, tierForLevel, type MonsterTier, MONSTER_RESPAWN_REAL_MIN, BOSS_RESPAWN_REAL_MIN, MARCH, ENERGY, WOUNDED_SHARE, DEFENDER_WOUNDED_SHARE, footprintOnBlocked, minSpacing, MAP_EDGE_MARGIN, ZONE_W, ZONE_H, type MapPlaceKind } from '../config/world';
+import { PERSONALITIES, WAKE_SPREAD, type Personality } from '../config/ai';
+import { STANDARD_SPEED, MAP_W, MAP_H, NODE_KINDS, NODE_NAMES, NODE_TIER_RATE, NODE_BASE_AMOUNT, NODE_GATHER_PER_MIN, NODE_RESPAWN_REAL_MIN, MONSTERS, MONSTER_POWER, BOSS_POWER_MULT, APEX_BOSSES, MONSTER_BY_KIND, monsterPool, regularLevels, tierForLevel, type MonsterTier, MONSTER_RESPAWN_REAL_MIN, BOSS_RESPAWN_REAL_MIN, MARCH, ENERGY, WOUNDED_SHARE, DEFENDER_WOUNDED_SHARE, footprintOnBlocked, minSpacing, MAP_EDGE_MARGIN, ZONE_W, ZONE_H, type MapPlaceKind } from '../config/world';
 import { freshTutorial } from './tutorial';
 import { cleanRound, productionAtLevel, storageAtLevel, upgradeTotalCost, upgradeTimeMinutes, splitByMix, RESEARCH_COST_ANCHORS, RESEARCH_TIME_ANCHORS, interpGeo, hospitalBedsAt, heroHallEnergy, heroHallXpMult, UPKEEP_ECONOMY_SCALE } from '../config/progression';
-import { freshCityFeatures, warehouseProtection, barracksTrainSpeedBonus, academyResearchSpeedBonus, watchtowerDefenseBonus, gearCosts, gearTierLockReason, wallsDefenseAt, wallsSiegeDurationMult, wallsAttackerLossMult, siegeAttackBonus, siegeTrainSpeedBonus, unitUnlocked, unitLockText, isSiegeUnit, monumentXpBonus, monumentPowerBonus, embassyGarrisonCap } from './city';
-import type { GameState, Town, Res, Troops, March, MarchKind, Hero, Report, BotMind, Siege, Quest, Monster, HuntProgress, BotHero } from './types';
+import { freshCityFeatures, warehouseProtection, barracksTrainSpeedBonus, academyResearchSpeedBonus, watchtowerDefenseBonus, gearCosts, gearTierLockReason, wallsDefenseAt, wallsAttackerLossMult, siegeAttackBonus, siegeTrainSpeedBonus, unitUnlocked, unitLockText, isSiegeUnit, monumentXpBonus, monumentPowerBonus } from './city';
+import type { GameState, Town, Res, Troops, March, MarchKind, Hero, Report, BotMind, Quest, Monster, HuntProgress, BotHero } from './types';
 import { migrateHeroesGear, heroStatBonuses, classBonusOf, skillLevel, cityHeroBonus, homeGarrisonBonus, botHeroOf, progressBotHero, botHeroSummary, emptyGear, type BonusMap } from './heroesGear';
 import { HERO_SKILLS, SLOT_STATS } from '../config/heroSkills';
 import type { ResearchLevels as RL } from '../config/research';
@@ -22,7 +22,7 @@ import { processExpeditions, expeditionHeroBusy } from './expeditions';
 import { migrateChapters, noteChapterEvent } from './chapters';
 import { migrateVassals } from './vassals';
 import {
-  applyVassalConquest, processVassalTribute, canGuardVassal, stationVassalGuard, vassalGuardTroops,
+  processVassalTribute, canGuardVassal, stationVassalGuard, vassalGuardTroops,
 } from './vassals';
 import { landmarkBuffs, landmarkDef, landmarkDefenders, landmarksOf, troopCountOf, NEUTRAL_REGEN_MIN, LANDMARK_DEFS } from './landmarks';
 import type { Landmark, BattleDetail, BattleHeroImpact } from './types';
@@ -60,7 +60,6 @@ export interface AllianceHooks {
   onArrive: (s: GameState, m: March, now: number) => boolean;
   onBattle: (s: GameState, attacker: string, defenderTownOwner: string | null, now: number, playerWon: boolean) => void;
   onPlayerVictory: (s: GameState, enemy: string | null) => void;
-  onSiegeStart: (s: GameState, attacker: string, town: Town, now: number) => void;
   onLandmarkAttack: (s: GameState, attacker: string, lm: Landmark, prevOwner: string | null, now: number) => void;
   botTurn: (s: GameState, botId: string, now: number) => void;
   process: (s: GameState, now: number) => void;
@@ -213,7 +212,6 @@ export function buildingCost(b: BuildingId, toLevel: number): Res {
 export function buildingTimeMs(s: GameState, t: Town, b: BuildingId, toLevel: number): number {
   if (toLevel === 1 && CONSTRUCT[b]) {
     let cms = CONSTRUCT[b]!.seconds * 1000;
-    if (t.siegeId) cms *= SIEGE.besiegedSlowdown;
     return cms;
   }
   const realMin = upgradeTimeMinutes(b, Math.max(2, toLevel)) * (STANDARD_SPEED / Math.max(1, s.speed));
@@ -222,7 +220,6 @@ export function buildingTimeMs(s: GameState, t: Town, b: BuildingId, toLevel: nu
   ms /= 1 + cityHeroBonus(s, t.owner).build;
   ms /= 1 + landmarkBuffs(s, t.owner).build + royalBuffsFor(s, t.owner).build;
   ms /= 1 + castleConstructionBonus(t.buildings.castle);
-  if (t.siegeId) ms *= SIEGE.besiegedSlowdown;
   return ms;
 }
 /** Castle Lv 21 and 23 each speed up all city construction by 3%. */
@@ -237,7 +234,6 @@ export function productionPerHour(t: Town, res: keyof Res): number {
   let rate = productionAtLevel(lvl) / STANDARD_SPEED;
   rate *= researchProductionMult(t.research, res);
   if (t.buildings.castle >= 25) rate *= 1.10; // Castle Lv 25 Endgame perk: all production +10%
-  if (t.siegeId) rate *= SIEGE.besiegedProduction;
   return rate;
 }
 
@@ -541,7 +537,7 @@ export function newGame(now: number, seed = Math.floor(Math.random() * 1e9)): Ga
   // random home zone is the outer zone covering that patch, crowded fallback spots can survive the move. Re-space them.
   respaceKingdomPlacement(s);
   s.quests = makeQuests();
-  report(s, 'info', 'Welcome to Realm Wars', ['Build up your castle, gather from resource nodes, hunt monsters with your hero, and lay siege to rival castles.', 'Speedups are earned only through play: hunts, quests and victories.'], now);
+  report(s, 'info', 'Welcome to Realm Wars', ['Build up your castle, gather from resource nodes, hunt monsters with your hero, and attack rival castles to plunder their stores.', 'Speedups are earned only through play: hunts, quests and victories.'], now);
   s.reportsSeenIds = s.reports.map((r) => r.id);
   migrateHeroesGear(s);
   return s;
@@ -1016,11 +1012,9 @@ export function validateMarch(s: GameState, owner: string, req: MarchRequest): s
     if (n.respawnAt !== null) return 'This node is depleted.';
   }
   if (req.kind === 'siege') {
+    // Timed castle sieges were removed: a legacy siege request is validated like a direct attack.
     const t = townById(s, req.targetId)!;
-    if (t.owner === owner) return 'You cannot siege your own castle.';
-    if (siegeWeight(req.troops, req.heroId) < SIEGE.minWeight) return `A siege needs siege weight ${SIEGE.minWeight}+ (ram 1, catapult 2, commander hero 4).`;
-    if (troopPop(req.troops) < SIEGE.minPopulation) return `A siege needs at least ${SIEGE.minPopulation} population of troops.`;
-    if (t.siegeId) return 'That castle is already under siege.';
+    if (t.owner === owner) return 'You cannot attack your own castle.';
   }
   if (tp.type === 'gate' || tp.type === 'tower') {
     const sh = strongholdById(s, req.targetId)!.sh;
@@ -1094,7 +1088,7 @@ export function recallMarch(s: GameState, owner: string, marchId: string, now: n
   const m = s.marches.find((m) => m.id === marchId && m.owner === owner);
   if (!m) return 'March not found.';
   if (m.phase === 'returning') return 'Already returning.';
-  if (m.phase === 'besieging') return 'Cannot recall a siege this way.';
+  if (m.phase === 'besieging') { beginReturn(s, m, m.tx, m.ty, now); return null; }
   const p = marchPosition(m, now);
   if (m.phase === 'gathering') {
     const n = s.nodes.find((n) => n.id === m.targetId);
@@ -1421,7 +1415,8 @@ function onArrive(s: GameState, m: March, now: number) {
   if (m.kind === 'gather') return arriveGather(s, m, now);
   if (m.kind === 'hunt') return arriveHunt(s, m, now);
   if (m.kind === 'attack' || m.kind === 'scout') return arriveAttack(s, m, now);
-  if (m.kind === 'siege') return arriveSiege(s, m, now);
+  // Legacy 'siege' marches (older saves / callers) resolve as a direct castle attack.
+  if (m.kind === 'siege') return arriveAttack(s, m, now);
   if (m.kind === 'reinforce') return arriveReinforce(s, m, now);
   if (m.targetType === 'territory') return arriveTerritory(s, m, now);
   if (m.targetType === 'gate' || m.targetType === 'tower') return arriveStronghold(s, m, now);
@@ -1712,6 +1707,7 @@ function arriveAttack(s: GameState, m: March, now: number) {
   });
   AH()?.onBattle(s, m.owner, town.owner, now, res.win);
   if (m.owner === 'player' && res.win) AH()?.onPlayerVictory(s, town.owner);
+  if (m.owner === 'player' && res.win) noteChapterEvent(s, 'castleWins');
   const lines = [`${townName(s, m.owner)} attacked ${town.name}.`, `Attack power ${res.atkPower} vs defense ${res.defPower}.`];
   lines.push(...allyLines, ...(AH()?.embassyDefenseLines(s, town) ?? []));
   lines.push(...rivalHeroLines(s, m.owner, m.heroId, town.owner, garrison.hero));
@@ -1733,81 +1729,10 @@ function arriveAttack(s: GameState, m: March, now: number) {
   beginReturn(s, m, town.x, town.y, now);
 }
 
-export function siegeDurationMs(s: GameState, town: Town, attacker?: Town): number {
-  const gm = clamp(SIEGE.baseGameMinutes + SIEGE.perCastleLevelGameMinutes * town.buildings.castle + SIEGE.perWallLevelGameMinutes * town.buildings.walls, SIEGE.floorGameMinutes, SIEGE.capGameMinutes);
-  // Siege Engineering speeds the besieger's progress; Fortified Ramparts slow sieges against the defender.
-  return ((gm / s.speed) * MIN * researchSiegeResistanceMult(town.research) * wallsSiegeDurationMult(town.buildings.walls ?? 0)) / (attacker ? researchSiegeProgressMult(attacker.research) : 1);
-}
-
-function alertDefender(s: GameState, town: Town, siege: Siege, now: number) {
-  const bot = s.bots.find((b) => b.id === town.owner);
-  if (!bot) return;
-  bot.pendingAlerts.push(siege.id);
-  if (isSleepHour(bot, now) && botIsAsleep(bot, now)) {
-    if (rand(s) < bot.wakeOnAlert && bot.groggyWakeAt === null) {
-      bot.groggyWakeAt = now + (GROGGY_MIN_REAL_MIN + rand(s) * (GROGGY_MAX_REAL_MIN - GROGGY_MIN_REAL_MIN)) * MIN;
-    }
-  } else {
-    bot.nextLoginAt = Math.min(bot.nextLoginAt, now + rint(s, 1, 6) * MIN);
-  }
-}
-
-function arriveSiege(s: GameState, m: March, now: number) {
-  const town = townById(s, m.targetId);
-  const home = townById(s, m.fromTownId)!;
-  if (!town || town.owner === m.owner || town.siegeId) { beginReturn(s, m, m.tx, m.ty, now); return; }
-  // initial assault against the garrison
-  const hero = marchHero(s, m.owner, m.heroId);
-  const weightOnArrival = siegeWeight(m.troops, m.heroId);
-  const popOnArrival = troopPop(m.troops);
-  const garrison = homeGarrisonBonus(s, town.owner);
-  const siegeDef = defenderTroops(s, town);
-  const siegeDefBefore = { ...siegeDef };
-  const res = fight(s, m.troops, siegeDef, heroBonus(hero, s).attack + (landmarkBuffs(s, m.owner).armyAttack + royalBuffsFor(s, m.owner).armyAttack), wallsDefenseAt(town.buildings.walls) + researchCityDefenseBonus(town.research) + watchtowerDefenseBonus(town) + garrison.bonus + (landmarkBuffs(s, town.owner).armyDefense + royalBuffsFor(s, town.owner).armyDefense) + landmarkBuffs(s, town.owner).garrisonDefense + territoryDefenseBonus(s, town), siegeAttackBonus(home), home.research, town.research, { atk: heroBonus(hero, s), def: garrison.hero ? heroBonus(garrison.hero as Hero, s) : undefined }, t5CombatBonus(home), t5CombatBonus(town));
-  const siegeLoss: Troops = {};
-  for (const u of UNIT_IDS) siegeLoss[u] = Math.min(town.troops[u] ?? 0, res.defLoss[u] ?? 0);
-  const dl = applyLosses(s, town, town.troops, siegeLoss, DEFENDER_WOUNDED_SHARE);
-  const siegeAllyLines = AH()?.applyDefenderLosses(s, town, res.defLoss, siegeDefBefore, now) ?? [];
-  const siegeSent: Troops = { ...m.troops };
-  res.atkLoss = wallsExtraAttackerLoss(town, res.atkLoss, m.troops);
-  const al = applyLosses(s, home, m.troops, res.atkLoss, WOUNDED_SHARE);
-  const siegeDetail = (held: boolean): BattleDetail => makeBattleDetail({
-    battle: 'siege',
-    attacker: { name: townName(s, m.owner), power: res.atkPower, troops: siegeSent, losses: res.atkLoss, wounded: al.woundedByUnit },
-    defender: { name: town.name, power: res.defPower, troops: siegeDefBefore, losses: res.defLoss, wounded: spreadWounded(res.defLoss, dl.wounded) },
-    playerSide: isPlayer(m.owner) ? 'attacker' : 'defender',
-    heroes: [
-      heroBattleImpact(s, hero, { side: 'attacker', mode: 'attack', troops: siegeSent, enemy: siegeDefBefore, research: home.research, mine: isPlayer(m.owner) }),
-      heroBattleImpact(s, garrison.hero, { side: 'defender', mode: 'defense', troops: siegeDefBefore, enemy: siegeSent, research: town.research, scale: 0, garrisonScale: 1, mine: isPlayer(town.owner) }),
-    ],
-    defense: { ...townDefenseFacts(s, town, siegeDefBefore), landmarkAttackPct: r1((landmarkBuffs(s, m.owner).armyAttack + royalBuffsFor(s, m.owner).armyAttack) * 100) },
-    notes: [held ? 'Opening assault: the besiegers dug in (a siege only needs 35% of the defense power to begin).' : 'Opening assault: the besiegers were routed before the siege could begin.'],
-  });
-  // The assault only has to avoid being routed: a besieging army can settle in even if the garrison holds the walls.
-  const canHold = res.atkPower >= res.defPower * 0.35 && troopCount(m.troops) > 0 && weightOnArrival >= SIEGE.minWeight && popOnArrival >= SIEGE.minPopulation;
-  const enginesRemain = siegeWeight(m.troops, m.heroId) >= SIEGE.minWeight;
-  void enginesRemain;
-  if (!canHold) {
-    if (isPlayer(m.owner) || isPlayer(town.owner)) withDetail(report(s, 'siege', `Siege of ${town.name} failed`, ['The assault was repelled before the siege could begin.', `Attack power ${res.atkPower} vs defense ${res.defPower}.`, ...rivalHeroLines(s, m.owner, m.heroId, town.owner, garrison.hero), ...siegeAllyLines, ...tacticalCounterLines(m.troops, town.troops, isPlayer(m.owner)), isPlayer(m.owner) ? `Your losses: ${troopList(res.atkLoss)} (${al.wounded} wounded).` : `Your losses: ${troopList(res.defLoss)} (${dl.wounded} wounded).`], now, isPlayer(town.owner)), siegeDetail(false));
-    beginReturn(s, m, town.x, town.y, now); return;
-  }
-  const dur = siegeDurationMs(s, town, home);
-  const siege: Siege = { id: uid(s, 's'), attacker: m.owner, attackerMarchId: m.id, targetTownId: town.id, startedAt: now, endsAt: now + dur, troops: m.troops, heroId: m.heroId, relief: [], alertedAt: now };
-  s.sieges.push(siege);
-  town.siegeId = siege.id;
-  m.phase = 'besieging';
-  m.troops = {};
-  alertDefender(s, town, siege, now);
-  AH()?.onSiegeStart(s, m.owner, town, now);
-  if (isPlayer(m.owner) || isPlayer(town.owner)) withDetail(report(s, 'siege', `Siege begun: ${town.name}`, [`${townName(s, m.owner)} is besieging ${town.name}.`, ...rivalHeroLines(s, m.owner, m.heroId, town.owner, garrison.hero), `The siege will complete in about ${Math.round(dur / MIN)} minutes unless broken.`, isPlayer(town.owner) ? 'Your town produces less and builds slower while besieged. Sally out or call for aid!' : ''], now), siegeDetail(true));
-  if (isPlayer(town.owner) && siegeAllyLines.length) report(s, 'siege', 'Allied reinforcements defended your castle', siegeAllyLines, now);
-}
-
 function arriveReinforce(s: GameState, m: March, now: number) {
   if (m.targetType === 'landmark') return arriveLandmarkReinforce(s, m, now);
   const town = townById(s, m.targetId);
   if (!town) { beginReturn(s, m, m.tx, m.ty, now); return; }
-  const siege = town.siegeId ? s.sieges.find((g) => g.id === town.siegeId) : undefined;
   if (town.owner === m.owner) { addTroops(town.troops, m.troops); s.marches = s.marches.filter((x) => x.id !== m.id); return; }
   if (canGuardVassal(s, town, m.owner) && troopCount(m.troops) > 0) {
     stationVassalGuard(s, m.owner, town, m.troops);
@@ -1815,93 +1740,7 @@ function arriveReinforce(s: GameState, m: March, now: number) {
     s.marches = s.marches.filter((x) => x.id !== m.id);
     return;
   }
-  if (siege && siege.attacker !== m.owner) {
-    // Embassy: caps the allied reinforcements that can garrison the player's castle.
-    const embassyCap = town.owner === 'player' ? embassyGarrisonCap(town.buildings.embassy ?? 0) : 0;
-    if (embassyCap > 0) {
-      const stationed = siege.relief.reduce((a, r) => a + UNIT_IDS.reduce((b, u) => b + (r.troops[u] ?? 0) * UNITS[u].pop, 0), 0);
-      let room = embassyCap - stationed;
-      const accepted: Troops = {};
-      const turnedBack: Troops = {};
-      for (const u of UNIT_IDS) {
-        const n = m.troops[u] ?? 0; if (!n) continue;
-        const fit = Math.max(0, Math.min(n, Math.floor(room / UNITS[u].pop)));
-        if (fit > 0) accepted[u] = fit;
-        if (n - fit > 0) turnedBack[u] = n - fit;
-        room -= fit * UNITS[u].pop;
-      }
-      if (UNIT_IDS.some((u) => (turnedBack[u] ?? 0) > 0)) {
-        const rt = townOf(s, m.owner);
-        if (rt) for (const u of UNIT_IDS) if (turnedBack[u]) rt.troops[u] = (rt.troops[u] ?? 0) + turnedBack[u]!;
-        if (isPlayer(town.owner)) report(s, 'siege', `Embassy full at ${town.name}`, [`Your Embassy can garrison ${embassyCap} reinforcement population. Some troops were turned back.`], now);
-      }
-      m.troops = accepted;
-      if (troopCount(accepted) === 0) { s.marches = s.marches.filter((x) => x.id !== m.id); return; }
-    }
-    siege.relief.push({ owner: m.owner, troops: m.troops });
-    if (isPlayer(town.owner) || isPlayer(m.owner)) report(s, 'siege', `Relief arrived at ${town.name}`, [`${townName(s, m.owner)} reinforced the defenders with ${troopList(m.troops)}.`], now);
-    s.marches = s.marches.filter((x) => x.id !== m.id);
-    return;
-  }
   beginReturn(s, m, m.tx, m.ty, now);
-}
-
-function endSiege(s: GameState, siege: Siege, now: number, outcome: 'conquered' | 'broken') {
-  const town = townById(s, siege.targetTownId)!;
-  const march = s.marches.find((x) => x.id === siege.attackerMarchId);
-  town.siegeId = null;
-  s.sieges = s.sieges.filter((g) => g.id !== siege.id);
-  if (outcome === 'conquered') {
-    // The player's own main city is immune to vassalage; a bot victory only sacks it.
-    const playerMain = s.towns.find((t) => t.id === 'town_player') ?? s.towns.find((t) => t.owner === 'player');
-    const change = playerMain && town.id === playerMain.id && !isPlayer(siege.attacker)
-      ? { kind: 'none' as const, prevOverlord: undefined, overlord: undefined }
-      : applyVassalConquest(s, town, siege.attacker, now);
-    if (playerMain && town.id === playerMain.id && town.vassalOf) { delete town.vassalOf; delete town.vassalSince; }
-    const lord = (t: Town | undefined) => (!t ? 'another lord' : t.owner === 'player' ? 'you' : t.name);
-    const overlordName = change.overlord ? (change.overlord.owner === 'player' ? 'your realm' : change.overlord.name) : '';
-    if (isPlayer(siege.attacker)) {
-      s.speedups += 30;
-      const lines = change.kind === 'liberated'
-        ? ['The siege succeeded and ' + town.name + ' is freed from ' + lord(change.prevOverlord) + "'s rule."]
-        : ['The siege succeeded: ' + town.name + ' is now a Vassal Outpost of your realm.', 'It pays hourly tribute into your stores and serves as a forward staging point. You can station troops there to defend it.'];
-      lines.push('Earned speedups: 30 minutes.');
-      report(s, 'siege', (change.kind === 'liberated' ? 'Liberated ' : 'Vassal Outpost: ') + town.name, lines, now, true);
-    } else if (isPlayer(town.owner)) {
-      // Player lost: the town is sacked rather than removed, so the game continues.
-      for (const k of RES_KEYS) town.resources[k] = Math.floor(town.resources[k] * 0.3);
-      for (const b of BUILDING_IDS) town.buildings[b] = (town.buildings[b] ?? 0) <= 0 ? 0 : Math.max(1, town.buildings[b] - 1);
-      const extra = change.kind === 'vassalized' || change.kind === 'transferred' ? ['Your castle is now a vassal of ' + overlordName + ' and pays it hourly tribute until you win it back or an ally liberates it.'] : [];
-      report(s, 'siege', 'Your castle fell to a siege', ['The besiegers sacked your stores and damaged your buildings. Rebuild and strike back!', ...extra], now, false);
-    } else if (change.prevOverlord?.owner === 'player') {
-      if (change.kind === 'transferred') report(s, 'siege', 'Vassal lost: ' + town.name, [townName(s, siege.attacker) + ' conquered ' + town.name + '; it now pays tribute to ' + overlordName + '.'], now, false);
-      else if (change.kind === 'liberated') report(s, 'siege', 'Vassal liberated: ' + town.name, [townName(s, siege.attacker) + ' freed ' + town.name + ' from your rule.'], now, false);
-    }
-  }
-  if (siege.rallyAllies?.length) {
-    // Rally siege: siege.troops holds the combined rally; split the survivors by contribution.
-    const combined: Troops = { ...siege.troops };
-    for (const j of siege.rallyAllies) addTroops(combined, j.troops);
-    for (const j of siege.rallyAllies) {
-      const back: Troops = {};
-      for (const u of UNIT_IDS) {
-        const c = combined[u] ?? 0;
-        if (c > 0 && j.troops[u]) back[u] = Math.min(j.troops[u]!, Math.round((siege.troops[u] ?? 0) * j.troops[u]! / c));
-      }
-      for (const u of UNIT_IDS) if (back[u]) { siege.troops[u] = Math.max(0, (siege.troops[u] ?? 0) - back[u]!); if (!siege.troops[u]) delete siege.troops[u]; }
-      j.troops = back;
-    }
-  }
-  if (march) { march.troops = siege.troops; beginReturn(s, march, town.x, town.y, now); }
-  for (const r of siege.relief) {
-    const rt = townOf(s, r.owner);
-    if (rt) addTroops(rt.troops, r.troops);
-  }
-  for (const j of siege.rallyAllies ?? []) {
-    if (troopCount(j.troops) > 0) sendRallyAllyHome(s, j.owner, town, j.troops, now);
-  }
-  const bot = s.bots.find((b) => b.id === town.owner);
-  if (bot) bot.pendingAlerts = bot.pendingAlerts.filter((a) => a !== siege.id);
 }
 
 /** Send an allied rally contingent home from a finished siege. */
@@ -1913,67 +1752,6 @@ function sendRallyAllyHome(s: GameState, owner: string, from: Town, troops: Troo
     sx: from.x, sy: from.y, tx: home.x, ty: home.y, departAt: now, arriveAt: now + 2 * MIN, troops: { ...troops }, heroId: null,
     cargo: zeroRes(), gatherStartAt: null, gatherDoneAt: null, label: 'Rally contingent returning',
   });
-}
-
-/** Defender sally: the garrison (plus relief) attacks the besiegers. */
-export function sally(s: GameState, owner: string, now: number): string | null {
-  now = Math.max(now, s.lastTick);
-  const town = townOf(s, owner);
-  if (!town || !town.siegeId) return 'Your castle is not under siege.';
-  const siege = s.sieges.find((g) => g.id === town.siegeId)!;
-  const sallyAttacker = siege.attacker;
-  const sallyFoe: Troops = { ...siege.troops };
-  const def = defenderTroops(s, town);
-  const sallySent: Troops = { ...def };
-  const sallyTownTroops: Troops = { ...town.troops };
-  if (troopCount(def) === 0) return 'No troops to sally with.';
-  const sallyHero = homeGarrisonBonus(s, owner);
-  const besiegerHero = marchHero(s, siege.attacker, siege.heroId);
-  const res = fight(s, def, siege.troops, 0.1 + sallyHero.bonus + (landmarkBuffs(s, town.owner).armyAttack + royalBuffsFor(s, town.owner).armyAttack) + landmarkBuffs(s, town.owner).garrisonDefense, (landmarkBuffs(s, siege.attacker).armyDefense + royalBuffsFor(s, siege.attacker).armyDefense), 0, town.research, townOf(s, siege.attacker)?.research, { atk: sallyHero.hero ? heroBonus(sallyHero.hero as Hero, s) : undefined, def: besiegerHero ? heroBonus(besiegerHero, s) : undefined }, t5CombatBonus(town), t5CombatBonus(townOf(s, siege.attacker)));
-  const garrisonLoss: Troops = {};
-  for (const u of UNIT_IDS) garrisonLoss[u] = Math.min(town.troops[u] ?? 0, res.atkLoss[u] ?? 0);
-  const dl = applyLosses(s, town, town.troops, garrisonLoss, DEFENDER_WOUNDED_SHARE);
-  AH()?.applyDefenderLosses(s, town, res.atkLoss, def, now);
-  const home = townOf(s, siege.attacker);
-  const al = home ? applyLosses(s, home, siege.troops, res.defLoss, WOUNDED_SHARE) : { wounded: 0, dead: 0, woundedByUnit: {} as Troops };
-  const broken = res.win || troopCount(siege.troops) === 0;
-  if (isPlayer(owner) || isPlayer(siege.attacker)) {
-    withDetail(report(s, 'siege', `Sally at ${town.name}`, [broken ? 'The sally broke the siege!' : 'The sally failed; the siege continues.',
-      ...tacticalCounterLines(def, siege.troops, isPlayer(owner)),
-      isPlayer(owner) ? `Defender losses: ${troopList(garrisonLoss)} (${dl.wounded} wounded).` : `Besieger losses: ${troopList(res.defLoss)} (${al.wounded} wounded).`], now, isPlayer(owner) ? broken : !broken), makeBattleDetail({
-      battle: 'sally',
-      attacker: { name: town.name + ' sally', power: res.atkPower, troops: sallySent, losses: res.atkLoss, wounded: spreadWounded(res.atkLoss, dl.wounded) },
-      defender: { name: townName(s, sallyAttacker) + ' besiegers', power: res.defPower, troops: sallyFoe, losses: res.defLoss, wounded: al.woundedByUnit },
-      playerSide: isPlayer(owner) ? 'attacker' : 'defender',
-      heroes: [
-        heroBattleImpact(s, sallyHero.hero, { side: 'attacker', mode: 'attack', troops: sallySent, enemy: sallyFoe, research: town.research, scale: 0, garrisonScale: 1, mine: isPlayer(owner) }),
-        heroBattleImpact(s, besiegerHero, { side: 'defender', mode: 'defense', troops: sallyFoe, enemy: sallySent, research: home?.research, mine: isPlayer(sallyAttacker) }),
-      ],
-      defense: { garrisonHeroPct: r1(sallyHero.bonus * 100), landmarkAttackPct: r1(((landmarkBuffs(s, town.owner).armyAttack + royalBuffsFor(s, town.owner).armyAttack) + landmarkBuffs(s, town.owner).garrisonDefense) * 100), landmarkDefensePct: r1(landmarkBuffs(s, sallyAttacker).armyDefense * 100), alliedTroops: Math.max(0, sumT(sallySent) - sumT(sallyTownTroops)) },
-      notes: ['The sallying garrison fights with a +10% sortie bonus.' + (broken ? ' The siege was broken.' : '')],
-    }));
-  }
-  if (broken) endSiege(s, siege, now, 'broken');
-  return null;
-}
-
-/** Defender calls for aid: other bot towns may send relief on their next login. */
-export function callForAid(s: GameState, owner: string, now: number): string | null {
-  now = Math.max(now, s.lastTick);
-  const town = townOf(s, owner);
-  if (!town || !town.siegeId) return 'Your castle is not under siege.';
-  let called = 0;
-  for (const b of s.bots) {
-    if (b.id === owner) continue;
-    const bt = townOf(s, b.id);
-    if (!bt || bt.owner !== b.id) continue;
-    b.pendingAlerts.push('aid:' + town.siegeId);
-    called++;
-    if (!botIsAsleep(b, now)) b.nextLoginAt = Math.min(b.nextLoginAt, now + rint(s, 2, 12) * MIN);
-    else if (rand(s) < b.wakeOnAlert && b.groggyWakeAt === null) b.groggyWakeAt = now + (GROGGY_MIN_REAL_MIN + rand(s) * (GROGGY_MAX_REAL_MIN - GROGGY_MIN_REAL_MIN)) * MIN;
-  }
-  if (isPlayer(owner)) report(s, 'siege', 'Aid requested', [`Messengers rode out to ${called} nearby castles. Help may arrive when their lords next attend to affairs.`], now);
-  return null;
 }
 
 /** Send a relief march from owner to a besieged town. */
@@ -2064,7 +1842,6 @@ export function trainTimeMs(s: GameState, t: Town, u: UnitId, count: number): nu
   if (UNITS[u].tier === 5 && bl >= 24) ms /= 1.10; // Barracks Lv 24: T5 training time -10%
   ms /= 1 + landmarkBuffs(s, t.owner).train + royalBuffsFor(s, t.owner).train;
   if (isSiegeUnit(u)) ms /= 1 + siegeTrainSpeedBonus(t.buildings.siegeWorkshop ?? 0);
-  if (t.siegeId) ms *= SIEGE.besiegedSlowdown;
   return ms;
 }
 
@@ -2164,7 +1941,6 @@ export function researchTimeMs(s: GameState, t: Town, r: ResearchId, toLevel: nu
   ms /= 1 + cityHeroBonus(s, t.owner).research;
   ms /= 1 + academyResearchSpeedBonus(t.buildings.academy) + academyEndgameSpeed(t.buildings.academy);
   ms /= 1 + landmarkBuffs(s, t.owner).research + royalBuffsFor(s, t.owner).research;
-  if (t.siegeId) ms *= SIEGE.besiegedSlowdown;
   return ms;
 }
 /**
@@ -2383,26 +2159,6 @@ function botAct(s: GameState, b: BotMind, now: number) {
   progressBotHero(s, b.id);
   AH()?.botTurn(s, b.id, now);
 
-  // respond to alerts: own siege -> sally if strong enough
-  const ownSiege = t.siegeId ? s.sieges.find((g) => g.id === t.siegeId) : undefined;
-  if (ownSiege) {
-    const def = troopCount(defenderTroops(s, t));
-    if (def > troopCount(ownSiege.troops) * 0.8) sally(s, b.id, now);
-    b.pendingAlerts = [];
-    return;
-  }
-  // answer aid calls
-  const aid = b.pendingAlerts.find((a) => a.startsWith('aid:'));
-  if (aid) {
-    const siege = s.sieges.find((g) => g.id === aid.slice(4));
-    b.pendingAlerts = b.pendingAlerts.filter((a) => a !== aid);
-    if (siege && b.personality !== 'raider' || (siege && rand(s) < 0.3)) {
-      const target = townById(s, siege.targetTownId)!;
-      const send: Troops = {};
-      for (const u of UNIT_IDS) { const n = Math.floor((t.troops[u] ?? 0) * 0.4); if (n > 0) send[u] = n; }
-      if (troopCount(send) > 5 && dist(t.x, t.y, target.x, target.y) < 1800) startMarch(s, b.id, { kind: 'reinforce', targetId: target.id, troops: send, heroId: null }, now);
-    }
-  }
   b.pendingAlerts = [];
 
   // landmarks: sometimes march to capture a nearby neutral or weakly held landmark
@@ -2441,7 +2197,7 @@ function botAct(s: GameState, b: BotMind, now: number) {
     const opts = RESEARCH_IDS.filter((r) => researchLockReason(t, r) === null && canAfford(t.resources, researchCost(r, (t.research[r] ?? 0) + 1)));
     if (opts.length) startResearch(s, b.id, pick(s, opts), now);
   }
-  // marches: gather / hunt / raid / siege
+  // marches: gather / hunt / raid
   const busy = s.marches.filter((m) => m.owner === b.id && m.phase !== 'returning').length + s.sieges.filter((g) => g.attacker === b.id).length;
   if (busy < marchSlots(s, b.id) && troopCount(t.troops) > 15) {
     const total = p.farm + p.hunt + p.raid + p.siege;
@@ -2466,7 +2222,7 @@ function botAct(s: GameState, b: BotMind, now: number) {
         if (troopCount(send) > 0) startMarch(s, b.id, { kind: 'hunt', targetId: m.id, troops: send, heroId: botMarchHeroId(s, b.id) }, now);
       }
     } else {
-      // raid or siege a rival (player or other bot); only once the world is older than 2 hours to give the player time
+      // raid a rival (player or other bot); only once the world is older than 2 hours to give the player time
       if (now - s.createdAt < 2 * 60 * MIN) return;
       const targets = s.towns.filter((o) => o.owner !== b.id && !o.siegeId && dist(o.x, o.y, t.x, t.y) < 1500 && (AH()?.allowsBotTarget(s, b.id, o.owner) ?? true));
       if (!targets.length) return;
@@ -2474,8 +2230,7 @@ function botAct(s: GameState, b: BotMind, now: number) {
       const send: Troops = {};
       for (const u of UNIT_IDS) { const c = Math.floor((t.troops[u] ?? 0) * 0.6); if (c > 0) send[u] = c; }
       if (troopCount(send) < 10) return;
-      if (action === 'siege' && siegeWeight(send, null) >= SIEGE.minWeight && troopPop(send) >= SIEGE.minPopulation) startMarch(s, b.id, { kind: 'siege', targetId: target.id, troops: send, heroId: botMarchHeroId(s, b.id) }, now);
-      else startMarch(s, b.id, { kind: 'attack', targetId: target.id, troops: send, heroId: botMarchHeroId(s, b.id) }, now);
+      startMarch(s, b.id, { kind: 'attack', targetId: target.id, troops: send, heroId: botMarchHeroId(s, b.id) }, now);
     }
   }
 }
@@ -2707,7 +2462,6 @@ function processEvents(s: GameState, now: number) {
       onArrive(s, m, m.arriveAt);
     }
   }
-  for (const g of [...s.sieges]) if (g.endsAt <= now) endSiege(s, g, g.endsAt, 'conquered');
   for (const n of s.nodes) if (n.respawnAt !== null && n.respawnAt <= now) {
     n.respawnAt = null;
     n.tier = clamp(n.tier + rint(s, -1, 1), 1, 5);
@@ -2794,7 +2548,105 @@ export function migrateMonsterRoam(s: GameState, now: number): number {
 }
 
 /** Advance the simulation to `now` (real timestamp ms). Handles offline catch-up. */
+/**
+ * Individual castle sieges were removed: castle attacks and rallies now resolve immediately on arrival.
+ * Old saves may still carry timed sieges (s.sieges, town.siegeId) or marches parked in the 'besieging' phase.
+ * Send every besieging army (and its relief / rally contingents) home and clear the siege state so the save loads cleanly.
+ * Legacy outbound 'siege' marches become ordinary attacks and fight on arrival.
+ */
+export function migrateCastleSieges(s: GameState): boolean {
+  let changed = false;
+  const at = s.lastTick;
+  const giveBack = (owner: string, troops: Troops | undefined) => {
+    const home = townOf(s, owner);
+    if (home && troops) addTroops(home.troops, troops);
+  };
+  const legacy = Array.isArray(s.sieges) ? s.sieges : [];
+  for (const g of legacy) {
+    if (!g) continue;
+    changed = true;
+    const town = townById(s, g.targetTownId);
+    const x = town?.x ?? 0, y = town?.y ?? 0;
+    const pool: Troops = { ...(g.troops ?? {}) };
+    // Rally sieges kept the combined survivors in siege.troops; split them back by contribution.
+    const allies = (g.rallyAllies ?? []).map((j) => ({ owner: j.owner, troops: { ...(j.troops ?? {}) } }));
+    if (allies.length) {
+      const combined: Troops = { ...pool };
+      for (const j of allies) addTroops(combined, j.troops);
+      for (const j of allies) {
+        const back: Troops = {};
+        for (const u of UNIT_IDS) {
+          const c = combined[u] ?? 0;
+          if (c > 0 && j.troops[u]) back[u] = Math.min(j.troops[u]!, Math.round((pool[u] ?? 0) * j.troops[u]! / c));
+        }
+        for (const u of UNIT_IDS) if (back[u]) { pool[u] = Math.max(0, (pool[u] ?? 0) - back[u]!); if (!pool[u]) delete pool[u]; }
+        j.troops = back;
+      }
+    }
+    const march = s.marches.find((m) => m.id === g.attackerMarchId);
+    if (march && townById(s, march.fromTownId)) {
+      march.troops = pool;
+      beginReturn(s, march, town?.x ?? march.tx, town?.y ?? march.ty, at);
+      march.label = 'Army returning';
+    } else {
+      if (march) s.marches = s.marches.filter((m) => m !== march);
+      giveBack(g.attacker, pool);
+    }
+    for (const r of g.relief ?? []) if (r) giveBack(r.owner, r.troops);
+    for (const j of allies) {
+      const home = townOf(s, j.owner);
+      if (!home || troopCount(j.troops) === 0) continue;
+      s.marches.push({
+        id: uid(s, 'x'), owner: j.owner, kind: 'reinforce', phase: 'returning', fromTownId: home.id, targetId: home.id, targetType: 'town',
+        sx: x, sy: y, tx: home.x, ty: home.y, departAt: at, arriveAt: at + 2 * MIN, troops: { ...j.troops }, heroId: null,
+        cargo: zeroRes(), gatherStartAt: null, gatherDoneAt: null, label: 'Rally contingent returning',
+      });
+    }
+    const bot = s.bots.find((b) => b.id === town?.owner);
+    if (bot?.pendingAlerts) bot.pendingAlerts = bot.pendingAlerts.filter((a) => a !== g.id && a !== 'aid:' + g.id);
+  }
+  if (legacy.length || !Array.isArray(s.sieges)) s.sieges = [];
+  for (const t of s.towns) if (t && t.siegeId) { t.siegeId = null; changed = true; }
+  for (const m of s.marches) {
+    if (m.phase === 'besieging') {
+      changed = true;
+      if (townById(s, m.fromTownId)) beginReturn(s, m, m.tx, m.ty, at);
+      else { giveBack(m.owner, m.troops); s.marches = s.marches.filter((x) => x !== m); }
+    }
+    if (m.kind === 'siege') { m.kind = 'attack'; changed = true; }
+  }
+  // Old siege / sally / vassal reports stay readable but are shown as ordinary battle reports.
+  for (const r of s.reports ?? []) {
+    if (/palace|sunday/i.test(r.title)) continue;
+    if (r.kind === 'siege') { r.kind = 'battle'; changed = true; }
+    const title = r.title
+      .replace(/^Siege begun: /, 'Battle at ')
+      .replace(/^Siege of (.+) failed$/, 'Battle at $1')
+      .replace(/^Sally at /, 'Battle at ')
+      .replace(/^Your castle fell to a siege$/, 'Your castle was attacked')
+      .replace(/^(Vassal Outpost|Liberated|Vassal lost|Vassal liberated): /, 'Battle at ');
+    if (title !== r.title) { r.title = title; changed = true; }
+    const lines = r.lines.map((l) => l
+      .replace(/ is besieging /, ' attacked ')
+      .replace(/The siege will complete in about[^.]*\./, 'The battle was fought on arrival.')
+      .replace(/Sally out or call for aid!/, '')
+      .replace(/The sally broke the siege!/, 'The defenders won the battle.')
+      .replace(/The sally failed; the siege continues\./, 'The attackers won the battle.')
+      .replace(/[^.]*(Vassal Outpost|vassal of|pays it hourly tribute|forward staging point)[^.]*\.?/g, '')
+      .trim()).filter((l) => l.length > 0);
+    if (lines.join('|') !== r.lines.join('|')) { r.lines = lines; changed = true; }
+    if (r.battleDetail && (r.battleDetail.battle === 'siege' || r.battleDetail.battle === 'sally')) { r.battleDetail.battle = 'attack'; changed = true; }
+  }
+  for (const b of s.bots) if (b.pendingAlerts?.some((a) => a.startsWith('aid:'))) {
+    const before = b.pendingAlerts.length;
+    b.pendingAlerts = b.pendingAlerts.filter((a) => !a.startsWith('aid:'));
+    if (b.pendingAlerts.length !== before) changed = true;
+  }
+  return changed;
+}
+
 export function tick(s: GameState, now: number): void {
+  migrateCastleSieges(s);
   if (now <= s.lastTick) { s.lastTick = Math.max(s.lastTick, now); return; }
   // cap catch-up at 3 days
   const start = Math.max(s.lastTick, now - 3 * 24 * 60 * MIN);

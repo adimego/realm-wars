@@ -147,10 +147,10 @@ describe('T1-T4 troop ladder', () => {
     const b2 = getBuildingUpgradeEffects(s, p, 'barracks', 0, 1).find((e) => e.label === 'New troops unlocked');
     expect(b2?.to).toContain('Light Rider');
     expect(b2?.to).toContain('Archer');
-    const w1 = getBuildingUpgradeEffects(s, p, 'siegeWorkshop', 0, 1).find((e) => e.label === 'New siege unlocked');
+    const w1 = getBuildingUpgradeEffects(s, p, 'siegeWorkshop', 0, 1).find((e) => e.label === 'New siege engine unlocked');
     expect(w1?.to).toContain('Siege Cart');
     expect(w1?.to).not.toContain('Battering Ram');
-    const w7 = getBuildingUpgradeEffects(s, p, 'siegeWorkshop', 14, 15).find((e) => e.label === 'New siege unlocked');
+    const w7 = getBuildingUpgradeEffects(s, p, 'siegeWorkshop', 14, 15).find((e) => e.label === 'New siege engine unlocked');
     expect(w7?.to).toContain('Grand Trebuchet');
   });
 

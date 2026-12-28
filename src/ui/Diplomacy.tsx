@@ -33,7 +33,7 @@ export function DiplomacyPanel({ s, now, act, focusMap, hideRallies, nav }: { s:
   return (
     <div className="diplo-panel">
       <h3 className="ally-h">🕊️ Non-Aggression Pacts</h3>
-      <p className="muted diplo-note">A pact lasts 24 game hours and can be renewed. While it holds, neither side attacks, raids or sieges the other. Breaking a pact early costs trust.</p>
+      <p className="muted diplo-note">A pact lasts 24 game hours and can be renewed. While it holds, neither side attacks or raids the other. Breaking a pact early costs trust.</p>
 
       {incoming.length > 0 && <div className="diplo-sub">Incoming proposals</div>}
       {incoming.map((p) => (

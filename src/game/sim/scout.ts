@@ -204,7 +204,7 @@ export function buildScoutIntel(s: GameState, targetId: string, now: number): Sc
       intel.defenseBonusPct = Math.round(bonus * 100);
     }
     const lock = f.type === 'landmark' && targetId === 'lm_citadel' ? palaceLockReason(s, targetId, now) : null;
-    intel.shield = lock ? 'Shielded — ' + lock : f.town?.siegeId ? 'Under siege' : 'No shield';
+    intel.shield = lock ? 'Shielded — ' + lock : 'No shield';
     intel.garrisonTotal = tier >= 5 ? total : approxCount(total);
     intel.garrisonApprox = tier < 5;
   }

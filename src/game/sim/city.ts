@@ -4,7 +4,7 @@
 import { BUILDINGS, BUILDING_IDS, NEW_CITY_BUILDINGS, type BuildingId } from '../config/buildings';
 import { UNITS, UNIT_IDS, LEGACY_BARRACKS_SIEGE_LEVEL, type UnitId } from '../config/units';
 import { HEROES, GEAR_MATERIAL_COST, GEAR_GOLD_COST, RESEARCH, RESEARCH_IDS, heroXpForLevel, type HeroId } from '../config/heroes';
-import { MARCH, SIEGE } from '../config/world';
+import { MARCH } from '../config/world';
 import { researchProductionMult, researchMarchSlotBonus, researchHospitalCapMult, researchEnergyBonus } from '../config/research';
 import type { GameState, Town, Res, Troops, CityFeatures, Hero } from './types';
 import { landmarkBuffs, landmarksOf } from './landmarks';
@@ -142,7 +142,7 @@ export interface ThreatIntelView {
 /** What the player's Watchtower reveals about one incoming threat. Hidden details are returned as null so the UI cannot leak them. */
 export function watchtowerThreatIntel(level: number, t: IncomingThreat): ThreatIntelView {
   const has = (k: WatchIntelKey) => watchtowerHasIntel(level, k);
-  const kindLabel = t.kind === 'besieging' ? 'Siege' : t.kind[0].toUpperCase() + t.kind.slice(1);
+  const kindLabel = t.kind === 'siege' ? 'Attack' : t.kind[0].toUpperCase() + t.kind.slice(1);
   return {
     tier: watchtowerIntelTier(level),
     kind: has('heroType') ? kindLabel : null,
@@ -199,10 +199,6 @@ export function incomingThreats(s: GameState): IncomingThreat[] {
   for (const m of s.marches) {
     if (m.owner === 'player' || m.phase !== 'outbound' || m.targetType !== 'landmark' || !held.has(m.targetId)) continue;
     out.push({ id: m.id, kind: 'attack', arriveAt: m.arriveAt, attackerName: nameOf(m.owner), troops: m.troops, troopCount: count(m.troops), heroName: m.heroId ? HEROES[m.heroId].name : null, landmarkId: m.targetId, ...attackerFacts(s, m.owner) });
-  }
-  for (const g of s.sieges) {
-    if (g.targetTownId !== p.id || g.attacker === 'player') continue;
-    out.push({ id: g.id, kind: 'besieging', arriveAt: g.endsAt, attackerName: nameOf(g.attacker), troops: g.troops, troopCount: count(g.troops), heroName: g.heroId ? HEROES[g.heroId].name : null, ...attackerFacts(s, g.attacker) });
   }
   return out.sort((a, b) => a.arriveAt - b.arriveAt);
 }
@@ -541,7 +537,6 @@ function prodAt(s: GameState, t: Town, res: keyof Res, lvl: number): number {
   let rate = productionAtLevel(lvl) / STANDARD_SPEED;
   rate *= researchProductionMult(t.research, res);
   if (t.buildings.castle >= 25) rate *= 1.10;
-  if (t.siegeId) rate *= SIEGE.besiegedProduction;
   return rate * s.speed;
 }
 function storageAt(level: number): number { return storageAtLevel(level); }
@@ -552,9 +547,6 @@ function marchSlotsAt(t: Town, castle: number): number {
   return n;
 }
 function hospitalCapAt(level: number, t?: Town): number { return level <= 0 ? 0 : Math.round(hospitalBedsAt(level) * researchHospitalCapMult(t?.research)); }
-function siegeMinutesAt(t: Town, walls: number): number {
-  return Math.round(Math.max(SIEGE.floorGameMinutes, Math.min(SIEGE.capGameMinutes, SIEGE.baseGameMinutes + SIEGE.perCastleLevelGameMinutes * t.buildings.castle + SIEGE.perWallLevelGameMinutes * walls)));
-}
 
 /** Buildings whose construction requires a given Castle level. */
 function unlockedAtCastle(level: number): string[] {
@@ -596,7 +588,6 @@ export function getBuildingUpgradeEffects(s: GameState, town: Town, buildingId: 
     }
     case 'walls':
       out.push(percent('City defense bonus', wallsDefenseAt(a), wallsDefenseAt(b)));
-      out.push(num('Siege duration against you', siegeMinutesAt(town, a), siegeMinutesAt(town, b), ' game min'));
       break;
     case 'hospital':
       out.push(num('Wounded capacity', hospitalCapAt(a, town), hospitalCapAt(b, town)));
@@ -654,7 +645,7 @@ export function getBuildingUpgradeEffects(s: GameState, town: Town, buildingId: 
       out.push(percent('Siege train speed', siegeTrainSpeedBonus(a), siegeTrainSpeedBonus(b)));
       const before = unitsUnlockedByHall('siegeWorkshop', a), after = unitsUnlockedByHall('siegeWorkshop', b);
       const fresh = after.filter((u) => !before.includes(u));
-      if (fresh.length) out.push(text('New siege unlocked', '—', fresh.map((u) => { const rt = unitResearchText(u); return UNITS[u].name + (rt && !unitResearchMet(town, u) ? ` (needs ${rt})` : ''); }).join(', ')));
+      if (fresh.length) out.push(text('New siege engine unlocked', '—', fresh.map((u) => { const rt = unitResearchText(u); return UNITS[u].name + (rt && !unitResearchMet(town, u) ? ` (needs ${rt})` : ''); }).join(', ')));
       break;
     }
     case 'heroMonument':
@@ -678,7 +669,7 @@ export function formatUpgradeEffect(e: UpgradeEffect): string {
 import {
   researchGatherSpeedMult, researchCarryMult, researchBuildSpeedMult, researchTrainSpeedMult,
   researchHealSpeedMult, researchHospitalCapMult as hospMult, researchHuntDamageMult, researchHuntXpMult, researchHuntRewardMult,
-  researchMarchSpeedMult, researchCavalrySpeedMult, researchScoutSpeedMult, researchSiegeProgressMult, researchSiegeResistanceMult,
+  researchMarchSpeedMult, researchCavalrySpeedMult, researchScoutSpeedMult,
   researchCityDefenseBonus as cityDefRes, researchMarchSlotBonus as slotBonus, researchUnitAttackMult, researchUnitDefenseMult,
   type ResearchId,
 } from '../config/research';
@@ -714,8 +705,7 @@ export function getResearchUpgradeEffects(s: GameState, town: Town, researchId: 
     if (!b || t.buildings[b] <= 0) return 0;
     let rate = productionAtLevel(t.buildings[b]) / STANDARD_SPEED * researchProductionMult(t.research, res);
     if (t.buildings.castle >= 25) rate *= 1.10;
-    if (t.siegeId) rate *= SIEGE.besiegedProduction;
-    return rate * s.speed;
+      return rate * s.speed;
   };
   const prodLine = (res: keyof Res) => {
     const pa = prod(res, ta), pb = prod(res, tb);
@@ -770,7 +760,6 @@ export function getResearchUpgradeEffects(s: GameState, town: Town, researchId: 
       break;
     case 'siegeEngineering':
       out.push(multLine('Siege attack', researchUnitAttackMult(ra, 'ram') / (1 + 0.04 * (ra.drills ?? 0)), researchUnitAttackMult(rb, 'ram') / (1 + 0.04 * (rb.drills ?? 0))));
-      out.push(multLine('Siege progress speed', researchSiegeProgressMult(ra), researchSiegeProgressMult(rb)));
       break;
     case 'tracking':
       out.push(multLine('Hunt damage', researchHuntDamageMult(ra), researchHuntDamageMult(rb)));
@@ -792,7 +781,6 @@ export function getResearchUpgradeEffects(s: GameState, town: Town, researchId: 
       break;
     case 'fortifiedRamparts':
       out.push(multLine('City wall defense', 1 + cityDefRes(ra), 1 + cityDefRes(rb)));
-      out.push(multLine('Siege resistance', researchSiegeResistanceMult(ra), researchSiegeResistanceMult(rb)));
       break;
     case 'armor':
       out.push(multLine('Troop defense', researchUnitDefenseMult(ra, 'archer'), researchUnitDefenseMult(rb, 'archer')));
@@ -835,7 +823,7 @@ export function monumentPowerBonusAt(level: number): number { return 0.02 * Math
 export const ENDGAME_PERKS: Partial<Record<BuildingId, Record<number, string>>> = {
   castle: { 21: 'Storage +3,000; all city construction +3%', 22: '+1 march slot', 23: 'Storage +4,000; all city construction +3%', 24: '+1 march slot', 25: 'Storage +5,500; all production +10%; grand citadel look' },
   barracks: { 21: 'Training speed +3%', 22: 'T5 troop cost −5%', 23: 'Training speed +4%', 24: 'T5 training time −10%', 25: 'Training speed +5%; T5 troops +5% attack and defense' },
-  walls: { 21: 'City defense +6% (instead of +4%)', 22: 'Sieges against you last 10% longer', 23: 'City defense +6% (instead of +4%)', 24: 'Sieges against you last 10% longer', 25: 'City defense +10% (instead of +4%); attackers lose 5% more troops' },
+  walls: { 21: 'City defense +6% (instead of +4%)', 22: 'Reinforced curtain walls', 23: 'City defense +6% (instead of +4%)', 24: 'Reinforced gatehouse', 25: 'City defense +10% (instead of +4%); attackers lose 5% more troops' },
   watchtower: { 21: 'Garrison defense +4% (instead of +2%)', 22: "Shows the attacker's Castle level", 23: 'Garrison defense +4% (instead of +2%)', 24: "Shows the attacker's alliance tag", 25: 'Exact unit counts; garrison defense +6% (instead of +2%)' },
   embassy: { 21: 'Reinforcement cap +150 pop', 22: 'Kingdom Aid also works on training', 23: 'Reinforcement cap +200 pop', 24: '+1 allied lord slot (6 total)', 25: 'Reinforcement cap +300 pop; Kingdom Aid −10 min extra' },
   academy: { 21: 'Research speed +4%', 22: 'Research cost −3%', 23: 'Research speed +5%', 24: 'Research cost −3%', 25: 'Research speed +6%; research cost −4%' },

@@ -132,7 +132,7 @@ function PlayerProfileBody(p: ProfileOverlayProps & { owner: string }) {
         {vm.isAlly && <button type="button" className="btn small" onClick={() => p.reinforce(vm.townId)}>🛡️ Reinforce</button>}
         {vm.alliance && <button type="button" className="btn small gold" onClick={() => p.push({ kind: 'alliance', key: vm.alliance!.key })}>🛡️ Alliance</button>}
       </div>
-      {rival && <div className="muted profile-note">Castle Actions opens this castle's panel on the map, with Scout, Attack, Besiege and Rally.</div>}
+      {rival && <div className="muted profile-note">Castle Actions opens this castle's panel on the map, with Scout, Attack and Rally.</div>}
     </div>
   );
 }

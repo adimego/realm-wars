@@ -76,8 +76,6 @@ export function hasAllianceTerritory(s: GameState, owner: string): boolean {
 function relocationStateBlock(s: GameState, owner: string, _now: number): string | null {
   const t = s.towns.find((x) => x.owner === owner);
   if (!t) return 'Castle not found.';
-  if (t.siegeId && s.sieges.some((g) => g.id === t.siegeId)) return 'Your castle is under siege — it cannot be relocated during a siege.';
-  if (s.sieges.some((g) => g.attacker === owner)) return 'Your army is besieging an enemy castle — wait for the siege to end.';
   const out = s.marches.filter((m) => m.owner === owner);
   if (out.length) {
     const gathering = out.some((m) => m.phase === 'gathering');

@@ -1,5 +1,5 @@
 import type { GameState } from '../sim/types';
-import { newGame, tick, sanitizeMapPlacement, migrateMonsterRoster, migrateResearchTree, migrateHuntProgress, ensureProgressiveApexBosses, migrateMonsterRoam, migrateHeroesGear, migrateLandmarks, migrateAlliances, migrateKingdom, migrateRoyal, migrateOverhaul, bootstrapTerritory } from '../sim/engine';
+import { newGame, tick, sanitizeMapPlacement, migrateMonsterRoster, migrateResearchTree, migrateHuntProgress, ensureProgressiveApexBosses, migrateMonsterRoam, migrateHeroesGear, migrateLandmarks, migrateAlliances, migrateKingdom, migrateRoyal, migrateOverhaul, bootstrapTerritory, migrateCastleSieges } from '../sim/engine';
 import { migrateTutorial } from '../sim/tutorial';
 import { migrateCityBuildings } from '../sim/city';
 import { migrateReportsSeen } from '../sim/reports';
@@ -30,6 +30,9 @@ export function loadGame(storage: StorageLike, now: number): { state: GameState;
   // Saves made before the unread-report badge: existing reports count as already read.
   // Must run before the offline catch-up so reports that arrived while away show as new.
   migrateReportsSeen(s);
+  // Saves made while individual castle sieges existed: send besieging armies home and clear siege state
+  // before the offline catch-up, so no timed siege can complete.
+  migrateCastleSieges(s);
   // Saves made before the progression & economy overhaul: rescale stockpiles and map resources once.
   migrateOverhaul(s);
   const offlineMs = Math.max(0, now - s.lastTick);

@@ -177,7 +177,7 @@ function signPact(s: GameState, key: string, by: 'player' | 'ai', now: number) {
   a.pactProposals = a.pactProposals!.filter((p) => p.otherKey !== key);
   const name = rivalAllianceName(s, key);
   pushFeed(s, 'pact', (ex ? 'Non-Aggression Pact renewed with ' : 'Non-Aggression Pact signed with ') + name + ' for 24 game hours. Neither side will attack the other.', now);
-  report(s, ex ? 'Pact renewed: ' + name : 'Non-Aggression Pact: ' + name, ['Neither side will attack, raid or siege the other while the pact holds (24 game hours, renewable).'], now);
+  report(s, ex ? 'Pact renewed: ' + name : 'Non-Aggression Pact: ' + name, ['Neither side will attack or raid the other while the pact holds (24 game hours, renewable).'], now);
   recallHostileMarches(s, key, now);
 }
 

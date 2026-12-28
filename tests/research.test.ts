@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  newGame, tick, playerTown, trainTroops, healWounded, startResearch, startMarch, buildingTimeMs, siegeDurationMs,
+  newGame, tick, playerTown, trainTroops, healWounded, startResearch, startMarch, buildingTimeMs,
   marchSlots, hospitalCap, energyMax, marchSpeed, productionPerHour, researchLockReason, armyAttackPower, armyDefensePower,
   cityDefenseBonus, migrateResearchTree, MIN,
 } from '../src/game/sim/engine';
@@ -206,16 +206,15 @@ describe('live research effects', () => {
     expect(cityDefenseBonus(p)).toBeCloseTo(a0.city + 0.05 + 0.15 + 0.05);
   });
 
-  it('Siege Engineering shortens sieges and Fortified Ramparts lengthen them', () => {
+  it('Siege Engineering raises siege engine attack in direct battles', () => {
     const s = fresh(); const p = developed(s);
-    const target = s.towns.find((t) => t.owner !== 'player')!;
-    const d0 = siegeDurationMs(s, target);
-    expect(siegeDurationMs(s, target, p)).toBeCloseTo(d0);
+    const a0 = armyAttackPower({ ram: 10, catapult: 5 }, p);
     p.research.siegeEngineering = 5;
-    expect(siegeDurationMs(s, target, p)).toBeCloseTo(d0 / 1.1);
-    target.research.fortifiedRamparts = 5;
-    expect(siegeDurationMs(s, target, p)).toBeCloseTo((d0 / 1.1) * 1.1);
-    expect(siegeDurationMs(s, target)).toBeCloseTo(d0 * 1.1);
+    expect(armyAttackPower({ ram: 10, catapult: 5 }, p)).toBeGreaterThan(a0);
+    // Non-siege troops are unaffected by Siege Engineering.
+    const m0 = armyAttackPower({ militia: 10 }, p);
+    p.research.siegeEngineering = 0;
+    expect(armyAttackPower({ militia: 10 }, p)).toBeCloseTo(m0);
   });
 });
 

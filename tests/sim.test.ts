@@ -3,12 +3,11 @@ import { pointAlongPath } from '../src/game/sim/pathing';
 import { inPlayerZone } from './homezone';
 import {
   newGame, tick, playerTown, upgradeBuilding, trainTroops, healWounded, startResearch, startMarch, recallMarch,
-  buildingTimeMs, siegeDurationMs, sally, callForAid, unlockHero, craftGear, useSpeedup, botIsAsleep, isSleepHour,
+  buildingTimeMs, unlockHero, craftGear, useSpeedup, botIsAsleep, isSleepHour,
   marchPosition, storageCap, MIN,
 } from '../src/game/sim/engine';
 import { publicView } from '../src/game/sim/view';
 import { loadGame, saveGame, serialize, SAVE_KEY, type StorageLike } from '../src/game/save/save';
-import { SIEGE } from '../src/game/config/world';
 import type { GameState } from '../src/game/sim/types';
 
 // A fixed daytime start: 2026-06-01 12:00 local
@@ -303,79 +302,86 @@ describe('hospital wounding', () => {
   });
 });
 
-describe('sieges', () => {
+describe('direct castle attacks (timed castle sieges removed)', () => {
   function strongArmy(s: GameState) {
     playerTown(s).troops = { militia: 400, spearman: 200, ram: 4, catapult: 3 };
   }
 
-  it('requires siege weight and population', () => {
-    const s = fresh();
-    const bot = s.towns.find((t) => t.owner !== 'player' && inPlayerZone(s)(t))!;
-    expect(startMarch(s, 'player', { kind: 'siege', targetId: bot.id, troops: { militia: 20 }, heroId: null }, T0)).toMatch(/siege weight/);
-    expect(startMarch(s, 'player', { kind: 'siege', targetId: bot.id, troops: { ram: 0, militia: 5, catapult: 2 }, heroId: null }, T0)).toMatch(/Not enough|population/);
-  });
-
-  it('sieges last at least 20 real minutes at Standard speed', () => {
-    const s = fresh();
-    for (const t of s.towns) {
-      expect(siegeDurationMs(s, t)).toBeGreaterThanOrEqual(20 * MIN);
-      expect(siegeDurationMs(s, t)).toBeLessThanOrEqual((SIEGE.capGameMinutes / s.speed) * MIN);
-    }
-    const big = s.towns[1];
-    big.buildings.castle = 25; big.buildings.walls = 25;
-    expect(siegeDurationMs(s, big)).toBeGreaterThanOrEqual(8 * 60 * MIN);
-  });
-
-  it('starts a siege on arrival, and conquers when it completes', () => {
+  it('legacy siege requests need no siege weight and resolve as a direct battle on arrival', () => {
     const s = fresh(11);
     strongArmy(s);
     const bot = s.towns.find((t) => t.owner !== 'player' && inPlayerZone(s)(t) && t.buildings.castle <= 2)!;
     bot.troops = { militia: 5 };
-    expect(startMarch(s, 'player', { kind: 'siege', targetId: bot.id, troops: { militia: 300, ram: 4 }, heroId: 'warrior' }, T0)).toBeNull();
+    bot.resources = { food: 5000, wood: 5000, stone: 5000, gold: 5000 };
+    // No siege engines at all: still allowed, because there is no timed siege any more.
+    expect(startMarch(s, 'player', { kind: 'siege', targetId: bot.id, troops: { militia: 300 }, heroId: 'warrior' }, T0)).toBeNull();
     let t = T0;
-    for (let i = 0; i < 400 && s.sieges.length === 0 && s.marches.some((m) => m.owner === 'player'); i++) { t += 15_000; tick(s, t); }
-    expect(s.sieges.length).toBe(1);
-    const siege = s.sieges[0];
-    expect(siege.endsAt - siege.startedAt).toBeGreaterThanOrEqual(20 * MIN);
-    expect(bot.siegeId).toBe(siege.id);
-    // not conquered before the end
-    tick(s, siege.endsAt - 1000);
-    expect(bot.owner).not.toBe('player');
-    tick(s, siege.endsAt + 1);
-    expect(bot.owner).not.toBe('player');
-    expect(bot.vassalOf).toBe(playerTown(s).id);
+    for (let i = 0; i < 600 && !s.reports.some((r) => r.title === 'Battle at ' + bot.name); i++) { t += 15_000; tick(s, t); }
+    const rep = s.reports.find((r) => r.title === 'Battle at ' + bot.name);
+    expect(rep).toBeTruthy();
+    expect(rep!.win).toBe(true);
+    expect(rep!.lines.join(' ')).toMatch(/plundered/);
     expect(s.sieges.length).toBe(0);
+    expect(bot.siegeId).toBeNull();
+    expect(s.marches.some((m) => m.phase === 'besieging')).toBe(false);
+    expect(bot.vassalOf).toBeUndefined();
+    const m = s.marches.find((x) => x.owner === 'player')!;
+    expect(m.phase).toBe('returning');
+    expect(m.cargo.food + m.cargo.wood + m.cargo.stone + m.cargo.gold).toBeGreaterThan(0);
   });
 
-  it('defender sally can break a siege', () => {
+  it('a rival attack on the player resolves immediately with no siege, sally or aid', () => {
     const s = fresh(12);
     const p = playerTown(s);
     p.troops = { militia: 200 };
     const bot = s.bots[0];
     const bt = s.towns.find((t) => t.owner === bot.id)!;
     bt.troops = { militia: 300, ram: 6 };
-    // bot sieges the player directly via startMarch
-    expect(startMarch(s, bot.id, { kind: 'siege', targetId: p.id, troops: { militia: 150, ram: 6 }, heroId: null }, T0)).toBeNull();
+    expect(startMarch(s, bot.id, { kind: 'attack', targetId: p.id, troops: { militia: 150, ram: 6 }, heroId: null }, T0)).toBeNull();
     let t = T0;
-    for (let i = 0; i < 600 && s.sieges.length === 0; i++) { t += 15_000; tick(s, t); }
-    expect(s.sieges.length).toBe(1);
-    expect(sally(s, 'player', t)).toBeNull();
+    for (let i = 0; i < 600 && s.marches.some((m) => m.owner === bot.id && m.phase === 'outbound'); i++) { t += 15_000; tick(s, t); }
     expect(s.sieges.length).toBe(0);
     expect(playerTown(s).siegeId).toBeNull();
-  });
-
-  it('calling for aid alerts other bots without revealing anything', () => {
-    const s = fresh(13);
-    const p = playerTown(s);
-    const bot = s.bots[0];
-    const bt = s.towns.find((t) => t.owner === bot.id)!;
-    bt.troops = { militia: 300, ram: 6 };
-    startMarch(s, bot.id, { kind: 'siege', targetId: p.id, troops: { militia: 150, ram: 6 }, heroId: null }, T0);
-    let t = T0;
-    for (let i = 0; i < 600 && s.sieges.length === 0; i++) { t += 15_000; tick(s, t); }
-    expect(callForAid(s, 'player', t)).toBeNull();
+    expect(s.reports.some((r) => r.title === 'Battle at ' + p.name)).toBe(true);
+    expect(s.reports.some((r) => /siege|sally|besieg/i.test(r.title))).toBe(false);
     const view = JSON.stringify(publicView(s));
     expect(view).not.toMatch(/personality|sleepStart|wakeOnAlert/);
+  });
+
+  it('old saves with a besieging march and siege state load cleanly and send the army home', () => {
+    const s = fresh(13);
+    const p = playerTown(s);
+    p.troops = { militia: 50 };
+    const bot = s.towns.find((t) => t.owner !== 'player' && inPlayerZone(s)(t))!;
+    const store = memStorage();
+    // Hand-craft a legacy in-progress siege as an older build would have saved it.
+    s.marches.push({
+      id: 'x_legacy', owner: 'player', kind: 'siege', phase: 'besieging', fromTownId: p.id, targetId: bot.id, targetType: 'town',
+      sx: p.x, sy: p.y, tx: bot.x, ty: bot.y, departAt: T0 - 60_000, arriveAt: T0 - 1000, troops: {}, heroId: 'warrior',
+      cargo: { food: 0, wood: 0, stone: 0, gold: 0 }, gatherStartAt: null, gatherDoneAt: null, label: '',
+    });
+    s.sieges.push({ id: 's_legacy', attacker: 'player', attackerMarchId: 'x_legacy', targetTownId: bot.id, startedAt: T0 - 1000, endsAt: T0 + 30 * MIN, troops: { militia: 120, ram: 3 }, heroId: 'warrior', relief: [], alertedAt: T0 - 1000 });
+    bot.siegeId = 's_legacy';
+    // A legacy siege against the player, whose besiegers are a bot.
+    p.siegeId = 's_legacy2';
+    s.sieges.push({ id: 's_legacy2', attacker: bot.owner, attackerMarchId: 'missing', targetTownId: p.id, startedAt: T0 - 1000, endsAt: T0 + 30 * MIN, troops: { militia: 40 }, heroId: null, relief: [{ owner: s.bots[1].id, troops: { archer: 7 } }], alertedAt: T0 - 1000 });
+    saveGame(store, s);
+    const loaded = loadGame(store, T0 + 2 * 60 * MIN).state;
+    expect(loaded.sieges.length).toBe(0);
+    expect(loaded.towns.every((t) => !t.siegeId)).toBe(true);
+    expect(loaded.marches.some((m) => m.phase === 'besieging' || m.kind === 'siege')).toBe(false);
+    const back = loaded.marches.find((m) => m.id === 'x_legacy');
+    if (back) {
+      expect(back.phase).toBe('returning');
+      expect(back.troops.militia).toBe(120);
+    }
+    // Bot besiegers were returned to their castle.
+    const bt = loaded.towns.find((t) => t.owner === bot.owner)!;
+    expect((bt.troops.militia ?? 0)).toBeGreaterThanOrEqual(40);
+    expect(loaded.towns.find((t) => t.id === bot.id)!.vassalOf).toBeUndefined();
+    // Keeps running without errors.
+    tick(loaded, loaded.lastTick + 60 * MIN);
+    expect(loaded.sieges.length).toBe(0);
   });
 });
 
@@ -426,13 +432,12 @@ describe('secret human-like bot behavior', () => {
     expect(acted).toBe(true);
   });
 
-  it('some sleeping bots wake groggily for siege alerts, after a delay', () => {
-    let woke = 0, slept = 0;
-    for (let seed = 1; seed <= 40; seed++) {
+  it('legacy siege marches against sleeping bots resolve as direct battles without starting a siege', () => {
+    let fought = 0;
+    for (let seed = 1; seed <= 8; seed++) {
       const s = fresh(seed);
       const bot = s.bots[1];
       const bt = s.towns.find((t) => t.owner === bot.id)!;
-      // make the target bot asleep at T0? use night time
       const night = new Date(2026, 5, 2, 3, 0).getTime();
       for (const b of s.bots) { b.sleepStart = 1; b.sleepEnd = 6; b.groggyWakeAt = null; }
       bt.troops = { militia: 2 };
@@ -441,18 +446,12 @@ describe('secret human-like bot behavior', () => {
       tick(s, night);
       startMarch(s, 'player', { kind: 'siege', targetId: bt.id, troops: { militia: 300, ram: 5 }, heroId: 'warrior' }, night);
       let t = night;
-      for (let i = 0; i < 600 && s.sieges.length === 0 && s.marches.some((m) => m.owner === 'player'); i++) { t += 15_000; tick(s, t); }
-      if (s.sieges.length === 0) continue;
-      if (bot.groggyWakeAt !== null) {
-        woke++;
-        const delay = bot.groggyWakeAt - s.sieges[0].startedAt;
-        expect(delay).toBeGreaterThanOrEqual(4 * MIN - 1);
-        expect(delay).toBeLessThanOrEqual(22 * MIN + 1);
-      } else slept++;
+      for (let i = 0; i < 600 && s.marches.some((m) => m.owner === 'player' && m.phase === 'outbound'); i++) { t += 15_000; tick(s, t); }
+      expect(s.sieges.length).toBe(0);
+      expect(bt.siegeId).toBeNull();
+      if (s.reports.some((r) => r.title === 'Battle at ' + bt.name)) fought++;
     }
-    expect(woke + slept).toBeGreaterThan(0);
-    expect(woke).toBeGreaterThan(0);
-    expect(slept).toBeGreaterThan(0);
+    expect(fought).toBeGreaterThan(0);
   });
 
   it('never exposes bot personalities, schedules or alert habits in the public view', () => {

@@ -17,7 +17,6 @@ import { royalBuffsFor } from './royal';
 import { canGuardVassal } from './vassals';
 import { structureById, resolveStructureAttack } from './territory';
 import { noteChapterEvent } from './chapters';
-import { SIEGE } from '../config/world';
 import { siegeAttackBonus, warehouseProtection } from './city';
 import {
   diplomacyValidatePlayer, diplomacyAllowsBotTarget, diplomacyBlocksArrival, diplomacyOnArrive, diplomacyBotTurn,
@@ -29,7 +28,7 @@ import {
   armyAttackPower, armyDefensePower, cityDefenseBonus, huntBasePower, HUNT_ROLL_MIN, HUNT_ROLL_SPAN,
   botIsAsleep, isSleepHour, zeroRes, landmarkBuffs,
   allianceHooks, type AllianceHooks,
-  armyPower, territoryDefenseBonus, siegeDurationMs, vassalGuardTroops, siegeWeight, tacticalCounterLines,
+  armyPower, territoryDefenseBonus, vassalGuardTroops, tacticalCounterLines,
 } from './engine';
 
 const MIN = 60_000;
@@ -346,8 +345,7 @@ export function requestReinforcements(s: GameState, now: number): string | null 
   if (embassyGarrisonPop(s) >= embassyGarrisonCap(embassyLevel(s))) return 'Your Embassy garrison is full.';
   a.reinforceReadyAt = now + REINFORCE_CALL_COOLDOWN_MS;
   a.call = { id: uid(s, 'c'), at: now, expiresAt: now + REINFORCE_CALL_WINDOW_MS, handled: [] };
-  const underSiege = !!playerTown(s).siegeId;
-  for (const id of a.members) nudgeAlly(s, id, now, underSiege);
+  for (const id of a.members) nudgeAlly(s, id, now, false);
   report(s, 'info', 'Reinforcements requested', ['Messengers rode to ' + a.members.length + ' allied lord' + (a.members.length === 1 ? '' : 's') + '. Help arrives as each ally answers the call.'], now);
   return null;
 }
@@ -490,7 +488,7 @@ function arriveEmbassyReinforcement(s: GameState, m: March, now: number) {
   s.marches = s.marches.filter((x) => x.id !== m.id);
   if (troopCount(acc) === 0) return;
   a.embassyGarrison.push({ id: uid(s, 'g'), from: m.owner, troops: acc, arrivedAt: now, leavesAt: now + EMBASSY_STAY_MS });
-  report(s, 'info', 'Reinforcements arrived from ' + lordName(s, m.owner), [lordName(s, m.owner) + ' stationed ' + troopList(acc) + ' in your Embassy.', 'Allied reinforcements fight alongside your garrison against incoming attacks and sieges.', troopCount(rest) > 0 ? 'Your Embassy was full, so some troops turned back.' : ''], now);
+  report(s, 'info', 'Reinforcements arrived from ' + lordName(s, m.owner), [lordName(s, m.owner) + ' stationed ' + troopList(acc) + ' in your Embassy.', 'Allied reinforcements fight alongside your garrison against incoming attacks.', troopCount(rest) > 0 ? 'Your Embassy was full, so some troops turned back.' : ''], now);
 }
 
 function arriveAllyHelp(s: GameState, m: March, now: number) {
@@ -777,8 +775,6 @@ function resolveRally(s: GameState, m: March, now: number) {
   let title = 'Rally';
   let kind: Report['kind'] = 'battle';
   // Structured breakdown facts, filled by whichever target branch fought.
-  let townRallyFought: Town | null = null;
-  let siegeStarted = false;
   let rd: { battle: BattleDetail['battle']; defName: string; ap: number; dp: number; defTroops: Troops; defLoss: Troops; vsMonster: boolean; defense: Partial<BattleDetail['defense']>; notes: string[] } | null = null;
 
   const mon = s.monsters.find((x) => x.id === m.targetId);
@@ -860,7 +856,6 @@ function resolveRally(s: GameState, m: March, now: number) {
         for (const u of UNIT_IDS) { const l = Math.min(town.troops[u] ?? 0, defLoss[u] ?? 0); if (l) { town.troops[u] = (town.troops[u] ?? 0) - l; if (!town.troops[u]) delete town.troops[u]; } }
         lines.push('Combined attack power ' + Math.round(ap) + ' vs defense ' + Math.round(dpr) + '.');
         rallyDefLossTown = defLoss;
-        townRallyFought = town;
         rd = { battle: 'rally', defName: town.name, ap, dp: dpr, defTroops: { ...def }, defLoss, vsMonster: false, defense: {
           wallsLevel: town.buildings.walls ?? 0, wallsPct: 4 * (town.buildings.walls ?? 0),
           watchtowerLevel: town.buildings.watchtower ?? 0, watchtowerPct: Math.round(watchtowerDefenseBonus(town) * 1000) / 10,
@@ -879,7 +874,7 @@ function resolveRally(s: GameState, m: March, now: number) {
           lines.push('The rally broke the defenders and plundered ' + resList(loot) + '.');
         } else lines.push('The defenders held.');
         onPlayerAggression(s, victim, now);
-        if (win) onCommonEnemy(s, victim);
+        if (win) { onCommonEnemy(s, victim); noteChapterEvent(s, 'castleWins'); }
       }
     } else if (info.type === 'gate' || info.type === 'tower') {
       const f = strongholdById(s, m.targetId)!;
@@ -1019,40 +1014,13 @@ function resolveRally(s: GameState, m: March, now: number) {
 
   m.troops = leaderStationed ? {} : leaderBack;
   m.cargo = myLoot;
-  if (townRallyFought && win && !townRallyFought.siegeId && townRallyFought.owner !== 'player' && !isAlly(s, townRallyFought.owner)) {
-    const surv = copyT(leaderBack);
-    for (const j of allies) addT(surv, (() => { const b = copyT(j.troops); addT(b, share(j.troops), -1); return b; })());
-    const weight = siegeWeight(surv, m.heroId);
-    if (weight >= SIEGE.minWeight && troopPop(surv) >= SIEGE.minPopulation && troopCount(surv) > 0) {
-      const town = townRallyFought;
-      const dur = siegeDurationMs(s, town, p);
-      // The rally march stays as the besieging march; allied survivors ride with it.
-      m.troops = copyT(leaderBack);
-      const siege = { id: uid(s, 's'), attacker: 'player', attackerMarchId: m.id, targetTownId: town.id, startedAt: now, endsAt: now + dur, troops: surv, heroId: m.heroId, relief: [], alertedAt: now, rallyAllies: allies.map((j) => { const b = copyT(j.troops); addT(b, share(j.troops), -1); return { owner: j.owner, troops: b }; }).filter((j) => troopCount(j.troops) > 0) };
-      s.sieges.push(siege);
-      town.siegeId = siege.id;
-      m.phase = 'besieging';
-      m.kind = 'siege';
-      m.troops = {};
-      siegeStarted = true;
-      lines.push('The surviving rally (' + troopCount(surv) + ' troops) dug in and began a siege of ' + town.name + '. It completes in about ' + Math.round(dur / MIN) + ' minutes unless broken.');
-      rallyReport.lines.push(lines[lines.length - 1]);
-      rallyReport.title = 'Rally Battle at ' + town.name + ' (siege begun)';
-    } else {
-      lines.push('The surviving rally lacked the siege engines or numbers to begin a siege (needs siege weight ' + SIEGE.minWeight + '+ and ' + SIEGE.minPopulation + '+ population).');
-      rallyReport.lines.push(lines[lines.length - 1]);
-    }
-  }
-  if (!siegeStarted) {
-    m.allianceRole = undefined;
-    goHome(s, m, m.tx, m.ty, now);
-    for (const j of allies) {
-      const back = copyT(j.troops);
-      addT(back, share(j.troops), -1);
-      sendTroopsHomeMarch(s, j.owner, { x: m.tx, y: m.ty }, back, now, 'Rally contingent returning');
-    }
-  } else {
-    m.allianceRole = undefined;
+  // Castle rallies resolve immediately as a direct battle + plunder; everyone marches home.
+  m.allianceRole = undefined;
+  goHome(s, m, m.tx, m.ty, now);
+  for (const j of allies) {
+    const back = copyT(j.troops);
+    addT(back, share(j.troops), -1);
+    sendTroopsHomeMarch(s, j.owner, { x: m.tx, y: m.ty }, back, now, 'Rally contingent returning');
   }
   if (r) a.rallies = a.rallies.filter((x) => x.id !== r.id);
 }
@@ -1126,12 +1094,6 @@ const hooks: AllianceHooks = {
     }
   },
   onPlayerVictory(s, enemy) { onCommonEnemy(s, enemy); },
-  onSiegeStart(s, attacker, town, now) {
-    if (attacker === 'player' && town.owner !== 'player') onPlayerAggression(s, town.owner, now);
-    if (attacker !== 'player' && isAlly(s, town.owner)) {
-      pushAlert(s, town.id, 'town', town.x, town.y, 'Alliance Alert: ' + town.name + ' besieged', lordName(s, attacker) + ' is besieging your ally ' + town.name + '.', now);
-    }
-  },
   onLandmarkAttack(s, attacker, lm, prevOwner, now) {
     if (attacker === 'player' && prevOwner && prevOwner !== 'player') {
       onPlayerAggression(s, prevOwner, now);
