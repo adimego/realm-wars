@@ -217,10 +217,15 @@ describe('territory: connectivity, gates & footholds', () => {
     const iso: TerritoryStructure = { ...a.structures.find((x) => x.kind === 'watchpost')!, id: 'iso1', x: fort.x, y: fort.y, linkedGateId: null };
     // place far from fort but on open land: search
     let placed = false;
-    for (let r = 2500; r < 4000 && !placed; r += 100) for (let i = 0; i < 24 && !placed; i++) {
-      const x = fort.x + Math.cos(i) * r, y = fort.y + Math.sin(i) * r;
-      if (structureTerrainReason(x, y) === null && zoneAt(x, y) === fort.zone) { iso.x = Math.round(x); iso.y = Math.round(y); placed = true; }
+    // Rival fortresses now stand in the smaller outer zones, so look for the open spot in the fortress zone farthest from
+    // every structure of that alliance (well beyond the ~940 px link range) instead of a fixed 2500-4000 px ring.
+    let bestD = 0;
+    for (let y = 0; y < 12000; y += 20) for (let x = 0; x < 15000; x += 20) {
+      if (zoneAt(x, y) !== fort.zone || structureTerrainReason(x, y) !== null) continue;
+      const d = Math.min(...a.structures.map((st) => Math.hypot(st.x - x, st.y - y)));
+      if (d > bestD) { bestD = d; iso.x = Math.round(x); iso.y = Math.round(y); }
     }
+    placed = bestD > 1200;
     expect(placed).toBe(true);
     a.structures.push(iso);
     processTerritory(s, T0 + 1000);
@@ -357,8 +362,8 @@ describe('territory: relocation & bots', () => {
     const fh = a.structures.find((x) => x.linkedGateId === g.id)!;
     playerTown(s).lastRelocatedAt = T0;
     let spot: { x: number; y: number } | null = null;
-    for (let r = 40; r < 440 && !spot; r += 15) for (let i = 0; i < 72 && !spot; i++) {
-      const x = Math.round(fh.x + Math.cos(i / 72 * Math.PI * 2) * r), y = Math.round(fh.y + Math.sin(i / 72 * Math.PI * 2) * r);
+    for (let r = 40; r < 440 && !spot; r += 5) for (let i = 0; i < 180 && !spot; i++) {
+      const x = Math.round(fh.x + Math.cos(i / 180 * Math.PI * 2) * r), y = Math.round(fh.y + Math.sin(i / 180 * Math.PI * 2) * r);
       if (Math.hypot(x - fh.x, y - fh.y) <= radiusOf(fh) && canRelocateTo(s, 'player', x, y, T0 + 20).ok) spot = { x, y };
     }
     expect(spot).toBeTruthy();

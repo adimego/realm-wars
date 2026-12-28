@@ -390,11 +390,16 @@ export function embassyAid(s: GameState, target: AidTarget, now: number): string
  * How many AI allies can join, by Embassy level: Lv 1 → 1, Lv 2-6 → 2, Lv 7-12 → 3, Lv 13+ → 4.
  * (Previously the 3rd and 4th slots came at Lv 4 and Lv 6.) Allies already in the alliance are never removed.
  */
+/** An alliance holds at most 5 people: you plus up to 4 allied lords. */
+export const ALLIANCE_MAX_MEMBERS = 5;
+export const ALLIANCE_MAX_ALLIES = ALLIANCE_MAX_MEMBERS - 1;
+
+/** Allied lord slots by Embassy level: 1 at Lv 1, +1 at Lv 5, 10 and 15, capped at 4 (5 members including you). */
 export function embassyAllySlots(level: number): number {
   if (level <= 0) return 0;
   let n = 1;
-  for (const l of [5, 10, 15, 20, 24]) if (level >= l) n++;
-  return n;
+  for (const l of [5, 10, 15]) if (level >= l) n++;
+  return Math.min(n, ALLIANCE_MAX_ALLIES);
 }
 
 // ======================= Siege Workshop =======================

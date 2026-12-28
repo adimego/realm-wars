@@ -110,8 +110,9 @@ describe('12 alliance-controlled gates (3-tier progression)', () => {
       expect(playerZone(newGame(FRI, seed))).toBe(z);
       // starting town, rival bots, starter monsters and nodes all sit inside the chosen corner
       const inZ = (e: { x: number; y: number }) => zoneAt(e.x, e.y) === z;
-      // player + 5 Lv 1 neighbours (bots are spread evenly, 4-5 per outer zone)
-      expect(s.towns.filter(inZ).length).toBe(6);
+      // player + 15-20 Lv 1 neighbours (every outer zone starts with 15-20 bots)
+      expect(s.towns.filter(inZ).length).toBeGreaterThanOrEqual(16);
+      expect(s.towns.filter(inZ).length).toBeLessThanOrEqual(21);
       expect(s.nodes.filter(inZ).length).toBeGreaterThanOrEqual(10);
       expect(s.monsters.filter((m) => inZ(m) && !m.boss && m.level === 1).length).toBeGreaterThan(0);
       for (const e of [...s.towns, ...s.nodes, ...s.monsters]) expect(footprintOnBlocked(e.x, e.y, 'other')).toBe(false);

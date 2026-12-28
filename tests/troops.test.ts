@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { inPlayerZone } from './homezone';
 import { newGame, tick, playerTown, trainTroops, startMarch, armyCounterAdvantage, tacticalCounterLines, MIN } from '../src/game/sim/engine';
 import { unitUnlocked, unitLockText, getBuildingUpgradeEffects } from '../src/game/sim/city';
 import { UNITS, UNIT_IDS, unitsOfClass, type UnitClass } from '../src/game/config/units';
@@ -121,7 +122,7 @@ describe('T1-T4 troop ladder', () => {
         const s = fresh(seed);
         const p = rich(s);
         p.troops = { ...atk };
-        const bot = s.towns.find((t) => t.owner !== 'player')!;
+        const bot = s.towns.find((t) => t.owner !== 'player' && inPlayerZone(s)(t))!;
         bot.troops = { ...def };
         bot.buildings.walls = 0;
         expect(startMarch(s, 'player', { kind: 'attack', targetId: bot.id, troops: { ...atk }, heroId: null }, T0)).toBeNull();

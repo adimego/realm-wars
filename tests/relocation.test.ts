@@ -16,9 +16,17 @@ function mem(): StorageLike {
   return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => void m.set(k, v), removeItem: (k) => void m.delete(k) };
 }
 
-function spotIn(s: GameState, zone: number, dx = 0, dy = 0) {
+function spotIn(s: GameState, zone: number, dx = 0, dy = 0, at = FRI) {
   const b = zoneBounds(zone);
-  return openSpotNear(s, (b.x0 + b.x1) / 2 + dx, (b.y0 + b.y1) / 2 + dy, 'castle', zone);
+  const cx = (b.x0 + b.x1) / 2 + dx, cy = (b.y0 + b.y1) / 2 + dy;
+  // With 15-20 bots per outer zone only small gaps remain, so scan the zone on a fine grid for the valid spot nearest the target.
+  let best: { x: number; y: number } | null = null, bd = Infinity;
+  for (let y = b.y0; y < b.y1; y += 20) for (let x = b.x0; x < b.x1; x += 20) {
+    if (zoneAt(x, y) !== zone) continue;
+    const d = Math.hypot(x - cx, y - cy);
+    if (d < bd && canRelocateTo(s, 'player', x, y, at).ok) { best = { x, y }; bd = d; }
+  }
+  return best ?? openSpotNear(s, cx, cy, 'castle', zone);
 }
 
 function adjacentMiddle(s: GameState, z: number) {
@@ -42,7 +50,7 @@ describe('castle relocation', () => {
     expect(relocationCooldownLeft(s, 'player', FRI)).toBe(12 * MIN);
     expect(relocationBlockReason(s, 'player', FRI + 11 * MIN)).toMatch(/cooldown/);
     expect(relocationBlockReason(s, 'player', FRI + 12 * MIN)).toBeNull();
-    const again = spotIn(s, z, -300, -200);
+    const again = spotIn(s, z, -300, -200, FRI + 13 * MIN);
     expect(relocateTown(s, 'player', again.x, again.y, FRI + 5 * MIN).ok).toBe(false);
     expect([p.x, p.y]).toEqual([spot.x, spot.y]);
     expect(relocateTown(s, 'player', again.x, again.y, FRI + 13 * MIN).ok).toBe(true);

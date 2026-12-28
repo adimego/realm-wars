@@ -10,7 +10,7 @@ import {
 import { embassyGarrisonCap } from '../game/sim/city';
 import { sendAllyResources, ALLY_RESOURCE_GIFT } from '../game/sim/scout';
 import type { Act, FocusMap } from './Alliance';
-import { RequestReinforcementsButton, AllianceAlertsList } from './Alliance';
+import { RequestReinforcementsButton, AllianceAlertsList, sortNearbyLords, RECRUIT_PAGE } from './Alliance';
 import { DiplomacyPanel } from './Diplomacy';
 import { RallyTroopPicker, cleanTroops, shareOfGarrison } from './RallyTroops';
 import { dur, fmt } from './format';
@@ -120,8 +120,9 @@ function MembersTab({ s, now, act, focusMap, reinforce, nav }: AllianceScreenPro
   const slots = embassyAllySlots(lvl);
   const roster = diplomacyRoster(s, now);
   const allies = roster.filter((r) => r.allied);
-  const others = roster.filter((r) => !r.allied);
   const p = playerTown(s);
+  const others = sortNearbyLords(roster.filter((r) => !r.allied), p);
+  const [lordLimit, setLordLimit] = useState(RECRUIT_PAGE);
   const [name, setName] = useState(a.name);
   const [tag, setTag] = useState(a.tag);
   const market = (p.buildings.marketplace ?? 0) > 0;
@@ -187,7 +188,7 @@ function MembersTab({ s, now, act, focusMap, reinforce, nav }: AllianceScreenPro
 
       <h3 className="ally-h">🕊️ Nearby Lords · Recruit</h3>
       <p className="muted" style={{ fontSize: 12, margin: '2px 0 6px' }}>Send gifts to build trust. Friendly lords accept alliance invitations.</p>
-      {others.map((r) => (
+      {others.slice(0, lordLimit).map((r) => (
         <div className={'card ally-card ' + r.standing.toLowerCase()} key={r.botId}>
           <div className="row between">
             <span><LordLink owner={r.botId} nav={nav}><b>{r.name}</b></LordLink>{" "}
@@ -204,6 +205,9 @@ function MembersTab({ s, now, act, focusMap, reinforce, nav }: AllianceScreenPro
           {r.inviteWhy && a.founded && r.standing !== 'Friendly' && <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>{r.inviteWhy}</div>}
         </div>
       ))}
+      {others.length > lordLimit && (
+        <button className="btn small" onClick={() => setLordLimit((n) => n + RECRUIT_PAGE * 2)}>Show more lords ({others.length - lordLimit} more)</button>
+      )}
     </div>
   );
 }

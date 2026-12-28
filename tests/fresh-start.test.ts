@@ -21,7 +21,8 @@ describe('fresh start: everyone begins at Castle Lv 1 in the outer zones, clear 
   it('starts the player and every bot in an outer zone at Castle Lv 1 across 50 seeds', () => {
     for (const seed of SEEDS) {
       const s = newGame(T0, seed);
-      expect(s.bots.length).toBe(33);
+      expect(s.bots.length).toBeGreaterThanOrEqual(120);
+      expect(s.bots.length).toBeLessThanOrEqual(160);
       const perZone: Record<number, number> = {};
       for (const t of s.towns) {
         const z = zoneAt(t.x, t.y);
@@ -32,10 +33,10 @@ describe('fresh start: everyone begins at Castle Lv 1 in the outer zones, clear 
           perZone[z] = (perZone[z] ?? 0) + 1;
         }
       }
-      // Bots spread evenly over all 8 outer zones (4 each, 5 in the player's zone).
+      // Every outer zone starts with 15-20 Lv 1 bots.
       const counts = [0, 1, 2, 3, 4, 5, 6, 7].map((z) => perZone[z] ?? 0);
-      expect(Math.min(...counts), 'seed ' + seed).toBeGreaterThanOrEqual(4);
-      expect(Math.max(...counts), 'seed ' + seed).toBeLessThanOrEqual(5);
+      expect(Math.min(...counts), 'seed ' + seed).toBeGreaterThanOrEqual(15);
+      expect(Math.max(...counts), 'seed ' + seed).toBeLessThanOrEqual(20);
       // Bots keep distinct secret schedules so they diverge from Lv 1.
       expect(new Set(s.bots.map((b) => b.personality)).size).toBe(4);
     }

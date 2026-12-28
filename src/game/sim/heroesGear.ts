@@ -233,6 +233,7 @@ export function gearStatText(slot: GearSlot, tier: number): string {
 
 // ======================= rival bot heroes =======================
 const BOT_HERO_NAMES = ['Sir Aldric', 'Lady Morwen', 'Captain Bramwell', 'Dame Ysolde', 'Lord Cedric', 'Warden Thessa', 'Sir Osric', 'Lady Rowena', 'Marshal Garrick', 'Huntress Elowen', 'Sir Torvald', 'Lady Maelis', 'Captain Rhogar', 'Dame Isolde', 'Lord Fenwick', 'Warden Brynja', 'Sir Hadrian', 'Lady Cerys', 'Marshal Oswin', 'Huntress Sable', 'Sir Leoric', 'Lady Anwen', 'Captain Draven', 'Dame Meriel', 'Lord Garron', 'Warden Elspeth', 'Sir Corwin', 'Lady Thyra', 'Marshal Edric', 'Huntress Nessa', 'Sir Kaelen', 'Lady Seraphina', 'Captain Wulfric', 'Dame Lyra', 'Lord Baelor', 'Warden Astrid'];
+const ROMAN = ['', 'II', 'III', 'IV', 'V', 'VI'];
 const BOT_ARCHETYPES: HeroId[] = ['warrior', 'ranger', 'paladin', 'wizard'];
 
 export function botHeroOf(s: GameState, owner: string): BotHero | undefined {
@@ -246,7 +247,7 @@ export function ensureBotHeroes(s: GameState): void {
     if (t.owner === 'player') return;
     if (s.botHeroes!.some((b) => b.owner === t.owner)) return;
     const archetype = BOT_ARCHETYPES[i % BOT_ARCHETYPES.length];
-    s.botHeroes!.push({ owner: t.owner, name: BOT_HERO_NAMES[i % BOT_HERO_NAMES.length], archetype, level: 1, skills: freshSkills(archetype), gear: emptyGear(), progress: 0 });
+    s.botHeroes!.push({ owner: t.owner, name: BOT_HERO_NAMES[i % BOT_HERO_NAMES.length] + (i >= BOT_HERO_NAMES.length ? ' ' + ROMAN[Math.floor(i / BOT_HERO_NAMES.length)] : ''), archetype, level: 1, skills: freshSkills(archetype), gear: emptyGear(), progress: 0 });
   });
 }
 

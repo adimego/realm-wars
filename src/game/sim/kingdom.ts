@@ -1,7 +1,8 @@
 // 9-zone kingdom: zones, alliance-controlled mountain-pass gates, the Grand Palace,
 // Palace Watch-Towers and the weekly Sunday 3-phase Grand Palace Siege Day.
 // Pure TypeScript, no React. Must not import engine.ts (engine imports this module).
-import { MAP_W, MAP_H, footprintOnBlocked, type BarrierType, minSpacing, MAP_EDGE_MARGIN, GRAND_PALACE_CENTER, MAP_FOOTPRINT, MAP_GROUND_FOOTPRINT, NODE_KINDS, NODE_BASE_AMOUNT, MONSTERS, MONSTER_POWER, type MapPlaceKind } from '../config/world';
+import { MAP_W, MAP_H, footprintOnBlocked, type BarrierType, minSpacing, MAP_SPACING, MAP_EDGE_MARGIN, GRAND_PALACE_CENTER, MAP_FOOTPRINT, MAP_GROUND_FOOTPRINT, NODE_KINDS, NODE_BASE_AMOUNT, MONSTERS, MONSTER_POWER, type MapPlaceKind } from '../config/world';
+import { OUTER_CASTLE_LAYOUTS } from '../config/castleLayouts';
 import { maskZoneAt, maskBytes, maskBlockedAt, MASK_W, MASK_H, MASK_CELL } from '../config/zoneMask';
 import { computeMarchPath, pathLength, pointAlongPath, type PathGate } from './pathing';
 import { UNIT_IDS, UNITS } from '../config/units';
@@ -927,7 +928,77 @@ const AI_ALLIANCE_DEFS = [
 ];
 const PERSONALITIES = ['steward', 'raider', 'castellan', 'claimant'] as const;
 /** Bots per outer zone at a fresh start (the player's zone gets one extra to keep the total at 33). */
-const OUTER_BOTS_PER_ZONE = 4;
+/** Rival AI alliances hold at most 5 lords. */
+const AI_ALLIANCE_MAX_MEMBERS = 5;
+const OUTER_BOTS_MIN = 15;
+/** Fresh-start bots keep this far from the foothold probe points just inside each gate. */
+const OUTER_BOTS_MAX = 20;
+
+/**
+ * Dense castle packing for a fresh start: tries rotated hexagonal lattices (spacing just over the castle-castle
+ * minimum) across the zone and keeps the layout that fits the most castles at full spacing from existing towns,
+ * landmarks, gates and terrain. Returns the free packed spots in random order.
+ */
+/**
+ * Fresh-start castle spots for an outer zone: picks the precomputed dense layout (see config/castleLayouts.ts)
+ * that leaves the most spots at full spacing from the zone's landmark and any castle already standing there.
+ * Returns the free spots in random order.
+ */
+/** Likely foothold Watchpost spots (about 250 px inside the zone, straight or slightly rotated from each gate). */
+function footholdProbes(z: number): { x: number; y: number }[] {
+  const probes: { x: number; y: number }[] = [];
+  for (const g of CANONICAL_GATE_SPECS) {
+    if (g.a !== z && g.b !== z) continue;
+    const c = zoneCenter(z);
+    let dx = c.x - g.x, dy = c.y - g.y;
+    const len = Math.hypot(dx, dy) || 1; dx /= len; dy /= len;
+    for (const rot of [0, 0.35, -0.35]) {
+      const rx = dx * Math.cos(rot) - dy * Math.sin(rot), ry = dx * Math.sin(rot) + dy * Math.cos(rot);
+      const px = Math.round(g.x + rx * 250), py = Math.round(g.y + ry * 250);
+      if (zoneAt(px, py) === z) probes.push({ x: px, y: py });
+    }
+  }
+  return probes;
+}
+const FOOTHOLD_BOT_CLEARANCE = 460;
+/** Nodes and monsters stay this far from the foothold probe points just inside each gate. */
+const FOOTHOLD_GROUND_CLEARANCE = 420;
+
+function packCastlesInZone(s: GameState, zone: number, rng: () => number): { x: number; y: number }[] {
+  const probes = footholdProbes(zone);
+  const lms = landmarksOf(s).filter((l) => zoneAt(l.x, l.y) === zone);
+  const fixed = s.towns.filter((t) => zoneAt(t.x, t.y) === zone).map((t) => ({ x: t.x, y: t.y }));
+  let best: { x: number; y: number }[] = [];
+  for (const flat of OUTER_CASTLE_LAYOUTS[zone] ?? []) {
+    const free: { x: number; y: number }[] = [];
+    for (let i = 0; i < flat.length; i += 2) {
+      const x = flat[i], y = flat[i + 1];
+      if (lms.some((o) => Math.hypot(o.x - x, o.y - y) < MAP_SPACING.castleOther)) continue;
+      if (!fixed.every((q) => Math.hypot(q.x - x, q.y - y) >= MAP_SPACING.castleCastle)) continue;
+      free.push({ x, y });
+    }
+    const clear = (l: { x: number; y: number }[]) => l.filter((p) => probes.every((q) => Math.hypot(q.x - p.x, q.y - p.y) >= FOOTHOLD_BOT_CLEARANCE)).length;
+    const fc = clear(free), bc = clear(best);
+    // Prefer the layout with the most spots clear of the foothold ground, as long as it can still hold 15 bots.
+    if (fc >= OUTER_BOTS_MIN || bc >= OUTER_BOTS_MIN ? (fc > bc || (fc === bc && free.length > best.length)) : free.length > best.length) best = free;
+  }
+  for (let i = best.length - 1; i > 0; i--) { const j = Math.floor(rng() * (i + 1)); [best[i], best[j]] = [best[j], best[i]]; }
+  return best;
+}
+
+const NAME_PREFIX = ['Ash', 'Black', 'Bright', 'Cold', 'Dun', 'Elder', 'Fair', 'Gold', 'Grey', 'High', 'Iron', 'Moon', 'Oak', 'Raven', 'Red', 'Silver', 'Storm', 'Thorn', 'White', 'Wolf', 'Amber', 'Bram', 'Copper', 'Dawn', 'Elm', 'Frost', 'Glen', 'Hart', 'Lark', 'Mist', 'North', 'Oaken', 'Pine', 'Rose', 'Stone', 'West', 'Willow', 'Wynd', 'Hollow', 'Green'];
+const NAME_SUFFIX = ['vale', 'moor', 'watch', 'holt', 'gard', 'vale', 'water', 'harbor', 'crest', 'wood', 'ridge', 'mere', 'leaf', 'cliff', 'down', 'hollow', 'ford', 'hill', 'brook', 'wyn', 'fall', 'stead', 'wick', 'march', 'haven', 'keep', 'bury', 'ton', 'field', 'gate', 'cross', 'dale', 'mont', 'shire', 'thorpe', 'by', 'caster', 'mouth', 'well', 'heath'];
+/** Pick an unused medieval town name: curated names first, then prefix+suffix combinations. */
+function nextBotName(pool: string[], seq: number, rng: () => number): string {
+  if (pool.length) return pool.splice(Math.floor(rng() * pool.length), 1)[0];
+  for (let tries = 0; tries < 400; tries++) {
+    const n = NAME_PREFIX[Math.floor(rng() * NAME_PREFIX.length)] + NAME_SUFFIX[Math.floor(rng() * NAME_SUFFIX.length)];
+    if (!USED_NAMES.has(n)) { USED_NAMES.add(n); return n; }
+  }
+  for (const p of NAME_PREFIX) for (const q of NAME_SUFFIX) { const n = p + q; if (!USED_NAMES.has(n)) { USED_NAMES.add(n); return n; } }
+  return 'Hold of ' + seq;
+}
+const USED_NAMES = new Set<string>();
 
 function rngOf(s: GameState): () => number {
   return () => {
@@ -1027,9 +1098,84 @@ export function ensureKingdom(s: GameState, now: number, opts: { newGame?: boole
     k.towers.push({ id: 'tower_' + (i + 1), name: tnames[i], x: spot.x, y: spot.y, owner: null, garrison: cloneT(TOWER_GARRISON), neutralMax: cloneT(TOWER_GARRISON), regenAt: null, capturedAt: null });
   });
 
-  // 3-Ring Tiered Progression: Outer (Tier 1) -> Middle (Tier 2) -> Promised Land (Tier 3)
   const names = [...BOT_NAME_POOL];
+  USED_NAMES.clear();
+  for (const t of s.towns) USED_NAMES.add(t.name);
+  for (const n of BOT_NAME_POOL) USED_NAMES.add(n);
   let botSeq = s.bots.reduce((a, b) => Math.max(a, parseInt(b.id.replace(/\D/g, ''), 10) || 0), 0);
+  // Home-zone nodes and monsters were laid out before the kingdom existed. Park them while the outer-zone
+  // castles are placed so 15-20 castles per zone get first claim on the open ground; they are re-seated afterwards.
+  const parkedNodes = s.nodes.filter((n) => OUTER_ZONE_IDS.includes(zoneAt(n.x, n.y)));
+  const parkedMonsters = s.monsters.filter((m) => OUTER_ZONE_IDS.includes(zoneAt(m.x, m.y)));
+  s.nodes = s.nodes.filter((n) => !parkedNodes.includes(n));
+  s.monsters = s.monsters.filter((m) => !parkedMonsters.includes(m));
+
+  // Fresh start for everyone: all 33 bots begin at Castle Lv 1 in the 8 Outer Starting Zones, spread evenly
+  // (4 per outer zone, plus one extra in the player's zone). Nobody starts in the Middle Ring or the Promised Land.
+  for (const z of ALL_ZONE_IDS) { zoneLattice('castle', z); zoneLattice('other', z); }
+  // Settle the starter castles (gate clearance, terrain margin) before packing so the packed layout stays valid.
+  clearBarrierOccupants(s);
+  clearGateProximity(s);
+  const botIds = new Set(s.bots.map((b) => b.id));
+  const botsInZone = (z: number) => s.towns.filter((t) => botIds.has(t.owner) && zoneAt(t.x, t.y) === z).length;
+  // The starter neighbours ring the player; lift them while packing their zone so the layout can fit 15-20 castles,
+  // then re-seat them on packed spots.
+  const lifted = s.towns.filter((t) => botIds.has(t.owner));
+  s.towns = s.towns.filter((t) => !botIds.has(t.owner));
+  for (const z of OUTER_ZONE_IDS) {
+    const rolled = OUTER_BOTS_MIN + Math.floor(rng() * (OUTER_BOTS_MAX - OUTER_BOTS_MIN + 1));
+    let packed = packCastlesInZone(s, z, rng);
+    // Never exceed what fits at full spacing; aim for the rolled 15-20, but at least 15 when the ground allows.
+    const capacity = botsInZone(z) + packed.length;
+    const target = Math.min(Math.max(rolled, Math.min(OUTER_BOTS_MIN, capacity)), capacity, OUTER_BOTS_MAX);
+    // Use only spots clear of the foothold ground when they can hold the target, so the free foothold jump keeps somewhere to land.
+    const probes = footholdProbes(z);
+    const isClear = (p: { x: number; y: number }) => probes.every((q) => Math.hypot(q.x - p.x, q.y - p.y) >= FOOTHOLD_BOT_CLEARANCE);
+    const clearSpots = packed.filter(isClear);
+    if (clearSpots.length >= target) packed = clearSpots;
+    else packed = [...clearSpots, ...packed.filter((p) => !isClear(p))];
+    let pi = 0;
+    const mine = lifted.filter((t) => zoneAt(t.x, t.y) === z);
+    for (const t of mine) {
+      const spot = packed[pi++];
+      if (spot) { t.x = spot.x; t.y = spot.y; }
+      s.towns.push(t);
+    }
+    while (botsInZone(z) < target && pi < packed.length) {
+      const spot = packed[pi++];
+      botSeq++;
+      const id = 'bot' + botSeq;
+      botIds.add(id);
+      const b = { castle: 1, farm: 1, lumber: 1, quarry: 1, goldmine: 0, barracks: 0, hospital: 0, academy: 0, herohall: 0, walls: 0, warehouse: 0, watchtower: 0, marketplace: 0, smithy: 0, tavern: 0, embassy: 0, siegeWorkshop: 0, heroMonument: 0 } as Town['buildings'];
+      const name = nextBotName(names, botSeq, rng);
+      s.towns.push({
+        id: 'town_' + id, owner: id, name, x: spot.x, y: spot.y, buildings: b,
+        resources: { food: 400, wood: 400, stone: 320, gold: 160 },
+        troops: { militia: 40, archer: 10 },
+        wounded: {}, buildQueue: [], trainQueue: [], healQueue: [], researchQueue: [], research: {}, siegeId: null,
+      });
+      // Distinct secret personality, sleep window and first login, so bots diverge naturally from Lv 1.
+      const personality = PERSONALITIES[botSeq % 4];
+      const sleepStart = (22 + rng() * 3) % 24;
+      const sleepLen = 6.5 + rng() * 2.5;
+      const mind: BotMind = { id, personality, sleepStart, sleepEnd: (sleepStart + sleepLen) % 24, wakeOnAlert: 0.2 + rng() * 0.5, nextLoginAt: now + Math.round((2 + rng() * 18) * MIN), groggyWakeAt: null, pendingAlerts: [], lastActionAt: now };
+      s.bots.push(mind);
+    }
+  }
+
+  // Re-seat the parked home-zone nodes and monsters around the new castles, then lay out the other zones.
+  for (const n of parkedNodes) {
+    const spot = randomOpenInZone(s, homeZone, 'other', rng);
+    n.x = spot.x; n.y = spot.y;
+    s.nodes.push(n);
+  }
+  for (const m of parkedMonsters) {
+    const spot = randomOpenInZone(s, homeZone, 'other', rng);
+    m.x = spot.x; m.y = spot.y;
+    s.monsters.push(m);
+  }
+
+  // 3-Ring Tiered Progression: Outer (Tier 1) -> Middle (Tier 2) -> Promised Land (Tier 3)
   for (const z of ALL_ZONE_IDS) {
     const ring = zoneById(z).ring;
     const isCenter = ring === 'center';
@@ -1052,44 +1198,21 @@ export function ensureKingdom(s: GameState, now: number, opts: { newGame?: boole
     }
   }
 
-  // Fresh start for everyone: all 33 bots begin at Castle Lv 1 in the 8 Outer Starting Zones, spread evenly
-  // (4 per outer zone, plus one extra in the player's zone). Nobody starts in the Middle Ring or the Promised Land.
-  const botsInZone = (z: number) => s.towns.filter((t) => t.owner !== 'player' && s.bots.some((b) => b.id === t.owner) && zoneAt(t.x, t.y) === z).length;
-  for (const z of OUTER_ZONE_IDS) {
-    const target = z === homeZone ? OUTER_BOTS_PER_ZONE + 1 : OUTER_BOTS_PER_ZONE;
-    while (botsInZone(z) < target) {
-      const spot = randomOpenInZone(s, z, 'castle', rng);
-      botSeq++;
-      const id = 'bot' + botSeq;
-      const b = { castle: 1, farm: 1, lumber: 1, quarry: 1, goldmine: 0, barracks: 0, hospital: 0, academy: 0, herohall: 0, walls: 0, warehouse: 0, watchtower: 0, marketplace: 0, smithy: 0, tavern: 0, embassy: 0, siegeWorkshop: 0, heroMonument: 0 } as Town['buildings'];
-      const ni = Math.floor(rng() * names.length);
-      const name = names.splice(ni, 1)[0] ?? 'Rival Hold ' + botSeq;
-      s.towns.push({
-        id: 'town_' + id, owner: id, name, x: spot.x, y: spot.y, buildings: b,
-        resources: { food: 400, wood: 400, stone: 320, gold: 160 },
-        troops: { militia: 40, archer: 10 },
-        wounded: {}, buildQueue: [], trainQueue: [], healQueue: [], researchQueue: [], research: {}, siegeId: null,
-      });
-      // Distinct secret personality, sleep window and first login, so bots diverge naturally from Lv 1.
-      const personality = PERSONALITIES[botSeq % 4];
-      const sleepStart = (22 + rng() * 3) % 24;
-      const sleepLen = 6.5 + rng() * 2.5;
-      const mind: BotMind = { id, personality, sleepStart, sleepEnd: (sleepStart + sleepLen) % 24, wakeOnAlert: 0.2 + rng() * 0.5, nextLoginAt: now + Math.round((2 + rng() * 18) * MIN), groggyWakeAt: null, pendingAlerts: [], lastActionAt: now };
-      s.bots.push(mind);
-    }
-  }
-
-  // 4 rival AI alliances, one per neighbouring pair of outer zones, formed from every bot living in those zones.
+  // 4 rival AI alliances, one per neighbouring pair of outer zones, each capped at 5 lords.
+  // The independent lords sharing the player's starting zone stay unaffiliated, so they can be recruited early.
   k.aiAlliances = AI_ALLIANCE_DEFS.map((d) => ({ ...d, members: [] as string[] }));
   const groups: number[][] = [[0, 1], [2, 3], [4, 5], [6, 7]];
-  for (const t of s.towns) {
-    if (t.owner === 'player' || !s.bots.some((b) => b.id === t.owner)) continue;
-    const z = zoneAt(t.x, t.y);
-    // The independent lords sharing the player's starting zone stay unaffiliated, so they can be recruited early.
-    if (z === homeZone) continue;
-    const gi = groups.findIndex((zs) => zs.includes(z));
-    if (gi >= 0) k.aiAlliances[gi].members.push(t.owner);
-  }
+  groups.forEach((zs, gi) => {
+    const pool: string[] = [];
+    for (const t of s.towns) {
+      if (t.owner === 'player' || !s.bots.some((b) => b.id === t.owner)) continue;
+      const z = zoneAt(t.x, t.y);
+      if (z === homeZone || !zs.includes(z)) continue;
+      pool.push(t.owner);
+    }
+    for (let i = pool.length - 1; i > 0; i--) { const j = Math.floor(rng() * (i + 1)); [pool[i], pool[j]] = [pool[j], pool[i]]; }
+    k.aiAlliances[gi].members = pool.slice(0, AI_ALLIANCE_MAX_MEMBERS);
+  });
 
   for (const m of s.marches ?? []) {
     if (m.targetType !== 'landmark' || m.phase === 'returning') continue;
@@ -1098,7 +1221,60 @@ export function ensureKingdom(s: GameState, now: number, opts: { newGame?: boole
   }
   clearBarrierOccupants(s);
   clearGateProximity(s);
+  clearFootholdGround(s);
   return true;
+}
+
+/**
+ * Dense outer zones leave only small gaps between castles, and a resource node or monster sitting in such a gap can
+ * block every castle spot inside a gate-capture foothold. Move nodes and monsters off the ground just inside each gate
+ * so the free foothold relocation always has somewhere to land.
+ */
+function clearFootholdGround(s: GameState): void {
+  const probesByZone = new Map<number, { x: number; y: number }[]>();
+  for (const z of ALL_ZONE_IDS) probesByZone.set(z, footholdProbes(z));
+  const near = (z: number, o: { x: number; y: number }) => (probesByZone.get(z) ?? []).some((q) => Math.hypot(q.x - o.x, q.y - o.y) < FOOTHOLD_GROUND_CLEARANCE);
+  const occ = occupants(s);
+  // Spatial hash of occupants so each candidate only checks nearby entities.
+  const CELL = 320;
+  const grid = new Map<number, Occ[]>();
+  const key = (cx: number, cy: number) => cx * 100000 + cy;
+  const add = (q: Occ) => { const k = key(Math.floor(q.x / CELL), Math.floor(q.y / CELL)); const l = grid.get(k); if (l) l.push(q); else grid.set(k, [q]); };
+  for (const q of occ) add(q);
+  const clear = (x: number, y: number, skip: Occ | undefined) => {
+    const cx = Math.floor(x / CELL), cy = Math.floor(y / CELL);
+    for (let i = cx - 2; i <= cx + 2; i++) for (let j = cy - 2; j <= cy + 2; j++) {
+      for (const q of grid.get(key(i, j)) ?? []) {
+        if (q === skip) continue;
+        if (Math.hypot(q.x - x, q.y - y) < minSpacing('other', q.kind)) return false;
+      }
+    }
+    return true;
+  };
+  const allowed = new Map<number, { x: number; y: number }[]>();
+  const move = (o: { x: number; y: number }) => {
+    const z = zoneAt(o.x, o.y);
+    if (!near(z, o)) return;
+    let pts = allowed.get(z);
+    if (!pts) { pts = zoneLattice('other', z).filter((p) => !near(z, p)); allowed.set(z, pts); }
+    const entry = occ.find((q) => q.x === o.x && q.y === o.y);
+    let best: { x: number; y: number } | null = null, bd = Infinity;
+    for (const p of pts) {
+      const d = Math.hypot(p.x - o.x, p.y - o.y);
+      if (d >= bd || !clear(p.x, p.y, entry)) continue;
+      best = p; bd = d;
+    }
+    if (best) {
+      o.x = best.x; o.y = best.y;
+      if (entry) {
+        const k = key(Math.floor(entry.x / CELL), Math.floor(entry.y / CELL));
+        const l = grid.get(k); if (l) l.splice(l.indexOf(entry), 1);
+        entry.x = best.x; entry.y = best.y; add(entry);
+      }
+    }
+  };
+  for (const n of s.nodes) move(n);
+  for (const m of s.monsters) if (m.alive) move(m);
 }
 
 /** Move towns, nodes, monsters, landmarks and watch-towers out of blocked terrain. */

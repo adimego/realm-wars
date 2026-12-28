@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { inPlayerZone } from './homezone';
 import { newGame, tick, playerTown, upgradeBuilding, trainTroops, startMarch, craftGear, MIN } from '../src/game/sim/engine';
 import {
   migrateCityBuildings, getBuildingUpgradeEffects, formatUpgradeEffect, tradeResources, marketRate, marketReceive,
@@ -113,7 +114,7 @@ describe('new building mechanics', () => {
     p.buildings.warehouse = warehouse;
     p.resources = { food: 100, wood: 100, stone: 100, gold: 100 };
     p.troops = {};
-    const bot = s.towns.find((t) => t.owner !== 'player')!;
+    const bot = s.towns.find((t) => t.owner !== 'player' && inPlayerZone(s)(t))!;
     bot.troops = { militia: 500 };
     s.createdAt = T0 - 10 * 60 * MIN;
     expect(startMarch(s, bot.owner, { kind: 'attack', targetId: p.id, troops: { militia: 400 }, heroId: null }, T0)).toBeNull();
@@ -202,7 +203,7 @@ describe('new building mechanics', () => {
   it('Watchtower reports incoming enemy marches', () => {
     const s = fresh();
     const p = playerTown(s);
-    const bot = s.towns.find((t) => t.owner !== 'player')!;
+    const bot = s.towns.find((t) => t.owner !== 'player' && inPlayerZone(s)(t))!;
     bot.troops = { militia: 100 };
     expect(incomingThreats(s)).toHaveLength(0);
     expect(startMarch(s, bot.owner, { kind: 'attack', targetId: p.id, troops: { militia: 50 }, heroId: null }, T0)).toBeNull();

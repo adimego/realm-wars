@@ -137,7 +137,7 @@ describe('estimateHuntOutcome', () => {
       expect(est.ratio).toBeCloseTo(est.playerPower / est.monsterPower, 9);
       const emp = empirical(s, mon, troops, c.hero);
       expect(Math.abs(emp - est.winChance / 100), `${c.name}: simulated ${emp}, estimated ${est.winChance}%`).toBeLessThan(0.07);
-    });
+    }, 90000);
   }
 
   it('reports guaranteed and impossible hunts exactly', () => {

@@ -80,7 +80,7 @@ describe('structured battle details', () => {
   it('records rival castle attacks with counters, walls, watchtower and casualties', () => {
     const s = newGame(T0, 11);
     strongPlayer(s);
-    const bot = s.towns.find((t) => t.owner !== 'player')!;
+    const bot = s.towns.find((t) => t.owner !== 'player' && inPlayerZone(s)(t))!;
     bot.troops = { cavalry: 60 };
     bot.buildings.walls = 3;
     bot.buildings.watchtower = 2;
@@ -106,7 +106,7 @@ describe('structured battle details', () => {
     const s = newGame(T0, 5);
     const p = playerTown(s);
     p.troops = { cavalry: 80 };
-    const bot = s.towns.find((t) => t.owner !== 'player')!;
+    const bot = s.towns.find((t) => t.owner !== 'player' && inPlayerZone(s)(t))!;
     bot.troops = { militia: 300, spearman: 100 };
     expect(startMarch(s, bot.owner, { kind: 'attack', targetId: p.id, troops: { militia: 200, spearman: 50 }, heroId: null }, T0)).toBeNull();
     advanceUntil(s, () => s.reports.some((r) => r.kind === 'battle'));
@@ -135,7 +135,7 @@ describe('structured battle details', () => {
     const s2 = newGame(T0, 3);
     const p2 = playerTown(s2);
     p2.troops = { militia: 120, spearman: 40 };
-    const b2 = s2.towns.find((t) => t.owner !== 'player')!;
+    const b2 = s2.towns.find((t) => t.owner !== 'player' && inPlayerZone(s2)(t))!;
     const err = startMarch(s2, b2.owner, { kind: 'siege', targetId: p2.id, troops: { militia: 200, ram: 6 }, heroId: null }, T0);
     b2.troops = { militia: 200, ram: 6 };
     const err2 = err ? startMarch(s2, b2.owner, { kind: 'siege', targetId: p2.id, troops: { militia: 200, ram: 6 }, heroId: null }, T0) : null;

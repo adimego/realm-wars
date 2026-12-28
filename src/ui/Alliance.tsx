@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { zoneAt } from '../game/sim/engine';
 import { playHorn } from './sfx';
 import type { GameState, Troops } from '../game/sim/types';
 import type { HeroId } from '../game/config/heroes';
@@ -110,8 +111,9 @@ export function AllianceEmbassy({ s, now, act, focusMap, openAlliance }: { s: Ga
   const [editing, setEditing] = useState(false);
   const roster = diplomacyRoster(s, now);
   const allies = roster.filter((r) => r.allied);
-  const others = roster.filter((r) => !r.allied);
   const p = playerTown(s);
+  const others = sortNearbyLords(roster.filter((r) => !r.allied), p);
+  const [lordLimit, setLordLimit] = useState(RECRUIT_PAGE);
   const cap = embassyGarrisonCap(lvl);
   const stationedPop = embassyGarrisonPop(s);
 
@@ -197,7 +199,7 @@ export function AllianceEmbassy({ s, now, act, focusMap, openAlliance }: { s: Ga
 
       <h3 className="ally-h">🕊️ Diplomacy</h3>
       <p className="muted" style={{ fontSize: 12, margin: '2px 0 6px' }}>Send gifts ({RES.filter((k) => GIFT_COST[k]).map((k) => GIFT_COST[k] + ' ' + k).join(', ')}) to build trust. Friendly lords accept alliance invitations. Trading at the Marketplace and defeating common enemies also improve trust; attacking a lord lowers it.</p>
-      {others.map((r) => (
+      {others.slice(0, lordLimit).map((r) => (
         <div className={'card ally-card ' + r.standing.toLowerCase()} key={r.botId}>
           <div className="row between">
             <span><b>{r.name}</b> <span className="muted">· Castle Lv {r.castleLevel}</span></span>
@@ -212,6 +214,9 @@ export function AllianceEmbassy({ s, now, act, focusMap, openAlliance }: { s: Ga
           {r.inviteWhy && a.founded && r.standing !== 'Friendly' && <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>{r.inviteWhy}</div>}
         </div>
       ))}
+      {others.length > lordLimit && (
+        <button className="btn small" onClick={() => setLordLimit((n) => n + RECRUIT_PAGE * 2)}>Show more lords ({others.length - lordLimit} more)</button>
+      )}
     </div>
   );
 }
@@ -285,3 +290,14 @@ export function AllyAidStatus({ s, targetId, act }: { s: GameState; targetId: st
 }
 
 export function heroFree(s: GameState, id: HeroId) { return !heroBusy(s, 'player', id); }
+
+export const RECRUIT_PAGE = 12;
+/** Recruit list order: lords in your own zone first, then by distance from your castle. */
+export function sortNearbyLords<T extends { x: number; y: number }>(list: T[], p: { x: number; y: number }): T[] {
+  const home = zoneAt(p.x, p.y);
+  return list.slice().sort((a, b) => {
+    const az = zoneAt(a.x, a.y) === home ? 0 : 1, bz = zoneAt(b.x, b.y) === home ? 0 : 1;
+    if (az !== bz) return az - bz;
+    return Math.hypot(a.x - p.x, a.y - p.y) - Math.hypot(b.x - p.x, b.y - p.y);
+  });
+}

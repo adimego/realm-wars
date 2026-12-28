@@ -1,4 +1,6 @@
 import { describe, it, expect } from 'vitest';
+import { pointAlongPath } from '../src/game/sim/pathing';
+import { inPlayerZone } from './homezone';
 import {
   newGame, tick, playerTown, upgradeBuilding, trainTroops, healWounded, startResearch, startMarch, recallMarch,
   buildingTimeMs, siegeDurationMs, sally, callForAid, unlockHero, craftGear, useSpeedup, botIsAsleep, isSleepHour,
@@ -161,9 +163,12 @@ describe('point-to-point marches and gathering', () => {
     const m = s.marches.find((m) => m.owner === 'player')!;
     expect(m.phase).toBe('outbound');
     expect(m.arriveAt).toBeGreaterThan(T0);
-    // position interpolates along the line
+    // position interpolates halfway along the march path (straight, or bent where the route goes around terrain)
     const mid = marchPosition(m, (m.departAt + m.arriveAt) / 2);
-    expect(mid.x).toBeCloseTo((m.sx + m.tx) / 2, 5);
+    const path = m.path && m.path.length >= 2 ? m.path : [{ x: m.sx, y: m.sy }, { x: m.tx, y: m.ty }];
+    const half = pointAlongPath(path, 0.5);
+    expect(mid.x).toBeCloseTo(half.x, 5);
+    expect(mid.y).toBeCloseTo(half.y, 5);
     // run until returned
     let t = T0;
     let sawGathering = false;
@@ -305,7 +310,7 @@ describe('sieges', () => {
 
   it('requires siege weight and population', () => {
     const s = fresh();
-    const bot = s.towns.find((t) => t.owner !== 'player')!;
+    const bot = s.towns.find((t) => t.owner !== 'player' && inPlayerZone(s)(t))!;
     expect(startMarch(s, 'player', { kind: 'siege', targetId: bot.id, troops: { militia: 20 }, heroId: null }, T0)).toMatch(/siege weight/);
     expect(startMarch(s, 'player', { kind: 'siege', targetId: bot.id, troops: { ram: 0, militia: 5, catapult: 2 }, heroId: null }, T0)).toMatch(/Not enough|population/);
   });
@@ -324,7 +329,7 @@ describe('sieges', () => {
   it('starts a siege on arrival, and conquers when it completes', () => {
     const s = fresh(11);
     strongArmy(s);
-    const bot = s.towns.find((t) => t.owner !== 'player' && t.buildings.castle <= 2)!;
+    const bot = s.towns.find((t) => t.owner !== 'player' && inPlayerZone(s)(t) && t.buildings.castle <= 2)!;
     bot.troops = { militia: 5 };
     expect(startMarch(s, 'player', { kind: 'siege', targetId: bot.id, troops: { militia: 300, ram: 4 }, heroId: 'warrior' }, T0)).toBeNull();
     let t = T0;
@@ -377,7 +382,8 @@ describe('sieges', () => {
 describe('secret human-like bot behavior', () => {
   it('creates 7 bot rivals with the four personalities and hidden habits', () => {
     const s = fresh();
-    expect(s.bots.length).toBe(33);
+    expect(s.bots.length).toBeGreaterThanOrEqual(120);
+    expect(s.bots.length).toBeLessThanOrEqual(160);
     const ps = new Set(s.bots.map((b) => b.personality));
     for (const p of ['steward', 'raider', 'castellan', 'claimant']) expect(ps.has(p as never)).toBe(true);
     for (const b of s.bots) {

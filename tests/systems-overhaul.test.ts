@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { inPlayerZone } from './homezone';
 import {
   newGame, tick, playerTown, startMarch, createAlliance, inviteToAlliance, diploOf, launchRally, MIN,
   applyVassalConquest, vassalsOfOwner, processVassalTribute, productionPerHour, storageCap, vassalTributePerHour,
@@ -26,7 +27,7 @@ describe('Part 1: vassal outposts', () => {
     const p = playerTown(s);
     p.troops = { militia: 3000, ram: 20 };
     for (const h of s.heroes) h.unlocked = true;
-    const bot = s.towns.find((t) => t.owner !== 'player' && t.buildings.castle <= 2)!;
+    const bot = s.towns.find((t) => t.owner !== 'player' && inPlayerZone(s)(t) && t.buildings.castle <= 2)!;
     bot.troops = { militia: 5 };
     expect(startMarch(s, 'player', { kind: 'siege', targetId: bot.id, troops: { militia: 300, ram: 4 }, heroId: 'warrior' }, T0)).toBeNull();
     let t = T0;

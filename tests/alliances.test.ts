@@ -63,8 +63,10 @@ describe('alliance & diplomacy', () => {
     expect(embassyAllySlots(9)).toBe(2);
     expect(embassyAllySlots(10)).toBe(3);
     expect(embassyAllySlots(15)).toBe(4);
-    expect(embassyAllySlots(20)).toBe(5);
-    expect(embassyAllySlots(24)).toBe(6);
+    // Alliances cap at 5 members: you plus 4 allied lords.
+    expect(embassyAllySlots(20)).toBe(4);
+    expect(embassyAllySlots(24)).toBe(4);
+    expect(embassyAllySlots(40)).toBe(4);
   });
 
   it('requires Embassy Lv 1 and creates / renames the alliance', () => {

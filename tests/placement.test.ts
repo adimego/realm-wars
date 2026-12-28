@@ -49,14 +49,16 @@ describe('world map placement', () => {
   it('keeps every castle, node and monster off the river, boulders and trees, and well spaced across seeds', () => {
     for (const seed of SEEDS) {
       const s = newGame(T0, seed);
-      expect(s.towns.length).toBe(34);
+      expect(s.towns.length).toBeGreaterThanOrEqual(121);
+      expect(s.towns.length).toBeLessThanOrEqual(161);
       expect(s.nodes.length).toBeGreaterThanOrEqual(110);
       expect(s.monsters.length).toBeGreaterThanOrEqual(55);
       expect(new Set(s.nodes.map((n) => n.kind)).size).toBe(4);
       expect(new Set(s.nodes.map((n) => n.tier)).size).toBe(5);
       expect(new Set(s.monsters.filter((m) => inPlayerZone(s)(m)).map((m) => m.tier)).size).toBe(1);
       expect(s.monsters.some((m) => m.boss)).toBe(true);
-      expect(s.towns.length).toBe(34);
+      expect(s.towns.length).toBeGreaterThanOrEqual(121);
+      expect(s.towns.length).toBeLessThanOrEqual(161);
       expect(problems(s), 'seed ' + seed).toEqual([]);
     }
   });
