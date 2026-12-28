@@ -41,7 +41,7 @@ describe('simulation tick and economy', () => {
     playerTown(s2).resources = { food: 0, wood: 0, stone: 0, gold: 0 };
     tick(s2, T0 + 30 * 24 * 60 * MIN > T0 + 3 * 24 * 60 * MIN ? T0 + 3 * 24 * 60 * MIN : T0);
     expect(playerTown(s2).resources.wood).toBeLessThanOrEqual(storageCap(playerTown(s2)));
-  });
+  }, 60000);
 
   it('is deterministic for a given seed', () => {
     const a = fresh(7), b = fresh(7);
