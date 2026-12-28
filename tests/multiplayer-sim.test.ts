@@ -32,7 +32,7 @@ describe('multiplayer world creation & spawning', () => {
     expect(w.state.kingdom?.aiAlliances ?? []).toHaveLength(0);
     for (const t of w.state.towns) expect(t.buildings.castle).toBe(1);
     tickMultiplayerWorld(w, 600);
-    expect(w.state.lastTick).toBe(T0 + 600_000);
+    expect(w.state.lastTick).toBe(T0); // Paused until the first human joins.
     expect(w.state.towns.some((t) => t.owner === 'player')).toBe(false);
   });
 

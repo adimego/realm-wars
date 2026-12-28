@@ -3,6 +3,7 @@ import {
   allianceChatFor,
   applyPlayerCommand,
   createMultiplayerWorld,
+  isMultiplayerWorldPaused,
   joinMultiplayerWorld,
   migrateMultiplayerWorld,
   projectStateForPlayer,
@@ -75,13 +76,14 @@ export class MultiplayerRealmServer {
     let world: MultiplayerWorld;
     if (existing) {
       world = existing;
-      const mig = migrateMultiplayerWorld(world, now);
+      const paused = isMultiplayerWorldPaused(world);
+      const mig = migrateMultiplayerWorld(world, paused ? world.state.lastTick : now);
       if ((mig.addedNodes > 0 || mig.addedMonsters > 0) && opts.log) {
         opts.log(`Config top-up on boot: +${mig.addedNodes} nodes, +${mig.addedMonsters} monsters`);
       }
       const gapSec = Math.max(0, (now - world.state.lastTick) / 1000);
       // Cap offline catch-up to 24h on boot so a long outage doesn't stall startup.
-      if (gapSec > 1) tickMultiplayerWorld(world, Math.min(gapSec, 86_400));
+      if (!paused && gapSec > 1) tickMultiplayerWorld(world, Math.min(gapSec, 86_400));
     } else {
       world = createMultiplayerWorld(undefined, now);
       await opts.store.saveWorld(world);
@@ -105,6 +107,7 @@ export class MultiplayerRealmServer {
       ok: true,
       worldId: this.opts.worldId ?? 'main',
       players: Object.keys(this.world.players).length,
+      paused: isMultiplayerWorldPaused(this.world),
       online: this.onlineUserCount(),
       uptimeSec: Math.floor((this.now() - this.startedAt) / 1000),
       lastTick: this.world.state.lastTick,
@@ -131,6 +134,10 @@ export class MultiplayerRealmServer {
 
   stepTick(): void {
     const t = this.now();
+    if (isMultiplayerWorldPaused(this.world)) {
+      this.lastTickWall = t;
+      return;
+    }
     const dtSec = Math.max(0, Math.min(30, (t - this.lastTickWall) / 1000));
     this.lastTickWall = t;
     if (dtSec > 0) {
@@ -212,10 +219,14 @@ export class MultiplayerRealmServer {
       if (conn.authTimer) { clearTimeout(conn.authTimer); conn.authTimer = null; }
       conn.userId = verified.userId;
       const fallbackName = verified.email ? verified.email.split('@')[0] : undefined;
+      const firstPlayer = isMultiplayerWorldPaused(this.world);
+      const joinedAt = this.now();
       const rec = joinMultiplayerWorld(this.world, {
         userId: verified.userId,
         lordName: msg.lordName || fallbackName,
+        now: joinedAt,
       });
+      if (firstPlayer) this.lastTickWall = joinedAt;
       this.worldDirty = true;
       this.send(socket, {
         type: 'welcome',

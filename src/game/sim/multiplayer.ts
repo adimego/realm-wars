@@ -299,13 +299,42 @@ export function removeMultiplayerPlayer(world: MultiplayerWorld, userId: string)
   return true;
 }
 
-export function joinMultiplayerWorld(world: MultiplayerWorld, opts: { userId: string; lordName?: string }): HumanPlayerRecord {
+/** A multiplayer world stays frozen until its first human player joins. */
+export function isMultiplayerWorldPaused(world: MultiplayerWorld): boolean {
+  return Object.keys(world.players).length === 0;
+}
+
+/** Move every absolute simulation timestamp forward by the time spent paused. */
+function shiftPausedWorldTime(world: MultiplayerWorld, now: number): void {
+  const delta = now - world.state.lastTick;
+  if (delta <= 0) return;
+  const seen = new WeakSet<object>();
+  const isTimestamp = (v: unknown): v is number =>
+    typeof v === 'number' && Number.isFinite(v) && v >= 1_000_000_000_000 && v < 10_000_000_000_000;
+  const excluded = new Set(['seed', 'rngState', 'nextId', 'nextSeq']);
+  const walk = (v: unknown): void => {
+    if (!v || typeof v !== 'object' || seen.has(v)) return;
+    seen.add(v);
+    const obj = v as Record<string, unknown>;
+    for (const k of Object.keys(obj)) {
+      if (excluded.has(k)) continue;
+      const x = obj[k];
+      if (isTimestamp(x)) obj[k] = x + delta;
+      else if (x && typeof x === 'object') walk(x);
+    }
+  };
+  walk(world);
+  world.state.lastTick = now;
+}
+
+export function joinMultiplayerWorld(world: MultiplayerWorld, opts: { userId: string; lordName?: string; now?: number }): HumanPlayerRecord {
   const userId = String(opts?.userId ?? '').trim();
   if (!userId) throw new Error('A userId is required to join the realm.');
   if (world.players[userId]) return world.players[userId];
   unbind(world);
   const spot = findSpawnSpot(world);
   if (!spot) throw new Error('No open ground left in the outer zones.');
+  if (isMultiplayerWorldPaused(world) && opts.now !== undefined) shiftPausedWorldTime(world, opts.now);
   const s = world.state;
   const seq = world.nextSeq++;
   const buildings = { ...(world.hostTown?.buildings ?? {}) } as Town['buildings'];
@@ -382,17 +411,12 @@ function nextHumanMarchEvent(w: MultiplayerWorld, ids: string[], target: number)
  * all AI bots, organic AI alliances, diplomacy, territory and the Grand Palace Siege.
  */
 export function tickMultiplayerWorld(world: MultiplayerWorld, dtSeconds: number): void {
+  if (isMultiplayerWorldPaused(world)) return;
   unbind(world);
   const s = world.state;
   const ids = Object.keys(world.players);
   const target = s.lastTick + Math.max(0, dtSeconds) * 1000;
   if (target <= s.lastTick) return;
-  if (!ids.length) {
-    bind(world, null);
-    tick(s, target);
-    unbind(world);
-    return;
-  }
   const start = s.lastTick;
   const prevFeedIds = new Map<string, Set<string>>();
   for (const id of ids) {
