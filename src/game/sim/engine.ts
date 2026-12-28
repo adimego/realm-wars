@@ -185,7 +185,7 @@ export const CONSTRUCT: Partial<Record<BuildingId, { castle: number; seconds: nu
   embassy: { castle: 5, seconds: 45, cost: { food: 150, wood: 160, stone: 160, gold: 60 } },
   siegeWorkshop: { castle: 8, seconds: 45, cost: { food: 120, wood: 200, stone: 120, gold: 40 } },
   heroMonument: { castle: 10, seconds: 45, cost: { food: 150, wood: 150, stone: 200, gold: 60 } },
-  goldmine: { castle: 6, seconds: 30, cost: { food: 100, wood: 110, stone: 80, gold: 0 } },
+  goldmine: { castle: 3, seconds: 30, cost: { food: 100, wood: 110, stone: 80, gold: 0 } },
 };
 
 /** Castle level needed to construct a level-0 building (1 when there is no special requirement). */

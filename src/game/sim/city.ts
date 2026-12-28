@@ -550,7 +550,7 @@ function hospitalCapAt(level: number, t?: Town): number { return level <= 0 ? 0 
 
 /** Buildings whose construction requires a given Castle level. */
 function unlockedAtCastle(level: number): string[] {
-  const req: Partial<Record<BuildingId, number>> = { barracks: 1, warehouse: 1, walls: 2, watchtower: 2, hospital: 3, academy: 3, herohall: 4, tavern: 4, embassy: 5, marketplace: 5, goldmine: 6, smithy: 6, siegeWorkshop: 8, heroMonument: 10 };
+  const req: Partial<Record<BuildingId, number>> = { barracks: 1, warehouse: 1, walls: 2, watchtower: 2, hospital: 3, academy: 3, goldmine: 3, herohall: 4, tavern: 4, embassy: 5, marketplace: 5, smithy: 6, siegeWorkshop: 8, heroMonument: 10 };
   return BUILDING_IDS.filter((b) => req[b] === level).map((b) => BUILDINGS[b].name);
 }
 

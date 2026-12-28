@@ -146,10 +146,10 @@ export function upgradeTimeMinutes(building: string, toLevel: number): number {
 export const UNLOCK_CASTLE: Record<string, number> = {
   barracks: 1, warehouse: 1,
   walls: 2, watchtower: 2,
-  hospital: 3, academy: 3,
+  hospital: 3, academy: 3, goldmine: 3,
   herohall: 4, tavern: 4,
   embassy: 5, marketplace: 5,
-  goldmine: 6, smithy: 6,
+  smithy: 6,
   siegeWorkshop: 8,
   heroMonument: 10,
 };

@@ -249,7 +249,7 @@ describe('1+1 queues', () => {
 
 describe('staggered building unlocks', () => {
   it('follows the approved Castle unlock schedule', () => {
-    expect(UNLOCK_CASTLE).toMatchObject({ barracks: 1, warehouse: 1, walls: 2, watchtower: 2, hospital: 3, academy: 3, herohall: 4, tavern: 4, embassy: 5, marketplace: 5, goldmine: 6, smithy: 6, siegeWorkshop: 8, heroMonument: 10 });
+    expect(UNLOCK_CASTLE).toMatchObject({ barracks: 1, warehouse: 1, walls: 2, watchtower: 2, hospital: 3, academy: 3, goldmine: 3, herohall: 4, tavern: 4, embassy: 5, marketplace: 5, smithy: 6, siegeWorkshop: 8, heroMonument: 10 });
     const p = playerTown(fresh());
     expect(p.buildings).toMatchObject({ castle: 1, farm: 1, lumber: 1, quarry: 1, goldmine: 0, barracks: 0, embassy: 0 });
   });
