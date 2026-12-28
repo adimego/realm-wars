@@ -585,7 +585,7 @@ function TutorialBanner({ s, screen, onNext, onSkip, onFocus, canFocus, onFinish
       if (screen !== 'map') text = <>Open the <b>World Map</b>. {text}</>;
       break;
     default:
-      text = <>Check <b>Heroes</b> to equip gear &amp; level skills, and <b>Quests</b> for free rewards. You&apos;re ready to conquer the realm!</>;
+      text = <>Check <b>Heroes</b> to equip gear &amp; level skills, and <b>Quests</b> for free rewards. You&apos;re ready to conquer the realm!{!t.rewardClaimed && <> Starter Gift: <b>+{TUTORIAL_REWARD.food} Food +{TUTORIAL_REWARD.wood} Wood +{TUTORIAL_REWARD.stone} Stone +{TUTORIAL_REWARD.gold} Gold</b> and {TUTORIAL_REWARD.speedupMin}m speedup.</>}</>;
   }
   const showNext = tutorialNextAvailable(s);
   return (
@@ -1783,12 +1783,20 @@ function HeroesScreen({ s, act, dispatchAction }: { s: GameState; act: Act; disp
   );
 }
 
-function rewardText(r: ChapterReward): string {
-  const parts = [`⏩ ${r.speedups}m`];
-  for (const k of RES) if (r.resources[k]) parts.push(`${fmt(r.resources[k]!)} ${k}`);
-  if (r.heroXp) parts.push(`✨ ${r.heroXp} hero XP`);
-  if (r.materials) parts.push(`🧱 ${r.materials} materials`);
-  return parts.join(' · ');
+function rewardText(r: ChapterReward): React.ReactNode {
+  const extras = ['⏩ ' + r.speedups + 'm'];
+  if (r.heroXp) extras.push('✨ ' + r.heroXp + ' hero XP');
+  if (r.materials) extras.push('🧱 ' + r.materials + ' materials');
+  return (
+    <>
+      <span style={{ color: '#1d6b2f', fontWeight: 600 }}>
+        {RES.filter((k) => r.resources[k]).map((k) => (
+          <span key={k} style={{ whiteSpace: 'nowrap', marginRight: 8 }}>+{fmt(r.resources[k]!)} {k[0].toUpperCase() + k.slice(1)}</span>
+        ))}
+      </span>
+      <span>{extras.join(' · ')}</span>
+    </>
+  );
 }
 
 function QuestsScreen({ s, dispatchAction }: { s: GameState; dispatchAction: DispatchAction }) {

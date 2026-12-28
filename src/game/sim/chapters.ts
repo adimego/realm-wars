@@ -41,16 +41,18 @@ export const CHAPTERS: ChapterDef[] = [
   { n: 6, title: 'Grand Palace Siege Day', desc: 'Stage into the Center Ring, contest a Palace Watch-Tower or the Grand Palace, and forge Epic gear or unlock T4 troops.', chest: R(240, { food: 15000, wood: 15000, stone: 12000, gold: 5000 }, 800, 50) },
 ];
 
+// Early rewards (Castle Lv 1-4) supply every basic resource toward the next upgrades.
+// Existing larger rewards are preserved; claimed objectives are never paid again.
 export const CHAPTER_OBJECTIVES: ChapterObjective[] = [
-  { id: 'c1_castle', chapter: 1, title: 'Raise the Castle', desc: 'Upgrade your Castle to Lv 3.', goal: 3, reward: R(5, { wood: 300 }) },
-  { id: 'c1_economy', chapter: 1, title: 'Working Lands', desc: 'Upgrade a Farm, Lumber Mill, Quarry or Gold Mine to Lv 3.', goal: 3, reward: R(5, { food: 300 }) },
-  { id: 'c1_train', chapter: 1, title: 'Raise an Army', desc: 'Train 50 troops.', goal: 50, reward: R(5, { food: 400 }) },
-  { id: 'c1_hunt', chapter: 1, title: 'Monster Hunter', desc: 'Defeat a monster.', goal: 1, reward: R(10, { gold: 100 }, 40) },
+  { id: 'c1_castle', chapter: 1, title: 'Raise the Castle', desc: 'Upgrade your Castle to Lv 3.', goal: 3, reward: R(5, { food: 110, wood: 300, stone: 110, gold: 35 }) },
+  { id: 'c1_economy', chapter: 1, title: 'Working Lands', desc: 'Upgrade a Farm, Lumber Mill, Quarry or Gold Mine to Lv 3.', goal: 3, reward: R(5, { food: 300, wood: 140, stone: 110, gold: 30 }) },
+  { id: 'c1_train', chapter: 1, title: 'Raise an Army', desc: 'Train 50 troops.', goal: 50, reward: R(5, { food: 400, wood: 150, stone: 120, gold: 25 }) },
+  { id: 'c1_hunt', chapter: 1, title: 'Monster Hunter', desc: 'Defeat a monster.', goal: 1, reward: R(10, { food: 100, wood: 120, stone: 100, gold: 100 }, 40) },
 
   { id: 'c2_embassy', chapter: 2, title: 'Open the Embassy', desc: 'Build the Embassy.', goal: 1, reward: R(10, { wood: 600 }) },
   { id: 'c2_alliance', chapter: 2, title: 'Raise Your Banner', desc: 'Found an alliance or recruit an allied lord.', goal: 1, reward: R(15, { gold: 200 }) },
-  { id: 'c2_scout', chapter: 2, title: 'Know Your Neighbour', desc: 'Scout a rival castle.', goal: 1, reward: R(10, { stone: 500 }) },
-  { id: 'c2_research', chapter: 2, title: 'Scholar', desc: 'Complete 2 Academy researches.', goal: 2, reward: R(10, { gold: 150 }) },
+  { id: 'c2_scout', chapter: 2, title: 'Know Your Neighbour', desc: 'Scout a rival castle.', goal: 1, reward: R(10, { food: 140, wood: 180, stone: 500, gold: 40 }) },
+  { id: 'c2_research', chapter: 2, title: 'Scholar', desc: 'Complete 2 Academy researches.', goal: 2, reward: R(10, { food: 140, wood: 180, stone: 140, gold: 150 }) },
 
   { id: 'c3_fortress', chapter: 3, title: 'Alliance Fortress', desc: 'Place your Alliance Fortress.', goal: 1, reward: R(15, { wood: 1500, stone: 1000 }) },
   { id: 'c3_watchpost', chapter: 3, title: 'Frontier Watchpost', desc: 'Build a Frontier Watchpost.', goal: 1, reward: R(15, { wood: 1200, stone: 900 }) },
