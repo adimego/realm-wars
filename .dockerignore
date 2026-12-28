@@ -1,0 +1,8 @@
+node_modules
+dist
+dist-server
+map-previews
+.git
+tests
+public
+*.png

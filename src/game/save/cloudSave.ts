@@ -152,6 +152,15 @@ export class CloudSaveManager {
   subscribe = (fn: () => void) => { this.listeners.add(fn); return () => { this.listeners.delete(fn); }; };
   getSnapshot = () => this.snap;
 
+  async getAccessToken(): Promise<string | null> {
+    try {
+      const sess = await this.o.backend.getSession();
+      return sess?.accessToken ?? null;
+    } catch {
+      return null;
+    }
+  }
+
   private set(patch: Partial<CloudSnapshot>) {
     this.snap = { ...this.snap, ...patch };
     for (const fn of this.listeners) fn();

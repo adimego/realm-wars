@@ -1,0 +1,161 @@
+import type { GameState } from '../src/game/sim/types';
+import type { AllianceChatMessage, PlayerCommand } from '../src/game/sim/multiplayer';
+
+export const MAX_WS_PAYLOAD_BYTES = 16 * 1024;
+
+export type ClientMessage =
+  | { type: 'auth'; token: string; lordName?: string }
+  | { type: 'command'; id?: string; command: PlayerCommand }
+  | { type: 'ping'; t?: number };
+
+export type ServerMessage =
+  | { type: 'welcome'; userId: string; lordName: string; serverTime: number; onlineCount: number }
+  | { type: 'state'; state: GameState; allianceChat: AllianceChatMessage[]; alliances: PublicAllianceSummary[]; onlineCount: number; serverTime: number }
+  | { type: 'ack'; id?: string; ok: boolean; error?: string }
+  | { type: 'error'; error: string; code?: string }
+  | { type: 'pong'; t?: number; serverTime: number };
+
+export interface PublicAllianceSummary {
+  id: string;
+  name: string;
+  tag: string;
+  leaderId: string;
+  memberCount: number;
+  maxMembers: number;
+}
+
+const MARCH_KINDS = new Set(['gather', 'hunt', 'attack', 'scout', 'capture', 'reinforce', 'rally', 'siege']);
+const SPEEDUP_TARGETS = new Set(['build', 'train', 'heal', 'research']);
+
+export function validatePlayerCommand(raw: unknown): { ok: true; command: PlayerCommand } | { ok: false; error: string } {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { ok: false, error: 'Command must be an object.' };
+  }
+  const c = raw as Record<string, unknown>;
+  if (typeof c.type !== 'string') return { ok: false, error: 'Missing command type.' };
+
+  switch (c.type) {
+    case 'upgrade_building':
+      if (typeof c.building !== 'string' || !c.building) return { ok: false, error: 'Invalid building.' };
+      return { ok: true, command: { type: 'upgrade_building', building: c.building as never } };
+
+    case 'train_troops':
+      if (typeof c.unit !== 'string' || !c.unit) return { ok: false, error: 'Invalid unit.' };
+      if (typeof c.count !== 'number' || !Number.isInteger(c.count) || c.count <= 0 || c.count > 100_000) {
+        return { ok: false, error: 'Invalid troop count.' };
+      }
+      return { ok: true, command: { type: 'train_troops', unit: c.unit as never, count: c.count } };
+
+    case 'start_research':
+      if (typeof c.research !== 'string' || !c.research) return { ok: false, error: 'Invalid research.' };
+      return { ok: true, command: { type: 'start_research', research: c.research as never } };
+
+    case 'send_march': {
+      if (typeof c.kind !== 'string' || !MARCH_KINDS.has(c.kind)) return { ok: false, error: 'Invalid march kind.' };
+      if (typeof c.targetId !== 'string' || !c.targetId || c.targetId.length > 80) return { ok: false, error: 'Invalid targetId.' };
+      if (!c.troops || typeof c.troops !== 'object' || Array.isArray(c.troops)) return { ok: false, error: 'Invalid troops.' };
+      const troops: Record<string, number> = {};
+      for (const [k, v] of Object.entries(c.troops as Record<string, unknown>)) {
+        if (typeof v !== 'number' || !Number.isInteger(v) || v < 0 || v > 1_000_000) {
+          return { ok: false, error: 'Invalid troop quantity.' };
+        }
+        if (v > 0) troops[k] = v;
+      }
+      const heroId = c.heroId === undefined || c.heroId === null ? null : typeof c.heroId === 'string' ? c.heroId : null;
+      return {
+        ok: true,
+        command: { type: 'send_march', kind: c.kind as never, targetId: c.targetId, troops: troops as never, heroId: heroId as never },
+      };
+    }
+
+    case 'recall_march':
+      if (typeof c.marchId !== 'string' || !c.marchId || c.marchId.length > 80) return { ok: false, error: 'Invalid marchId.' };
+      return { ok: true, command: { type: 'recall_march', marchId: c.marchId } };
+
+    case 'heal_wounded':
+      return { ok: true, command: { type: 'heal_wounded' } };
+
+    case 'claim_quest':
+      if (typeof c.questId !== 'string' || !c.questId || c.questId.length > 80) return { ok: false, error: 'Invalid questId.' };
+      return { ok: true, command: { type: 'claim_quest', questId: c.questId } };
+
+    case 'claim_chapter_objective':
+      if (typeof c.objectiveId !== 'string' || !c.objectiveId || c.objectiveId.length > 80) return { ok: false, error: 'Invalid objectiveId.' };
+      return { ok: true, command: { type: 'claim_chapter_objective', objectiveId: c.objectiveId } };
+
+    case 'claim_chapter_chest':
+      if (typeof c.chapter !== 'number' || !Number.isInteger(c.chapter) || c.chapter < 1 || c.chapter > 100) {
+        return { ok: false, error: 'Invalid chapter.' };
+      }
+      return { ok: true, command: { type: 'claim_chapter_chest', chapter: c.chapter } };
+
+    case 'use_speedup':
+      if (typeof c.target !== 'string' || !SPEEDUP_TARGETS.has(c.target)) return { ok: false, error: 'Invalid speedup target.' };
+      if (typeof c.minutes !== 'number' || !Number.isFinite(c.minutes) || c.minutes <= 0 || c.minutes > 1440) {
+        return { ok: false, error: 'Invalid speedup minutes.' };
+      }
+      return { ok: true, command: { type: 'use_speedup', target: c.target as never, minutes: c.minutes } };
+
+    case 'unlock_hero':
+      if (typeof c.heroId !== 'string' || !c.heroId) return { ok: false, error: 'Invalid heroId.' };
+      return { ok: true, command: { type: 'unlock_hero', heroId: c.heroId as never } };
+
+    case 'rename_lord':
+      if (typeof c.name !== 'string' || c.name.length > 64) return { ok: false, error: 'Invalid lord name.' };
+      return { ok: true, command: { type: 'rename_lord', name: c.name } };
+
+    case 'create_alliance': {
+      const name = typeof c.name === 'string' ? c.name.slice(0, 40) : undefined;
+      const tag = typeof c.tag === 'string' ? c.tag.slice(0, 8) : undefined;
+      return { ok: true, command: { type: 'create_alliance', name, tag } };
+    }
+
+    case 'join_alliance':
+      if (typeof c.allianceId !== 'string' || !c.allianceId || c.allianceId.length > 80) return { ok: false, error: 'Invalid allianceId.' };
+      return { ok: true, command: { type: 'join_alliance', allianceId: c.allianceId } };
+
+    case 'leave_alliance':
+      return { ok: true, command: { type: 'leave_alliance' } };
+
+    case 'send_alliance_chat':
+      if (typeof c.text !== 'string' || c.text.length > 500) return { ok: false, error: 'Invalid chat message.' };
+      return { ok: true, command: { type: 'send_alliance_chat', text: c.text } };
+
+    default:
+      return { ok: false, error: 'Unknown command type.' };
+  }
+}
+
+export function parseClientMessage(rawText: string): { ok: true; message: ClientMessage } | { ok: false; error: string } {
+  if (typeof rawText !== 'string' || rawText.length > MAX_WS_PAYLOAD_BYTES) {
+    return { ok: false, error: 'Message too large.' };
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawText);
+  } catch {
+    return { ok: false, error: 'Malformed JSON.' };
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return { ok: false, error: 'Message must be a JSON object.' };
+  }
+  const m = parsed as Record<string, unknown>;
+  if (m.type === 'ping') {
+    const t = typeof m.t === 'number' && Number.isFinite(m.t) ? m.t : undefined;
+    return { ok: true, message: { type: 'ping', t } };
+  }
+  if (m.type === 'auth') {
+    if (typeof m.token !== 'string' || !m.token.trim() || m.token.length > 4096) {
+      return { ok: false, error: 'Missing or invalid auth token.' };
+    }
+    const lordName = typeof m.lordName === 'string' ? m.lordName.slice(0, 40) : undefined;
+    return { ok: true, message: { type: 'auth', token: m.token.trim(), lordName } };
+  }
+  if (m.type === 'command') {
+    const id = typeof m.id === 'string' ? m.id.slice(0, 64) : undefined;
+    const v = validatePlayerCommand(m.command);
+    if (!v.ok) return { ok: false, error: v.error };
+    return { ok: true, message: { type: 'command', id, command: v.command } };
+  }
+  return { ok: false, error: 'Unknown message type.' };
+}

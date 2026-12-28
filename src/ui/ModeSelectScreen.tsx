@@ -5,6 +5,7 @@ import { SAVE_KEY, deserialize } from '../game/save/save';
 export const MP_SERVER_URL_KEY = 'realm-wars-mp-server-url';
 
 const env = (import.meta as unknown as { env?: Record<string, string | undefined> }).env ?? {};
+export const DEFAULT_MULTIPLAYER_SERVER_URL = 'wss://realm-wars-server.fly.dev';
 export const ENV_MULTIPLAYER_SERVER_URL: string = (env.VITE_MULTIPLAYER_SERVER_URL ?? '').trim();
 
 function useCloud(manager: CloudSaveManager) {
@@ -91,12 +92,12 @@ function AccountSection({ manager }: { manager: CloudSaveManager }) {
   );
 }
 
-export function ModeSelectScreen({ manager, enterSolo }: { manager: CloudSaveManager; enterSolo: () => void }) {
+export function ModeSelectScreen({ manager, enterSolo, enterMultiplayer }: { manager: CloudSaveManager; enterSolo: () => void; enterMultiplayer: (serverUrl: string) => void }) {
   const s = useCloud(manager);
   const [solo] = useState(() => readSoloSummary(localStorage));
   const [showServer, setShowServer] = useState(false);
   const [customUrl, setCustomUrl] = useState(() => { try { return localStorage.getItem(MP_SERVER_URL_KEY) ?? ''; } catch { return ''; } });
-  const serverUrl = customUrl.trim() || ENV_MULTIPLAYER_SERVER_URL;
+  const serverUrl = customUrl.trim() || ENV_MULTIPLAYER_SERVER_URL || DEFAULT_MULTIPLAYER_SERVER_URL;
   const cloud = s.cloudInfo;
 
   const saveUrl = (v: string) => {
@@ -138,12 +139,15 @@ export function ModeSelectScreen({ manager, enterSolo }: { manager: CloudSaveMan
             ) : !serverUrl ? (
               <div className="mode-status" role="status">🛠️ Persistent server setup coming next — ready to connect once hosted.</div>
             ) : (
-              <div className="mode-status" role="status">🌐 Server configured: <span className="mode-url">{serverUrl}</span><br />Live realm connection arrives with the persistent server.</div>
+              <>
+                <div className="mode-summary">🌐 Live server: <span className="mode-url">{serverUrl}</span></div>
+                <button type="button" className="btn gold mode-primary" onClick={() => enterMultiplayer(serverUrl)}>Enter Multiplayer Realm</button>
+              </>
             )}
             <button type="button" className="mode-link" onClick={() => setShowServer((v) => !v)} aria-expanded={showServer}>Server URL</button>
             {showServer && (
               <label className="mode-server">Custom server URL (testing / self-hosting)
-                <input type="url" value={customUrl} onChange={(e) => saveUrl(e.target.value)} placeholder={ENV_MULTIPLAYER_SERVER_URL || 'wss://your-server.example'} />
+                <input type="url" value={customUrl} onChange={(e) => saveUrl(e.target.value)} placeholder={ENV_MULTIPLAYER_SERVER_URL || DEFAULT_MULTIPLAYER_SERVER_URL} />
               </label>
             )}
           </section>

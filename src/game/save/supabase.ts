@@ -15,7 +15,7 @@ export const SUPABASE_PUBLISHABLE_KEY: string = env.VITE_SUPABASE_PUBLISHABLE_KE
 export const CLOUD_TABLE = 'game_saves';
 
 export interface CloudUser { id: string; email: string | null; identities?: unknown[] }
-export interface CloudSession { user: CloudUser }
+export interface CloudSession { user: CloudUser; accessToken?: string }
 
 export interface CloudSaveRow {
   user_id: string;
@@ -53,9 +53,9 @@ type AnyClient = ReturnType<typeof createClient>;
 function toUser(u: { id: string; email?: string | null } | null | undefined): CloudUser | null {
   return u ? { id: u.id, email: u.email ?? null } : null;
 }
-function toSession(s: { user: { id: string; email?: string | null } } | null | undefined): CloudSession | null {
+function toSession(s: { user: { id: string; email?: string | null }; access_token?: string } | null | undefined): CloudSession | null {
   const user = toUser(s?.user);
-  return user ? { user } : null;
+  return user ? { user, accessToken: s?.access_token } : null;
 }
 
 export function wrapSupabaseClient(client: AnyClient): CloudBackend {

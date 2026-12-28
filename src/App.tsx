@@ -5,6 +5,9 @@ import { CloudSaveManager } from './game/save/cloudSave';
 import { getCloudBackend, emailRedirectUrl } from './game/save/supabase';
 import { AccountButton, AccountModal } from './ui/AccountModal';
 import { ModeSelectScreen } from './ui/ModeSelectScreen';
+import { MultiplayerClient, type MpSnapshot } from './game/net/mpClient';
+import type { PlayerCommand } from './game/sim/multiplayer';
+import { MultiplayerAlliancePanel } from './ui/MultiplayerAlliance';
 import {
   tick, playerTown, upgradeBuilding, trainTroops, healWounded, startResearch, startMarch, recallMarch,
   unlockHero, useSpeedup, buildingCost, buildingTimeMs, researchCost, healCost, storageCap, hospitalCap,
@@ -73,10 +76,17 @@ const RES = ['food', 'wood', 'stone', 'gold'] as const;
 
 export default function App() {
   // Central login & mode select on startup; Solo Kingdom keeps the existing single-player game.
-  const [mode, setMode] = useState<'menu' | 'solo'>('menu');
-  const modeRef = useRef<'menu' | 'solo'>('menu');
+  const [mode, setMode] = useState<'menu' | 'solo' | 'multiplayer'>('menu');
+  const modeRef = useRef<'menu' | 'solo' | 'multiplayer'>('menu');
   modeRef.current = mode;
-  const [state, setState] = useState<GameState>(() => loadGame(localStorage, Date.now()).state);
+  const [soloState, setSoloState] = useState<GameState>(() => loadGame(localStorage, Date.now()).state);
+  const soloStateRef = useRef(soloState);
+  soloStateRef.current = soloState;
+  const [mpSnap, setMpSnap] = useState<MpSnapshot | null>(null);
+  const mpClientRef = useRef<MultiplayerClient | null>(null);
+  const [renameInput, setRenameInput] = useState('');
+  const isMp = mode === 'multiplayer';
+  const state: GameState = isMp && mpSnap?.state ? mpSnap.state : soloState;
   const stateRef = useRef(state);
   stateRef.current = state;
   const [, force] = useState(0);
@@ -96,8 +106,8 @@ export default function App() {
     cloudRef.current = new CloudSaveManager({
       backend: getCloudBackend(),
       storage: localStorage,
-      getState: () => stateRef.current,
-      applyState: (st) => { stateRef.current = st; setState(st); },
+      getState: () => soloStateRef.current,
+      applyState: (st) => { soloStateRef.current = st; setSoloState(st); },
       notify: (msg) => notifyRef.current(msg),
       redirectTo: emailRedirectUrl,
     });
@@ -190,8 +200,8 @@ export default function App() {
       setNow(t);
       force((x) => x + 1);
     }, 500);
-    const save = window.setInterval(() => { if (modeRef.current !== 'solo') return; saveGame(localStorage, stateRef.current); cloud.markDirty(); }, 5000);
-    const onHide = () => { saveGame(localStorage, stateRef.current); cloud.markDirty(); };
+    const save = window.setInterval(() => { if (modeRef.current !== 'solo') return; saveGame(localStorage, soloStateRef.current); cloud.markDirty(); }, 5000);
+    const onHide = () => { if (modeRef.current !== 'solo') return; saveGame(localStorage, soloStateRef.current); cloud.markDirty(); };
     const onVis = () => { if (document.visibilityState === 'hidden') { onHide(); cloud.flush(); } };
     const onPageHide = () => { onHide(); cloud.flush(); };
     const onOnline = () => cloud.onOnline();
@@ -200,19 +210,71 @@ export default function App() {
     window.addEventListener('online', onOnline);
     document.addEventListener('visibilitychange', onVis);
     void cloud.start();
-    return () => { clearInterval(iv); clearInterval(save); window.removeEventListener('beforeunload', onHide); window.removeEventListener('pagehide', onPageHide); window.removeEventListener('online', onOnline); document.removeEventListener('visibilitychange', onVis); };
+    return () => { mpClientRef.current?.disconnect(); clearInterval(iv); clearInterval(save); window.removeEventListener('beforeunload', onHide); window.removeEventListener('pagehide', onPageHide); window.removeEventListener('online', onOnline); document.removeEventListener('visibilitychange', onVis); };
   }, [cloud]);
 
+  const sendMpCommand = useCallback((command: PlayerCommand, okMsg?: string) => {
+    const client = mpClientRef.current;
+    if (!client) { notify('Not connected to the Multiplayer Realm.'); return; }
+    void client.sendCommand(command).then((res) => {
+      if (!res.ok) notify(res.error);
+      else if (okMsg) notify(okMsg);
+    });
+  }, [notify]);
+
   const act = useCallback((fn: (s: GameState, now: number) => string | null, okMsg?: string) => {
+    if (modeRef.current === 'multiplayer') {
+      notify('That action is Solo-only for now.');
+      return 'Solo-only';
+    }
     const t = Date.now();
-    tick(stateRef.current, t);
-    const err = fn(stateRef.current, t);
+    tick(soloStateRef.current, t);
+    const err = fn(soloStateRef.current, t);
     if (err) notify(err); else if (okMsg) notify(okMsg);
-    syncTutorialProgress(stateRef.current, screenRef.current);
-    saveGame(localStorage, stateRef.current); cloud.markDirty();
+    syncTutorialProgress(soloStateRef.current, screenRef.current);
+    saveGame(localStorage, soloStateRef.current); cloud.markDirty();
     force((x) => x + 1);
     return err;
-  }, [notify]);
+  }, [notify, cloud]);
+
+  const dispatchAction = useCallback((command: PlayerCommand, soloFn: (s: GameState, now: number) => string | null, okMsg?: string): string | null => {
+    if (modeRef.current === 'multiplayer') {
+      sendMpCommand(command, okMsg);
+      return null;
+    }
+    return act(soloFn, okMsg);
+  }, [act, sendMpCommand]);
+
+  const leaveMultiplayerToMenu = useCallback(() => {
+    mpClientRef.current?.disconnect();
+    mpClientRef.current = null;
+    setMpSnap(null);
+    setPanel(null);
+    setAccountOpen(false);
+    setMode('menu');
+    modeRef.current = 'menu';
+  }, []);
+
+  const enterMultiplayer = useCallback((serverUrl: string) => {
+    mpClientRef.current?.disconnect();
+    const userEmail = cloud.getSnapshot().user?.email ?? undefined;
+    const defaultName = userEmail ? userEmail.split('@')[0].slice(0, 24) : undefined;
+    const client = new MultiplayerClient({
+      serverUrl,
+      getAccessToken: () => cloud.getAccessToken(),
+      lordName: defaultName,
+      onUpdate: (snap) => {
+        setMpSnap(snap);
+        if (snap.serverTime) setNow(snap.serverTime);
+      },
+    });
+    mpClientRef.current = client;
+    setMpSnap(client.getSnapshot());
+    setScreen('city'); screenRef.current = 'city';
+    setPanel(null);
+    setMode('multiplayer'); modeRef.current = 'multiplayer';
+    client.start();
+  }, [cloud]);
 
   const p = playerTown(state);
   const unreadList = unreadReports(state);
@@ -223,11 +285,14 @@ export default function App() {
 
   // Reports that arrive while the player is viewing the Reports screen count as read (and stay read after reload).
   useEffect(() => {
-    if (screen === 'reports' && markReportsSeen(stateRef.current)) saveGame(localStorage, stateRef.current); cloud.markDirty();
+    if (modeRef.current === 'solo' && screen === 'reports' && markReportsSeen(soloStateRef.current)) {
+      saveGame(localStorage, soloStateRef.current);
+      cloud.markDirty();
+    }
   });
 
   const tut = state.tutorial;
-  const tutOn = !!tut?.active;
+  const tutOn = !isMp && !!tut?.active;
   const cityHighlight: BuildingId | null = tutOn && (tut.step === 1 || tut.step === 2) ? 'barracks' : null;
   const tutNode = tutOn && tut.step === 4 ? nearestResourceNode(state) : null;
   const tutMonster = tutOn && tut.step === 5 ? nearestTier1Monster(state) : null;
@@ -250,12 +315,41 @@ export default function App() {
 
   if (mode === 'menu') {
     return (
-      <ModeSelectScreen manager={cloud} enterSolo={() => {
-        const t = Date.now();
-        tick(stateRef.current, t);
-        setNow(t);
-        setMode('solo'); modeRef.current = 'solo';
-      }} />
+      <ModeSelectScreen
+        manager={cloud}
+        enterSolo={() => {
+          const t = Date.now();
+          tick(soloStateRef.current, t);
+          setNow(t);
+          setMode('solo'); modeRef.current = 'solo';
+        }}
+        enterMultiplayer={enterMultiplayer}
+      />
+    );
+  }
+
+  if (isMp && !mpSnap?.state) {
+    const statusLabel =
+      mpSnap?.status === 'error' ? 'Connection error'
+      : mpSnap?.status === 'reconnecting' ? 'Reconnecting to Multiplayer Realm…'
+      : 'Connecting to Multiplayer Realm…';
+    return (
+      <div className="mode-screen">
+        <div className="mode-wrap" style={{ maxWidth: 460 }}>
+          <section className="mode-card" style={{ textAlign: 'center', display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div className="mode-choice-icon" aria-hidden="true">🌍</div>
+            <h2 style={{ margin: 0 }}>{statusLabel}</h2>
+            <div className="muted mode-small">{mpSnap?.serverUrl}</div>
+            {mpSnap?.error && <div className="account-note err" role="alert">{mpSnap.error}</div>}
+            <div className="row" style={{ justifyContent: 'center', gap: 10 }}>
+              {mpSnap?.status === 'error' && (
+                <button type="button" className="btn gold" onClick={() => enterMultiplayer(mpSnap.serverUrl)}>Retry</button>
+              )}
+              <button type="button" className="btn" onClick={leaveMultiplayerToMenu}>🏠 Back to Main Menu</button>
+            </div>
+          </section>
+        </div>
+      </div>
     );
   }
 
@@ -263,6 +357,27 @@ export default function App() {
     <div className="app">
       <div className="topbar">
         <span className="brand">Realm Wars</span>
+        {isMp && (
+          <span
+            className="mp-pill"
+            role="status"
+            title={mpSnap?.serverUrl}
+            style={{
+              fontSize: 12,
+              padding: '3px 8px',
+              borderRadius: 999,
+              background: mpSnap?.status === 'connected' ? 'rgba(46, 204, 113, 0.18)' : 'rgba(241, 196, 15, 0.2)',
+              border: '1px solid ' + (mpSnap?.status === 'connected' ? 'rgba(46, 204, 113, 0.5)' : 'rgba(241, 196, 15, 0.5)'),
+              whiteSpace: 'nowrap',
+            }}
+          >
+            {mpSnap?.status === 'connected'
+              ? `🟢 Live · ${mpSnap.onlineCount} online`
+              : mpSnap?.status === 'reconnecting'
+              ? '🟡 Reconnecting…'
+              : '🔴 Offline'}
+          </span>
+        )}
         {RES.map((k) => (
           <button type="button" className="res" key={k} onClick={() => setDetail(k)} aria-label={k + ' details'} title={`${k}: ${Math.floor(p.resources[k])} / ${storageCap(p)} (+${Math.round(productionPerHour(p, k) * state.speed)}/h)`.replace('\u007f', '')}>
             <img src={asset(RES_ICON[k])} alt={k} />
@@ -286,15 +401,17 @@ export default function App() {
       </div>
       <div className="stage">
         {screen === 'city' && <CityView s={state} now={now} open={(id) => setPanel({ kind: 'building', id })} highlight={cityHighlight} threat={threats.length > 0} />}
-        {screen === 'map' && <MapView s={state} now={now} openTarget={(targetId, targetType) => setPanel(targetType === 'landmark' ? { kind: 'landmark', id: targetId } : targetType === 'gate' || targetType === 'tower' ? { kind: 'stronghold', id: targetId } : targetType === 'territory' ? { kind: 'territory', id: targetId } : { kind: 'march', targetId, targetType: targetType as 'node' | 'monster' | 'town' })} act={act} highlightId={mapHighlight?.id ?? mapHighlightId} focusReq={focusReq} reloc={reloc} setReloc={setReloc} relocFocus={relocReq} placeMode={placeMode} setPlaceMode={setPlaceMode} requestRelocZone={setRelocReq} />}
-        {screen === 'heroes' && <HeroesScreen s={state} act={act} />}
-        {screen === 'quests' && <QuestsScreen s={state} act={act} />}
+        {screen === 'map' && <MapView s={state} now={now} openTarget={(targetId, targetType) => setPanel(targetType === 'landmark' ? { kind: 'landmark', id: targetId } : targetType === 'gate' || targetType === 'tower' ? { kind: 'stronghold', id: targetId } : targetType === 'territory' ? { kind: 'territory', id: targetId } : { kind: 'march', targetId, targetType: targetType as 'node' | 'monster' | 'town' })} act={act} dispatchAction={dispatchAction} highlightId={mapHighlight?.id ?? mapHighlightId} focusReq={focusReq} reloc={reloc} setReloc={setReloc} relocFocus={relocReq} placeMode={placeMode} setPlaceMode={setPlaceMode} requestRelocZone={setRelocReq} />}
+        {screen === 'heroes' && <HeroesScreen s={state} act={act} dispatchAction={dispatchAction} />}
+        {screen === 'quests' && <QuestsScreen s={state} dispatchAction={dispatchAction} />}
         {screen === 'reports' && <ReportsScreen s={state} now={now} unreadIds={freshReportIds} act={act}
           jump={(x, y, id, open) => { focusAllianceTarget(x, y, id); if (open && id) openMapTarget(id); }} />}
-        {screen === 'alliance' && <AllianceScreen s={state} now={now} act={act} focusMap={focusAllianceTarget} sub={allianceSub} setSub={setAllianceSub} focusRallyId={focusRallyId} nav={profileNav} onPlaceTerritory={startPlace}
-          goCity={() => { setScreen('city'); screenRef.current = 'city'; setPanel(null); }}
-          browseTargets={() => { setScreen('map'); screenRef.current = 'map'; setPanel(null); }}
-          reinforce={(townId) => { const t = state.towns.find((x) => x.id === townId); if (t) focusAllianceTarget(t.x, t.y, t.id); openMapTarget(townId); }} />}
+        {screen === 'alliance' && (isMp
+          ? <MultiplayerAlliancePanel s={state} alliances={mpSnap?.alliances ?? []} chat={mpSnap?.allianceChat ?? []} sendCommand={sendMpCommand} />
+          : <AllianceScreen s={state} now={now} act={act} focusMap={focusAllianceTarget} sub={allianceSub} setSub={setAllianceSub} focusRallyId={focusRallyId} nav={profileNav} onPlaceTerritory={startPlace}
+            goCity={() => { setScreen('city'); screenRef.current = 'city'; setPanel(null); }}
+            browseTargets={() => { setScreen('map'); screenRef.current = 'map'; setPanel(null); }}
+            reinforce={(townId) => { const t = state.towns.find((x) => x.id === townId); if (t) focusAllianceTarget(t.x, t.y, t.id); openMapTarget(townId); }} />)}
         {tutOn && !panel && (
           <TutorialBanner
             s={state} screen={screen}
@@ -316,7 +433,7 @@ export default function App() {
             speedup={(target) => {
               const mins = Math.min(5, Math.floor(stateRef.current.speedups));
               if (mins <= 0) { notify('No speedups available.'); return; }
-              act((st, t) => useSpeedup(st, target, mins, t), '⏩ Used ' + mins + 'm speedup');
+              dispatchAction({ type: 'use_speedup', target, minutes: mins }, (st, t) => useSpeedup(st, target, mins, t), '⏩ Used ' + mins + 'm speedup');
             }}
             act={act}
             openAlliance={openAlliance}
@@ -345,33 +462,64 @@ export default function App() {
           }} />
         )}
 
-        {panel?.kind === 'building' && <BuildingPanel s={state} now={now} id={panel.id} close={() => setPanel(null)} act={act} focusMap={focusAllianceTarget} openAlliance={openAlliance} />}
-        {panel?.kind === 'landmark' && <LandmarkPanel s={state} now={now} id={panel.id} close={() => setPanel(null)} act={act} showGate={showGate} nav={profileNav} />}
+        {panel?.kind === 'building' && <BuildingPanel s={state} now={now} id={panel.id} close={() => setPanel(null)} act={act} dispatchAction={dispatchAction} focusMap={focusAllianceTarget} openAlliance={openAlliance} />}
+        {panel?.kind === 'landmark' && <LandmarkPanel s={state} now={now} id={panel.id} close={() => setPanel(null)} act={act} dispatchAction={dispatchAction} showGate={showGate} nav={profileNav} />}
         {panel?.kind === 'territory' && <TerritoryPanel s={state} now={now} id={panel.id} close={() => setPanel(null)} act={act} onRelocateHere={() => { setPanel(null); setScreen('map'); setReloc({ active: true, pick: null }); }} />}
         {panel?.kind === 'stronghold' && <StrongholdPanel s={state} now={now} id={panel.id} close={() => setPanel(null)} act={act} onShowGate={showGate} nav={profileNav} />}
-        {panel?.kind === 'march' && <TargetPanel s={state} now={now} targetId={panel.targetId} targetType={panel.targetType} close={() => setPanel(null)} act={act} showGate={showGate} onRelocate={() => { setPanel(null); setScreen('map'); setReloc({ active: true, pick: null }); }} nav={profileNav} />}
+        {panel?.kind === 'march' && <TargetPanel s={state} now={now} targetId={panel.targetId} targetType={panel.targetType} close={() => setPanel(null)} act={act} dispatchAction={dispatchAction} showGate={showGate} onRelocate={() => { setPanel(null); setScreen('map'); setReloc({ active: true, pick: null }); }} nav={profileNav} />}
         {panel?.kind === 'credits' && <CreditsModal close={() => setPanel(null)} />}
-        {panel?.kind === 'speedups' && <SpeedupsModal s={state} now={now} close={() => setPanel(null)} act={act} />}
+        {panel?.kind === 'speedups' && <SpeedupsModal s={state} now={now} close={() => setPanel(null)} dispatchAction={dispatchAction} />}
         {panel?.kind === 'settings' && (
           <Modal title="Settings" close={() => setPanel(null)}>
-            <p>Realm Wars is a single-player strategy game. Rival castles are run by computer players. There are no purchases: every speedup and boost is earned by hunting monsters, completing quests and winning battles.</p>
+            {isMp ? (
+              <>
+                <p>You are playing in the persistent <b>Multiplayer Realm</b> ({mpSnap?.onlineCount ?? 1} online). The world runs continuously on the server.</p>
+                <p className="muted">Server: {mpSnap?.serverUrl}</p>
+                <div className="row" style={{ gap: 8, marginBottom: 10 }}>
+                  <input
+                    type="text"
+                    value={renameInput}
+                    onChange={(e) => setRenameInput(e.target.value)}
+                    placeholder={p.name}
+                    maxLength={24}
+                    style={{ flex: 1 }}
+                  />
+                  <button
+                    className="btn small gold"
+                    disabled={!renameInput.trim()}
+                    onClick={() => {
+                      sendMpCommand({ type: 'rename_lord', name: renameInput.trim() }, 'Lord renamed!');
+                      setRenameInput('');
+                    }}
+                  >Rename Lord</button>
+                </div>
+              </>
+            ) : (
+              <p>Realm Wars is a strategy game. In Solo mode, rival castles are run by computer players. There are no purchases: every speedup and boost is earned by hunting monsters, completing quests and winning battles.</p>
+            )}
             <p className="muted">World speed: Standard (1 real minute = {state.speed} game minutes). Progress continues while you are away.</p>
             <div className="row">
               <button className="btn sfx-menu-toggle" onClick={() => toggleSfx()} aria-pressed={sfxOn}>{sfxOn ? '🔊 Sound: On' : '🔇 Sound: Off'}</button>
               <button className="btn gold" onClick={() => setPanel({ kind: 'credits' })}>Art Credits</button>
-              <button className="btn" onClick={() => { tutorialAction(restartTutorial); setScreen('city'); setPanel(null); }}>🎓 Replay Tutorial</button>
+              {!isMp && <button className="btn" onClick={() => { tutorialAction(restartTutorial); setScreen('city'); setPanel(null); }}>🎓 Replay Tutorial</button>}
             </div>
             <div className="row">
               <button className="btn blue switch-mode-btn" onClick={() => {
-                saveGame(localStorage, stateRef.current); cloud.markDirty();
-                setPanel(null); setAccountOpen(false);
-                setMode('menu'); modeRef.current = 'menu';
+                if (isMp) {
+                  leaveMultiplayerToMenu();
+                } else {
+                  saveGame(localStorage, soloStateRef.current); cloud.markDirty();
+                  setPanel(null); setAccountOpen(false);
+                  setMode('menu'); modeRef.current = 'menu';
+                }
               }}>🏠 Switch Mode / Main Menu</button>
             </div>
-            <PalacePreviewSettings s={state} now={now} act={act} />
-            <div className="row">
-              <button className="btn red" onClick={() => { if (confirm('Start a new realm? Your current progress will be lost.')) { clearSave(localStorage); const fresh = loadGame(localStorage, Date.now()).state; stateRef.current = fresh; setState(fresh); cloud.markDirty(); setScreen('city'); setPanel(null); } }}>New Game</button>
-            </div>
+            {!isMp && <PalacePreviewSettings s={state} now={now} act={act} />}
+            {!isMp && (
+              <div className="row">
+                <button className="btn red" onClick={() => { if (confirm('Start a new realm? Your current progress will be lost.')) { clearSave(localStorage); const fresh = loadGame(localStorage, Date.now()).state; soloStateRef.current = fresh; setSoloState(fresh); cloud.markDirty(); setScreen('city'); setPanel(null); } }}>New Game</button>
+              </div>
+            )}
           </Modal>
         )}
       </div>
@@ -381,9 +529,10 @@ export default function App() {
             setScreen(id); screenRef.current = id;
             if (id === 'reports') {
               setFreshReportIds(new Set(unreadReports(stateRef.current).map((r) => r.id)));
-              if (markReportsSeen(stateRef.current)) saveGame(localStorage, stateRef.current); cloud.markDirty();
+              if (modeRef.current === 'solo' && markReportsSeen(soloStateRef.current)) { saveGame(localStorage, soloStateRef.current); cloud.markDirty(); }
             } else if (freshReportIds.size) setFreshReportIds(new Set());
-            syncTutorialProgress(stateRef.current, id); force((x) => x + 1);
+            if (modeRef.current === 'solo') syncTutorialProgress(soloStateRef.current, id);
+            force((x) => x + 1);
           }} aria-label={id === 'reports' && unreadCount > 0 ? 'Reports, ' + unreadCount + ' new' : id === 'quests' && unclaimed > 0 ? 'Quests, ' + unclaimed + ' ready to claim' : undefined}>
             {label}
             {id === 'quests' && unclaimed > 0 && <span className="badge report-badge" aria-hidden="true">{unclaimed > 9 ? '9+' : unclaimed}</span>}
@@ -460,6 +609,7 @@ function TutorialBanner({ s, screen, onNext, onSkip, onFocus, canFocus, onFinish
 }
 
 type Act = (fn: (s: GameState, now: number) => string | null, okMsg?: string) => string | null;
+type DispatchAction = (command: PlayerCommand, soloFn: (s: GameState, now: number) => string | null, okMsg?: string) => string | null;
 
 function Modal({ title, close, children, icon, className }: { title: string; close: () => void; children: React.ReactNode; icon?: string; className?: string }) {
   return (
@@ -719,7 +869,7 @@ const ACTION_LABEL: Partial<Record<BuildingId, string>> = {
   warehouse: 'Storage', watchtower: 'Watch', marketplace: 'Trade', smithy: 'Forge', tavern: 'Expeditions', embassy: 'Aid', siegeWorkshop: 'Siege', heroMonument: 'Expeditions',
 };
 
-function BuildingPanel({ s, now, id, close, act, focusMap, openAlliance }: { s: GameState; now: number; id: BuildingId; close: () => void; act: Act; focusMap?: FocusMap; openAlliance?: (sub?: AllianceSubTab, rallyId?: string | null) => void }) {
+function BuildingPanel({ s, now, id, close, act, dispatchAction, focusMap, openAlliance }: { s: GameState; now: number; id: BuildingId; close: () => void; act: Act; dispatchAction: DispatchAction; focusMap?: FocusMap; openAlliance?: (sub?: AllianceSubTab, rallyId?: string | null) => void }) {
   const p = playerTown(s);
   const def = BUILDINGS[id];
   const lvl = p.buildings[id] ?? 0;
@@ -771,14 +921,14 @@ function BuildingPanel({ s, now, id, close, act, focusMap, openAlliance }: { s: 
                   {job && p.buildNext ? (
                     <div className="muted">Both builder slots are busy.</div>
                   ) : (
-                    <button className="btn" disabled={lvl === 0 && !!constructLockReason(p, id)} onClick={() => { if (!act((st, t) => upgradeBuilding(st, 'player', id, t), job ? 'Queued as next up' : 'Construction started')) playBuild(); }}>{lvl === 0 ? (constructLockReason(p, id) ?? 'Construct') : job ? 'Queue next' : 'Upgrade'}</button>
+                    <button className="btn" disabled={lvl === 0 && !!constructLockReason(p, id)} onClick={() => { if (!dispatchAction({ type: 'upgrade_building', building: id }, (st, t) => upgradeBuilding(st, 'player', id, t), job ? 'Queued as next up' : 'Construction started')) playBuild(); }}>{lvl === 0 ? (constructLockReason(p, id) ?? 'Construct') : job ? 'Queue next' : 'Upgrade'}</button>
                   )}
                 </div>
               )}
             </>
-          ) : id === 'barracks' ? <TrainPanel s={s} now={now} act={act} />
-            : id === 'hospital' ? <HealPanel s={s} now={now} act={act} />
-            : id === 'academy' ? <ResearchPanel s={s} now={now} act={act} />
+          ) : id === 'barracks' ? <TrainPanel s={s} now={now} act={act} dispatchAction={dispatchAction} />
+            : id === 'hospital' ? <HealPanel s={s} now={now} dispatchAction={dispatchAction} />
+            : id === 'academy' ? <ResearchPanel s={s} now={now} act={act} dispatchAction={dispatchAction} />
             : id === 'herohall' ? <HeroHallPanel s={s} />
             : id === 'warehouse' ? <WarehousePanel s={s} />
             : id === 'watchtower' ? <WatchtowerPanel s={s} now={now} act={act} />
@@ -786,7 +936,7 @@ function BuildingPanel({ s, now, id, close, act, focusMap, openAlliance }: { s: 
             : id === 'smithy' ? <SmithyPanel s={s} act={act} />
             : id === 'tavern' ? <TavernPanel s={s} now={now} act={act} />
             : id === 'embassy' ? <EmbassyPanel s={s} now={now} act={act} focusMap={focusMap} openAlliance={openAlliance} />
-            : id === 'siegeWorkshop' ? <TrainPanel s={s} now={now} act={act} siegeOnly />
+            : id === 'siegeWorkshop' ? <TrainPanel s={s} now={now} act={act} dispatchAction={dispatchAction} siegeOnly />
             : id === 'heroMonument' ? <MonumentPanel s={s} now={now} act={act} />
             : <RealmPanel s={s} now={now} act={act} />}
         </div>
@@ -990,7 +1140,7 @@ function MonumentPanel({ s, now, act }: { s: GameState; now: number; act: Act })
 
 const CLASS_TAG: Record<UnitClass, string> = { infantry: 'Strong vs Cavalry', archer: 'Strong vs Infantry', cavalry: 'Strong vs Archers', siege: 'Breaks walls' };
 
-function TrainPanel({ s, now, act, siegeOnly }: { s: GameState; now: number; act: Act; siegeOnly?: boolean }) {
+function TrainPanel({ s, now, act, dispatchAction, siegeOnly }: { s: GameState; now: number; act: Act; dispatchAction: DispatchAction; siegeOnly?: boolean }) {
   const p = playerTown(s);
   const [qty, setQty] = useState<Partial<Record<UnitId, number>>>({});
   const [tab, setTab] = useState<'all' | UnitClass>('all');
@@ -1044,7 +1194,7 @@ function TrainPanel({ s, now, act, siegeOnly }: { s: GameState; now: number; act
                       </div>
                       <div className="row train-controls">
                         <span className="muted">⏱ {dur(((d.minutes * q) / s.speed) * MIN / speedMult(u))}</span>
-                        <button className="btn small train-btn" disabled={!!job && !!p.trainNext} onClick={() => act((st, t) => trainTroops(st, 'player', u, q, t), job ? 'Training queued as next up' : 'Training started')}>{job ? 'Queue next' : 'Train'}</button>
+                        <button className="btn small train-btn" disabled={!!job && !!p.trainNext} onClick={() => dispatchAction({ type: 'train_troops', unit: u, count: q }, (st, t) => trainTroops(st, 'player', u, q, t), job ? 'Training queued as next up' : 'Training started')}>{job ? 'Queue next' : 'Train'}</button>
                       </div>
                     </>
                   )}
@@ -1058,7 +1208,7 @@ function TrainPanel({ s, now, act, siegeOnly }: { s: GameState; now: number; act
   );
 }
 
-function HealPanel({ s, now, act }: { s: GameState; now: number; act: Act }) {
+function HealPanel({ s, now, dispatchAction }: { s: GameState; now: number; dispatchAction: DispatchAction }) {
   const p = playerTown(s);
   const wounded = UNIT_IDS.reduce((a, u) => a + (p.wounded[u] ?? 0), 0);
   const job = p.healQueue[0];
@@ -1071,7 +1221,7 @@ function HealPanel({ s, now, act }: { s: GameState; now: number; act: Act }) {
         {wounded > 0 && <div style={{ marginTop: 4 }}>Heal cost: <Cost s={s} cost={healCost(p.wounded)} /></div>}
       </div>
       {job ? <div className="card"><div className="muted">Healing {UNIT_IDS.reduce((a, u) => a + (job.troops[u] ?? 0), 0)} troops · {dur(job.endsAt - now)}</div><Progress from={job.startedAt} to={job.endsAt} now={now} cls="green" /></div>
-        : <button className="btn" disabled={wounded === 0} onClick={() => act((st, t) => healWounded(st, 'player', t), 'Healing started')}>Heal all</button>}
+        : <button className="btn" disabled={wounded === 0} onClick={() => dispatchAction({ type: 'heal_wounded' }, (st, t) => healWounded(st, 'player', t), 'Healing started')}>Heal all</button>}
     </>
   );
 }
@@ -1093,7 +1243,7 @@ function ResearchTip({ d, effects, next }: { d: { name: string; desc: string }; 
 }
 type UpgradeEffectL = { label: string; from: string; to: string; delta?: string };
 
-function ResearchPanel({ s, now, act }: { s: GameState; now: number; act: Act }) {
+function ResearchPanel({ s, now, act, dispatchAction }: { s: GameState; now: number; act: Act; dispatchAction: DispatchAction }) {
   const p = playerTown(s);
   const job = p.researchQueue[0];
   const [branch, setBranch] = useState<ResearchBranch>('economy');
@@ -1118,7 +1268,7 @@ function ResearchPanel({ s, now, act }: { s: GameState; now: number; act: Act })
         <div className="card research-queue">
           <div className="row" style={{ marginTop: 2 }}>
             <span className="muted">Speed up ({s.speedups}m available):</span>
-            {[5, 15, 60].map((m) => <button key={m} className="btn small gold" disabled={s.speedups < m} onClick={() => act((st, t) => useSpeedup(st, 'research', m, t))}>⏩ {m}m</button>)}
+            {[5, 15, 60].map((m) => <button key={m} className="btn small gold" disabled={s.speedups < m} onClick={() => dispatchAction({ type: 'use_speedup', target: 'research', minutes: m }, (st, t) => useSpeedup(st, 'research', m, t))}>⏩ {m}m</button>)}
           </div>
         </div>
       )}
@@ -1152,7 +1302,7 @@ function ResearchPanel({ s, now, act }: { s: GameState; now: number; act: Act })
                 <div className="row between" style={{ marginTop: 4 }}>
                   <Cost s={s} cost={researchCost(r, to, p)} />
                   <span className="row"><span className="muted">⏱ {dur(time)}</span>
-                    <button className="btn small" disabled={!!job && !!p.researchNext} onClick={() => { if (!act((st, t) => startResearch(st, 'player', r, t), job ? 'Research queued as next up' : 'Research started')) playBuild(); }}>{job ? 'Queue next' : 'Research'}</button></span>
+                    <button className="btn small" disabled={!!job && !!p.researchNext} onClick={() => { if (!dispatchAction({ type: 'start_research', research: r }, (st, t) => startResearch(st, 'player', r, t), job ? 'Research queued as next up' : 'Research started')) playBuild(); }}>{job ? 'Queue next' : 'Research'}</button></span>
                 </div>
               )}
             </div>
@@ -1231,7 +1381,7 @@ type OpenTarget = (id: string, type: MapTargetType) => void;
 
 export interface RelocateMode { active: boolean; pick: { x: number; y: number } | null }
 
-function MapView({ s, now, openTarget, act, highlightId, focusReq, reloc, setReloc, relocFocus, requestRelocZone, placeMode, setPlaceMode }: { s: GameState; now: number; openTarget: OpenTarget; act: Act; highlightId?: string | null; focusReq?: { x: number; y: number; n: number } | null; reloc: RelocateMode; setReloc: (r: RelocateMode) => void; relocFocus: { zone: number; n: number } | null; requestRelocZone: (r: { zone: number; n: number }) => void; placeMode: PlaceMode; setPlaceMode: (p: PlaceMode) => void }) {
+function MapView({ s, now, openTarget, act, dispatchAction, highlightId, focusReq, reloc, setReloc, relocFocus, requestRelocZone, placeMode, setPlaceMode }: { s: GameState; now: number; openTarget: OpenTarget; act: Act; dispatchAction: DispatchAction; highlightId?: string | null; focusReq?: { x: number; y: number; n: number } | null; reloc: RelocateMode; setReloc: (r: RelocateMode) => void; relocFocus: { zone: number; n: number } | null; requestRelocZone: (r: { zone: number; n: number }) => void; placeMode: PlaceMode; setPlaceMode: (p: PlaceMode) => void }) {
   // The PixiJS renderer owns the camera (pan, inertia, wheel/pinch zoom); the React HUD drives it through this handle.
   const mapRef = useRef<PixiWorldMapHandle>(null);
   const myMarches = s.marches.filter((m) => m.owner === 'player');
@@ -1287,7 +1437,7 @@ function MapView({ s, now, openTarget, act, highlightId, focusReq, reloc, setRel
         {myMarches.map((m) => (
           <div className="queue-chip row" key={m.id}>
             <span>{m.kind} · {m.phase} · {m.phase === 'gathering' && m.gatherDoneAt ? dur(m.gatherDoneAt - now) : dur(m.arriveAt - now)}</span>
-            {m.phase !== 'returning' && <button className="btn small red" onPointerDown={(e) => e.stopPropagation()} onClick={() => act((st, t) => recallMarch(st, 'player', m.id, t))}>Recall</button>}
+            {m.phase !== 'returning' && <button className="btn small red" onPointerDown={(e) => e.stopPropagation()} onClick={() => dispatchAction({ type: 'recall_march', marchId: m.id }, (st, t) => recallMarch(st, 'player', m.id, t))}>Recall</button>}
           </div>
         ))}
       </div>
@@ -1322,7 +1472,7 @@ function MapView({ s, now, openTarget, act, highlightId, focusReq, reloc, setRel
 /** Carry numbers: whole numbers as-is, otherwise one decimal (Logistics can make carry fractional). */
 const carryNum = (v: number) => (Math.abs(v - Math.round(v)) < 1e-6 ? Math.round(v) : Math.round(v * 10) / 10).toLocaleString('en-US');
 
-function TargetPanel({ s, now, targetId, targetType, close, act, showGate, onRelocate, nav }: { s: GameState; now: number; targetId: string; targetType: 'node' | 'monster' | 'town'; close: () => void; act: Act; showGate: (gateId: string) => void; onRelocate?: () => void; nav?: ProfileNav }) {
+function TargetPanel({ s, now, targetId, targetType, close, act, dispatchAction, showGate, onRelocate, nav }: { s: GameState; now: number; targetId: string; targetType: 'node' | 'monster' | 'town'; close: () => void; act: Act; dispatchAction: DispatchAction; showGate: (gateId: string) => void; onRelocate?: () => void; nav?: ProfileNav }) {
   const p = playerTown(s);
   const [troops, setTroops] = useState<Troops>(() => ({ militia: p.troops.militia ?? 0 }));
   const unlocked = s.heroes.filter((h) => h.unlocked);
@@ -1338,7 +1488,7 @@ function TargetPanel({ s, now, targetId, targetType, close, act, showGate, onRel
   for (const u of UNIT_IDS) if ((troops[u] ?? 0) > 0) chosen[u] = troops[u];
   const travel = travelMs(s, 'player', dist, chosen, hero ? s.heroes.find((h) => h.id === hero) : undefined);
   const send = (kind: MarchKind) => {
-    const err = act((st, t) => startMarch(st, 'player', { kind, targetId, troops: chosen, heroId: hero } as MarchRequest, t), 'March departed');
+    const err = dispatchAction({ type: 'send_march', kind, targetId, troops: chosen, heroId: hero }, (st, t) => startMarch(st, 'player', { kind, targetId, troops: chosen, heroId: hero } as MarchRequest, t), 'March departed');
     if (!err && kind !== 'scout' && kind !== 'gather') playHorn();
     if (!err) close();
   };
@@ -1484,7 +1634,7 @@ function holderLabel(lm: Landmark): string {
   return lm.owner === null ? 'Neutral' : lm.owner === 'player' ? 'You' : 'Rival Lord';
 }
 
-function LandmarkPanel({ s, now, id, close, act, showGate, nav }: { s: GameState; now: number; id: string; close: () => void; act: Act; showGate: (gateId: string) => void; nav?: ProfileNav }) {
+function LandmarkPanel({ s, now, id, close, act, dispatchAction, showGate, nav }: { s: GameState; now: number; id: string; close: () => void; act: Act; dispatchAction: DispatchAction; showGate: (gateId: string) => void; nav?: ProfileNav }) {
   const p = playerTown(s);
   const lm = (s.landmarks ?? []).find((l) => l.id === id);
   const unlocked = s.heroes.filter((h) => h.unlocked);
@@ -1504,7 +1654,7 @@ function LandmarkPanel({ s, now, id, close, act, showGate, nav }: { s: GameState
   const hidden = own === 'rival' && !lm.scouted;
   const action: 'capture' | 'reinforce' = mine || allyHeld ? 'reinforce' : 'capture';
   const send = () => {
-    const err = act((st, t) => startMarch(st, 'player', { kind: action, targetId: lm.id, troops: chosen, heroId: hero }, t), action === 'capture' ? 'Capture march departed' : 'Reinforcements departed');
+    const err = dispatchAction({ type: 'send_march', kind: action, targetId: lm.id, troops: chosen, heroId: hero }, (st, t) => startMarch(st, 'player', { kind: action, targetId: lm.id, troops: chosen, heroId: hero }, t), action === 'capture' ? 'Capture march departed' : 'Reinforcements departed');
     if (!err) playHorn();
     if (!err) close();
   };
@@ -1592,7 +1742,7 @@ function LandmarkPanel({ s, now, id, close, act, showGate, nav }: { s: GameState
 }
 
 // ---------------- Heroes, quests, reports ----------------
-function HeroesScreen({ s, act }: { s: GameState; act: Act }) {
+function HeroesScreen({ s, act, dispatchAction }: { s: GameState; act: Act; dispatchAction: DispatchAction }) {
   return (
     <div className="list-screen">
       <h2>Heroes</h2>
@@ -1622,7 +1772,7 @@ function HeroesScreen({ s, act }: { s: GameState; act: Act }) {
               ) : (
                 <>
                   {d.unlockBossName && <div className="unlock-hint">🔒 Defeat {d.unlockBossName} (Lv {d.unlockBossLevel} Apex Boss) to unlock</div>}
-                  <button className="btn small" style={{ marginTop: 6 }} onClick={() => act((st) => unlockHero(st, h.id), 'Hero unlocked!')}>{d.unlockBossName ? 'Or unlock' : 'Unlock'} ({d.medalsToUnlock} medals)</button>
+                  <button className="btn small" style={{ marginTop: 6 }} onClick={() => dispatchAction({ type: 'unlock_hero', heroId: h.id }, (st) => unlockHero(st, h.id), 'Hero unlocked!')}>{d.unlockBossName ? 'Or unlock' : 'Unlock'} ({d.medalsToUnlock} medals)</button>
                 </>
               )}
             </div>
@@ -1641,7 +1791,7 @@ function rewardText(r: ChapterReward): string {
   return parts.join(' · ');
 }
 
-function QuestsScreen({ s, act }: { s: GameState; act: Act }) {
+function QuestsScreen({ s, dispatchAction }: { s: GameState; dispatchAction: DispatchAction }) {
   const chapters = chapterViews(s);
   const current = chapters.find((c) => c.unlocked && !c.complete) ?? chapters[chapters.length - 1];
   return (
@@ -1661,14 +1811,14 @@ function QuestsScreen({ s, act }: { s: GameState; act: Act }) {
                 <Progress from={0} to={o.goal} now={Math.min(o.progress, o.goal)} cls="green" />
                 <div className="row between" style={{ marginTop: 4 }}>
                   <span className="muted" style={{ fontSize: 12 }}>{rewardText(o.reward)}</span>
-                  {o.claimed ? <span className="muted">Claimed</span> : <button className="btn small" disabled={!o.done} onClick={() => { if (!act((st) => claimChapterObjective(st, o.id, (x, xp) => grantChapterXp(x, xp)), 'Reward claimed')) playCoin(); }}>Claim</button>}
+                  {o.claimed ? <span className="muted">Claimed</span> : <button className="btn small" disabled={!o.done} onClick={() => { if (!dispatchAction({ type: 'claim_chapter_objective', objectiveId: o.id }, (st) => claimChapterObjective(st, o.id, (x, xp) => grantChapterXp(x, xp)), 'Reward claimed')) playCoin(); }}>Claim</button>}
                 </div>
               </div>
             ))}
             {!locked && (
               <div className="row between chapter-chest" style={{ marginTop: 8 }}>
                 <span>🎁 <b>Chapter Completion Chest</b> <span className="muted" style={{ fontSize: 12 }}>{rewardText(ch.chest)}</span></span>
-                {ch.chestClaimed ? <span className="muted">Opened</span> : <button className="btn small gold" disabled={!ch.complete || ch.objectives.some((o) => !o.claimed)} title={ch.objectives.some((o) => !o.claimed) ? 'Claim every objective first' : undefined} onClick={() => { if (!act((st) => claimChapterChest(st, ch.n, (x, xp) => grantChapterXp(x, xp)), 'Chapter chest opened!')) playCoin(); }}>Open Chest</button>}
+                {ch.chestClaimed ? <span className="muted">Opened</span> : <button className="btn small gold" disabled={!ch.complete || ch.objectives.some((o) => !o.claimed)} title={ch.objectives.some((o) => !o.claimed) ? 'Claim every objective first' : undefined} onClick={() => { if (!dispatchAction({ type: 'claim_chapter_chest', chapter: ch.n }, (st) => claimChapterChest(st, ch.n, (x, xp) => grantChapterXp(x, xp)), 'Chapter chest opened!')) playCoin(); }}>Open Chest</button>}
               </div>
             )}
           </div>
@@ -1755,7 +1905,7 @@ function ReportsScreen({ s, now, unreadIds, act, jump }: { s: GameState; now: nu
   );
 }
 
-function SpeedupsModal({ s, now, close, act }: { s: GameState; now: number; close: () => void; act: Act }) {
+function SpeedupsModal({ s, now, close, dispatchAction }: { s: GameState; now: number; close: () => void; dispatchAction: DispatchAction }) {
   const p = playerTown(s);
   const rows: [SpeedupTarget, string, { startedAt: number; endsAt: number } | undefined][] = [
     ['build', 'Construction', p.buildQueue[0]], ['train', 'Training', p.trainQueue[0]], ['heal', 'Healing', p.healQueue[0]], ['research', 'Research', p.researchQueue[0]],
@@ -1768,7 +1918,7 @@ function SpeedupsModal({ s, now, close, act }: { s: GameState; now: number; clos
           <div className="row between"><b>{label}</b><span className="muted">{job ? dur(job.endsAt - now) + ' left' : 'Idle'}</span></div>
           {job && <Progress from={job.startedAt} to={job.endsAt} now={now} />}
           <div className="row" style={{ marginTop: 6 }}>
-            {[5, 15, 60].map((m) => <button key={m} className="btn small gold" disabled={!job || s.speedups < m} onClick={() => act((st, t) => useSpeedup(st, k, m, t))}>⏩ {m}m</button>)}
+            {[5, 15, 60].map((m) => <button key={m} className="btn small gold" disabled={!job || s.speedups < m} onClick={() => dispatchAction({ type: 'use_speedup', target: k, minutes: m }, (st, t) => useSpeedup(st, k, m, t))}>⏩ {m}m</button>)}
           </div>
         </div>
       ))}

@@ -1,0 +1,292 @@
+import {
+  ALLIANCE_MAX_MEMBERS,
+  allianceChatFor,
+  applyPlayerCommand,
+  createMultiplayerWorld,
+  joinMultiplayerWorld,
+  migrateMultiplayerWorld,
+  projectStateForPlayer,
+  tickMultiplayerWorld,
+  type MultiplayerWorld,
+} from '../src/game/sim/multiplayer';
+import { parseClientMessage, type PublicAllianceSummary, type ServerMessage } from './protocol';
+import { CommandRateLimiter } from './rateLimit';
+import type { TokenVerifier, WorldStore } from './store';
+
+export interface ClientSocket {
+  send(data: string): void;
+  close(code?: number, reason?: string): void;
+  readonly readyState: number;
+}
+
+const WS_OPEN = 1;
+
+interface ConnState {
+  socket: ClientSocket;
+  userId: string | null;
+  limiter: CommandRateLimiter;
+  connectedAt: number;
+  authTimer: ReturnType<typeof setTimeout> | null;
+  dirty: boolean;
+}
+
+export interface RealmServerOptions {
+  store: WorldStore;
+  verifier: TokenVerifier;
+  worldId?: string;
+  tickMs?: number;
+  snapshotMs?: number;
+  authTimeoutMs?: number;
+  rateLimitMax?: number;
+  rateLimitWindowMs?: number;
+  now?: () => number;
+  log?: (msg: string) => void;
+}
+
+export class MultiplayerRealmServer {
+  private opts: RealmServerOptions;
+  private world: MultiplayerWorld;
+  private conns = new Map<ClientSocket, ConnState>();
+  private tickTimer: ReturnType<typeof setInterval> | null = null;
+  private snapTimer: ReturnType<typeof setInterval> | null = null;
+  private saving: Promise<void> | null = null;
+  private startedAt: number;
+  private lastTickWall: number;
+  private worldDirty = false;
+
+  constructor(world: MultiplayerWorld, opts: RealmServerOptions) {
+    this.world = world;
+    this.opts = opts;
+    this.startedAt = this.now();
+    this.lastTickWall = this.now();
+  }
+
+  private now(): number {
+    return this.opts.now ? this.opts.now() : Date.now();
+  }
+
+  private log(msg: string): void {
+    if (this.opts.log) this.opts.log(msg);
+  }
+
+  static async boot(opts: RealmServerOptions): Promise<MultiplayerRealmServer> {
+    const existing = await opts.store.loadWorld();
+    const now = opts.now ? opts.now() : Date.now();
+    let world: MultiplayerWorld;
+    if (existing) {
+      world = existing;
+      const mig = migrateMultiplayerWorld(world, now);
+      if ((mig.addedNodes > 0 || mig.addedMonsters > 0) && opts.log) {
+        opts.log(`Config top-up on boot: +${mig.addedNodes} nodes, +${mig.addedMonsters} monsters`);
+      }
+      const gapSec = Math.max(0, (now - world.state.lastTick) / 1000);
+      // Cap offline catch-up to 24h on boot so a long outage doesn't stall startup.
+      if (gapSec > 1) tickMultiplayerWorld(world, Math.min(gapSec, 86_400));
+    } else {
+      world = createMultiplayerWorld(undefined, now);
+      await opts.store.saveWorld(world);
+    }
+    return new MultiplayerRealmServer(world, opts);
+  }
+
+  getWorld(): MultiplayerWorld {
+    return this.world;
+  }
+
+  onlineUserCount(): number {
+    const users = new Set<string>();
+    for (const c of this.conns.values()) if (c.userId) users.add(c.userId);
+    return users.size;
+  }
+
+  getHealth() {
+    const mem = typeof process !== 'undefined' && process.memoryUsage ? process.memoryUsage() : null;
+    return {
+      ok: true,
+      worldId: this.opts.worldId ?? 'main',
+      players: Object.keys(this.world.players).length,
+      online: this.onlineUserCount(),
+      uptimeSec: Math.floor((this.now() - this.startedAt) / 1000),
+      lastTick: this.world.state.lastTick,
+      rssMb: mem ? Math.round((mem.rss / (1024 * 1024)) * 10) / 10 : null,
+      heapUsedMb: mem ? Math.round((mem.heapUsed / (1024 * 1024)) * 10) / 10 : null,
+    };
+  }
+
+  startLoops(): void {
+    const tickMs = this.opts.tickMs ?? 1000;
+    const snapshotMs = this.opts.snapshotMs ?? 60_000;
+    this.lastTickWall = this.now();
+    this.tickTimer = setInterval(() => this.stepTick(), tickMs);
+    this.snapTimer = setInterval(() => { void this.saveSnapshot(); }, snapshotMs);
+  }
+
+  stopLoops(): void {
+    if (this.tickTimer) { clearInterval(this.tickTimer); this.tickTimer = null; }
+    if (this.snapTimer) { clearInterval(this.snapTimer); this.snapTimer = null; }
+    for (const c of this.conns.values()) {
+      if (c.authTimer) { clearTimeout(c.authTimer); c.authTimer = null; }
+    }
+  }
+
+  stepTick(): void {
+    const t = this.now();
+    const dtSec = Math.max(0, Math.min(30, (t - this.lastTickWall) / 1000));
+    this.lastTickWall = t;
+    if (dtSec > 0) {
+      tickMultiplayerWorld(this.world, dtSec);
+      this.worldDirty = true;
+    }
+    this.broadcastStates();
+  }
+
+  async saveSnapshot(force = false): Promise<void> {
+    if (!force && !this.worldDirty) return;
+    if (this.saving) {
+      await this.saving;
+      if (!force && !this.worldDirty) return;
+    }
+    this.worldDirty = false;
+    this.saving = this.opts.store.saveWorld(this.world).catch((err) => {
+      this.worldDirty = true;
+      this.log('Snapshot save failed: ' + (err instanceof Error ? err.message : String(err)));
+    }).finally(() => {
+      this.saving = null;
+    });
+    await this.saving;
+  }
+
+  handleConnect(socket: ClientSocket): void {
+    const timeoutMs = this.opts.authTimeoutMs ?? 10_000;
+    const state: ConnState = {
+      socket,
+      userId: null,
+      limiter: new CommandRateLimiter(
+        this.opts.rateLimitMax ?? 15,
+        this.opts.rateLimitWindowMs ?? 10_000,
+        () => this.now(),
+      ),
+      connectedAt: this.now(),
+      authTimer: timeoutMs > 0 ? setTimeout(() => {
+        if (!state.userId) {
+          this.send(socket, { type: 'error', code: 'AUTH_TIMEOUT', error: 'Authentication timed out.' });
+          socket.close(4001, 'Auth timeout');
+          this.conns.delete(socket);
+        }
+      }, timeoutMs) : null,
+      dirty: false,
+    };
+    this.conns.set(socket, state);
+  }
+
+  handleDisconnect(socket: ClientSocket): void {
+    const state = this.conns.get(socket);
+    if (state?.authTimer) clearTimeout(state.authTimer);
+    this.conns.delete(socket);
+  }
+
+  async handleRawMessage(socket: ClientSocket, rawText: string): Promise<void> {
+    const conn = this.conns.get(socket);
+    if (!conn) return;
+    const parsed = parseClientMessage(rawText);
+    if (!parsed.ok) {
+      this.send(socket, { type: 'error', code: 'BAD_MESSAGE', error: parsed.error });
+      return;
+    }
+    const msg = parsed.message;
+
+    if (msg.type === 'ping') {
+      this.send(socket, { type: 'pong', t: msg.t, serverTime: this.now() });
+      return;
+    }
+
+    if (msg.type === 'auth') {
+      const verified = await this.opts.verifier.verifyToken(msg.token);
+      if (!this.conns.has(socket)) return; // closed while verifying
+      if (!verified) {
+        this.send(socket, { type: 'error', code: 'AUTH_FAILED', error: 'Invalid or expired session token.' });
+        socket.close(4003, 'Unauthorized');
+        this.conns.delete(socket);
+        return;
+      }
+      if (conn.authTimer) { clearTimeout(conn.authTimer); conn.authTimer = null; }
+      conn.userId = verified.userId;
+      const fallbackName = verified.email ? verified.email.split('@')[0] : undefined;
+      const rec = joinMultiplayerWorld(this.world, {
+        userId: verified.userId,
+        lordName: msg.lordName || fallbackName,
+      });
+      this.worldDirty = true;
+      this.send(socket, {
+        type: 'welcome',
+        userId: verified.userId,
+        lordName: rec.lordName,
+        serverTime: this.now(),
+        onlineCount: this.onlineUserCount(),
+      });
+      this.pushStateTo(conn);
+      return;
+    }
+
+    if (msg.type === 'command') {
+      if (!conn.userId) {
+        this.send(socket, { type: 'ack', id: msg.id, ok: false, error: 'Authenticate first.' });
+        return;
+      }
+      if (!conn.limiter.allow()) {
+        this.send(socket, { type: 'ack', id: msg.id, ok: false, error: 'Too many commands — slow down.' });
+        return;
+      }
+      const res = applyPlayerCommand(this.world, conn.userId, msg.command);
+      this.send(socket, { type: 'ack', id: msg.id, ok: res.ok, error: res.ok ? undefined : res.error });
+      if (res.ok) {
+        this.worldDirty = true;
+        this.pushStateTo(conn);
+        for (const other of this.conns.values()) {
+          if (other !== conn && other.userId) other.dirty = true;
+        }
+      }
+    }
+  }
+
+  private publicAlliances(): PublicAllianceSummary[] {
+    return this.world.alliances.map((a) => ({
+      id: a.id,
+      name: a.name,
+      tag: a.tag,
+      leaderId: a.leaderId,
+      memberCount: a.members.length,
+      maxMembers: ALLIANCE_MAX_MEMBERS,
+    }));
+  }
+
+  private pushStateTo(conn: ConnState): void {
+    if (!conn.userId || conn.socket.readyState !== WS_OPEN) return;
+    const projected = projectStateForPlayer(this.world, conn.userId);
+    const chat = allianceChatFor(this.world, conn.userId);
+    conn.dirty = false;
+    this.send(conn.socket, {
+      type: 'state',
+      state: projected,
+      allianceChat: chat,
+      alliances: this.publicAlliances(),
+      onlineCount: this.onlineUserCount(),
+      serverTime: this.now(),
+    });
+  }
+
+  private broadcastStates(): void {
+    for (const conn of this.conns.values()) {
+      if (conn.userId) this.pushStateTo(conn);
+    }
+  }
+
+  private send(socket: ClientSocket, msg: ServerMessage): void {
+    if (socket.readyState !== WS_OPEN) return;
+    try {
+      socket.send(JSON.stringify(msg));
+    } catch {
+      /* ignore write-after-close */
+    }
+  }
+}

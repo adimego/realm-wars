@@ -13,8 +13,16 @@ import type { GameState, Town, Hero, Quest, Report, HuntProgress, CityFeatures, 
 import type { AllianceState } from './allianceTypes';
 import {
   newGame, tick, upgradeBuilding, trainTroops, startResearch, startMarch, claimQuest,
-  healWounded, recallMarch, type MarchRequest,
+  healWounded, recallMarch, useSpeedup, unlockHero, grantChapterXp,
+  sanitizeMapPlacement, migrateMonsterRoster, migrateResearchTree, migrateHuntProgress,
+  ensureProgressiveApexBosses, migrateMonsterRoam, migrateHeroesGear, migrateLandmarks,
+  migrateAlliances, migrateKingdom, migrateRoyal, migrateOverhaul, migrateCastleSieges,
+  type MarchRequest, type SpeedupTarget,
 } from './engine';
+import { migrateCityBuildings } from './city';
+import { migrateReportsSeen } from './reports';
+import { migrateTutorial } from './tutorial';
+import { claimChapterObjective, claimChapterChest, type ChapterState } from './chapters';
 import { createAlliance, leaveAlliance, allianceOf } from './alliances';
 import {   zoneAt, zoneBounds, OUTER_ZONE_IDS, tooCloseToGate, gatesOf, towersOf,
   footprintNearBlocked, CASTLE_TERRAIN_MARGIN,
@@ -268,6 +276,29 @@ function findSpawnSpot(w: MultiplayerWorld): { x: number; y: number } | null {
   return null;
 }
 
+function freshChapters(): ChapterState {
+  return { version: 1, claimed: [], chests: [], counters: { scouts: 0, rallies: 0, relocations: 0, palaceFights: 0, stageMoves: 0 } };
+}
+
+export function removeMultiplayerPlayer(world: MultiplayerWorld, userId: string): boolean {
+  const rec = world.players[userId];
+  if (!rec) return false;
+  unbind(world);
+  const s = world.state;
+  s.towns = s.towns.filter((t) => t.id !== rec.townId && t.owner !== rec.ownerKey);
+  s.marches = s.marches.filter((m) => m.owner !== rec.ownerKey);
+  if (rec.allianceId) {
+    const al = world.alliances.find((x) => x.id === rec.allianceId);
+    if (al) {
+      al.members = al.members.filter((m) => m !== userId);
+      if (!al.members.length) world.alliances = world.alliances.filter((x) => x !== al);
+      else if (al.leaderId === userId) al.leaderId = al.members[0];
+    }
+  }
+  delete world.players[userId];
+  return true;
+}
+
 export function joinMultiplayerWorld(world: MultiplayerWorld, opts: { userId: string; lordName?: string }): HumanPlayerRecord {
   const userId = String(opts?.userId ?? '').trim();
   if (!userId) throw new Error('A userId is required to join the realm.');
@@ -293,6 +324,8 @@ export function joinMultiplayerWorld(world: MultiplayerWorld, opts: { userId: st
   priv.scouted = [];
   priv.energyUpdatedAt = s.lastTick;
   priv.stats = { hunts: 0, gathers: 0, upgrades: 0, trained: 0, researched: 0 };
+  priv.quests = (priv.quests ?? []).map((q) => ({ ...q, progress: 0, claimed: false }));
+  priv.chapters = freshChapters();
   if (priv.alliance) {
     priv.alliance = {
       ...priv.alliance, founded: false, members: [], embassyGarrison: [], playerAid: [], rallies: [], alerts: [], call: null,
@@ -361,6 +394,11 @@ export function tickMultiplayerWorld(world: MultiplayerWorld, dtSeconds: number)
     return;
   }
   const start = s.lastTick;
+  const prevFeedIds = new Map<string, Set<string>>();
+  for (const id of ids) {
+    const feed = world.players[id].alliance?.diplomacyFeed ?? [];
+    prevFeedIds.set(id, new Set(feed.map((e) => e.id)));
+  }
   const before = new Map<string, Snap>();
   for (const id of ids) {
     const rec = world.players[id];
@@ -388,6 +426,7 @@ export function tickMultiplayerWorld(world: MultiplayerWorld, dtSeconds: number)
   }
   if (s.lastTick < target) runTo(target, ids[0]);
   unbind(world);
+  routeDiplomacyFeeds(world, ids, prevFeedIds);
   const elapsed = s.lastTick - start;
 
   for (const id of ids) {
@@ -429,6 +468,47 @@ export function tickMultiplayerWorld(world: MultiplayerWorld, dtSeconds: number)
   }
 }
 
+const MP_DIPLOMACY_FEED_CAP = 30;
+
+function isRealmWideDiplomacyEntry(entry: { kind: string; text: string }): boolean {
+  if (entry.kind === 'coalition' || entry.kind === 'counter') return true;
+  return !/\b(you|your)\b/i.test(entry.text);
+}
+
+export function routeDiplomacyFeeds(world: MultiplayerWorld, ids: string[], prevFeedIds: Map<string, Set<string>>): void {
+  if (ids.length <= 1) return;
+  for (const srcId of ids) {
+    const src = world.players[srcId];
+    const srcFeed = src.alliance?.diplomacyFeed;
+    if (!srcFeed?.length) continue;
+    const prev = prevFeedIds.get(srcId) ?? new Set<string>();
+    const fresh = srcFeed.filter((e) => !prev.has(e.id));
+    if (!fresh.length) continue;
+    const srcAl = src.allianceId ? world.alliances.find((a) => a.id === src.allianceId) : undefined;
+    const srcLabel = srcAl ? '[' + srcAl.tag + '] ' + srcAl.name : src.lordName;
+    for (const entry of fresh) {
+      const realmWide = isRealmWideDiplomacyEntry(entry);
+      for (const dstId of ids) {
+        if (dstId === srcId) continue;
+        const dst = world.players[dstId];
+        const sameAlliance = !!src.allianceId && dst.allianceId === src.allianceId;
+        if (!realmWide && !sameAlliance) continue;
+        if (!dst.alliance) continue;
+        if (!Array.isArray(dst.alliance.diplomacyFeed)) dst.alliance.diplomacyFeed = [];
+        if (dst.alliance.diplomacyFeed.some((e) => e.id === entry.id)) continue;
+        const text = sameAlliance
+          ? entry.text
+          : entry.text.replace(/\byour alliance\b/gi, srcLabel);
+        dst.alliance.diplomacyFeed.unshift({ ...entry, text });
+        dst.alliance.diplomacyFeed.sort((a, b) => b.at - a.at);
+        if (dst.alliance.diplomacyFeed.length > MP_DIPLOMACY_FEED_CAP) {
+          dst.alliance.diplomacyFeed.length = MP_DIPLOMACY_FEED_CAP;
+        }
+      }
+    }
+  }
+}
+
 // ---------- commands ----------
 export type PlayerCommand =
   | { type: 'upgrade_building'; building: BuildingId }
@@ -442,7 +522,11 @@ export type PlayerCommand =
   | { type: 'leave_alliance' }
   | { type: 'send_alliance_chat'; text: string }
   | { type: 'rename_lord'; name: string }
-  | { type: 'claim_quest'; questId: string };
+  | { type: 'claim_quest'; questId: string }
+  | { type: 'claim_chapter_objective'; objectiveId: string }
+  | { type: 'claim_chapter_chest'; chapter: number }
+  | { type: 'use_speedup'; target: SpeedupTarget; minutes: number }
+  | { type: 'unlock_hero'; heroId: HeroId };
 
 export type CommandResult = { ok: true } | { ok: false; error: string };
 
@@ -495,6 +579,18 @@ export function applyPlayerCommand(world: MultiplayerWorld, userId: string, comm
       case 'claim_quest':
         if (typeof command.questId !== 'string') return fail('Quest not found.');
         return withPlayer(world, userId, (s) => fromErr(claimQuest(s, command.questId)));
+      case 'claim_chapter_objective':
+        if (typeof command.objectiveId !== 'string') return fail('Objective not found.');
+        return withPlayer(world, userId, (s) => fromErr(claimChapterObjective(s, command.objectiveId, (st, xp) => grantChapterXp(st, xp))));
+      case 'claim_chapter_chest':
+        if (!Number.isInteger(command.chapter)) return fail('Chapter not found.');
+        return withPlayer(world, userId, (s) => fromErr(claimChapterChest(s, command.chapter, (st, xp) => grantChapterXp(st, xp))));
+      case 'use_speedup':
+        if (typeof command.target !== 'string' || !Number.isFinite(command.minutes) || command.minutes <= 0) return fail('Invalid speedup.');
+        return withPlayer(world, userId, (s) => fromErr(useSpeedup(s, command.target, command.minutes, now)));
+      case 'unlock_hero':
+        if (typeof command.heroId !== 'string') return fail('Choose a hero.');
+        return withPlayer(world, userId, (s) => fromErr(unlockHero(s, command.heroId)));
       case 'rename_lord': {
         const name = cleanLordName(command.name, '');
         if (!name) return fail('Enter a lord name.');
@@ -622,6 +718,154 @@ export function serializeMultiplayerWorld(world: MultiplayerWorld): string {
   });
 }
 
+/**
+ * Safely migrate a restored multiplayer snapshot through the same schema migrations solo saves use,
+ * and top up per-zone gathering nodes and monsters if current game config targets increased.
+ */
+export function migrateMultiplayerWorld(world: MultiplayerWorld, now = Date.now()): { addedNodes: number; addedMonsters: number } {
+  unbind(world);
+  // 1. Run solo-compatible migrations on the shared world state (bound to neutral host).
+  bind(world, null);
+  try {
+    const s = world.state;
+    migrateReportsSeen(s);
+    migrateCastleSieges(s);
+    migrateOverhaul(s);
+    migrateMonsterRoster(s);
+    migrateHuntProgress(s);
+    ensureProgressiveApexBosses(s, now, false);
+    migrateTutorial(s);
+    migrateCityBuildings(s);
+    migrateResearchTree(s);
+    migrateMonsterRoam(s, now);
+    migrateHeroesGear(s);
+    migrateLandmarks(s);
+    migrateAlliances(s);
+    migrateKingdom(s, now);
+    migrateRoyal(s, now);
+    sanitizeMapPlacement(s);
+    migrateHeroesGear(s);
+  } finally {
+    unbind(world);
+  }
+
+  // 2. Ensure every human player's private data has current schema fields.
+  for (const userId of Object.keys(world.players)) {
+    const rec = world.players[userId];
+    if (!rec.chapters || rec.chapters.version !== 1) rec.chapters = freshChapters();
+    if (!rec.stats) rec.stats = { hunts: 0, gathers: 0, upgrades: 0, trained: 0, researched: 0 };
+    if (!Array.isArray(rec.scouted)) rec.scouted = [];
+    if (!Array.isArray(rec.reports)) rec.reports = [];
+    if (!Array.isArray(rec.reportsSeenIds)) rec.reportsSeenIds = rec.reports.map((r) => r.id);
+    withPlayer(world, userId, (st) => {
+      migrateCityBuildings(st);
+      migrateResearchTree(st);
+      migrateHeroesGear(st);
+      migrateReportsSeen(st);
+    });
+  }
+
+  // 3. Reconcile per-zone node & monster counts against current game config.
+  const ref = newGame(now, world.seed);
+  const s = world.state;
+  const occ = occupants(s);
+  const isClear = (x: number, y: number, _kind: 'node' | 'monster', zone: number): boolean => {
+    if (zoneAt(x, y) !== zone) return false;
+    if (relocationTerrainReason(x, y)) return false;
+    if (tooCloseToGate(x, y, 'other', 140)) return false;
+    if (footprintNearBlocked(x, y, 'other', 12)) return false;
+    for (const o of occ) {
+      const need = o.castle ? MAP_SPACING.castleOther : 75;
+      if (Math.hypot(o.x - x, o.y - y) < need) return false;
+    }
+    return true;
+  };
+  const findZoneSpot = (zone: number, kind: 'node' | 'monster', prefX: number, prefY: number): { x: number; y: number } | null => {
+    if (isClear(prefX, prefY, kind, zone)) return { x: prefX, y: prefY };
+    const b = zoneBounds(zone);
+    for (let ring = 45; ring <= 420; ring += 45) {
+      for (let a = 0; a < 12; a++) {
+        const ang = (a / 12) * Math.PI * 2;
+        const x = Math.round(Math.max(b.x0 + 80, Math.min(b.x1 - 80, prefX + Math.cos(ang) * ring)));
+        const y = Math.round(Math.max(b.y0 + 80, Math.min(b.y1 - 80, prefY + Math.sin(ang) * ring)));
+        if (isClear(x, y, kind, zone)) return { x, y };
+      }
+    }
+    for (let y = b.y0 + 90; y <= b.y1 - 90; y += 60) {
+      for (let x = b.x0 + 90; x <= b.x1 - 90; x += 60) {
+        if (isClear(x, y, kind, zone)) return { x, y };
+      }
+    }
+    return null;
+  };
+
+  let addedNodes = 0;
+  let addedMonsters = 0;
+
+  // Group current and reference nodes/monsters by zone
+  const curNodesByZone = new Map<number, number>();
+  for (const n of s.nodes) { const z = zoneAt(n.x, n.y); curNodesByZone.set(z, (curNodesByZone.get(z) ?? 0) + 1); }
+  const refNodesByZone = new Map<number, typeof ref.nodes>();
+  for (const n of ref.nodes) {
+    const z = zoneAt(n.x, n.y);
+    const list = refNodesByZone.get(z) ?? [];
+    list.push(n);
+    refNodesByZone.set(z, list);
+  }
+  for (const [z, refList] of refNodesByZone) {
+    const cur = curNodesByZone.get(z) ?? 0;
+    const deficit = refList.length - cur;
+    if (deficit <= 0) continue;
+    for (let i = 0; i < deficit; i++) {
+      const tmpl = refList[(cur + i) % refList.length];
+      const spot = findZoneSpot(z, 'node', tmpl.x, tmpl.y);
+      if (!spot) continue;
+      s.nodes.push({
+        ...tmpl,
+        id: 'n' + (s.nextId++).toString(36),
+        x: spot.x,
+        y: spot.y,
+        gathererMarchId: null,
+        respawnAt: null,
+      });
+      occ.push({ x: spot.x, y: spot.y, castle: false });
+      addedNodes++;
+    }
+  }
+
+  const curMonByZone = new Map<number, number>();
+  for (const m of s.monsters) { const z = zoneAt(m.x, m.y); curMonByZone.set(z, (curMonByZone.get(z) ?? 0) + 1); }
+  const refMonByZone = new Map<number, typeof ref.monsters>();
+  for (const m of ref.monsters) {
+    const z = zoneAt(m.x, m.y);
+    const list = refMonByZone.get(z) ?? [];
+    list.push(m);
+    refMonByZone.set(z, list);
+  }
+  for (const [z, refList] of refMonByZone) {
+    const cur = curMonByZone.get(z) ?? 0;
+    const deficit = refList.length - cur;
+    if (deficit <= 0) continue;
+    for (let i = 0; i < deficit; i++) {
+      const tmpl = refList[(cur + i) % refList.length];
+      const spot = findZoneSpot(z, 'monster', tmpl.x, tmpl.y);
+      if (!spot) continue;
+      s.monsters.push({
+        ...tmpl,
+        id: 'm' + (s.nextId++).toString(36),
+        x: spot.x,
+        y: spot.y,
+        alive: true,
+        respawnAt: null,
+      });
+      occ.push({ x: spot.x, y: spot.y, castle: false });
+      addedMonsters++;
+    }
+  }
+
+  return { addedNodes, addedMonsters };
+}
+
 export function deserializeMultiplayerWorld(json: string): MultiplayerWorld {
   const raw = JSON.parse(json) as MultiplayerWorld;
   if (!raw || raw.version !== 1 || !raw.state || !Array.isArray(raw.state.towns) || !raw.players || typeof raw.players !== 'object') throw new Error('Invalid multiplayer world.');
@@ -629,6 +873,9 @@ export function deserializeMultiplayerWorld(json: string): MultiplayerWorld {
     version: 1, seed: raw.seed, createdAt: raw.createdAt, state: raw.state, players: raw.players,
     alliances: raw.alliances ?? [], nextSeq: raw.nextSeq ?? 1, host: raw.host, hostTown: raw.hostTown ?? null, bound: null,
   };
+  for (const rec of Object.values(w.players)) {
+    if (!rec.chapters || rec.chapters.version !== 1) rec.chapters = freshChapters();
+  }
   unbind(w);
   return w;
 }
