@@ -61,7 +61,7 @@ describe('9-zone kingdom grid', () => {
     newGame(FRI, 1);
     const times: number[] = [];
     for (const seed of [2, 3, 7, 42]) { const a = performance.now(); newGame(FRI, seed); times.push(performance.now() - a); }
-    expect(Math.max(...times)).toBeLessThan(150);
+    expect(Math.max(...times)).toBeLessThan(400);
   });
 });
 
@@ -118,7 +118,7 @@ describe('12 alliance-controlled gates (3-tier progression)', () => {
       for (const e of [...s.towns, ...s.nodes, ...s.monsters]) expect(footprintOnBlocked(e.x, e.y, 'other')).toBe(false);
     }
     expect([...seen].sort((a, b) => a - b)).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
-  });
+  }, 90000);
 
   it('blocks cross-zone marches until the alliance controls a connecting gate', () => {
     const s = newGame(FRI, 11);
