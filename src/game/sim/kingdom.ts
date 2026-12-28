@@ -1,7 +1,7 @@
 // 9-zone kingdom: zones, alliance-controlled mountain-pass gates, the Grand Palace,
 // Palace Watch-Towers and the weekly Sunday 3-phase Grand Palace Siege Day.
 // Pure TypeScript, no React. Must not import engine.ts (engine imports this module).
-import { MAP_W, MAP_H, footprintOnBlocked, type BarrierType, minSpacing, spacingBetween, MAP_SPACING, MAP_EDGE_MARGIN, GRAND_PALACE_CENTER, MAP_FOOTPRINT, MAP_GROUND_FOOTPRINT, NODE_KINDS, NODE_BASE_AMOUNT, MONSTERS, MONSTER_POWER, type MapPlaceKind } from '../config/world';
+import { MAP_W, MAP_H, footprintOnBlocked, type BarrierType, minSpacing, MAP_SPACING, MAP_EDGE_MARGIN, GRAND_PALACE_CENTER, MAP_FOOTPRINT, MAP_GROUND_FOOTPRINT, NODE_KINDS, NODE_BASE_AMOUNT, MONSTERS, MONSTER_POWER, type MapPlaceKind } from '../config/world';
 import { OUTER_CASTLE_LAYOUTS } from '../config/castleLayouts';
 import { maskZoneAt, maskBytes, maskBlockedAt, MASK_W, MASK_H, MASK_CELL } from '../config/zoneMask';
 import { computeMarchPath, pathLength, pointAlongPath, type PathGate } from './pathing';
@@ -652,15 +652,28 @@ function spacedFrom(x: number, y: number, kind: MapPlaceKind, others: Occ[], sca
   // Castles, landmarks and towers keep the original relaxation behaviour.
   if (!res) {
     if (scale <= 0) return true;
-    for (const o of others) if (Math.hypot(o.x - x, o.y - y) < minSpacing(kind, o.kind) * scale) return false;
+    for (let i = 0; i < others.length; i++) {
+      const o = others[i];
+      const dx = o.x - x, dy = o.y - y;
+      if (dx >= 420 || dx <= -420 || dy >= 420 || dy <= -420) continue;
+      const need = minSpacing(kind, o.kind) * scale;
+      if (dx * dx + dy * dy < need * need) return false;
+    }
     return true;
   }
   // For nodes/monsters, relaxation only ever loosens node/monster <-> node/monster spacing; castle, landmark, gate and tower clearances stay fixed.
-  for (const o of others) {
-    const pair = !!o.res;
-    if (scale <= 0 && pair) continue;
-    const need = spacingBetween(kind, o.kind, res, !!o.res) * (pair ? Math.max(scale, 0) : 1);
-    if (Math.hypot(o.x - x, o.y - y) < need) return false;
+  const pairNeed = MAP_SPACING.resourceResource * Math.max(scale, 0);
+  const pairSq = pairNeed * pairNeed;
+  for (let i = 0; i < others.length; i++) {
+    const o = others[i];
+    const dx = o.x - x, dy = o.y - y;
+    if (dx >= 420 || dx <= -420 || dy >= 420 || dy <= -420) continue;
+    if (o.res && kind !== 'castle' && o.kind !== 'castle') {
+      if (scale > 0 && dx * dx + dy * dy < pairSq) return false;
+      continue;
+    }
+    const need = minSpacing(kind, o.kind);
+    if (dx * dx + dy * dy < need * need) return false;
   }
   return true;
 }
@@ -1317,10 +1330,16 @@ function clearFootholdGround(s: GameState): void {
   for (const q of occ) add(q);
   const clear = (x: number, y: number, skip: Occ | undefined) => {
     const cx = Math.floor(x / CELL), cy = Math.floor(y / CELL);
-    for (let i = cx - 2; i <= cx + 2; i++) for (let j = cy - 2; j <= cy + 2; j++) {
-      for (const q of grid.get(key(i, j)) ?? []) {
+    // Every clearance here is at most 300 px, so the 3x3 neighbouring 320 px cells contain all relevant entities.
+    for (let i = cx - 1; i <= cx + 1; i++) for (let j = cy - 1; j <= cy + 1; j++) {
+      const l = grid.get(key(i, j));
+      if (!l) continue;
+      for (let n = 0; n < l.length; n++) {
+        const q = l[n];
         if (q === skip) continue;
-        if (Math.hypot(q.x - x, q.y - y) < spacingBetween('other', q.kind, true, !!q.res)) return false;
+        const dx = q.x - x, dy = q.y - y;
+        const need = q.kind === 'castle' ? MAP_SPACING.castleOther : q.res ? MAP_SPACING.resourceResource : MAP_SPACING.otherOther;
+        if (dx * dx + dy * dy < need * need) return false;
       }
     }
     return true;

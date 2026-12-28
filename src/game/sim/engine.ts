@@ -294,8 +294,7 @@ function fitsAgainst(x: number, y: number, kind: MapPlaceKind, others: Placed[])
   const edge = MAP_EDGE_MARGIN[kind];
   if (x < edge || y < edge || x > MAP_W - edge || y > MAP_H - edge) return false;
   if (!terrainClear(x, y, kind)) return false;
-  for (const o of others) if (dist(o.x, o.y, x, y) < spacingBetween(kind, o.kind, kind === 'other' && !legacyZoneOnly, !!o.res && !legacyZoneOnly)) return false;
-  return true;
+  return spacingOk(x, y, kind, others);
 }
 
 function canPlaceAt(s: GameState, x: number, y: number, kind: MapPlaceKind, skip?: object): boolean {
@@ -332,7 +331,14 @@ function terrainCandidates(kind: MapPlaceKind): { x: number; y: number }[] {
 }
 
 function spacingOk(x: number, y: number, kind: MapPlaceKind, others: Placed[]): boolean {
-  for (const o of others) if (dist(o.x, o.y, x, y) < spacingBetween(kind, o.kind, kind === 'other' && !legacyZoneOnly, !!o.res && !legacyZoneOnly)) return false;
+  const res = kind === 'other' && !legacyZoneOnly;
+  for (let i = 0; i < others.length; i++) {
+    const o = others[i];
+    const dx = o.x - x, dy = o.y - y;
+    if (dx >= 420 || dx <= -420 || dy >= 420 || dy <= -420) continue;
+    const need = spacingBetween(kind, o.kind, res, !!o.res && !legacyZoneOnly);
+    if (dx * dx + dy * dy < need * need) return false;
+  }
   return true;
 }
 
