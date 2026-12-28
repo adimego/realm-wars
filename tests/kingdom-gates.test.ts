@@ -51,9 +51,8 @@ describe('9-zone kingdom grid', () => {
       expect(new Set(outer.map((l) => l.key)).size).toBe(8);
       expect(towersOf(s)).toHaveLength(4);
       for (const t of towersOf(s)) expect(zoneAt(t.x, t.y)).toBe(PROMISED_LAND);
-      // rival AI alliances compete across the outer zones
-      expect(s.kingdom!.aiAlliances.length).toBeGreaterThanOrEqual(2);
-      expect(s.kingdom!.aiAlliances.length).toBeLessThanOrEqual(4);
+      // no rival AI alliances at the start: lords found them organically later
+      expect(s.kingdom!.aiAlliances.length).toBe(0);
     }
   });
 

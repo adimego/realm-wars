@@ -188,6 +188,7 @@ function MembersTab({ s, now, act, focusMap, reinforce, nav }: AllianceScreenPro
 
       <h3 className="ally-h">🕊️ Nearby Lords · Recruit</h3>
       <p className="muted" style={{ fontSize: 12, margin: '2px 0 6px' }}>Send gifts to build trust. Friendly lords accept alliance invitations.</p>
+      {(s.kingdom?.aiAlliances.length ?? 0) === 0 && <p className="muted" style={{ fontSize: 12, margin: '2px 0 6px' }}>No rival alliances have formed yet. Lords begin founding alliances once they reach Castle Lv 5 and build an Embassy.</p>}
       {others.slice(0, lordLimit).map((r) => (
         <div className={'card ally-card ' + r.standing.toLowerCase()} key={r.botId}>
           <div className="row between">

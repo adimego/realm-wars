@@ -59,11 +59,13 @@ describe('fresh start: everyone begins at Castle Lv 1 in the outer zones, clear 
     }
   });
 
-  it('forms the 4 rival alliances from outer-zone bots only, with fortresses in the outer zones', () => {
+  it('starts with no rival alliances and no rival territory structures', () => {
     for (const seed of [1, 7, 22, 42, 50]) {
       const s = newGame(T0, seed);
       tick(s, T0 + MIN);
-      expect(s.kingdom!.aiAlliances.length).toBe(4);
+      expect(s.kingdom!.aiAlliances.length).toBe(0);
+      expect((s.territory?.alliances ?? []).flatMap((a) => a.structures)).toHaveLength(0);
+      for (const b of s.bots) expect(s.towns.find((t) => t.owner === b.id)!.buildings.castle).toBe(1);
       for (const ai of s.kingdom!.aiAlliances) {
         expect(ai.members.length).toBeGreaterThan(0);
         for (const id of ai.members) {

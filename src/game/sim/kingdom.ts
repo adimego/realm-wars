@@ -167,7 +167,20 @@ export interface WatchTower {
   scouted?: boolean;
 }
 
-export interface AiAlliance { id: string; name: string; tag: string; members: string[] }
+export interface AiAlliance {
+  id: string; name: string; tag: string; members: string[];
+  /** Founded organically during play (builds its own Fortress). Absent on legacy pre-built alliances. */
+  organic?: boolean;
+  foundedAt?: number;
+  /** Zone the alliance was founded in. */
+  homeZone?: number;
+  founder?: string;
+  /** Earliest time this alliance considers recruiting again. */
+  nextRecruitAt?: number;
+}
+
+/** Kingdom-wide pacing for organic AI alliance founding. */
+export interface AiPolitics { nextFoundAt: number }
 
 export type PalacePhase = 'locked' | 'vanguard' | 'siege' | 'final';
 
@@ -206,6 +219,8 @@ export interface KingdomState {
   gates: Gate[];
   towers: WatchTower[];
   aiAlliances: AiAlliance[];
+  /** Organic AI alliance pacing (absent in older saves). */
+  aiPolitics?: AiPolitics;
   event: PalaceEventState;
 }
 
@@ -920,16 +935,8 @@ function freshGate(id: string, name: string, kind: GateKind, a: number, b: numbe
 }
 
 const BOT_NAME_POOL = ['Wolfcrest', 'Ashenmoor', 'Greywatch', 'Ravenholt', 'Stormgard', 'Duskvale', 'Brightwater', 'Coldharbor', 'Mistral', 'Ironwood', 'Falconridge', 'Shadowmere', 'Goldleaf', 'Whitecliff', 'Dragonmoor', 'Thistledown', 'Rimehollow', 'Sableford', 'Copperhill', 'Moonbrook', 'Elderwyn', 'Starfall'];
-const AI_ALLIANCE_DEFS = [
-  { id: 'ai_frost', name: 'Frost Legion', tag: 'FRL' },
-  { id: 'ai_sun', name: 'Sunsworn Pact', tag: 'SUN' },
-  { id: 'ai_ember', name: 'Ember Covenant', tag: 'EMB' },
-  { id: 'ai_emerald', name: 'Emerald Wardens', tag: 'EMW' },
-];
 const PERSONALITIES = ['steward', 'raider', 'castellan', 'claimant'] as const;
 /** Bots per outer zone at a fresh start (the player's zone gets one extra to keep the total at 33). */
-/** Rival AI alliances hold at most 5 lords. */
-const AI_ALLIANCE_MAX_MEMBERS = 5;
 const OUTER_BOTS_MIN = 15;
 /** Fresh-start bots keep this far from the foothold probe points just inside each gate. */
 const OUTER_BOTS_MAX = 20;
@@ -1198,21 +1205,9 @@ export function ensureKingdom(s: GameState, now: number, opts: { newGame?: boole
     }
   }
 
-  // 4 rival AI alliances, one per neighbouring pair of outer zones, each capped at 5 lords.
-  // The independent lords sharing the player's starting zone stay unaffiliated, so they can be recruited early.
-  k.aiAlliances = AI_ALLIANCE_DEFS.map((d) => ({ ...d, members: [] as string[] }));
-  const groups: number[][] = [[0, 1], [2, 3], [4, 5], [6, 7]];
-  groups.forEach((zs, gi) => {
-    const pool: string[] = [];
-    for (const t of s.towns) {
-      if (t.owner === 'player' || !s.bots.some((b) => b.id === t.owner)) continue;
-      const z = zoneAt(t.x, t.y);
-      if (z === homeZone || !zs.includes(z)) continue;
-      pool.push(t.owner);
-    }
-    for (let i = pool.length - 1; i > 0; i--) { const j = Math.floor(rng() * (i + 1)); [pool[i], pool[j]] = [pool[j], pool[i]]; }
-    k.aiAlliances[gi].members = pool.slice(0, AI_ALLIANCE_MAX_MEMBERS);
-  });
+  // Fresh games start with no rival alliances: every bot begins solo, and AI lords found and grow alliances
+  // organically once they reach Castle Lv 5 and build an Embassy (see aiAlliances.ts). Older saves keep theirs.
+  k.aiAlliances = [];
 
   for (const m of s.marches ?? []) {
     if (m.targetType !== 'landmark' || m.phase === 'returning') continue;

@@ -797,6 +797,11 @@ function spotOpen(s: GameState, x: number, y: number, zone: number): boolean {
   return true;
 }
 
+/** Open structure ground inside a zone (terrain, castles and other structures respected). */
+export function spotOpenForFortress(s: GameState, x: number, y: number, zone: number): boolean {
+  return spotOpen(s, x, y, zone);
+}
+
 /** Open land ~250 px on the far side of a gate (the side away from the alliance's connected territory / Fortress). */
 export function footholdSpot(s: GameState, key: string, g: Gate): Point | null {
   const conn = connectedStructures(s, key);
@@ -1134,6 +1139,11 @@ export function bootstrapTerritory(s: GameState, now: number): number {
   territoryState(s);
   let n = 0;
   for (const key of territoryAllianceKeys(s)) {
+    // Organically founded rival alliances raise their own Fortress over time (never pre-built).
+    if (key !== 'player' && s.kingdom.aiAlliances.find((ai) => ai.id === key)?.organic) {
+      if (!allianceTerritory(s, key)) ensureAllianceTerritory(s, key, now);
+      continue;
+    }
     const a = allianceTerritory(s, key);
     if (a && a.structures.some((x) => x.kind === 'fortress')) continue;
     // A player alliance that simply has not placed its free Fortress yet is left alone once it has a record.

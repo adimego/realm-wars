@@ -6,6 +6,7 @@ import {
   playerProfile, allianceProfile, profileLordPower, profileRefForKey, allianceRefOf,
 } from '../src/game/sim/profiles';
 import type { GameState } from '../src/game/sim/types';
+import { seedLegacyRivalAlliances } from './legacyAlliances';
 
 const T0 = new Date(2026, 5, 1, 12, 0, 0).getTime();
 
@@ -14,6 +15,7 @@ function setup() {
   s.tutorial.active = false;
   playerTown(s).buildings.embassy = 4;
   allianceOf(s);
+  seedLegacyRivalAlliances(s);
   return s;
 }
 

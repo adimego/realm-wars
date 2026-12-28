@@ -1,3 +1,4 @@
+import { seedLegacyRivalAlliances } from './legacyAlliances';
 import { describe, it, expect } from 'vitest';
 import { newGame, tick, startMarch, playerTown, townOf, MIN } from '../src/game/sim/engine';
 import {
@@ -182,6 +183,7 @@ describe('joint rallies', () => {
 describe('rival coalitions', () => {
   it('capturing a gate forms a Defense Coalition and rivals launch counter-rallies', () => {
     const s = setup();
+    seedLegacyRivalAlliances(s);
     for (const b of s.bots) wake(s, b.id, 1000);
     const gate = gatesOf(s)[0];
     gate.owner = 'player';

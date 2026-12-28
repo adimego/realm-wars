@@ -42,6 +42,7 @@ export * from './kingdom';
 export * from './relocation';
 export * from './royal';
 export * from './territory';
+export * from './aiAlliances';
 export * from './vassals';
 export * from './chapters';
 export * from './expeditions';
@@ -2167,7 +2168,10 @@ function botAct(s: GameState, b: BotMind, now: number) {
   botConsiderKingdom(s, b, now);
   // forward staging: sometimes move the castle into a higher zone the alliance opened
   botConsiderRelocation(s, b.id, now, () => rand(s));
+  // rival alliances: found, join or recruit organically once Embassy-ready
+  botConsiderAlliance(s, b.id, now);
   // alliance territory: defend burning posts, donate, expand Watchposts
+  botConsiderOrganicFortress(s, b.id, now);
   botConsiderTerritory(s, b.id, now);
   // monarch powers: an awake bot holding the Grand Palace may grant titles or proclaim a decree
   botConsiderRoyal(s, b.id, now, () => rand(s));
@@ -2177,12 +2181,28 @@ function botAct(s: GameState, b: BotMind, now: number) {
     // Bots use every building the staggered unlock schedule has opened, and may line up one Next-up project.
     const queuedB = t.buildNext?.building;
     const options = BUILDING_IDS.filter((id) => id !== queuedB && projectedBuilding(t, id) < BUILDINGS[id].maxLevel && buildQueueLockReason(t, id, t.buildQueue.length > 0) === null);
-    const affordable = options.filter((id) => canAfford(t.resources, buildingCost(id, t.buildings[id] + 1)));
-    if (affordable.length) upgradeBuilding(s, b.id, affordable.includes('castle') && rand(s) < 0.3 ? 'castle' : pick(s, affordable), now);
+    let affordable = options.filter((id) => canAfford(t.resources, buildingCost(id, t.buildings[id] + 1)));
+    // Once the Castle opens the Embassy (Lv 5), lords work toward it so alliances can form at a natural pace:
+    // they build it when they can, and otherwise hold back gold (mostly spent on other projects) until they can.
+    const savingForEmbassy = t.buildings.castle >= 5 && (t.buildings.embassy ?? 0) < 1
+      && !t.buildQueue.some((j) => j.building === 'embassy') && t.buildNext?.building !== 'embassy';
+    if (savingForEmbassy && !affordable.includes('embassy')) {
+      const need = buildingCost('embassy', 1).gold;
+      affordable = affordable.filter((id) => buildingCost(id, (t.buildings[id] ?? 0) + 1).gold <= 0 || t.resources.gold - buildingCost(id, (t.buildings[id] ?? 0) + 1).gold >= need);
+    }
+    if (affordable.length) {
+      const wantsEmbassy = savingForEmbassy && affordable.includes('embassy') && rand(s) < 0.6;
+      upgradeBuilding(s, b.id, wantsEmbassy ? 'embassy' : affordable.includes('castle') && rand(s) < 0.3 ? 'castle' : pick(s, affordable), now);
+    }
   }
   // train
   if ((t.trainQueue.length === 0 || !t.trainNext) && rand(s) < 0.6) {
-    const opts = UNIT_IDS.filter((u) => unitUnlocked(t, u));
+    let opts = UNIT_IDS.filter((u) => unitUnlocked(t, u));
+    // Saving gold for the Embassy: skip gold-costing troops until it is built.
+    if (t.buildings.castle >= 5 && (t.buildings.embassy ?? 0) < 1) {
+      const free = opts.filter((u) => (UNITS[u].cost.gold ?? 0) <= 0);
+      if (free.length) opts = free;
+    }
     const u = opts.length ? pick(s, opts) : null;
     let n = 1;
     if (u) {
@@ -3197,6 +3217,7 @@ function botConsiderKingdom(s: GameState, b: BotMind, now: number): boolean {
 }
 
 import { botConsiderRelocation } from './relocation';
+import { botConsiderAlliance, botConsiderOrganicFortress } from './aiAlliances';
 import { royalBuffsFor, syncRoyal, botConsiderRoyal } from './royal';
 import {
   territoryAssaultBlock, territoryGatherMult, territoryMarchMult, territoryDefenseBonus, processTerritory, territoryNextEvent,

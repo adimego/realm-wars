@@ -63,6 +63,7 @@ export function DiplomacyPanel({ s, now, act, focusMap, hideRallies, nav }: { s:
       {!pacts.length && !incoming.length && <p className="muted diplo-note">No active pacts yet.</p>}
 
       <div className="diplo-sub">Rival alliances</div>
+      {(s.kingdom?.aiAlliances.length ?? 0) === 0 && <p className="muted diplo-note">No rival alliances have formed yet. Lords begin founding alliances once they reach Castle Lv 5 and build an Embassy.</p>}
       {rivals.map((r) => {
         const cd = r.cooldownUntil - now;
         return (

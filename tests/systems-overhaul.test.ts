@@ -1,3 +1,4 @@
+import { seedLegacyRivalAlliances } from './legacyAlliances';
 import { describe, it, expect } from 'vitest';
 import { inPlayerZone } from './homezone';
 import {
@@ -176,6 +177,7 @@ describe('Part 2: contested territory', () => {
 
   it('player rallies can target enemy alliance structures', () => {
     const s = fresh(5);
+    seedLegacyRivalAlliances(s);
     found(s);
     const rival = s.territory!.alliances.find((a) => a.allianceKey !== 'player')!;
     void rival;

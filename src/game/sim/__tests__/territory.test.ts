@@ -1,3 +1,4 @@
+import { seedLegacyRivalAlliances } from '../../../../tests/legacyAlliances';
 import { describe, it, expect } from 'vitest';
 import {
   newGame, tick, playerTown, zoneAt, gatesOf, allianceKeyOf, startMarch, validateMarch, createAlliance,
@@ -25,6 +26,7 @@ function mem(): StorageLike {
 
 function fresh(): GameState {
   const s = newGame(T0, 4242);
+  seedLegacyRivalAlliances(s, false);
   bootstrapTerritory(s, T0);
   return s;
 }
@@ -69,6 +71,7 @@ const rivalActor = (s: GameState, key: string) => s.kingdom!.aiAlliances.find((a
 describe('territory: bootstrap & structures', () => {
   it('seeds every rival alliance with an intact Fortress and one linked Watchpost, without moving castles', () => {
     const s = newGame(T0, 4242);
+    seedLegacyRivalAlliances(s, false);
     const before = s.towns.map((t) => [t.x, t.y]);
     expect(s.territory).toBeUndefined();
     bootstrapTerritory(s, T0);
