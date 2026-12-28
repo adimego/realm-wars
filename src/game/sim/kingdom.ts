@@ -537,6 +537,7 @@ export function processPalaceEvent(s: GameState, now: number) {
 }
 
 export function startPalacePreview(s: GameState, now: number): string | null {
+  if (s.multiplayer) return 'Starting the Sunday Siege early is only available in Solo mode.';
   const k = s.kingdom; if (!k) return 'Kingdom not ready.';
   const ev = k.event;
   if (ev.preview) return 'A solo preview is already running.';
@@ -551,6 +552,7 @@ export function startPalacePreview(s: GameState, now: number): string | null {
 }
 
 export function advancePalacePreview(s: GameState, now: number): string | null {
+  if (s.multiplayer) return 'Advancing the Sunday Siege manually is only available in Solo mode.';
   const k = s.kingdom; if (!k) return 'Kingdom not ready.';
   const ev = k.event;
   if (!ev.preview) return 'Start the Sunday Siege preview first.';

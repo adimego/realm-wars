@@ -294,9 +294,9 @@ export function StrongholdPanel({ s, now, id, close, act, onShowGate, nav }: { s
   );
 }
 
-export function PalacePreviewSettings({ s, now, act }: { s: GameState; now: number; act: Act }) {
+export function PalacePreviewSettings({ s, now, act, multiplayer = false }: { s: GameState; now: number; act: Act; multiplayer?: boolean }) {
   const ev = s.kingdom?.event;
-  if (!ev) return null;
+  if (multiplayer || s.multiplayer || !ev) return null;
   const st = palaceStatus(s, now);
   const next = !ev.preview ? 'Start Sunday Siege Now' : ev.preview.phase === 'vanguard' ? 'Advance Phase → Open Siege' : ev.preview.phase === 'siege' ? 'Advance Phase → Final Stand' : 'Advance Phase → Resolve';
   return (

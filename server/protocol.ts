@@ -1,5 +1,5 @@
 import type { GameState } from '../src/game/sim/types';
-import type { AllianceChatMessage, PlayerCommand } from '../src/game/sim/multiplayer';
+import { isPalacePreviewCommand, PALACE_PREVIEW_DISABLED, type AllianceChatMessage, type PlayerCommand } from '../src/game/sim/multiplayer';
 
 export const MAX_WS_PAYLOAD_BYTES = 16 * 1024;
 
@@ -33,6 +33,7 @@ export function validatePlayerCommand(raw: unknown): { ok: true; command: Player
   }
   const c = raw as Record<string, unknown>;
   if (typeof c.type !== 'string') return { ok: false, error: 'Missing command type.' };
+  if (isPalacePreviewCommand(c.type)) return { ok: false, error: PALACE_PREVIEW_DISABLED };
 
   switch (c.type) {
     case 'upgrade_building':

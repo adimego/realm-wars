@@ -313,6 +313,8 @@ export interface Landmark {
 import type { KingdomState } from './kingdom';
 
 export interface GameState {
+  /** Shared online realm: solo-only debug controls are disabled. */
+  multiplayer?: boolean;
   /** 9-zone kingdom: gates, Palace Watch-Towers, rival AI alliances and the Grand Palace event (absent in older saves). */
   kingdom?: KingdomState;
   /** AI alliance, diplomacy, allied garrisons and rallies (absent in saves made before alliances). */

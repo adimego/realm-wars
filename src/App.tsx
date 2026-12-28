@@ -514,7 +514,7 @@ export default function App() {
                 }
               }}>🏠 Switch Mode / Main Menu</button>
             </div>
-            {!isMp && <PalacePreviewSettings s={state} now={now} act={act} />}
+            {!isMp && <PalacePreviewSettings s={state} now={now} act={act} multiplayer={isMp} />}
             {!isMp && (
               <div className="row">
                 <button className="btn red" onClick={() => { if (confirm('Start a new realm? Your current progress will be lost.')) { clearSave(localStorage); const fresh = loadGame(localStorage, Date.now()).state; soloStateRef.current = fresh; setSoloState(fresh); cloud.markDirty(); setScreen('city'); setPanel(null); } }}>New Game</button>

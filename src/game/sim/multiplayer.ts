@@ -202,6 +202,7 @@ function withPlayer<T>(w: MultiplayerWorld, userId: string, fn: (s: GameState) =
 // ---------- world creation ----------
 export function createMultiplayerWorld(seed = Math.floor(Math.random() * 1e9), now = Date.now()): MultiplayerWorld {
   const s = newGame(now, seed);
+  s.multiplayer = true;
   const hostTown = s.towns.find((t) => t.owner === 'player')!;
   const host = takePrivate(s);
   s.towns = s.towns.filter((t) => t !== hostTown);
@@ -566,9 +567,22 @@ function syncAllianceView(world: MultiplayerWorld, userId: string, s: GameState)
   a.founded = true; a.name = shared.name; a.tag = shared.tag;
 }
 
+export const PALACE_PREVIEW_DISABLED = 'Starting or advancing the Sunday Siege manually is only available in Solo mode.';
+
+/** Solo debug controls, including common naming variants, are never accepted by the shared realm. */
+export function isPalacePreviewCommand(type: string): boolean {
+  const t = type.replace(/[^a-z0-9]/gi, '').toLowerCase();
+  return [
+    'startpalacepreview', 'advancepalacepreview', 'palacepreview',
+    'startsundaysiege', 'startsundaysiegenow', 'advancesundaysiege',
+    'startsiegepreview', 'advancesiegepreview', 'startsundaysiegepreview', 'advancesundaysiegepreview',
+  ].includes(t);
+}
+
 export function applyPlayerCommand(world: MultiplayerWorld, userId: string, command: PlayerCommand): CommandResult {
   if (!userId || !world.players[userId]) return fail('Unknown player.');
   if (!command || typeof command !== 'object' || typeof (command as { type?: unknown }).type !== 'string') return fail('Invalid command.');
+  if (isPalacePreviewCommand((command as { type: string }).type)) return fail(PALACE_PREVIEW_DISABLED);
   unbind(world);
   const rec = world.players[userId];
   const now = world.state.lastTick;
@@ -897,6 +911,7 @@ export function deserializeMultiplayerWorld(json: string): MultiplayerWorld {
     version: 1, seed: raw.seed, createdAt: raw.createdAt, state: raw.state, players: raw.players,
     alliances: raw.alliances ?? [], nextSeq: raw.nextSeq ?? 1, host: raw.host, hostTown: raw.hostTown ?? null, bound: null,
   };
+  w.state.multiplayer = true;
   for (const rec of Object.values(w.players)) {
     if (!rec.chapters || rec.chapters.version !== 1) rec.chapters = freshChapters();
   }
