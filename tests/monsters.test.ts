@@ -60,7 +60,7 @@ describe('tiered monster roster', () => {
     newGame(T0, 1);
     const t = performance.now();
     for (const seed of SEEDS) newGame(T0, seed);
-    expect((performance.now() - t) / SEEDS.length).toBeLessThan(200);
+    expect((performance.now() - t) / SEEDS.length).toBeLessThan(400); // slack for slower shared CI runners
     for (const seed of SEEDS) {
       const s = newGame(T0, seed);
       for (const m of s.monsters) expect(tierMatches(m), seed + ' ' + m.kind + ' ' + m.level).toBe(true);

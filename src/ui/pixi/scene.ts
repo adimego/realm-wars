@@ -371,7 +371,7 @@ export class WorldScene {
       const h = sp.height;
       const root = new Container(); root.position.set(t.x, t.y);
       const text = (mine ? (tag ? '[' + tag + '] ★ ' : '★ ') : ally && tag ? '[' + tag + '] 🤝 ' : '') + lvl;
-      const lb = pill(text, mine ? PILL.mine : human ? PILL.human : ally ? PILL.ally : PILL.rival, human ? t.name : undefined);
+      const lb = pill(human ? t.name + ' · ' + text : text, mine ? PILL.mine : human ? PILL.human : ally ? PILL.ally : PILL.rival);
       const cr = crest(lvl);
       const ps = pillSize(lb);
       lb.addChild(cr);
