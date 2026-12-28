@@ -952,6 +952,13 @@ function grantXp(h: Hero | undefined, xp: number, s?: GameState): string[] {
 }
 
 // ---------- marches ----------
+/**
+ * Global march-speed factor applied to every unit's base speed.
+ * 1.75 scaled the old map up to the 14,400x10,800 world; raised a further 15% (1.75 x 1.15)
+ * so nearby trips no longer take ~10 minutes. Every march that uses travelMs
+ * (attacks, scouts, gathers, hunts, captures, reinforcements, rallies, returns) benefits.
+ */
+export const BASE_MARCH_SPEED_FACTOR = 1.75 * 1.15;
 export function marchSpeed(s: GameState, owner: string, troops: Troops, hero: Hero | undefined, kind?: MarchKind): number {
   const t = townOf(s, owner);
   const r = t?.research;
@@ -959,7 +966,7 @@ export function marchSpeed(s: GameState, owner: string, troops: Troops, hero: He
   for (const u of UNIT_IDS) if ((troops[u] ?? 0) > 0) slowest = Math.min(slowest, UNITS[u].speed * (isCavalry(u) ? researchCavalrySpeedMult(r) : 1));
   if (!isFinite(slowest)) slowest = 50;
   const research = researchMarchSpeedMult(r) * (kind === 'scout' ? researchScoutSpeedMult(r) * SCOUT_SPEED_MULT : 1);
-  return slowest * 1.75 * research * (1 + heroBonus(hero, s).march) * (1 + landmarkBuffs(s, owner).march + royalBuffsFor(s, owner).march) * (s.speed / STANDARD_SPEED);
+  return slowest * BASE_MARCH_SPEED_FACTOR * research * (1 + heroBonus(hero, s).march) * (1 + landmarkBuffs(s, owner).march + royalBuffsFor(s, owner).march) * (s.speed / STANDARD_SPEED);
 }
 export function travelMs(s: GameState, owner: string, d: number, troops: Troops, hero: Hero | undefined, kind?: MarchKind): number {
   return Math.max(8_000, (d / marchSpeed(s, owner, troops, hero, kind)) * MIN);

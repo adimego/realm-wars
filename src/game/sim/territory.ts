@@ -13,6 +13,8 @@ import {
 import { landmarksOf } from './landmarks';
 
 const MIN = 60_000;
+/** Bot marches to alliance structures use a fixed pace (map units per game minute); raised 15% with the global march speed. */
+export const BOT_STRUCTURE_MARCH_SPEED = 90 * 1.15;
 const HOUR = 60 * MIN;
 
 // ---------- constants (approved design) ----------
@@ -1173,7 +1175,7 @@ function aiDefend(s: GameState, key: string, now: number): boolean {
       for (const u of UNIT_IDS) if (send[u]) t.troops[u] = (t.troops[u] ?? 0) - send[u]!;
       s.marches.push({
         id: uid(s, 'x'), owner: id, kind: 'reinforce', phase: 'outbound', fromTownId: t.id, targetId: st.id, targetType: 'territory',
-        sx: t.x, sy: t.y, tx: st.x, ty: st.y, departAt: now, arriveAt: now + Math.max(20_000, (dist(t.x, t.y, st.x, st.y) / 90) * MIN / Math.max(1, s.speed / STANDARD_SPEED)),
+        sx: t.x, sy: t.y, tx: st.x, ty: st.y, departAt: now, arriveAt: now + Math.max(20_000, (dist(t.x, t.y, st.x, st.y) / BOT_STRUCTURE_MARCH_SPEED) * MIN / Math.max(1, s.speed / STANDARD_SPEED)),
         troops: send, heroId: null, cargo: { food: 0, wood: 0, stone: 0, gold: 0 }, gatherStartAt: null, gatherDoneAt: null, label: 'Reinforcing',
       });
       acted = true;
@@ -1352,7 +1354,7 @@ function aiAttackTerritory(s: GameState, key: string, botId: string, now: number
   if (countT(send) < 30) return false;
   for (const u of UNIT_IDS) if (send[u]) t.troops[u] = (t.troops[u] ?? 0) - send[u]!;
   const speed = Math.max(1, s.speed / STANDARD_SPEED);
-  const travel = Math.max(30_000, (dist(t.x, t.y, st.x, st.y) / 90) * MIN / speed);
+  const travel = Math.max(30_000, (dist(t.x, t.y, st.x, st.y) / BOT_STRUCTURE_MARCH_SPEED) * MIN / speed);
   const march: GameState['marches'][number] = {
     id: uid(s, 'x'), owner: botId, kind: 'attack', phase: 'outbound', fromTownId: t.id, targetId: st.id, targetType: 'territory',
     sx: t.x, sy: t.y, tx: st.x, ty: st.y, departAt: now, arriveAt: now + travel, troops: send, heroId: null,
