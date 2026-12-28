@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { newGame, tick, startMarch, playerTown, MIN, MONSTER_ROAM_MS } from '../src/game/sim/engine';
 import { loadGame, saveGame, SAVE_KEY, type StorageLike } from '../src/game/save/save';
-import { footprintOnBlocked, minSpacing, type MapPlaceKind } from '../src/game/config/world';
+import { footprintOnBlocked, minSpacing, spacingBetween, type MapPlaceKind } from '../src/game/config/world';
 import type { GameState } from '../src/game/sim/types';
 
 const T0 = new Date(2026, 5, 1, 12, 0, 0).getTime();
@@ -12,16 +12,16 @@ function memStorage(): StorageLike {
 }
 
 function placementProblems(s: GameState): string[] {
-  const es: { id: string; x: number; y: number; kind: MapPlaceKind; label: string }[] = [
+  const es: { id: string; x: number; y: number; kind: MapPlaceKind; res?: boolean; label: string }[] = [
     ...s.towns.map((t) => ({ id: t.id, x: t.x, y: t.y, kind: 'castle' as const, label: 'castle ' + t.name })),
-    ...s.nodes.filter((n) => n.respawnAt === null).map((n) => ({ id: n.id, x: n.x, y: n.y, kind: 'other' as const, label: 'node ' + n.id })),
-    ...s.monsters.filter((m) => m.alive).map((m) => ({ id: m.id, x: m.x, y: m.y, kind: 'other' as const, label: 'monster ' + m.id })),
+    ...s.nodes.filter((n) => n.respawnAt === null).map((n) => ({ id: n.id, x: n.x, y: n.y, kind: 'other' as const, res: true, label: 'node ' + n.id })),
+    ...s.monsters.filter((m) => m.alive).map((m) => ({ id: m.id, x: m.x, y: m.y, kind: 'other' as const, res: true, label: 'monster ' + m.id })),
   ];
   const out: string[] = [];
   for (const e of es) if (footprintOnBlocked(e.x, e.y, e.kind)) out.push(e.label + ' on blocked terrain');
   for (let i = 0; i < es.length; i++) for (let j = i + 1; j < es.length; j++) {
     const d = Math.hypot(es[i].x - es[j].x, es[i].y - es[j].y);
-    if (d < minSpacing(es[i].kind, es[j].kind) - 1e-6) out.push(`${es[i].label} <-> ${es[j].label} too close`);
+    if (d < spacingBetween(es[i].kind, es[j].kind, !!es[i].res, !!es[j].res) - 1e-6) out.push(`${es[i].label} <-> ${es[j].label} too close`);
   }
   return out;
 }

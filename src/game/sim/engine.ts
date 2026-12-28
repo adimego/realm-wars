@@ -10,7 +10,7 @@ import {
   researchCityDefenseBonus, researchMarchSlotBonus, researchUnitAttackMult, researchUnitDefenseMult, isCavalry, type ResearchLevels,
 } from '../config/research';
 import { PERSONALITIES, WAKE_SPREAD, type Personality } from '../config/ai';
-import { STANDARD_SPEED, MAP_W, MAP_H, NODE_KINDS, NODE_NAMES, NODE_TIER_RATE, NODE_BASE_AMOUNT, NODE_GATHER_PER_MIN, NODE_RESPAWN_REAL_MIN, MONSTERS, MONSTER_POWER, BOSS_POWER_MULT, APEX_BOSSES, MONSTER_BY_KIND, monsterPool, regularLevels, tierForLevel, type MonsterTier, MONSTER_RESPAWN_REAL_MIN, BOSS_RESPAWN_REAL_MIN, MARCH, ENERGY, WOUNDED_SHARE, DEFENDER_WOUNDED_SHARE, footprintOnBlocked, minSpacing, MAP_EDGE_MARGIN, ZONE_W, ZONE_H, type MapPlaceKind } from '../config/world';
+import { STANDARD_SPEED, MAP_W, MAP_H, NODE_KINDS, NODE_NAMES, NODE_TIER_RATE, NODE_BASE_AMOUNT, NODE_GATHER_PER_MIN, NODE_RESPAWN_REAL_MIN, MONSTERS, MONSTER_POWER, BOSS_POWER_MULT, APEX_BOSSES, MONSTER_BY_KIND, monsterPool, regularLevels, tierForLevel, type MonsterTier, MONSTER_RESPAWN_REAL_MIN, BOSS_RESPAWN_REAL_MIN, MARCH, ENERGY, WOUNDED_SHARE, DEFENDER_WOUNDED_SHARE, footprintOnBlocked, spacingBetween, MAP_EDGE_MARGIN, ZONE_W, ZONE_H, type MapPlaceKind } from '../config/world';
 import { freshTutorial } from './tutorial';
 import { cleanRound, productionAtLevel, storageAtLevel, upgradeTotalCost, upgradeTimeMinutes, splitByMix, RESEARCH_COST_ANCHORS, RESEARCH_TIME_ANCHORS, interpGeo, hospitalBedsAt, heroHallEnergy, heroHallXpMult, UPKEEP_ECONOMY_SCALE } from '../config/progression';
 import { freshCityFeatures, warehouseProtection, barracksTrainSpeedBonus, academyResearchSpeedBonus, watchtowerDefenseBonus, gearCosts, gearTierLockReason, wallsDefenseAt, wallsAttackerLossMult, siegeAttackBonus, siegeTrainSpeedBonus, unitUnlocked, unitLockText, isSiegeUnit, monumentXpBonus, monumentPowerBonus } from './city';
@@ -263,14 +263,14 @@ const HOME_START_BOTS = 4;
 
 
 // ---------- map placement (river/rock/tree exclusion + spacing) ----------
-interface Placed { x: number; y: number; kind: MapPlaceKind; ref: object }
+interface Placed { x: number; y: number; kind: MapPlaceKind; ref: object; res?: boolean }
 
 /** Visible map entities that occupy space: all castles, live nodes, living monsters. */
 function placedEntities(s: GameState, skip?: object): Placed[] {
   const out: Placed[] = [];
   for (const t of s.towns) if (t !== skip) out.push({ x: t.x, y: t.y, kind: 'castle', ref: t });
-  for (const n of s.nodes) if (n !== skip && n.respawnAt === null) out.push({ x: n.x, y: n.y, kind: 'other', ref: n });
-  for (const m of s.monsters) if (m !== skip && m.alive) out.push({ x: m.x, y: m.y, kind: 'other', ref: m });
+  for (const n of s.nodes) if (n !== skip && n.respawnAt === null) out.push({ x: n.x, y: n.y, kind: 'other', ref: n, res: true });
+  for (const m of s.monsters) if (m !== skip && m.alive) out.push({ x: m.x, y: m.y, kind: 'other', ref: m, res: true });
   for (const l of landmarksOf(s)) if ((l as object) !== skip) out.push({ x: l.x, y: l.y, kind: 'other', ref: l });
   for (const g of s.kingdom?.gates ?? []) if ((g as object) !== skip) out.push({ x: g.x, y: g.y, kind: 'other', ref: g });
   for (const g of s.kingdom?.towers ?? []) if ((g as object) !== skip) out.push({ x: g.x, y: g.y, kind: 'other', ref: g });
@@ -294,7 +294,7 @@ function fitsAgainst(x: number, y: number, kind: MapPlaceKind, others: Placed[])
   const edge = MAP_EDGE_MARGIN[kind];
   if (x < edge || y < edge || x > MAP_W - edge || y > MAP_H - edge) return false;
   if (!terrainClear(x, y, kind)) return false;
-  for (const o of others) if (dist(o.x, o.y, x, y) < minSpacing(kind, o.kind)) return false;
+  for (const o of others) if (dist(o.x, o.y, x, y) < spacingBetween(kind, o.kind, kind === 'other' && !legacyZoneOnly, !!o.res && !legacyZoneOnly)) return false;
   return true;
 }
 
@@ -332,7 +332,7 @@ function terrainCandidates(kind: MapPlaceKind): { x: number; y: number }[] {
 }
 
 function spacingOk(x: number, y: number, kind: MapPlaceKind, others: Placed[]): boolean {
-  for (const o of others) if (dist(o.x, o.y, x, y) < minSpacing(kind, o.kind)) return false;
+  for (const o of others) if (dist(o.x, o.y, x, y) < spacingBetween(kind, o.kind, kind === 'other' && !legacyZoneOnly, !!o.res && !legacyZoneOnly)) return false;
   return true;
 }
 
@@ -361,7 +361,7 @@ function farthestSpacedSpot(kind: MapPlaceKind, others: Placed[]): { x: number; 
     let ok = true;
     for (const o of others) {
       const d = dist(p.x, p.y, o.x, o.y);
-      if (d < minSpacing(kind, o.kind)) { ok = false; break; }
+      if (d < spacingBetween(kind, o.kind, kind === 'other' && !legacyZoneOnly, !!o.res && !legacyZoneOnly)) { ok = false; break; }
       if (d < dmin) dmin = d;
     }
     if (!ok) continue;
@@ -415,21 +415,21 @@ function relocateEntity(s: GameState, ref: { id: string; x: number; y: number },
  */
 export function sanitizeMapPlacement(s: GameState): number {
   if (!Array.isArray(s.towns) || !Array.isArray(s.nodes) || !Array.isArray(s.monsters)) return 0;
-  const all: { ref: { id: string; x: number; y: number }; kind: MapPlaceKind }[] = [];
+  const all: { ref: { id: string; x: number; y: number }; kind: MapPlaceKind; res?: boolean }[] = [];
   for (const t of s.towns) all.push({ ref: t, kind: 'castle' });
-  for (const n of s.nodes) if (n.respawnAt === null) all.push({ ref: n, kind: 'other' });
-  for (const m of s.monsters) if (m.alive) all.push({ ref: m, kind: 'other' });
+  for (const n of s.nodes) if (n.respawnAt === null) all.push({ ref: n, kind: 'other', res: true });
+  for (const m of s.monsters) if (m.alive) all.push({ ref: m, kind: 'other', res: true });
   const accepted: Placed[] = [];
   let moved = 0;
   for (const e of all) {
-    if (fitsAgainst(e.ref.x, e.ref.y, e.kind, accepted)) { accepted.push({ x: e.ref.x, y: e.ref.y, kind: e.kind, ref: e.ref }); continue; }
+    if (fitsAgainst(e.ref.x, e.ref.y, e.kind, accepted)) { accepted.push({ x: e.ref.x, y: e.ref.y, kind: e.kind, ref: e.ref, res: e.res }); continue; }
     const spot = nearestValidSpot(e.kind, e.ref.x, e.ref.y, accepted);
     const spaced = !!spot && spacingOk(spot.x, spot.y, e.kind, accepted);
     const terrainOk = fitsTerrainAndEdge(e.ref.x, e.ref.y, e.kind);
     // Move when a fully valid spot exists, or when the current spot is on blocked terrain / off the edge.
     // A crowded legacy entity that is already on open ground stays put if no spaced spot exists, so reloads are stable.
     if (spot && (spaced || !terrainOk) && (spot.x !== e.ref.x || spot.y !== e.ref.y)) { relocateEntity(s, e.ref, e.kind, spot.x, spot.y); moved++; }
-    accepted.push({ x: e.ref.x, y: e.ref.y, kind: e.kind, ref: e.ref });
+    accepted.push({ x: e.ref.x, y: e.ref.y, kind: e.kind, ref: e.ref, res: e.res });
   }
   return moved;
 }
@@ -439,18 +439,22 @@ export function sanitizeMapPlacement(s: GameState): number {
  * to the nearest fully valid spot inside its own zone (so ring tiers and the home-zone boss stay put). Valid entities never move.
  */
 function respaceKingdomPlacement(s: GameState): number {
-  const all: { ref: { id: string; x: number; y: number }; kind: MapPlaceKind }[] = [];
+  const all: { ref: { id: string; x: number; y: number }; kind: MapPlaceKind; res?: boolean }[] = [];
   for (const t of s.towns) all.push({ ref: t, kind: 'castle' });
-  for (const n of s.nodes) if (n.respawnAt === null) all.push({ ref: n, kind: 'other' });
-  for (const m of s.monsters) if (m.alive) all.push({ ref: m, kind: 'other' });
+  for (const n of s.nodes) if (n.respawnAt === null) all.push({ ref: n, kind: 'other', res: true });
+  for (const m of s.monsters) if (m.alive) all.push({ ref: m, kind: 'other', res: true });
   const accepted: Placed[] = [];
+  // Fixed fixtures keep their full clearance from anything this pass moves.
+  for (const l of landmarksOf(s)) accepted.push({ x: l.x, y: l.y, kind: 'other', ref: l });
+  for (const g of s.kingdom?.gates ?? []) accepted.push({ x: g.x, y: g.y, kind: 'other', ref: g });
+  for (const g of s.kingdom?.towers ?? []) accepted.push({ x: g.x, y: g.y, kind: 'other', ref: g });
   let moved = 0;
   for (const e of all) {
-    if (fitsAgainst(e.ref.x, e.ref.y, e.kind, accepted)) { accepted.push({ x: e.ref.x, y: e.ref.y, kind: e.kind, ref: e.ref }); continue; }
+    if (fitsAgainst(e.ref.x, e.ref.y, e.kind, accepted)) { accepted.push({ x: e.ref.x, y: e.ref.y, kind: e.kind, ref: e.ref, res: e.res }); continue; }
     const zone = zoneAt(e.ref.x, e.ref.y);
-    const best = nearestSpacedSpotInZone(e.ref.x, e.ref.y, e.kind, zone, accepted);
+    const best = nearestSpacedSpotInZone(e.ref.x, e.ref.y, e.kind, zone, accepted, !!e.res);
     if (best) { relocateEntity(s, e.ref, e.kind, best.x, best.y); moved++; }
-    accepted.push({ x: e.ref.x, y: e.ref.y, kind: e.kind, ref: e.ref });
+    accepted.push({ x: e.ref.x, y: e.ref.y, kind: e.kind, ref: e.ref, res: e.res });
   }
   return moved;
 }

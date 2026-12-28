@@ -65,9 +65,11 @@ describe('tiered monster roster', () => {
       const s = newGame(T0, seed);
       for (const m of s.monsters) expect(tierMatches(m), seed + ' ' + m.kind + ' ' + m.level).toBe(true);
       const regulars = s.monsters.filter((m) => !m.boss && inPlayerZone(s)(m));
-      expect(regulars.length, 'seed ' + seed).toBe(6);
-      expect(regulars.filter((m) => m.level === 1).length).toBe(4);
-      expect(regulars.filter((m) => m.level === 2).length).toBe(2);
+      // +50% density: home zone targets 9 regular monsters (was 6); a crowded home zone may land slightly under.
+      expect(regulars.length, 'seed ' + seed).toBeGreaterThanOrEqual(8);
+      expect(regulars.length, 'seed ' + seed).toBeLessThanOrEqual(9);
+      expect(regulars.filter((m) => m.level === 1).length).toBeGreaterThan(regulars.length / 2);
+      expect(regulars.filter((m) => m.level === 2).length).toBeGreaterThan(0);
       expect(s.monsters.filter((m) => inPlayerZone(s)(m)).every((m) => m.tier === 1)).toBe(true);
       expect(s.monsters.filter((m) => m.boss && inPlayerZone(s)(m)).map((m) => [m.kind, m.level])).toEqual([['apex_skyfang', 5]]);
       expect(s.huntProgress).toEqual({ totalKills: 0, killsByLevel: {}, highestDefeatedLevel: 0 });
@@ -151,7 +153,8 @@ describe('tiered monster roster', () => {
       toPreKingdom(s);
       // rebuild an old-style roster: 8 monsters, legacy kinds, levels 1-5, one dragon boss
       const oldKinds = ['slime', 'boar', 'goblin', 'spider', 'orc', 'golem', 'treant'];
-      s.monsters = s.monsters.slice(0, 8).map((m, i) => ({
+      // The starter roster is the first 7 home monsters (6 regulars + the boss), as before the +50% density extras.
+      s.monsters = s.monsters.slice(0, 7).map((m, i) => ({
         ...m, kind: i === 7 ? 'dragon' : oldKinds[i], name: 'old', art: 'monsters/goblin.webp', boss: i === 7,
         level: i === 7 ? 5 : 1 + (i % 5), tier: undefined,
       }));

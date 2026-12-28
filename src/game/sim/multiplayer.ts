@@ -25,7 +25,7 @@ import { migrateTutorial } from './tutorial';
 import { claimChapterObjective, claimChapterChest, type ChapterState } from './chapters';
 import { createAlliance, leaveAlliance, allianceOf } from './alliances';
 import {   zoneAt, zoneBounds, OUTER_ZONE_IDS, tooCloseToGate, gatesOf, towersOf,
-  footprintNearBlocked, CASTLE_TERRAIN_MARGIN,
+  footprintNearBlocked, CASTLE_TERRAIN_MARGIN, topUpMapResources,
 } from './kingdom';
 import { relocationTerrainReason } from './relocation';
 import { landmarksOf } from './landmarks';
@@ -763,6 +763,7 @@ export function serializeMultiplayerWorld(world: MultiplayerWorld): string {
  * and top up per-zone gathering nodes and monsters if current game config targets increased.
  */
 export function migrateMultiplayerWorld(world: MultiplayerWorld, now = Date.now()): { addedNodes: number; addedMonsters: number } {
+  let topped = { addedNodes: 0, addedMonsters: 0 };
   unbind(world);
   // 1. Run solo-compatible migrations on the shared world state (bound to neutral host).
   bind(world, null);
@@ -785,6 +786,8 @@ export function migrateMultiplayerWorld(world: MultiplayerWorld, now = Date.now(
     migrateRoyal(s, now);
     sanitizeMapPlacement(s);
     migrateHeroesGear(s);
+    // Top up while the host castle is still part of s.towns, so new spawns keep 300 px from it.
+    topped = topUpMapResources(s, now);
   } finally {
     unbind(world);
   }
@@ -805,105 +808,7 @@ export function migrateMultiplayerWorld(world: MultiplayerWorld, now = Date.now(
     });
   }
 
-  // 3. Reconcile per-zone node & monster counts against current game config.
-  const ref = newGame(now, world.seed);
-  const s = world.state;
-  const occ = occupants(s);
-  const isClear = (x: number, y: number, _kind: 'node' | 'monster', zone: number): boolean => {
-    if (zoneAt(x, y) !== zone) return false;
-    if (relocationTerrainReason(x, y)) return false;
-    if (tooCloseToGate(x, y, 'other', 140)) return false;
-    if (footprintNearBlocked(x, y, 'other', 12)) return false;
-    for (const o of occ) {
-      const need = o.castle ? MAP_SPACING.castleOther : 75;
-      if (Math.hypot(o.x - x, o.y - y) < need) return false;
-    }
-    return true;
-  };
-  const findZoneSpot = (zone: number, kind: 'node' | 'monster', prefX: number, prefY: number): { x: number; y: number } | null => {
-    if (isClear(prefX, prefY, kind, zone)) return { x: prefX, y: prefY };
-    const b = zoneBounds(zone);
-    for (let ring = 45; ring <= 420; ring += 45) {
-      for (let a = 0; a < 12; a++) {
-        const ang = (a / 12) * Math.PI * 2;
-        const x = Math.round(Math.max(b.x0 + 80, Math.min(b.x1 - 80, prefX + Math.cos(ang) * ring)));
-        const y = Math.round(Math.max(b.y0 + 80, Math.min(b.y1 - 80, prefY + Math.sin(ang) * ring)));
-        if (isClear(x, y, kind, zone)) return { x, y };
-      }
-    }
-    for (let y = b.y0 + 90; y <= b.y1 - 90; y += 60) {
-      for (let x = b.x0 + 90; x <= b.x1 - 90; x += 60) {
-        if (isClear(x, y, kind, zone)) return { x, y };
-      }
-    }
-    return null;
-  };
-
-  let addedNodes = 0;
-  let addedMonsters = 0;
-
-  // Group current and reference nodes/monsters by zone
-  const curNodesByZone = new Map<number, number>();
-  for (const n of s.nodes) { const z = zoneAt(n.x, n.y); curNodesByZone.set(z, (curNodesByZone.get(z) ?? 0) + 1); }
-  const refNodesByZone = new Map<number, typeof ref.nodes>();
-  for (const n of ref.nodes) {
-    const z = zoneAt(n.x, n.y);
-    const list = refNodesByZone.get(z) ?? [];
-    list.push(n);
-    refNodesByZone.set(z, list);
-  }
-  for (const [z, refList] of refNodesByZone) {
-    const cur = curNodesByZone.get(z) ?? 0;
-    const deficit = refList.length - cur;
-    if (deficit <= 0) continue;
-    for (let i = 0; i < deficit; i++) {
-      const tmpl = refList[(cur + i) % refList.length];
-      const spot = findZoneSpot(z, 'node', tmpl.x, tmpl.y);
-      if (!spot) continue;
-      s.nodes.push({
-        ...tmpl,
-        id: 'n' + (s.nextId++).toString(36),
-        x: spot.x,
-        y: spot.y,
-        gathererMarchId: null,
-        respawnAt: null,
-      });
-      occ.push({ x: spot.x, y: spot.y, castle: false });
-      addedNodes++;
-    }
-  }
-
-  const curMonByZone = new Map<number, number>();
-  for (const m of s.monsters) { const z = zoneAt(m.x, m.y); curMonByZone.set(z, (curMonByZone.get(z) ?? 0) + 1); }
-  const refMonByZone = new Map<number, typeof ref.monsters>();
-  for (const m of ref.monsters) {
-    const z = zoneAt(m.x, m.y);
-    const list = refMonByZone.get(z) ?? [];
-    list.push(m);
-    refMonByZone.set(z, list);
-  }
-  for (const [z, refList] of refMonByZone) {
-    const cur = curMonByZone.get(z) ?? 0;
-    const deficit = refList.length - cur;
-    if (deficit <= 0) continue;
-    for (let i = 0; i < deficit; i++) {
-      const tmpl = refList[(cur + i) % refList.length];
-      const spot = findZoneSpot(z, 'monster', tmpl.x, tmpl.y);
-      if (!spot) continue;
-      s.monsters.push({
-        ...tmpl,
-        id: 'm' + (s.nextId++).toString(36),
-        x: spot.x,
-        y: spot.y,
-        alive: true,
-        respawnAt: null,
-      });
-      occ.push({ x: spot.x, y: spot.y, castle: false });
-      addedMonsters++;
-    }
-  }
-
-  return { addedNodes, addedMonsters };
+  return topped;
 }
 
 export function deserializeMultiplayerWorld(json: string): MultiplayerWorld {

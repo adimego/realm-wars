@@ -2,18 +2,18 @@ import { describe, it, expect } from 'vitest';
 import { inPlayerZone } from './homezone';
 import { newGame, tick, sanitizeMapPlacement, MIN } from '../src/game/sim/engine';
 import { loadGame, saveGame, serialize, SAVE_KEY, type StorageLike } from '../src/game/save/save';
-import { isWaterAt, footprintInWater, footprintOnBlocked, terrainAt, TERRAIN_ROCK, TERRAIN_TREE, minSpacing, MAP_SPACING, type MapPlaceKind } from '../src/game/config/world';
+import { isWaterAt, footprintInWater, footprintOnBlocked, terrainAt, TERRAIN_ROCK, TERRAIN_TREE, minSpacing, spacingBetween, MAP_SPACING, type MapPlaceKind } from '../src/game/config/world';
 import type { GameState } from '../src/game/sim/types';
 
 const T0 = new Date(2026, 5, 1, 12, 0, 0).getTime();
 const SEEDS = [1, 2, 3, 7, 42, 99, 123, 777, 2026, 31337, 55555, 987654];
 
-interface Ent { id: string; x: number; y: number; kind: MapPlaceKind; label: string }
+interface Ent { id: string; x: number; y: number; kind: MapPlaceKind; res?: boolean; label: string }
 function entities(s: GameState): Ent[] {
   return [
     ...s.towns.map((t) => ({ id: t.id, x: t.x, y: t.y, kind: 'castle' as const, label: 'castle ' + t.name })),
-    ...s.nodes.filter((n) => n.respawnAt === null).map((n) => ({ id: n.id, x: n.x, y: n.y, kind: 'other' as const, label: 'node ' + n.id })),
-    ...s.monsters.filter((m) => m.alive).map((m) => ({ id: m.id, x: m.x, y: m.y, kind: 'other' as const, label: 'monster ' + m.id })),
+    ...s.nodes.filter((n) => n.respawnAt === null).map((n) => ({ id: n.id, x: n.x, y: n.y, kind: 'other' as const, res: true, label: 'node ' + n.id })),
+    ...s.monsters.filter((m) => m.alive).map((m) => ({ id: m.id, x: m.x, y: m.y, kind: 'other' as const, res: true, label: 'monster ' + m.id })),
   ];
 }
 
@@ -27,7 +27,7 @@ function problems(s: GameState): string[] {
   }
   for (let i = 0; i < es.length; i++) for (let j = i + 1; j < es.length; j++) {
     const d = Math.hypot(es[i].x - es[j].x, es[i].y - es[j].y);
-    const need = minSpacing(es[i].kind, es[j].kind);
+    const need = spacingBetween(es[i].kind, es[j].kind, !!es[i].res, !!es[j].res);
     if (d < need - 1e-6) out.push(`${es[i].label} <-> ${es[j].label} dist ${d.toFixed(1)} < ${need}`);
   }
   return out;
@@ -51,8 +51,9 @@ describe('world map placement', () => {
       const s = newGame(T0, seed);
       expect(s.towns.length).toBeGreaterThanOrEqual(121);
       expect(s.towns.length).toBeLessThanOrEqual(161);
-      expect(s.nodes.length).toBeGreaterThanOrEqual(110);
-      expect(s.monsters.length).toBeGreaterThanOrEqual(55);
+      // +50% density: was >= 110 nodes / >= 55 monsters.
+      expect(s.nodes.length).toBeGreaterThanOrEqual(165);
+      expect(s.monsters.length).toBeGreaterThanOrEqual(82);
       expect(new Set(s.nodes.map((n) => n.kind)).size).toBe(4);
       expect(new Set(s.nodes.map((n) => n.tier)).size).toBe(5);
       expect(new Set(s.monsters.filter((m) => inPlayerZone(s)(m)).map((m) => m.tier)).size).toBe(1);
@@ -115,7 +116,7 @@ describe('world map placement', () => {
   });
 
   it('uses the documented spacing thresholds', () => {
-    expect(MAP_SPACING).toEqual({ castleCastle: 420, castleOther: 300, otherOther: 185 });
+    expect(MAP_SPACING).toEqual({ castleCastle: 420, castleOther: 300, otherOther: 185, resourceResource: 152 });
   });
   it('barrier corridors block mountain, forest and wall seams but leave zone interiors open', () => {
     expect(terrainAt(20, 20)).toBeTruthy();   // ocean

@@ -306,12 +306,24 @@ export const MAP_SPACING = {
   castleCastle: 420,
   castleOther: 300,
   otherOther: 185,
+  /** Gathering node / monster to another node / monster: otherOther / sqrt(1.5), so 50% more of them fit. */
+  resourceResource: 152,
 };
 
 export function minSpacing(a: MapPlaceKind, b: MapPlaceKind): number {
   if (a === 'castle' && b === 'castle') return MAP_SPACING.castleCastle;
   if (a === 'castle' || b === 'castle') return MAP_SPACING.castleOther;
   return MAP_SPACING.otherOther;
+}
+
+/**
+ * Spacing between two placed entities where `aRes` / `bRes` say whether each is a gathering node or monster.
+ * Only node/monster <-> node/monster pairs use the tighter resourceResource distance; clearances from castles,
+ * landmarks, gates, towers and alliance structures are unchanged.
+ */
+export function spacingBetween(a: MapPlaceKind, b: MapPlaceKind, aRes = false, bRes = false): number {
+  if (a !== 'castle' && b !== 'castle' && aRes && bRes) return MAP_SPACING.resourceResource;
+  return minSpacing(a, b);
 }
 
 /** Distance kept from the map edge so sprites stay fully on the map. */

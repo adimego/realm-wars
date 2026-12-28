@@ -1,7 +1,7 @@
 // 9-zone kingdom: zones, alliance-controlled mountain-pass gates, the Grand Palace,
 // Palace Watch-Towers and the weekly Sunday 3-phase Grand Palace Siege Day.
 // Pure TypeScript, no React. Must not import engine.ts (engine imports this module).
-import { MAP_W, MAP_H, footprintOnBlocked, type BarrierType, minSpacing, MAP_SPACING, MAP_EDGE_MARGIN, GRAND_PALACE_CENTER, MAP_FOOTPRINT, MAP_GROUND_FOOTPRINT, NODE_KINDS, NODE_BASE_AMOUNT, MONSTERS, MONSTER_POWER, type MapPlaceKind } from '../config/world';
+import { MAP_W, MAP_H, footprintOnBlocked, type BarrierType, minSpacing, spacingBetween, MAP_SPACING, MAP_EDGE_MARGIN, GRAND_PALACE_CENTER, MAP_FOOTPRINT, MAP_GROUND_FOOTPRINT, NODE_KINDS, NODE_BASE_AMOUNT, MONSTERS, MONSTER_POWER, type MapPlaceKind } from '../config/world';
 import { OUTER_CASTLE_LAYOUTS } from '../config/castleLayouts';
 import { maskZoneAt, maskBytes, maskBlockedAt, MASK_W, MASK_H, MASK_CELL } from '../config/zoneMask';
 import { computeMarchPath, pathLength, pointAlongPath, type PathGate } from './pathing';
@@ -617,12 +617,12 @@ export function allianceHoldsPalace(s: GameState, owner: string): boolean {
 }
 
 // ---------- placement helpers ----------
-interface Occ { x: number; y: number; kind: MapPlaceKind }
+interface Occ { x: number; y: number; kind: MapPlaceKind; res?: boolean }
 function occupants(s: GameState): Occ[] {
   const out: Occ[] = [];
   for (const t of s.towns) out.push({ x: t.x, y: t.y, kind: 'castle' });
-  for (const n of s.nodes) if (n.respawnAt === null) out.push({ x: n.x, y: n.y, kind: 'other' });
-  for (const m of s.monsters) if (m.alive) out.push({ x: m.x, y: m.y, kind: 'other' });
+  for (const n of s.nodes) if (n.respawnAt === null) out.push({ x: n.x, y: n.y, kind: 'other', res: true });
+  for (const m of s.monsters) if (m.alive) out.push({ x: m.x, y: m.y, kind: 'other', res: true });
   for (const l of landmarksOf(s)) out.push({ x: l.x, y: l.y, kind: 'other' });
   for (const g of gatesOf(s)) out.push({ x: g.x, y: g.y, kind: 'other' });
   for (const t of towersOf(s)) out.push({ x: t.x, y: t.y, kind: 'other' });
@@ -648,14 +648,25 @@ function zoneLattice(kind: MapPlaceKind, zone: number): { x: number; y: number }
   return per[zone];
 }
 
-function spacedFrom(x: number, y: number, kind: MapPlaceKind, others: Occ[], scale: number): boolean {
-  if (scale <= 0) return true;
-  for (const o of others) if (Math.hypot(o.x - x, o.y - y) < minSpacing(kind, o.kind) * scale) return false;
+function spacedFrom(x: number, y: number, kind: MapPlaceKind, others: Occ[], scale: number, res = false): boolean {
+  // Castles, landmarks and towers keep the original relaxation behaviour.
+  if (!res) {
+    if (scale <= 0) return true;
+    for (const o of others) if (Math.hypot(o.x - x, o.y - y) < minSpacing(kind, o.kind) * scale) return false;
+    return true;
+  }
+  // For nodes/monsters, relaxation only ever loosens node/monster <-> node/monster spacing; castle, landmark, gate and tower clearances stay fixed.
+  for (const o of others) {
+    const pair = !!o.res;
+    if (scale <= 0 && pair) continue;
+    const need = spacingBetween(kind, o.kind, res, !!o.res) * (pair ? Math.max(scale, 0) : 1);
+    if (Math.hypot(o.x - x, o.y - y) < need) return false;
+  }
   return true;
 }
 
 /** Nearest open spot to (px, py) inside a zone (relaxes spacing as a last resort). */
-export function openSpotNear(s: GameState, px: number, py: number, kind: MapPlaceKind, zone: number | null): { x: number; y: number } {
+export function openSpotNear(s: GameState, px: number, py: number, kind: MapPlaceKind, zone: number | null, res = false): { x: number; y: number } {
   const others = occupants(s);
   const zones = zone === null ? ALL_ZONE_IDS : [zone];
   for (const scale of [1, 0.8, 0.6, 0]) {
@@ -663,7 +674,7 @@ export function openSpotNear(s: GameState, px: number, py: number, kind: MapPlac
     for (const z of zones) for (const p of zoneLattice(kind, z)) {
       const d = Math.hypot(p.x - px, p.y - py);
       if (d >= bd) continue;
-      if (!spacedFrom(p.x, p.y, kind, others, scale)) continue;
+      if (!spacedFrom(p.x, p.y, kind, others, scale, res)) continue;
       best = p; bd = d;
     }
     if (best) return { x: best.x, y: best.y };
@@ -672,33 +683,41 @@ export function openSpotNear(s: GameState, px: number, py: number, kind: MapPlac
 }
 
 /** Nearest lattice spot in `zone` that is terrain-open, clear of gates and spaced from `others`, or null. */
-export function nearestSpacedSpotInZone(px: number, py: number, kind: MapPlaceKind, zone: number, others: { x: number; y: number; kind: MapPlaceKind }[]): { x: number; y: number } | null {
+export function nearestSpacedSpotInZone(px: number, py: number, kind: MapPlaceKind, zone: number, others: { x: number; y: number; kind: MapPlaceKind; res?: boolean }[], res = false): { x: number; y: number } | null {
   let best: { x: number; y: number } | null = null, bd = Infinity;
   for (const p of zoneLattice(kind, zone)) {
     const d = Math.hypot(p.x - px, p.y - py);
     if (d >= bd) continue;
-    if (!spacedFrom(p.x, p.y, kind, others, 1)) continue;
+    if (!spacedFrom(p.x, p.y, kind, others, 1, res)) continue;
     best = p; bd = d;
   }
   return best;
 }
 
-function randomOpenInZone(s: GameState, zone: number, kind: MapPlaceKind, rng: () => number): { x: number; y: number } {
+const resourceFullZones = new Set<number>();
+/** Home-zone targets after the +50% density increase (starter realm had 14 nodes and 7 monsters including the boss). */
+const HOME_NODE_TARGET = 21;
+const HOME_MONSTER_TARGET = 10;
+function randomOpenInZone(s: GameState, zone: number, kind: MapPlaceKind, rng: () => number, res = false): { x: number; y: number } | null {
   const pts = zoneLattice(kind, zone);
   const others = occupants(s);
+  // Once a zone had no fully spaced spot for a node/monster, later resource spawns there cannot fit either.
+  if (res && resourceFullZones.has(zone)) return null;
   for (let i = 0; i < 120 && pts.length; i++) {
     const p = pts[Math.floor(rng() * pts.length)];
-    if (spacedFrom(p.x, p.y, kind, others, 1)) return { x: p.x, y: p.y };
+    if (spacedFrom(p.x, p.y, kind, others, 1, res)) return { x: p.x, y: p.y };
   }
   // Random sampling missed: scan the zone for any fully spaced open spot (keeps spacing guarantees).
   const start = pts.length ? Math.floor(rng() * pts.length) : 0;
   for (let k = 0; k < pts.length; k++) {
     const p = pts[(start + k) % pts.length];
-    if (spacedFrom(p.x, p.y, kind, others, 1)) return { x: p.x, y: p.y };
+    if (spacedFrom(p.x, p.y, kind, others, 1, res)) return { x: p.x, y: p.y };
   }
-  for (const scale of [0.8, 0.6]) for (const p of pts) if (spacedFrom(p.x, p.y, kind, others, scale)) return { x: p.x, y: p.y };
+  // Nodes and monsters never relax below their minimum spacing: a crowded zone simply gets fewer of them.
+  if (res) { resourceFullZones.add(zone); return null; }
+  for (const scale of [0.8, 0.6]) for (const p of pts) if (spacedFrom(p.x, p.y, kind, others, scale, res)) return { x: p.x, y: p.y };
   const b = zoneBounds(zone);
-  return openSpotNear(s, (b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2, kind, zone);
+  return openSpotNear(s, (b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2, kind, zone, res);
 }
 
 // ---------- kingdom creation & migration ----------
@@ -1031,6 +1050,7 @@ export const OUTER_LANDMARK_KEYS: LandmarkKey[] = ['harvest', 'forge', 'valor', 
  * new games ({ newGame: true }) move it into a random Corner Starting Zone instead.
  */
 export function ensureKingdom(s: GameState, now: number, opts: { newGame?: boolean } = {}): boolean {
+  resourceFullZones.clear();
   if (s.kingdom && s.kingdom.version === 1) {
     repairKingdom(s);
     migrateOrganicMap(s, now);
@@ -1054,14 +1074,14 @@ export function ensureKingdom(s: GameState, now: number, opts: { newGame?: boole
   for (const n of s.nodes) mv(n);
   for (const m of s.monsters) mv(m);
 
-  const pullHome = (o: { x: number; y: number }, kind: MapPlaceKind) => {
+  const pullHome = (o: { x: number; y: number }, kind: MapPlaceKind, res = false) => {
     if (zoneAt(o.x, o.y) === homeZone && !footprintOnBlocked(o.x, o.y, kind)) return;
-    const spot = openSpotNear(s, o.x, o.y, kind, homeZone);
+    const spot = openSpotNear(s, o.x, o.y, kind, homeZone, res);
     o.x = spot.x; o.y = spot.y;
   };
   for (const t of s.towns) pullHome(t, 'castle');
-  for (const n of s.nodes) pullHome(n, 'other');
-  for (const m of s.monsters) pullHome(m, 'other');
+  for (const n of s.nodes) pullHome(n, 'other', true);
+  for (const m of s.monsters) pullHome(m, 'other', true);
 
   s.kingdom = { version: 1, mapVersion: ORGANIC_MAP_VERSION, homeZone, gates: [], towers: [], aiAlliances: [], event: freshEvent(now) };
   const k = s.kingdom;
@@ -1083,7 +1103,7 @@ export function ensureKingdom(s: GameState, now: number, opts: { newGame?: boole
   OUTER_LANDMARK_KEYS.forEach((key, i) => {
     const id = 'lm_' + key;
     const old = existing.find((l) => l.id === id);
-    const spot = randomOpenInZone(s, outerShuffled[i], 'other', rng);
+    const spot = randomOpenInZone(s, outerShuffled[i], 'other', rng)!;
     const tier = LANDMARK_BY_ID[id]?.tier ?? 'shrine';
     const g = cloneT(NEUTRAL_GARRISON[tier]);
     const lm: Landmark = old
@@ -1173,15 +1193,70 @@ export function ensureKingdom(s: GameState, now: number, opts: { newGame?: boole
   }
 
   // Re-seat the parked home-zone nodes and monsters around the new castles, then lay out the other zones.
-  for (const n of parkedNodes) {
-    const spot = randomOpenInZone(s, homeZone, 'other', rng);
-    n.x = spot.x; n.y = spot.y;
-    s.nodes.push(n);
+  // The home-zone Named Apex Boss picks its spot before the (now denser) nodes so it always keeps a fully spaced
+  // spot, but everything is pushed back in its original order so entity order in saves is unchanged.
+  const homeSpots = new Map<object, { x: number; y: number } | null>();
+  for (const m of parkedMonsters) if (m.boss) {
+    const spot = randomOpenInZone(s, homeZone, 'other', rng, true) ?? randomOpenInZone(s, homeZone, 'other', rng);
+    homeSpots.set(m, spot);
+    if (spot) { m.x = spot.x; m.y = spot.y; s.monsters.push(m); }
   }
-  for (const m of parkedMonsters) {
-    const spot = randomOpenInZone(s, homeZone, 'other', rng);
-    m.x = spot.x; m.y = spot.y;
-    s.monsters.push(m);
+  {
+    // Nodes and regular monsters are seated alternately (in proportion to their targets) so that, if the crowded
+    // home zone cannot fit all of them at full spacing, both kinds share the shortfall instead of monsters losing out.
+    const regular = parkedMonsters.filter((m) => !m.boss);
+    let ni = 0, mi = 0;
+    while (ni < parkedNodes.length || mi < regular.length) {
+      const nodeTurn = mi >= regular.length || (ni < parkedNodes.length && (ni + 1) / parkedNodes.length <= (mi + 1) / regular.length);
+      if (nodeTurn) {
+        const n = parkedNodes[ni++];
+        const spot = randomOpenInZone(s, homeZone, 'other', rng, true);
+        homeSpots.set(n, spot);
+        if (spot) { n.x = spot.x; n.y = spot.y; s.nodes.push(n); }
+      }
+      else {
+        const m = regular[mi++];
+        const spot = randomOpenInZone(s, homeZone, 'other', rng, true);
+        homeSpots.set(m, spot);
+        if (spot) { m.x = spot.x; m.y = spot.y; s.monsters.push(m); }
+      }
+    }
+  }
+  // Restore the original ordering (boss stays where it was in the parked list).
+  const placedNodes = new Set<unknown>(parkedNodes.filter((n) => homeSpots.get(n)));
+  const placedMons = new Set<unknown>(parkedMonsters.filter((m) => homeSpots.get(m)));
+  s.nodes = [...s.nodes.filter((n) => !placedNodes.has(n)), ...parkedNodes.filter((n) => placedNodes.has(n))];
+  s.monsters = [...s.monsters.filter((m) => !placedMons.has(m)), ...parkedMonsters.filter((m) => placedMons.has(m))];
+
+  // +50% in the home zone: top the re-seated starter nodes/monsters (14 nodes, 7 monsters incl. the boss) up to 21 / 10.
+  // Extra nodes and monsters are added alternately so a crowded home zone shares any shortfall between both kinds.
+  if (opts.newGame) {
+    const homeNodes = () => s.nodes.filter((n) => zoneAt(n.x, n.y) === homeZone).length;
+    const homeMons = () => s.monsters.filter((m) => zoneAt(m.x, m.y) === homeZone).length;
+    let ni = 0, mi = 0;
+    let nodesDone = homeNodes() >= HOME_NODE_TARGET, monsDone = homeMons() >= HOME_MONSTER_TARGET;
+    while (!nodesDone || !monsDone) {
+      const nodeTurn = !nodesDone && (monsDone || ni <= mi);
+      if (nodeTurn) {
+        const spot = randomOpenInZone(s, homeZone, 'other', rng, true);
+        if (!spot) { nodesDone = true; continue; }
+        const tier = 1 + Math.floor(rng() * 2);
+        const amt = NODE_BASE_AMOUNT[tier - 1];
+        s.nodes.push({ id: 'n' + (s.nextId++).toString(36), kind: NODE_KINDS[(parkedNodes.length + ni) % 4], tier, x: spot.x, y: spot.y, amount: amt, maxAmount: amt, gathererMarchId: null, respawnAt: null });
+        ni++;
+        if (homeNodes() >= HOME_NODE_TARGET) nodesDone = true;
+      } else {
+        const spot = randomOpenInZone(s, homeZone, 'other', rng, true);
+        if (!spot) { monsDone = true; continue; }
+        // Home zone stays Tier 1: mostly Lv 1, some Lv 2 (same mix as the starter lineup).
+        const level = mi % 3 === 2 ? 2 : 1;
+        const pool = MONSTERS.filter((m) => !m.boss && level >= m.minLevel && level <= m.maxLevel);
+        const def = pool[Math.floor(rng() * pool.length)] ?? MONSTERS[0];
+        s.monsters.push({ id: 'm' + (s.nextId++).toString(36), kind: def.kind, name: def.name, art: def.art, level, boss: false, tier: def.tier, kills: 0, x: spot.x, y: spot.y, power: MONSTER_POWER[level] ?? 1000, alive: true, respawnAt: null, roamAt: now + Math.round((15 + rng() * 15) * MIN) });
+        mi++;
+        if (homeMons() >= HOME_MONSTER_TARGET) monsDone = true;
+      }
+    }
   }
 
   // 3-Ring Tiered Progression: Outer (Tier 1) -> Middle (Tier 2) -> Promised Land (Tier 3)
@@ -1189,16 +1264,18 @@ export function ensureKingdom(s: GameState, now: number, opts: { newGame?: boole
     const ring = zoneById(z).ring;
     const isCenter = ring === 'center';
     const isMiddle = ring === 'middle';
-    const nodeCount = z === homeZone ? 0 : isCenter ? 12 : isMiddle ? 10 : 8;
+    const nodeCount = z === homeZone ? 0 : isCenter ? 18 : isMiddle ? 15 : 12;
     for (let i = 0; i < nodeCount; i++) {
-      const spot = randomOpenInZone(s, z, 'other', rng);
+      const spot = randomOpenInZone(s, z, 'other', rng, true);
+      if (!spot) continue;
       const tier = isCenter ? 3 + Math.floor(rng() * 3) : isMiddle ? 2 + Math.floor(rng() * 3) : 1 + Math.floor(rng() * 2);
       const amt = NODE_BASE_AMOUNT[tier - 1];
       s.nodes.push({ id: 'n' + (s.nextId++).toString(36), kind: NODE_KINDS[i % 4], tier, x: spot.x, y: spot.y, amount: amt, maxAmount: amt, gathererMarchId: null, respawnAt: null });
     }
-    const monCount = z === homeZone ? 0 : isCenter ? 6 : isMiddle ? 5 : 4;
+    const monCount = z === homeZone ? 0 : isCenter ? 9 : isMiddle ? 8 : 6;
     for (let i = 0; i < monCount; i++) {
-      const spot = randomOpenInZone(s, z, 'other', rng);
+      const spot = randomOpenInZone(s, z, 'other', rng, true);
+      if (!spot) continue;
       // Tier 1 (Lv 1-4) in Outer, Tier 2 (Lv 6-9) in Middle, Tier 3 (Lv 11-14) in Promised Land
       const level = isCenter ? 11 + Math.floor(rng() * 4) : isMiddle ? 6 + Math.floor(rng() * 4) : 1 + Math.floor(rng() * 4);
       const pool = MONSTERS.filter((m) => !m.boss && level >= m.minLevel && level <= m.maxLevel);
@@ -1243,7 +1320,7 @@ function clearFootholdGround(s: GameState): void {
     for (let i = cx - 2; i <= cx + 2; i++) for (let j = cy - 2; j <= cy + 2; j++) {
       for (const q of grid.get(key(i, j)) ?? []) {
         if (q === skip) continue;
-        if (Math.hypot(q.x - x, q.y - y) < minSpacing('other', q.kind)) return false;
+        if (Math.hypot(q.x - x, q.y - y) < spacingBetween('other', q.kind, true, !!q.res)) return false;
       }
     }
     return true;
@@ -1276,14 +1353,14 @@ function clearFootholdGround(s: GameState): void {
 
 /** Move towns, nodes, monsters, landmarks and watch-towers out of blocked terrain. */
 function clearBarrierOccupants(s: GameState) {
-  const move = (o: { x: number; y: number }, kind: MapPlaceKind) => {
+  const move = (o: { x: number; y: number }, kind: MapPlaceKind, res = false) => {
     if (!footprintOnBlocked(o.x, o.y, kind)) return;
-    const spot = openSpotNear(s, o.x, o.y, kind, zoneAt(o.x, o.y));
+    const spot = openSpotNear(s, o.x, o.y, kind, zoneAt(o.x, o.y), res);
     o.x = spot.x; o.y = spot.y;
   };
   for (const t of s.towns ?? []) move(t, 'castle');
-  for (const n of s.nodes ?? []) if (n.respawnAt === null) move(n, 'other');
-  for (const m of s.monsters ?? []) if (m.alive) move(m, 'other');
+  for (const n of s.nodes ?? []) if (n.respawnAt === null) move(n, 'other', true);
+  for (const m of s.monsters ?? []) if (m.alive) move(m, 'other', true);
   for (const l of s.landmarks ?? []) {
     if (l.id === GRAND_PALACE_ID) { l.x = GRAND_PALACE_CENTER.x; l.y = GRAND_PALACE_CENTER.y; continue; }
     move(l, 'other');
@@ -1298,17 +1375,17 @@ function clearBarrierOccupants(s: GameState) {
  */
 export function clearGateProximity(s: GameState): number {
   let moved = 0;
-  const fix = (o: { x: number; y: number }, kind: MapPlaceKind, gateNeed?: number) => {
+  const fix = (o: { x: number; y: number }, kind: MapPlaceKind, gateNeed?: number, res = false) => {
     const bad = tooCloseToGate(o.x, o.y, kind, gateNeed) || (kind === 'castle' && footprintNearBlocked(o.x, o.y, kind, CASTLE_TERRAIN_MARGIN));
     if (!bad) return;
     const z = zoneAt(o.x, o.y);
-    const spot = openSpotNear(s, o.x, o.y, kind, z);
+    const spot = openSpotNear(s, o.x, o.y, kind, z, res);
     if (spot.x === o.x && spot.y === o.y) return;
     o.x = spot.x; o.y = spot.y; moved++;
   };
   for (const t of s.towns ?? []) fix(t, 'castle');
-  for (const n of s.nodes ?? []) if (n.respawnAt === null) fix(n, 'other');
-  for (const m of s.monsters ?? []) if (m.alive) fix(m, 'other');
+  for (const n of s.nodes ?? []) if (n.respawnAt === null) fix(n, 'other', undefined, true);
+  for (const m of s.monsters ?? []) if (m.alive) fix(m, 'other', undefined, true);
   const fixStructure = (o: { x: number; y: number }) => {
     if (!tooCloseToGate(o.x, o.y, 'other', GATE_CLEARANCE.castle)) return;
     const zone = zoneAt(o.x, o.y);
@@ -1342,7 +1419,7 @@ function repairKingdom(s: GameState) {
   OUTER_LANDMARK_KEYS.forEach((key, i) => {
     const id = 'lm_' + key;
     if (s.landmarks!.some((l) => l.id === id)) return;
-    const spot = randomOpenInZone(s, OUTER_ZONE_IDS[i], 'other', rng);
+    const spot = randomOpenInZone(s, OUTER_ZONE_IDS[i], 'other', rng)!;
     const tier = LANDMARK_BY_ID[id]?.tier ?? 'shrine';
     const g = cloneT(NEUTRAL_GARRISON[tier]);
     s.landmarks!.push({ id, key, x: spot.x, y: spot.y, owner: null, garrison: g, neutralMax: cloneT(g), regenAt: null, capturedAt: null });
@@ -1478,4 +1555,91 @@ export function scoutStronghold(s: GameState, id: string): string | null {
   if (!f) return 'Not found.';
   f.sh.scouted = true;
   return null;
+}
+
+// ---------- density top-up for existing worlds (solo saves and the live multiplayer world) ----------
+interface TopUpOcc { x: number; y: number; kind: 'castle' | 'resource' | 'fixture' }
+
+/** Per-zone node / monster targets for the current density (monsters include the home-zone Apex Boss). */
+function zoneResourceTargets(s: GameState, z: number): { nodes: number; monsters: number } {
+  const home = s.kingdom?.homeZone;
+  if (z === home) return { nodes: HOME_NODE_TARGET, monsters: HOME_MONSTER_TARGET };
+  const ring = zoneById(z).ring;
+  if (ring === 'center') return { nodes: 18, monsters: 9 };
+  if (ring === 'middle') return { nodes: 15, monsters: 8 };
+  return { nodes: 12, monsters: 6 };
+}
+
+/**
+ * Add gathering nodes and monsters to each zone until it reaches the current per-zone targets.
+ * Existing entities are never moved or removed: players' castles, marches, nodes being gathered and depleted /
+ * slain entities waiting to respawn all stay as they are (waiting entities count toward their zone's total).
+ * New spawns keep full clearance from castles (300), landmarks, gates, towers and alliance structures (185),
+ * and the node/monster spacing (152). A zone that cannot fit its target simply stays a little under it.
+ * Idempotent: running it again on a topped-up world adds nothing.
+ */
+export function topUpMapResources(s: GameState, now = Date.now()): { addedNodes: number; addedMonsters: number } {
+  if (!s.kingdom || !Array.isArray(s.nodes) || !Array.isArray(s.monsters)) return { addedNodes: 0, addedMonsters: 0 };
+  const occ: TopUpOcc[] = [];
+  for (const t of s.towns) occ.push({ x: t.x, y: t.y, kind: 'castle' });
+  for (const n of s.nodes) if (n.respawnAt === null) occ.push({ x: n.x, y: n.y, kind: 'resource' });
+  for (const m of s.monsters) if (m.alive) occ.push({ x: m.x, y: m.y, kind: 'resource' });
+  for (const l of landmarksOf(s)) occ.push({ x: l.x, y: l.y, kind: 'fixture' });
+  for (const g of gatesOf(s)) occ.push({ x: g.x, y: g.y, kind: 'fixture' });
+  for (const t of towersOf(s)) occ.push({ x: t.x, y: t.y, kind: 'fixture' });
+  for (const a of s.territory?.alliances ?? []) for (const st of a.structures ?? []) occ.push({ x: st.x, y: st.y, kind: 'fixture' });
+  const clear = (x: number, y: number, zone: number): boolean => {
+    if (zoneAt(x, y) !== zone) return false;
+    if (footprintOnBlocked(x, y, 'other') || tooCloseToGate(x, y, 'other')) return false;
+    for (const o of occ) {
+      const need = o.kind === 'castle' ? MAP_SPACING.castleOther : o.kind === 'resource' ? MAP_SPACING.resourceResource : MAP_SPACING.otherOther;
+      if (Math.hypot(o.x - x, o.y - y) < need) return false;
+    }
+    return true;
+  };
+  // Deterministic candidate order per world, spread over the zone.
+  let seed = (s.seed >>> 0) || 1;
+  const rnd = () => { seed = (seed + 0x6d2b79f5) >>> 0; let t = seed; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  const findSpot = (zone: number): { x: number; y: number } | null => {
+    const pts = zoneLattice('other', zone);
+    if (!pts.length) return null;
+    const start = Math.floor(rnd() * pts.length);
+    for (let k = 0; k < pts.length; k++) {
+      const p = pts[(start + k * 7) % pts.length];
+      if (clear(p.x, p.y, zone)) return { x: p.x, y: p.y };
+    }
+    for (let k = 0; k < pts.length; k++) {
+      const p = pts[(start + k) % pts.length];
+      if (clear(p.x, p.y, zone)) return { x: p.x, y: p.y };
+    }
+    return null;
+  };
+  let addedNodes = 0, addedMonsters = 0;
+  for (const z of ALL_ZONE_IDS) {
+    const target = zoneResourceTargets(s, z);
+    const ring = zoneById(z).ring;
+    const isCenter = ring === 'center', isMiddle = ring === 'middle';
+    let nodesHere = s.nodes.filter((n) => zoneAt(n.x, n.y) === z).length;
+    for (let guard = 0; nodesHere < target.nodes && guard < target.nodes; guard++) {
+      const spot = findSpot(z);
+      if (!spot) break;
+      const tier = isCenter ? 3 + Math.floor(rnd() * 3) : isMiddle ? 2 + Math.floor(rnd() * 3) : 1 + Math.floor(rnd() * 2);
+      const amt = NODE_BASE_AMOUNT[tier - 1];
+      s.nodes.push({ id: 'n' + (s.nextId++).toString(36), kind: NODE_KINDS[nodesHere % 4], tier, x: spot.x, y: spot.y, amount: amt, maxAmount: amt, gathererMarchId: null, respawnAt: null });
+      occ.push({ x: spot.x, y: spot.y, kind: 'resource' });
+      nodesHere++; addedNodes++;
+    }
+    let monsHere = s.monsters.filter((m) => zoneAt(m.x, m.y) === z).length;
+    for (let guard = 0; monsHere < target.monsters && guard < target.monsters; guard++) {
+      const spot = findSpot(z);
+      if (!spot) break;
+      const level = isCenter ? 11 + Math.floor(rnd() * 4) : isMiddle ? 6 + Math.floor(rnd() * 4) : 1 + Math.floor(rnd() * 4);
+      const pool = MONSTERS.filter((m) => !m.boss && level >= m.minLevel && level <= m.maxLevel);
+      const def = pool[Math.floor(rnd() * pool.length)] ?? MONSTERS[0];
+      s.monsters.push({ id: 'm' + (s.nextId++).toString(36), kind: def.kind, name: def.name, art: def.art, level, boss: false, tier: def.tier, kills: 0, x: spot.x, y: spot.y, power: MONSTER_POWER[level] ?? 1000, alive: true, respawnAt: null, roamAt: now + Math.round((15 + rnd() * 15) * MIN) });
+      occ.push({ x: spot.x, y: spot.y, kind: 'resource' });
+      monsHere++; addedMonsters++;
+    }
+  }
+  return { addedNodes, addedMonsters };
 }

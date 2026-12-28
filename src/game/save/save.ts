@@ -1,5 +1,5 @@
 import type { GameState } from '../sim/types';
-import { newGame, tick, sanitizeMapPlacement, migrateMonsterRoster, migrateResearchTree, migrateHuntProgress, ensureProgressiveApexBosses, migrateMonsterRoam, migrateHeroesGear, migrateLandmarks, migrateAlliances, migrateKingdom, migrateRoyal, migrateOverhaul, bootstrapTerritory, migrateCastleSieges } from '../sim/engine';
+import { newGame, tick, sanitizeMapPlacement, migrateMonsterRoster, migrateResearchTree, migrateHuntProgress, ensureProgressiveApexBosses, migrateMonsterRoam, migrateHeroesGear, migrateLandmarks, migrateAlliances, migrateKingdom, topUpMapResources, migrateRoyal, migrateOverhaul, bootstrapTerritory, migrateCastleSieges } from '../sim/engine';
 import { migrateTutorial } from '../sim/tutorial';
 import { migrateCityBuildings } from '../sim/city';
 import { migrateReportsSeen } from '../sim/reports';
@@ -67,6 +67,8 @@ export function loadGame(storage: StorageLike, now: number): { state: GameState;
   // Anything the roster top-up placed before the kingdom existed is re-checked against the new layout.
   sanitizeMapPlacement(s);
   migrateHeroesGear(s);
+  // Existing solo kingdoms gain the extra gathering nodes and monsters of the current map density, per zone.
+  if (s.kingdom) topUpMapResources(s, now);
   return { state: s, offlineMs, fresh: false };
 }
 
