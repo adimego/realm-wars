@@ -4,6 +4,7 @@ import { loadGame, saveGame, clearSave } from './game/save/save';
 import { CloudSaveManager } from './game/save/cloudSave';
 import { getCloudBackend, emailRedirectUrl } from './game/save/supabase';
 import { AccountButton, AccountModal } from './ui/AccountModal';
+import { ModeSelectScreen } from './ui/ModeSelectScreen';
 import {
   tick, playerTown, upgradeBuilding, trainTroops, healWounded, startResearch, startMarch, recallMarch,
   unlockHero, useSpeedup, buildingCost, buildingTimeMs, researchCost, healCost, storageCap, hospitalCap,
@@ -71,6 +72,10 @@ type Panel =
 const RES = ['food', 'wood', 'stone', 'gold'] as const;
 
 export default function App() {
+  // Central login & mode select on startup; Solo Kingdom keeps the existing single-player game.
+  const [mode, setMode] = useState<'menu' | 'solo'>('menu');
+  const modeRef = useRef<'menu' | 'solo'>('menu');
+  modeRef.current = mode;
   const [state, setState] = useState<GameState>(() => loadGame(localStorage, Date.now()).state);
   const stateRef = useRef(state);
   stateRef.current = state;
@@ -179,12 +184,13 @@ export default function App() {
   useEffect(() => {
     const iv = window.setInterval(() => {
       const t = Date.now();
+      if (modeRef.current !== 'solo') { setNow(t); return; }
       tick(stateRef.current, t);
       syncTutorialProgress(stateRef.current, screenRef.current);
       setNow(t);
       force((x) => x + 1);
     }, 500);
-    const save = window.setInterval(() => { saveGame(localStorage, stateRef.current); cloud.markDirty(); }, 5000);
+    const save = window.setInterval(() => { if (modeRef.current !== 'solo') return; saveGame(localStorage, stateRef.current); cloud.markDirty(); }, 5000);
     const onHide = () => { saveGame(localStorage, stateRef.current); cloud.markDirty(); };
     const onVis = () => { if (document.visibilityState === 'hidden') { onHide(); cloud.flush(); } };
     const onPageHide = () => { onHide(); cloud.flush(); };
@@ -241,6 +247,17 @@ export default function App() {
     saveGame(localStorage, stateRef.current); cloud.markDirty();
     force((x) => x + 1);
   };
+
+  if (mode === 'menu') {
+    return (
+      <ModeSelectScreen manager={cloud} enterSolo={() => {
+        const t = Date.now();
+        tick(stateRef.current, t);
+        setNow(t);
+        setMode('solo'); modeRef.current = 'solo';
+      }} />
+    );
+  }
 
   return (
     <div className="app">
@@ -343,6 +360,13 @@ export default function App() {
               <button className="btn sfx-menu-toggle" onClick={() => toggleSfx()} aria-pressed={sfxOn}>{sfxOn ? '🔊 Sound: On' : '🔇 Sound: Off'}</button>
               <button className="btn gold" onClick={() => setPanel({ kind: 'credits' })}>Art Credits</button>
               <button className="btn" onClick={() => { tutorialAction(restartTutorial); setScreen('city'); setPanel(null); }}>🎓 Replay Tutorial</button>
+            </div>
+            <div className="row">
+              <button className="btn blue switch-mode-btn" onClick={() => {
+                saveGame(localStorage, stateRef.current); cloud.markDirty();
+                setPanel(null); setAccountOpen(false);
+                setMode('menu'); modeRef.current = 'menu';
+              }}>🏠 Switch Mode / Main Menu</button>
             </div>
             <PalacePreviewSettings s={state} now={now} act={act} />
             <div className="row">
