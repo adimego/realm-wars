@@ -1,3 +1,4 @@
+import { hospitalize, sumTroops } from './wounds';
 // Hybrid Alliance Fortress & Frontier Watchposts territory system.
 // Pure TypeScript, no React. Must not import engine.ts (engine imports this module).
 import {
@@ -630,7 +631,7 @@ function startBurning(s: GameState, st: TerritoryStructure, attacker: string, no
   }
 }
 
-export interface StructureAttackResult { win: boolean; burning: boolean; atkLoss: Troops; defLoss: Troops; atkPower?: number; defPower?: number }
+export interface StructureAttackResult { win: boolean; burning: boolean; atkLoss: Troops; defLoss: Troops; atkWounded?: Troops; defWounded?: Troops; atkPower?: number; defPower?: number }
 
 /** Full combat calculation supplied by the engine (heroes, research, gear, class counters, siege engines, territory defense). */
 export interface StructureCombat {
@@ -642,7 +643,7 @@ export interface StructureCombat {
 export const structureCombatHook: { current: StructureCombat | null } = { current: null };
 
 /** Resolve an attack on a Fortress / Watchpost. Defeating the garrison sets it Burning. Mutates the attacking troops. */
-export function resolveStructureAttack(s: GameState, attacker: string, structureId: string, troops: Troops, now: number, opts?: { heroId?: string | null }): StructureAttackResult | null {
+export function resolveStructureAttack(s: GameState, attacker: string, structureId: string, troops: Troops, now: number, opts?: { heroId?: string | null; deferAttackerWounds?: boolean }): StructureAttackResult | null {
   const st = structureById(s, structureId);
   if (!st || !projects(st)) return null;
   if (allianceKeyOf(s, attacker) === st.allianceKey) return null;
@@ -669,27 +670,38 @@ export function resolveStructureAttack(s: GameState, attacker: string, structure
       if (def.troops[u]) { const l = Math.min(def.troops[u]!, Math.round(def.troops[u]! * defFrac)); if (l > 0) defLoss[u] = l; }
     }
   }
+  const defWounded: Troops = {};
   if (!def.watch) {
+    const owned: Troops[] = (st.garrisonBy ?? []).map(() => ({}));
     for (const u of UNIT_IDS) if (defLoss[u]) {
       const before = st.garrison[u] ?? 0;
       st.garrison[u] = Math.max(0, before - defLoss[u]!);
-      for (const g of st.garrisonBy) if (before > 0 && g.troops[u]) g.troops[u] = Math.max(0, g.troops[u]! - Math.round(defLoss[u]! * ((g.troops[u] ?? 0) / before)));
+      (st.garrisonBy ?? []).forEach((g, i) => {
+        if (before > 0 && g.troops[u]) {
+          const prev = g.troops[u]!;
+          g.troops[u] = Math.max(0, prev - Math.round(defLoss[u]! * (prev / before)));
+          owned[i][u] = prev - (g.troops[u] ?? 0);
+        }
+      });
     }
+    (st.garrisonBy ?? []).forEach((g, i) => hospitalize(s, g.owner, owned[i], 'defender', defWounded));
   }
   let burning = st.status === 'burning';
   if (win && st.status === 'intact') { startBurning(s, st, attacker, now); burning = true; }
   if (burning && win) territoryWarStats(s).burns++;
-  const home = s.towns.find((t) => t.owner === attacker);
-  if (home) for (const u of UNIT_IDS) if (atkLoss[u]) home.wounded[u] = (home.wounded[u] ?? 0) + Math.round(atkLoss[u]! * 0.5);
+  const atkWounded: Troops = {};
+  if (!opts?.deferAttackerWounds) hospitalize(s, attacker, atkLoss, 'attacker', atkWounded);
   if (attacker === 'player' || st.allianceKey === 'player') {
     const name = st.kind === 'fortress' ? 'Alliance Fortress' : 'Frontier Watchpost';
     s.reports.push({
       id: 'r' + (s.nextId++).toString(36), at: now, kind: 'battle', title: 'Battle at ' + allianceNameOf(s, st.allianceKey) + ' ' + name,
-      lines: ['Attack power ' + Math.round(ap) + ' vs defense ' + Math.round(dp) + (def.watch ? ' (small local watch)' : '') + '.', win ? (burning ? 'The garrison was defeated — the structure is burning.' : 'The attackers won.') : 'The garrison held.'],
+      lines: ['Attack power ' + Math.round(ap) + ' vs defense ' + Math.round(dp) + (def.watch ? ' (small local watch)' : '') + '.', win ? (burning ? 'The garrison was defeated — the structure is burning.' : 'The attackers won.') : 'The garrison held.',
+        ...(!opts?.deferAttackerWounds && sumTroops(atkLoss) > 0 ? ['Attackers lost ' + sumTroops(atkLoss) + ' troops (' + sumTroops(atkWounded) + ' wounded).'] : []),
+        ...(!def.watch && sumTroops(defLoss) > 0 ? ['Defenders lost ' + sumTroops(defLoss) + ' troops (' + sumTroops(defWounded) + ' wounded).'] : [])],
       win: attacker === 'player' ? win : !win,
     });
   }
-  return { win, burning, atkLoss, defLoss, atkPower: Math.round(ap), defPower: Math.round(dp) };
+  return { win, burning, atkLoss, defLoss, atkWounded, defWounded, atkPower: Math.round(ap), defPower: Math.round(dp) };
 }
 
 /** Station troops from a member's march into a structure's garrison; reinforcing a burning structure extinguishes it. */

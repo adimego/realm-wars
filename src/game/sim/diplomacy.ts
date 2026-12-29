@@ -1,3 +1,4 @@
+import { hospitalize, troopsDiff, sumTroops } from './wounds';
 // Deeper AI Alliance Diplomacy: Non-Aggression Pacts, allied joint rallies, rival Defense Coalitions
 // and counter-rallies, plus the Embassy Diplomacy feed.
 // Pure TypeScript. Bot sleep schedules and personalities are consulted only to decide WHEN a lord acts;
@@ -489,6 +490,8 @@ function fightCombined(s: GameState, leaderId: string, targetId: string, leader:
   const lt = townOf(s, leaderId)!;
   const lines: string[] = [];
   let win = false, lossFrac = 0, captured = false, calledOff = false;
+  let vsLord = false;
+  const defWounded: Troops = {};
   const hero = marchHero(s, leaderId, heroId);
   const atkBonus = 1 + heroBonus(hero, s).attack + landmarkBuffs(s, leaderId).armyAttack + royalBuffsFor(s, leaderId).armyAttack;
   const town = townById(s, targetId);
@@ -509,7 +512,10 @@ function fightCombined(s: GameState, leaderId: string, targetId: string, leader:
       const ratio = ap / dp;
       lossFrac = win ? clamp(0.35 / Math.max(0.2, ratio), 0.03, 0.6) : clamp(0.45 + 0.2 / Math.max(0.2, ratio), 0.45, 0.9);
       const defLoss = splitLosses(def, win ? clamp(0.5 * ratio, 0.3, 1) : clamp(0.3 * ratio, 0.05, 0.5));
+      const beforeDef = { ...town.troops };
       addT(town.troops, defLoss, -1);
+      vsLord = true;
+      hospitalize(s, town.owner, troopsDiff(beforeDef, town.troops), 'defender', defWounded);
       lines.push(lordName(s, leaderId) + "'s rally struck " + town.name + '. Combined power ' + Math.round(ap) + ' vs defense ' + Math.round(dp) + '.');
       lines.push(win ? 'The rally broke the defenders.' : 'The defenders held.');
       title = label + (win ? ' Victory: ' : ' Defeat: ') + town.name;
@@ -525,12 +531,21 @@ function fightCombined(s: GameState, leaderId: string, targetId: string, leader:
     lossFrac = win ? clamp(0.35 / Math.max(0.2, ratio), 0.03, 0.6) : clamp(0.45 + 0.2 / Math.max(0.2, ratio), 0.45, 0.9);
     lines.push(lordName(s, leaderId) + "'s rally attacked " + sh.name + '. Combined power ' + Math.round(ap) + ' vs garrison ' + Math.round(dp) + '.');
     if (win) {
+      if (sh.owner !== null && !d.watch) {
+        vsLord = true;
+        hospitalize(s, sh.owner, { ...sh.garrison }, 'defender', defWounded);
+      }
       sh.owner = leaderId; sh.capturedAt = now; sh.regenAt = null; sh.scouted = false; if (s.multiplayer) invalidateHoldingIntel(s, sh.id);
       sh.garrison = {};
       captured = true;
       lines.push('Victory! ' + lordName(s, leaderId) + "'s rally captured " + sh.name + '.');
     } else {
+      const beforeDef = { ...sh.garrison };
       addT(sh.garrison, splitLosses(d.troops, clamp(0.3 * ratio, 0.05, 0.5)), -1);
+      if (sh.owner !== null && !d.watch) {
+        vsLord = true;
+        hospitalize(s, sh.owner, troopsDiff(beforeDef, sh.garrison), 'defender', defWounded);
+      }
       lines.push(sh.name + ' held.');
     }
     title = label + (win ? ' Captured: ' : ' Repelled: ') + sh.name;
@@ -547,12 +562,21 @@ function fightCombined(s: GameState, leaderId: string, targetId: string, leader:
       const name = landmarkDef(lm).name;
       lines.push(lordName(s, leaderId) + "'s rally attacked " + name + '. Combined power ' + Math.round(ap) + ' vs garrison ' + Math.round(dp) + '.');
       if (win) {
+        if (lm.owner !== null && !d.watch) {
+          vsLord = true;
+          hospitalize(s, lm.owner, { ...lm.garrison }, 'defender', defWounded);
+        }
         lm.owner = leaderId; lm.capturedAt = now; lm.regenAt = null; lm.scouted = false; if (s.multiplayer) invalidateHoldingIntel(s, lm.id);
         lm.garrison = {};
         captured = true;
         lines.push('Victory! ' + lordName(s, leaderId) + "'s rally captured " + name + '.');
       } else {
+        const beforeDef = { ...lm.garrison };
         addT(lm.garrison, splitLosses(d.troops, clamp(0.3 * ratio, 0.05, 0.5)), -1);
+        if (lm.owner !== null && !d.watch) {
+          vsLord = true;
+          hospitalize(s, lm.owner, troopsDiff(beforeDef, lm.garrison), 'defender', defWounded);
+        }
         lines.push(name + ' held.');
       }
       title = label + (win ? ' Captured: ' : ' Repelled: ') + name;
@@ -575,6 +599,15 @@ function fightCombined(s: GameState, leaderId: string, targetId: string, leader:
     if (lmk) lmk.garrison = copyT(leaderBack);
   }
   const pj = joined.find((j) => j.owner === 'player');
+  if (vsLord) {
+    const lw = hospitalize(s, leaderId, share(leader), 'attacker').wounded;
+    lines.push(lordName(s, leaderId) + ' sent ' + lw + ' wounded to the Hospital.');
+    for (const j of joined) {
+      const w = hospitalize(s, j.owner, share(j.troops), 'attacker').wounded;
+      lines.push((j.owner === 'player' ? 'You' : lordName(s, j.owner)) + ' sent ' + w + ' wounded to the Hospital.');
+    }
+    lines.push('Defending wounded sent to the Hospital: ' + sumTroops(defWounded) + '.');
+  }
   if (pj) lines.push('Your losses: ' + (troopCount(share(pj.troops)) ? UNIT_IDS.filter((u) => share(pj.troops)[u]).map((u) => share(pj.troops)[u] + ' ' + u).join(', ') : 'none') + '.');
   if (joined.length) lines.push('Rally members: ' + lordName(s, leaderId) + ' (leader), ' + joined.map((j) => lordName(s, j.owner)).join(', ') + '.');
   return { win, title, lines, captured, calledOff, leaderBack: captured ? {} : leaderBack, joinerBack };

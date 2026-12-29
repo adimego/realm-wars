@@ -111,9 +111,13 @@ export const ENERGY = {
   regenRealMinutes: 3,
 };
 
-/** Share of losses that are wounded (rest die) for the attacker in hunts/field fights. */
-export const WOUNDED_SHARE = 0.65;
-export const DEFENDER_WOUNDED_SHARE = 0.5;
+/** Share of losses that are wounded (rest die) in fights between lords. */
+export const WOUNDED_SHARE = 0.4;
+export const DEFENDER_WOUNDED_SHARE = 0.8;
+/** Monster hunts are independent of lord-vs-lord balance. */
+export const HUNT_WOUNDED_SHARE = 0.8;
+/** Previous attacker share, kept for attacks on neutral holdings and local watches. */
+export const NEUTRAL_CAPTURE_WOUNDED_SHARE = 0.65;
 
 
 // ---------- Natural land barriers and the regal walls of the Promised Land ----------

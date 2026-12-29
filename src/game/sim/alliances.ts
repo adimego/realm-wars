@@ -1,3 +1,4 @@
+import { hospitalize, troopsDiff, sumTroops, mergeTroops, capTroops } from './wounds';
 import { arriveHumanAllyRallyJoin } from './mpAlliance';
 import { foreignAidAt, foreignAidTroops, unboundHostGarrison, applyForeignLosses } from './mpReinforce';
 // AI Alliances, Embassy diplomacy, reinforcements and coordinated rallies.
@@ -436,7 +437,7 @@ function defenderExtras(s: GameState, town: Town): Troops {
 }
 
 /** Apply defender losses proportionally across Embassy allies (player castle) or the player's aid (ally castle). */
-function applyDefenderLosses(s: GameState, town: Town, losses: Troops, defBefore: Troops, now: number): string[] {
+function applyDefenderLosses(s: GameState, town: Town, losses: Troops, defBefore: Troops, now: number, wounded: Troops = {}): string[] {
   const lines: string[] = [];
   const portion = (g: Troops): Troops => {
     const o: Troops = {};
@@ -446,14 +447,17 @@ function applyDefenderLosses(s: GameState, town: Town, losses: Troops, defBefore
   if (town.owner === 'player' && s.alliance && s.alliance.embassyGarrison.length) {
     const all = embassyGarrisonTroops(s);
     const lost = portion(all);
+    let embassyWounded = 0;
     for (const g of s.alliance.embassyGarrison) {
+      const before = { ...g.troops };
       for (const u of UNIT_IDS) {
         const n = Math.min(g.troops[u] ?? 0, Math.round((lost[u] ?? 0) * ((g.troops[u] ?? 0) / Math.max(1, all[u] ?? 0))));
         if (n > 0) { g.troops[u] = (g.troops[u] ?? 0) - n; if (!g.troops[u]) delete g.troops[u]; }
       }
+      embassyWounded += hospitalize(s, g.from, troopsDiff(before, g.troops), 'defender', wounded).wounded;
     }
     s.alliance.embassyGarrison = s.alliance.embassyGarrison.filter((g) => troopCount(g.troops) > 0);
-    if (troopCount(lost) > 0) lines.push('Allied Embassy reinforcements lost: ' + troopList(lost) + '.');
+    if (troopCount(lost) > 0) lines.push('Allied Embassy reinforcements lost: ' + troopList(lost) + ' (' + embassyWounded + ' wounded).');
     else if (troopCount(all) > 0) lines.push('Allied Embassy reinforcements (' + troopCount(all) + ' troops) fought alongside your garrison.');
   }
   if (town.owner !== 'player') {
@@ -461,22 +465,27 @@ function applyDefenderLosses(s: GameState, town: Town, losses: Troops, defBefore
     if (aids.length) {
       const all = playerAidTroops(s, town.id);
       const lost = portion(all);
+      let aidWounded = 0;
       for (const aid of aids) {
+        const before = { ...aid.troops };
         for (const u of UNIT_IDS) {
           const n = Math.min(aid.troops[u] ?? 0, Math.round((lost[u] ?? 0) * ((aid.troops[u] ?? 0) / Math.max(1, all[u] ?? 0))));
           if (n > 0) { aid.troops[u] = (aid.troops[u] ?? 0) - n; if (!aid.troops[u]) delete aid.troops[u]; }
         }
+        aidWounded += hospitalize(s, 'player', troopsDiff(before, aid.troops), 'defender', wounded).wounded;
       }
       allianceOf(s).playerAid = allianceOf(s).playerAid.filter((x) => troopCount(x.troops) > 0);
       if (isAlly(s, town.owner)) {
         adjustTrust(s, town.owner, 4);
-        report(s, 'battle', 'Your reinforcements defended ' + town.name, ['Your stationed troops helped defend your ally ' + town.name + '.', 'Your reinforcements lost: ' + troopList(lost) + '.', 'Trust with your ally increased.'], now);
+        report(s, 'battle', 'Your reinforcements defended ' + town.name, ['Your stationed troops helped defend your ally ' + town.name + '.', 'Your reinforcements lost: ' + troopList(lost) + ' (' + aidWounded + ' wounded).', 'Trust with your ally increased.'], now);
       }
     }
   }
   if (s.multiplayer) {
-    const lost = applyForeignLosses(s, town, losses, defBefore);
-    if (troopCount(lost) > 0) lines.push('Allied reinforcements from fellow lords lost: ' + troopList(lost) + '.');
+    const foreignWounded: Troops = {};
+    const lost = applyForeignLosses(s, town, losses, defBefore, foreignWounded);
+    mergeTroops(wounded, foreignWounded);
+    if (troopCount(lost) > 0 || sumTroops(foreignWounded) > 0) lines.push('Allied reinforcements from fellow lords lost: ' + troopList(lost) + ' (' + sumTroops(foreignWounded) + ' wounded from allied reinforcements).');
   }
   return lines;
 }
@@ -783,6 +792,12 @@ function resolveRally(s: GameState, m: March, now: number) {
   let win = false;
   let lossFrac = 0;
   let leaderStationed = false;
+  const rallyAtkWounded: Troops = {}, rallyDefWounded: Troops = {};
+  let rallyVsLord = false;
+  let territoryCombat = false;
+  const territoryAllyLoss: Troops[] = allies.map(() => ({}));
+  const territoryAllyWounded: Troops[] = allies.map(() => ({}));
+  let territoryLeaderLoss: Troops = {};
   let rallyDefLossTown: Troops = {};
   void rallyDefLossTown;
   const loot: Res = zeroRes();
@@ -825,7 +840,8 @@ function resolveRally(s: GameState, m: March, now: number) {
       if (!st || st.status === 'ruined' || st.allianceKey === allianceKeyOf(s, 'player')) {
         title = 'Rally called off'; lines.push('The target structure is gone or now belongs to your alliance. Everyone marched home.');
       } else {
-        const res = resolveStructureAttack(s, 'player', st.id, combined, now, { heroId: m.heroId });
+        const res = resolveStructureAttack(s, 'player', st.id, combined, now, { heroId: m.heroId, deferAttackerWounds: true });
+        if (res) { territoryCombat = true; rallyVsLord = true; mergeTroops(rallyDefWounded, res.defWounded); }
         win = !!res?.win;
         title = (win ? 'Rally Victory: ' : 'Rally Defeat: ') + info.name;
         lines.push('Combined rally power ' + (res?.atkPower ?? 0) + ' vs defenders ' + (res?.defPower ?? 0) + ' (full combat formula: hero, gear, research, class counters, siege engines).');
@@ -835,6 +851,8 @@ function resolveRally(s: GameState, m: March, now: number) {
           lines.push(win ? (res.burning ? 'The structure is burning! It will burn down unless its alliance puts out the fire.' : 'The defenders were beaten.') : 'The defenders held.');
         }
         // Put the surviving combined force back on the march; losses were applied to `combined`.
+        const territoryLeaderBefore: Troops = { ...leader };
+        const territoryAlliesBefore: Troops[] = allies.map((j) => ({ ...j.troops }));
         for (const u of UNIT_IDS) {
           const before = (leader[u] ?? 0) + allies.reduce((x, j) => x + (j.troops[u] ?? 0), 0);
           const left = combined[u] ?? 0;
@@ -845,6 +863,17 @@ function resolveRally(s: GameState, m: March, now: number) {
           let rest = lost - ll;
           for (const j of allies) { const jl = Math.min(j.troops[u] ?? 0, rest); j.troops[u] = (j.troops[u] ?? 0) - jl; rest -= jl; if (!j.troops[u]) delete j.troops[u]; }
           if (!leader[u]) delete leader[u];
+        }
+        if (res) {
+          territoryLeaderLoss = troopsDiff(territoryLeaderBefore, leader);
+          allies.forEach((j, i) => { territoryAllyLoss[i] = troopsDiff(territoryAlliesBefore[i], j.troops); });
+          hospitalize(s, 'player', territoryLeaderLoss, 'attacker', rallyAtkWounded);
+          allies.forEach((j, i) => {
+            hospitalize(s, j.owner, territoryAllyLoss[i], 'attacker', territoryAllyWounded[i]);
+            mergeTroops(rallyAtkWounded, territoryAllyWounded[i]);
+          });
+          lines.push('Rally attackers sent to their Hospitals: ' + sumTroops(rallyAtkWounded) + ' wounded.');
+          lines.push('Defenders sent to their Hospitals: ' + sumTroops(rallyDefWounded) + ' wounded.');
         }
       }
     } else if (info.type === 'town') {
@@ -867,7 +896,11 @@ function resolveRally(s: GameState, m: March, now: number) {
         const defFrac = win ? clamp(0.5 * ratio, 0.3, 1) : clamp(0.3 * ratio, 0.05, 0.5);
         const defLoss = splitLosses(def, defFrac);
         const victim = town.owner;
+        const townBefore: Troops = { ...town.troops };
         for (const u of UNIT_IDS) { const l = Math.min(town.troops[u] ?? 0, defLoss[u] ?? 0); if (l) { town.troops[u] = (town.troops[u] ?? 0) - l; if (!town.troops[u]) delete town.troops[u]; } }
+        rallyVsLord = true;
+        hospitalize(s, victim, troopsDiff(townBefore, town.troops), 'defender', rallyDefWounded);
+        lines.push('Defenders lost: ' + troopList(defLoss) + ' (' + sumTroops(rallyDefWounded) + ' wounded).');
         lines.push('Combined attack power ' + Math.round(ap) + ' vs defense ' + Math.round(dpr) + '.');
         rallyDefLossTown = defLoss;
         rd = { battle: 'rally', defName: town.name, ap, dp: dpr, defTroops: { ...def }, defLoss, vsMonster: false, defense: {
@@ -913,6 +946,13 @@ function resolveRally(s: GameState, m: March, now: number) {
           landmarkAttackPct: Math.round((landmarkBuffs(s, 'player').armyAttack + royalBuffsFor(s, 'player').armyAttack) * 1000) / 10,
         }, notes: ['Rally power is resolved without class-counter multipliers.'] };
         title = win ? 'Rally Captured: ' + sh.name : 'Rally Battle at ' + sh.name;
+        if (prevOwner !== null && !d.watch) {
+          rallyVsLord = true;
+          const fallen: Troops = {};
+          for (const u of UNIT_IDS) { const g = sh.garrison[u] ?? 0; fallen[u] = win ? g - Math.floor(g * 0.5) : g; }
+          if (rd) hospitalize(s, prevOwner, capTroops(rd.defLoss, fallen), 'defender', rallyDefWounded);
+          lines.push('Defending wounded sent to the Hospital: ' + sumTroops(rallyDefWounded) + '.');
+        }
         if (win) {
           if (prevOwner !== null && !d.watch) {
             const dt = townOf(s, prevOwner);
@@ -959,6 +999,13 @@ function resolveRally(s: GameState, m: March, now: number) {
         }, notes: ['Landmark garrison (+5% fortification). Rally power is resolved without class-counter multipliers; the matchup below shows the troop compositions.'] };
         const lname = landmarkDef(lm).name;
         title = win ? 'Rally Captured: ' + lname : 'Rally Battle at ' + lname;
+        if (prevOwner !== null && !d.watch) {
+          rallyVsLord = true;
+          const fallen: Troops = {};
+          for (const u of UNIT_IDS) { const g = lm.garrison[u] ?? 0; fallen[u] = win ? g - Math.floor(g * 0.5) : g; }
+          if (rd) hospitalize(s, prevOwner, capTroops(rd.defLoss, fallen), 'defender', rallyDefWounded);
+          lines.push('Defending wounded sent to the Hospital: ' + sumTroops(rallyDefWounded) + '.');
+        }
         if (win) {
           if (prevOwner) {
             const dt = townOf(s, prevOwner);
@@ -992,7 +1039,19 @@ function resolveRally(s: GameState, m: March, now: number) {
   const leaderLoss = share(leader);
   const leaderBack = copyT(leader);
   addT(leaderBack, leaderLoss, -1);
-  lines.push('Your losses: ' + troopList(leaderLoss) + '.');
+  const allyWounded: Troops[] = allies.map((_, i) => territoryAllyWounded[i]);
+  const shownLeaderLoss = territoryCombat ? territoryLeaderLoss : leaderStationed ? splitLosses(leader, lossFrac) : leaderLoss;
+  if (rallyVsLord && !territoryCombat) {
+    hospitalize(s, 'player', shownLeaderLoss, 'attacker', rallyAtkWounded);
+    allies.forEach((j, i) => {
+      hospitalize(s, j.owner, share(j.troops), 'attacker', allyWounded[i]);
+      mergeTroops(rallyAtkWounded, allyWounded[i]);
+    });
+  }
+  if (rallyVsLord) {
+    const mine = sumTroops(rallyAtkWounded) - allyWounded.reduce((n, w) => n + sumTroops(w), 0);
+    lines.push('Your losses: ' + troopList(shownLeaderLoss) + ' (' + mine + ' wounded).');
+  } else lines.push('Your losses: ' + troopList(leaderLoss) + '.');
   const total = troopCount(combined);
   const leaderShare = troopCount(leader) / Math.max(1, total);
   const myLoot: Res = zeroRes();
@@ -1010,20 +1069,23 @@ function resolveRally(s: GameState, m: March, now: number) {
       if (isAlly(s, j.owner)) adjustTrust(s, j.owner, 3);
     }
   }
-  for (const j of allies) lines.push(lordName(s, j.owner) + ' lost: ' + troopList(share(j.troops)) + '.');
+  allies.forEach((j, i) => {
+    if (rallyVsLord) lines.push(lordName(s, j.owner) + ' lost: ' + troopList(territoryCombat ? territoryAllyLoss[i] : share(j.troops)) + ' (' + sumTroops(allyWounded[i]) + ' wounded).');
+    else lines.push(lordName(s, j.owner) + ' lost: ' + troopList(share(j.troops)) + '.');
+  });
   lines.push(...contributorLines(s, leader, allies));
   const rallyReport = report(s, kind, title, lines, now, win);
   if (rd) {
     const losses = splitLosses(combined, lossFrac);
     rallyReport.battleDetail = makeBattleDetail({
       battle: rd.battle,
-      attacker: { name: 'Your rally' + (allies.length ? ' + ' + allies.length + (allies.length === 1 ? ' allied contingent' : ' allied contingents') : ''), power: rd.ap, troops: combined, losses, wounded: {} },
-      defender: { name: rd.defName, power: rd.dp, troops: rd.defTroops, losses: rd.defLoss, wounded: {} },
+      attacker: { name: 'Your rally' + (allies.length ? ' + ' + allies.length + (allies.length === 1 ? ' allied contingent' : ' allied contingents') : ''), power: rd.ap, troops: combined, losses, wounded: rallyVsLord ? rallyAtkWounded : {} },
+      defender: { name: rd.defName, power: rd.dp, troops: rd.defTroops, losses: rd.defLoss, wounded: rallyVsLord ? rallyDefWounded : {} },
       playerSide: 'attacker',
       vsMonster: rd.vsMonster,
       heroes: [heroBattleImpact(s, hero, { side: 'attacker', mode: rd.vsMonster ? 'hunt' : 'attack', troops: leader, enemy: rd.vsMonster ? undefined : rd.defTroops, research: p.research, mine: true })],
       defense: rd.defense,
-      notes: [...rd.notes, 'Rally casualties are not sent to the Hospital.'],
+      notes: [...rd.notes, rallyVsLord ? 'Wounded troops go to the Hospital of the lord who owns them, as far as it has free beds.' : 'Rally casualties are not sent to the Hospital.'],
     });
   }
 
@@ -1155,25 +1217,29 @@ const hooks: AllianceHooks = {
     if (s.multiplayer) addT(out, foreignAidTroops(foreignAidAt(s, lm.id)));
     return out;
   },
-  landmarkDefenderLosses(s, lm, losses, defendersBefore) {
+  landmarkDefenderLosses(s, lm, losses, defendersBefore, wounded = {}) {
     const aids = playerAidAt(s, lm.id);
-    if (!aids.length) return;
+    if (!aids.length && !(s.multiplayer && foreignAidAt(s, lm.id).length)) return;
     const all = playerAidTroops(s, lm.id);
     for (const aid of aids) {
+      const before = { ...aid.troops };
       for (const u of UNIT_IDS) {
         const t = defendersBefore[u] ?? 0;
         const n = t > 0 ? Math.min(aid.troops[u] ?? 0, Math.round((losses[u] ?? 0) * (aid.troops[u] ?? 0) / t)) : 0;
         if (n > 0) { aid.troops[u] = (aid.troops[u] ?? 0) - n; if (!aid.troops[u]) delete aid.troops[u]; }
       }
+      hospitalize(s, 'player', troopsDiff(before, aid.troops), 'defender', wounded);
     }
     void all;
     allianceOf(s).playerAid = allianceOf(s).playerAid.filter((x) => troopCount(x.troops) > 0);
     if (s.multiplayer) for (const f of foreignAidAt(s, lm.id)) {
+      const before = { ...f.aid.troops };
       for (const u of UNIT_IDS) {
         const t = defendersBefore[u] ?? 0;
         const n = t > 0 ? Math.min(f.aid.troops[u] ?? 0, Math.round((losses[u] ?? 0) * (f.aid.troops[u] ?? 0) / t)) : 0;
         if (n > 0) { f.aid.troops[u] = (f.aid.troops[u] ?? 0) - n; if (!f.aid.troops[u]) delete f.aid.troops[u]; }
       }
+      hospitalize(s, f.sender.ownerKey, troopsDiff(before, f.aid.troops), 'defender', wounded);
       f.alliance.playerAid = f.alliance.playerAid.filter((x) => troopCount(x.troops) > 0);
     }
   },

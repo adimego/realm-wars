@@ -1274,7 +1274,7 @@ function HealPanel({ s, now, dispatchAction }: { s: GameState; now: number; disp
   const job = p.healQueue[0];
   return (
     <>
-      <p>Most troops lost in hunts and battles are wounded, not killed. Wounded troops wait here for healing. Beds: <b>{hospitalCap(p)}</b>. If the Hospital is full, extra wounded are lost.</p>
+      <p>In fights between lords, 80% of the losses among defenders and allied reinforcements are wounded and 20% die; 40% of attackers' losses are wounded and 60% die. In monster hunts, 80% of losses are wounded. Wounded troops wait here for healing. Beds: <b>{hospitalCap(p)}</b>. If the Hospital is full, extra wounded are lost.</p>
       <div className="card">
         <b>Wounded: {wounded}</b>
         <div className="muted">{UNIT_IDS.filter((u) => (p.wounded[u] ?? 0) > 0).map((u) => `${p.wounded[u]} ${UNITS[u].name}`).join(', ') || 'None'}</div>

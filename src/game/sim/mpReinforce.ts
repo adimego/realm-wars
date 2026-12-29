@@ -1,3 +1,4 @@
+import { hospitalize } from './wounds';
 // Multiplayer: reinforcements that one human lord stations at another human ally's castle live in the sender's
 // private alliance record (playerAid). Battles, the host's Embassy view and dismissal must see them no matter which
 // lord is currently bound as the engine's 'player'. The sender's record stays the single source of truth.
@@ -70,17 +71,22 @@ function subtract(t: Troops, lost: Troops) {
 }
 
 /** Apply battle losses to foreign aid (and an unbound host's Embassy garrison). Returns troops lost from foreign aid. */
-export function applyForeignLosses(s: GameState, town: Town, losses: Troops, defBefore: Troops): Troops {
+export function applyForeignLosses(s: GameState, town: Town, losses: Troops, defBefore: Troops, wounded?: Troops): Troops {
   const lostTotal: Troops = {};
   for (const f of foreignAidAt(s, town.id, town)) {
     const lost = portion(f.aid.troops, losses, defBefore);
     subtract(f.aid.troops, lost);
+    hospitalize(s, f.sender.ownerKey, lost, 'defender', wounded);
     addT(lostTotal, lost);
     f.alliance.playerAid = f.alliance.playerAid.filter((x) => countT(x.troops) > 0);
   }
   const g = unboundHostGarrison(s, town);
   if (g) {
-    for (const e of g.alliance.embassyGarrison) subtract(e.troops, portion(e.troops, losses, defBefore));
+    for (const e of g.alliance.embassyGarrison) {
+      const lost = portion(e.troops, losses, defBefore);
+      subtract(e.troops, lost);
+      hospitalize(s, e.from, lost, 'defender', wounded);
+    }
     g.alliance.embassyGarrison = g.alliance.embassyGarrison.filter((e) => countT(e.troops) > 0);
   }
   return lostTotal;

@@ -11,7 +11,7 @@ Play: https://adimego.github.io/realm-wars/
 - **Point-to-point marches**: gather, hunt, attack, besiege, reinforce and recall, with animated march lines and timers.
 - **Hunting**: a hero leads the hunt and spends hero energy. Wins grant hero XP, loot, gear materials, hero medals and speedups.
 - **Heroes**: 4 heroes (1 starter, 3 unlocked with medals), XP and levels, active and passive bonuses, and weapon/armor/boots gear crafted from materials.
-- **Hospital**: most losses are wounded and can be healed.
+- **Hospital**: in fights between lords, 80% of losses among defenders and allied reinforcements are wounded (20% die), while 40% of attackers' losses are wounded (60% die). Monster hunts wound 80% of losses. Wounded troops can be healed; if their owner's Hospital is full, the overflow dies.
 - **Sieges**: need siege weight 3+ and 12+ population, last at least 20 real minutes at Standard speed (large towns much longer). Defenders can sally or call for aid, and others can send relief.
 - **Bots**: rival castles build, train, gather and hunt on irregular real-world schedules with sleep hours and groggy alert wake-ups. Their behavior is never shown to the player.
 - **No pay-to-win**: speedups come only from hunts, quests and conquests.

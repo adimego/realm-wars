@@ -12,7 +12,7 @@ import {
   researchCityDefenseBonus, researchMarchSlotBonus, researchUnitAttackMult, researchUnitDefenseMult, isCavalry, type ResearchLevels,
 } from '../config/research';
 import { PERSONALITIES, WAKE_SPREAD, type Personality } from '../config/ai';
-import { STANDARD_SPEED, MAP_W, MAP_H, NODE_KINDS, NODE_NAMES, NODE_TIER_RATE, NODE_BASE_AMOUNT, NODE_GATHER_PER_MIN, NODE_RESPAWN_REAL_MIN, MONSTERS, MONSTER_POWER, BOSS_POWER_MULT, APEX_BOSSES, MONSTER_BY_KIND, monsterPool, regularLevels, tierForLevel, type MonsterTier, MONSTER_RESPAWN_REAL_MIN, BOSS_RESPAWN_REAL_MIN, MARCH, ENERGY, WOUNDED_SHARE, DEFENDER_WOUNDED_SHARE, footprintOnBlocked, spacingBetween, MAP_EDGE_MARGIN, ZONE_W, ZONE_H, type MapPlaceKind } from '../config/world';
+import { STANDARD_SPEED, MAP_W, MAP_H, NODE_KINDS, NODE_NAMES, NODE_TIER_RATE, NODE_BASE_AMOUNT, NODE_GATHER_PER_MIN, NODE_RESPAWN_REAL_MIN, MONSTERS, MONSTER_POWER, BOSS_POWER_MULT, APEX_BOSSES, MONSTER_BY_KIND, monsterPool, regularLevels, tierForLevel, type MonsterTier, MONSTER_RESPAWN_REAL_MIN, BOSS_RESPAWN_REAL_MIN, MARCH, ENERGY, WOUNDED_SHARE, DEFENDER_WOUNDED_SHARE, HUNT_WOUNDED_SHARE, NEUTRAL_CAPTURE_WOUNDED_SHARE, footprintOnBlocked, spacingBetween, MAP_EDGE_MARGIN, ZONE_W, ZONE_H, type MapPlaceKind } from '../config/world';
 import { freshTutorial } from './tutorial';
 import { cleanRound, productionAtLevel, storageAtLevel, upgradeTotalCost, upgradeTimeMinutes, splitByMix, RESEARCH_COST_ANCHORS, RESEARCH_TIME_ANCHORS, interpGeo, hospitalBedsAt, heroHallEnergy, heroHallXpMult, UPKEEP_ECONOMY_SCALE } from '../config/progression';
 import { freshCityFeatures, warehouseProtection, barracksTrainSpeedBonus, academyResearchSpeedBonus, watchtowerDefenseBonus, gearCosts, gearTierLockReason, wallsDefenseAt, wallsAttackerLossMult, siegeAttackBonus, siegeTrainSpeedBonus, unitUnlocked, unitLockText, isSiegeUnit, monumentXpBonus, monumentPowerBonus } from './city';
@@ -29,6 +29,7 @@ import {
 import { landmarkBuffs, landmarkDef, landmarkDefenders, landmarksOf, troopCountOf, NEUTRAL_REGEN_MIN, LANDMARK_DEFS } from './landmarks';
 import type { Landmark, BattleDetail, BattleHeroImpact } from './types';
 import { casualtyRows, counterSwingText, spreadWounded } from './battleDetail';
+import { hospitalize, hospitalizeIn, mergeTroops, capTroops, troopsDiff } from './wounds';
 import {
   ensureKingdom, palaceStatus, zoneLabel, processPalaceEvent, processStrongholdRegen, crossZoneBlock, computeMarchPathForState, strongholdById, strongholdDefenders, strongholdDefensePower,
   palaceLockReason, palaceTowerBonus, heldBySameAlliance, allianceKeyOf, holderLabelOf, gatesOf, zoneAt, reachableZones, accruePoints,
@@ -55,7 +56,7 @@ export const MIN = 60_000;
 export interface AllianceHooks {
   beginReturn: (s: GameState, m: March, x: number, y: number, now: number) => void;
   defenderExtras: (s: GameState, town: Town) => Troops;
-  applyDefenderLosses: (s: GameState, town: Town, losses: Troops, defBefore: Troops, now: number) => string[];
+  applyDefenderLosses: (s: GameState, town: Town, losses: Troops, defBefore: Troops, now: number, wounded?: Troops) => string[];
   embassyDefenseLines: (s: GameState, town: Town) => string[];
   validate: (s: GameState, owner: string, kind: MarchKind, targetId: string) => string | null;
   tagMarch: (s: GameState, owner: string, m: March) => void;
@@ -69,7 +70,7 @@ export interface AllianceHooks {
   nextEvent: (s: GameState, from: number, to: number) => number;
   heroBusy: (s: GameState, heroId: HeroId) => boolean;
   landmarkExtraDefenders: (s: GameState, lm: Landmark) => Troops;
-  landmarkDefenderLosses: (s: GameState, lm: Landmark, losses: Troops, defendersBefore: Troops) => void;
+  landmarkDefenderLosses: (s: GameState, lm: Landmark, losses: Troops, defendersBefore: Troops, wounded?: Troops) => void;
 }
 export const allianceHooks: { current: AllianceHooks | null } = { current: null };
 const AH = () => allianceHooks.current;
@@ -1230,21 +1231,8 @@ function fight(s: GameState, atk: Troops, def: Troops, atkBonus: number, defBonu
 interface LossResult { wounded: number; dead: number; woundedByUnit: Troops; deadByUnit: Troops }
 function applyLosses(s: GameState, town: Town, troops: Troops, losses: Troops, woundedShare: number): LossResult {
   addTroops(troops, losses, -1);
-  let wounded = 0, dead = 0;
-  const woundedByUnit: Troops = {}, deadByUnit: Troops = {};
-  const space = Math.max(0, hospitalCap(town) - troopCount(town.wounded) - town.healQueue.reduce((a, j) => a + troopCount(j.troops), 0));
-  for (const u of UNIT_IDS) {
-    const l = losses[u] ?? 0; if (!l) continue;
-    let w = Math.round(l * woundedShare);
-    const room = Math.max(0, space - wounded);
-    if (w > room) w = room;
-    if (w > 0) town.wounded[u] = (town.wounded[u] ?? 0) + w;
-    if (w > 0) woundedByUnit[u] = w;
-    if (l - w > 0) deadByUnit[u] = l - w;
-    wounded += w; dead += l - w;
-  }
   void s;
-  return { wounded, dead, woundedByUnit, deadByUnit };
+  return hospitalizeIn(town, losses, woundedShare);
 }
 function troopList(t: Troops): string {
   const parts = UNIT_IDS.filter((u) => (t[u] ?? 0) > 0).map((u) => `${t[u]} ${UNITS[u].name}`);
@@ -1599,7 +1587,7 @@ function arriveHunt(s: GameState, m: March, now: number) {
   const ratio = ap / Math.max(1, mon.power);
   const lossFrac = win ? clamp(0.3 / Math.max(0.3, ratio), 0.02, 0.45) : clamp(0.4 + 0.15 / Math.max(0.2, ratio), 0.4, 0.8);
   const losses = splitLosses(m.troops, lossFrac);
-  const share = clamp(WOUNDED_SHARE + 0.15 - hb.woundReduce, 0.2, 0.9);
+  const share = clamp(HUNT_WOUNDED_SHARE - hb.woundReduce, 0.2, 0.9);
   const huntSent: Troops = { ...m.troops };
   const lr = applyLosses(s, home, m.troops, losses, share);
   const huntDetail = (): BattleDetail => makeBattleDetail({
@@ -1704,13 +1692,15 @@ function arriveAttack(s: GameState, m: March, now: number) {
   const garrisonLoss: Troops = {};
   for (const u of UNIT_IDS) garrisonLoss[u] = Math.min(town.troops[u] ?? 0, res.defLoss[u] ?? 0);
   const dl = applyLosses(s, town, town.troops, garrisonLoss, DEFENDER_WOUNDED_SHARE);
-  const allyLines = AH()?.applyDefenderLosses(s, town, res.defLoss, defBefore, now) ?? [];
+  const allyWounded: Troops = {};
+  const allyLines = AH()?.applyDefenderLosses(s, town, res.defLoss, defBefore, now, allyWounded) ?? [];
+  const allDefWounded = mergeTroops({ ...dl.woundedByUnit }, allyWounded);
   res.atkLoss = wallsExtraAttackerLoss(town, res.atkLoss, m.troops);
   const al = applyLosses(s, home, m.troops, res.atkLoss, WOUNDED_SHARE);
   const attackDetail = (): BattleDetail => makeBattleDetail({
     battle: 'attack',
     attacker: { name: townName(s, m.owner), power: res.atkPower, troops: sentA, losses: res.atkLoss, wounded: al.woundedByUnit },
-    defender: { name: town.name, power: res.defPower, troops: defBefore, losses: res.defLoss, wounded: spreadWounded(res.defLoss, dl.wounded) },
+    defender: { name: town.name, power: res.defPower, troops: defBefore, losses: res.defLoss, wounded: allDefWounded },
     playerSide: isPlayer(m.owner) ? 'attacker' : 'defender',
     heroes: [
       heroBattleImpact(s, hero, { side: 'attacker', mode: 'attack', troops: sentA, enemy: defBefore, research: home.research, mine: isPlayer(m.owner) }),
@@ -2818,6 +2808,7 @@ function arriveCapture(s: GameState, m: March, now: number) {
     return arriveLandmarkReinforce(s, m, now);
   }
   const def = landmarkDefenders(lm);
+  const landmarkWatch = def.watch || lm.owner === null;
   {
     const extra = AH()?.landmarkExtraDefenders(s, lm);
     if (extra && troopCount(extra) > 0) { const merged: Troops = { ...def.troops }; for (const u of UNIT_IDS) if (extra[u]) merged[u] = (merged[u] ?? 0) + extra[u]!; def.troops = merged; def.watch = false; }
@@ -2835,7 +2826,8 @@ function arriveCapture(s: GameState, m: March, now: number) {
   const defFrac = win ? clamp(0.5 * ratio, 0.3, 1) : clamp(0.3 * ratio, 0.05, 0.5);
   const atkLoss = splitLosses(m.troops, atkFrac);
   const defLoss = splitLosses(def.troops, defFrac);
-  const share = clamp(WOUNDED_SHARE - hb.woundReduce, 0.2, 0.9);
+  const landmarkFightVsLord = !landmarkWatch || troopCount(AH()?.landmarkExtraDefenders(s, lm) ?? {}) > 0;
+  const share = landmarkFightVsLord ? WOUNDED_SHARE : clamp(NEUTRAL_CAPTURE_WOUNDED_SHARE - hb.woundReduce, 0.2, 0.9);
   const capSent: Troops = { ...m.troops };
   const al = applyLosses(s, home, m.troops, atkLoss, share);
   const name = landmarkDef(lm).name;
@@ -2849,17 +2841,29 @@ function arriveCapture(s: GameState, m: March, now: number) {
       if (t > 0 && extra[u]) garrisonShare[u] = Math.max(0, (defLoss[u] ?? 0) - Math.round((defLoss[u] ?? 0) * Math.min(1, extra[u]! / t)));
     }
   }
+  const landmarkGarrisonBefore: Troops = { ...lm.garrison };
   if (!win) applyDefenderGarrisonLosses(lm, garrisonShare);
-  AH()?.landmarkDefenderLosses(s, lm, defLoss, defTroopsBefore);
-  // Defender wounded go to the holder's hospital.
+  const landmarkAllyWounded: Troops = {};
+  AH()?.landmarkDefenderLosses(s, lm, defLoss, defTroopsBefore, landmarkAllyWounded);
+  // Defender wounded go to each defender's own hospital. Local watches and neutral garrisons send nobody.
   let dl: { wounded: number; dead: number; woundedByUnit?: Troops } = { wounded: 0, dead: 0 };
-  if (prevOwner !== null) {
-    const dt = townOf(s, prevOwner);
-    if (dt && !def.watch) {
-      const lostCopy: Troops = { ...lm.garrison };
-      dl = applyLosses(s, dt, lostCopy, defLoss, DEFENDER_WOUNDED_SHARE);
-      void dl;
+  {
+    const wounded: Troops = { ...landmarkAllyWounded };
+    if (prevOwner !== null && !landmarkWatch) {
+      const dt = townOf(s, prevOwner);
+      if (dt) {
+        let own = capTroops(garrisonShare, landmarkGarrisonBefore);
+        if (win) {
+          // On capture, half of the holder's original garrison retreats; only the remainder can be hospital casualties.
+          const fallen: Troops = {};
+          for (const u of UNIT_IDS) { const g = landmarkGarrisonBefore[u] ?? 0; fallen[u] = g - Math.floor(g * 0.5); }
+          own = capTroops(own, fallen);
+        } else own = capTroops(own, troopsDiff(landmarkGarrisonBefore, lm.garrison));
+        dl = hospitalizeIn(dt, own, DEFENDER_WOUNDED_SHARE);
+        mergeTroops(wounded, dl.woundedByUnit);
+      }
     }
+    dl = { wounded: sumT(wounded), dead: dl.dead, woundedByUnit: wounded };
   }
   AH()?.onLandmarkAttack(s, m.owner, lm, prevOwner, now);
   const captureDetail = (): BattleDetail => {
@@ -2919,6 +2923,7 @@ function arriveCapture(s: GameState, m: March, now: number) {
     lines.push(`Realm-wide buff: ${landmarkDef(lm).buffText}.`);
     if (m.heroId) lines.push(`${heroDisplayName(hero)} returns home safely.`);
     if (isPlayer(m.owner)) lines.push(`Your losses: ${troopList(atkLoss)} (${al.wounded} wounded).`);
+    if (landmarkFightVsLord) lines.push('Defending wounded sent to the Hospital: ' + dl.wounded + '.');
     if (isPlayer(m.owner) || isPlayer(prevOwner ?? '')) withDetail(report(s, 'battle', `Captured: ${name}`, lines, now, isPlayer(m.owner)), captureDetail());
     if (!isPlayer(m.owner)) progressBotHero(s, m.owner);
   } else {
@@ -2927,6 +2932,7 @@ function arriveCapture(s: GameState, m: March, now: number) {
     lines.push(`Defenders lost: ${troopList(defLoss)}.`);
     if (isPlayer(m.owner)) lines.push(`Your losses: ${troopList(atkLoss)} (${al.wounded} wounded).`);
     if (isPlayer(prevOwner ?? '')) lines.push('Your landmark held.');
+    if (landmarkFightVsLord) lines.push('Defending wounded sent to the Hospital: ' + dl.wounded + '.');
     if (isPlayer(m.owner) || isPlayer(prevOwner ?? '')) withDetail(report(s, 'battle', `Battle at ${name}`, lines, now, isPlayer(prevOwner ?? '')), captureDetail());
   }
   returnFromLandmark(s, m, lm, now);
@@ -3069,13 +3075,16 @@ function arriveStronghold(s: GameState, m: March, now: number) {
   const defFrac = win ? clamp(0.5 * ratio, 0.3, 1) : clamp(0.3 * ratio, 0.05, 0.5);
   const atkLoss = splitLosses(m.troops, atkFrac);
   const defLoss = splitLosses(def.troops, defFrac);
-  const share = clamp(WOUNDED_SHARE - hb.woundReduce, 0.2, 0.9);
+  const strongholdVsLord = prevOwner !== null && !def.watch;
+  const share = strongholdVsLord ? WOUNDED_SHARE : clamp(NEUTRAL_CAPTURE_WOUNDED_SHARE - hb.woundReduce, 0.2, 0.9);
+  const shDefWounded = strongholdVsLord ? hospitalize(s, prevOwner, capTroops(defLoss, sh.garrison), 'defender') : null;
   const al = applyLosses(s, home, m.troops, atkLoss, share);
   const noun = kind === 'gate' ? 'Gate' : 'Watch-Tower';
   const lines: string[] = [
     `${townName(s, m.owner)} attacked ${holderLabelOf(s, prevOwner)} at ${sh.name}.`,
     `Attack power ${Math.round(ap)} vs defense ${Math.round(dp)}${def.watch ? ' (local watch)' : ''}.`,
   ];
+  if (shDefWounded) lines.push('Defending wounded sent to the Hospital: ' + shDefWounded.wounded + '.');
   if (win) {
     if (prevOwner !== null && !def.watch) {
       const dt = townOf(s, prevOwner);
@@ -3124,8 +3133,9 @@ function arriveTerritory(s: GameState, m: March, now: number) {
     const combined: Troops = { ...m.troops };
     for (const j of allies) addTroops(combined, j.troops);
     const before: Troops = { ...combined };
-    resolveStructureAttack(s, m.owner, st.id, combined, now, { heroId: m.heroId });
+    const structureResult = resolveStructureAttack(s, m.owner, st.id, combined, now, { heroId: m.heroId, deferAttackerWounds: allies.length > 0 });
     if (allies.length) {
+      const allyBefore = allies.map((j) => ({ owner: j.owner, troops: { ...j.troops } }));
       // Split survivors by contribution and send allied contingents home.
       const leader: Troops = {};
       for (const u of UNIT_IDS) {
@@ -3136,6 +3146,16 @@ function arriveTerritory(s: GameState, m: March, now: number) {
         const allySum = allies.reduce((x, j) => x + (j.troops[u] ?? 0), 0);
         const mine = Math.min(left - allySum, Math.round(left * (m.troops[u] ?? 0) / b));
         if (mine > 0) leader[u] = mine;
+      }
+      if (structureResult) {
+        // Each participant's hospital receives wounded from the losses attributed to that participant.
+        const attributed: Troops = {};
+        allies.forEach((j, i) => {
+          const lost = troopsDiff(allyBefore[i].troops, j.troops);
+          mergeTroops(attributed, lost);
+          hospitalize(s, j.owner, lost, 'attacker');
+        });
+        hospitalize(s, m.owner, troopsDiff(structureResult.atkLoss, attributed), 'attacker');
       }
       for (const j of allies) if (troopCount(j.troops) > 0) sendRallyAllyHome(s, j.owner, { x: st.x, y: st.y } as Town, j.troops, now);
       m.rallyAllies = undefined;
