@@ -277,35 +277,312 @@ function touchesGate(st: TerritoryStructure, g: Gate): boolean {
   return dist(st.x, st.y, g.x, g.y) <= radiusOf(st) + TARGET_ATTACH_RANGE;
 }
 
-/** Whether two structures of the same alliance link (circle overlap, or across a gate the alliance holds). */
+// ---------- exclusive ownership ----------
+/** Score of a structure at a point: fraction of its radius used. Fortresses reach farther and win slightly more ground. */
+export function territoryScore(st: { kind: StructureKind; x: number; y: number }, x: number, y: number): number {
+  return dist(st.x, st.y, x, y) / radiusOf(st);
+}
+
+interface Claim {
+  st: TerritoryStructure;
+  key: string;
+  rank: number;
+}
+
+interface Snap {
+  ref: TerritoryStructure;
+  id: string;
+  key: string;
+  ownKey: string;
+  kind: StructureKind;
+  x: number;
+  y: number;
+  zone: number;
+  live: boolean;
+  gate: string | null;
+  placedAt: number;
+}
+
+interface Field {
+  snaps: Snap[];
+  allianceCount: number;
+  claims: Claim[];
+  buckets: (Claim[] | undefined)[];
+  multi: boolean;
+  links: Map<TerritoryStructure, Map<TerritoryStructure, boolean>>;
+  conn: Map<string, { sig: string; result: Connectivity }>;
+  present: Set<TerritoryStructure>;
+}
+
+const BUCKET = 512;
+const BW = Math.ceil(MAP_W / BUCKET);
+const BH = Math.ceil(MAP_H / BUCKET);
+const EMPTY_CLAIMS: Claim[] = [];
+const fields = new WeakMap<GameState, Field>();
+
+function cmp(a: string, b: string): number { return a < b ? -1 : a > b ? 1 : 0; }
+
+/** Stable across multiplayer views: structure data, never the viewer-relative alliance key. */
+function claimOrder(a: Claim, b: Claim): number {
+  const x = a.st, y = b.st;
+  return ((x.placedAt || 0) - (y.placedAt || 0)) || cmp(x.id ?? '', y.id ?? '') || x.x - y.x || x.y - y.y || cmp(x.kind, y.kind);
+}
+
+function fieldOf(s: GameState): Field {
+  const old = fields.get(s);
+  const alliances = s.territory?.alliances;
+  if (old) {
+    let i = 0, same = old.allianceCount === (alliances?.length ?? 0);
+    if (same && alliances) {
+      outer: for (const a of alliances) {
+        for (const st of a.structures) {
+          const p = old.snaps[i++];
+          if (!p || p.ref !== st || p.key !== a.allianceKey || p.ownKey !== st.allianceKey || p.x !== st.x || p.y !== st.y ||
+              p.zone !== st.zone || p.kind !== st.kind || p.live !== projects(st) || p.gate !== (st.linkedGateId ?? null) ||
+              p.id !== st.id || p.placedAt !== st.placedAt) { same = false; break outer; }
+        }
+      }
+    }
+    if (same && i === old.snaps.length) return old;
+  }
+  const f: Field = { snaps: [], allianceCount: alliances?.length ?? 0, claims: [], buckets: [], multi: false, links: new Map(), conn: new Map(), present: new Set() };
+  let first: string | null = null;
+  for (const a of alliances ?? []) {
+    for (const st of a.structures) {
+      f.present.add(st);
+      f.snaps.push({ ref: st, id: st.id, key: a.allianceKey, ownKey: st.allianceKey, kind: st.kind, x: st.x, y: st.y, zone: st.zone, live: projects(st), gate: st.linkedGateId ?? null, placedAt: st.placedAt });
+      if (!projects(st)) continue;
+      f.claims.push({ st, key: a.allianceKey, rank: 0 });
+      if (first === null) first = a.allianceKey;
+      else if (first !== a.allianceKey) f.multi = true;
+    }
+  }
+  f.claims.sort(claimOrder);
+  f.buckets = new Array(BW * BH);
+  f.claims.forEach((c, i) => {
+    c.rank = i;
+    const r = radiusOf(c.st);
+    const x0 = Math.max(0, Math.floor((c.st.x - r) / BUCKET)), x1 = Math.min(BW - 1, Math.floor((c.st.x + r) / BUCKET));
+    const y0 = Math.max(0, Math.floor((c.st.y - r) / BUCKET)), y1 = Math.min(BH - 1, Math.floor((c.st.y + r) / BUCKET));
+    for (let by = y0; by <= y1; by++) for (let bx = x0; bx <= x1; bx++) {
+      const k = by * BW + bx;
+      (f.buckets[k] ??= []).push(c);
+    }
+  });
+  fields.set(s, f);
+  return f;
+}
+
+/** Identity of the cached territory state; changes whenever structures change. */
+export function territoryVersion(s: GameState): object {
+  return fieldOf(s);
+}
+
+function claimsAt(f: Field, x: number, y: number): Claim[] {
+  if (x >= 0 && y >= 0 && x < MAP_W && y < MAP_H) return f.buckets[Math.floor(y / BUCKET) * BW + Math.floor(x / BUCKET)] ?? EMPTY_CLAIMS;
+  return f.claims;
+}
+
+function covers(st: TerritoryStructure, x: number, y: number, zone: number): boolean {
+  if (st.zone !== undefined && st.zone !== zone) return false;
+  const dx = st.x - x, dy = st.y - y, r = radiusOf(st);
+  return dx * dx + dy * dy <= r * r;
+}
+
+/**
+ * All standing structures decide ownership, including disconnected ones until they crumble.
+ * This keeps ownership independent of connectivity, so links cannot oscillate.
+ */
+function winnerAt(f: Field, x: number, y: number, extra?: TerritoryStructure): Claim | null {
+  const list = claimsAt(f, x, y);
+  if (!list.length && !extra) return null;
+  const zone = zoneAt(x, y);
+  let best: Claim | null = null, bestScore = Infinity;
+  for (let i = 0; i < list.length; i++) {
+    const c = list[i];
+    const st = c.st;
+    if (st.zone !== undefined && st.zone !== zone) continue;
+    const dx = st.x - x, dy = st.y - y;
+    const r = st.kind === 'fortress' ? FORTRESS_RADIUS : WATCHPOST_RADIUS;
+    const d2 = dx * dx + dy * dy;
+    if (d2 > r * r) continue;
+    const score = Math.sqrt(d2) / r;
+    if (score < bestScore) { best = c; bestScore = score; }
+  }
+  if (extra && covers(extra, x, y, zone)) {
+    const score = territoryScore(extra, x, y);
+    if (!best || score < bestScore) return { st: extra, key: extra.allianceKey, rank: Infinity };
+  }
+  return best;
+}
+
+/** The single alliance owning (x, y), or null. Shared by the simulation and the map. */
+export function territoryOwnerAt(s: GameState, x: number, y: number, extra?: TerritoryStructure): string | null {
+  if (!s.territory && !extra) return null;
+  return winnerAt(fieldOf(s), x, y, extra)?.key ?? null;
+}
+
+/** Snapshot sampler for drawing:  -1 = unclaimed, otherwise alliance index * 2 + (0 connected, 1 disconnected). */
+export function territorySampler(s: GameState, extra?: TerritoryStructure, previewOnly = false): (x: number, y: number) => number {
+  const f = fieldOf(s);
+  const index = new Map<string, number>();
+  (s.territory?.alliances ?? []).forEach((a, i) => { if (!index.has(a.allianceKey)) index.set(a.allianceKey, i); });
+  if (previewOnly && extra) {
+    return (x, y) => {
+      const zone = zoneAt(x, y);
+      return covers(extra, x, y, zone) && winnerAt(f, x, y, extra)?.key === extra.allianceKey ? 0 : -1;
+    };
+  }
+  const conn = new Map<string, { ids: Set<string>; list: TerritoryStructure[] }>();
+  for (const key of index.keys()) conn.set(key, { ids: connectivityOf(s, key).connected, list: connectedStructures(s, key) });
+  return (x, y) => {
+    const w = winnerAt(f, x, y, extra);
+    if (!w) return -1;
+    const i = index.get(w.key);
+    if (i === undefined) return -1;
+    const c = conn.get(w.key)!;
+    if (c.ids.has(w.st.id)) return i * 2;
+    const zone = zoneAt(x, y);
+    for (const st of c.list) if (covers(st, x, y, zone)) return i * 2;
+    return i * 2 + 1;
+  };
+}
+
+export function rivalTerritoryReason(s: GameState, key: string, x: number, y: number): string | null {
+  const owner = territoryOwnerAt(s, x, y);
+  const rounded = territoryOwnerAt(s, Math.round(x), Math.round(y));
+  if ((owner !== null && owner !== key) || (rounded !== null && rounded !== key))
+    return 'This spot is inside another alliance\'s territory — build on your own or unclaimed land.';
+  return null;
+}
+
+/** Hypothetical completed structure used to preview a placement. */
+export function previewStructure(key: string, kind: StructureKind, x: number, y: number): TerritoryStructure {
+  x = Math.round(x); y = Math.round(y);
+  return {
+    id: '__preview', allianceKey: key, kind, x, y, zone: zoneAt(x, y), status: 'intact', buildStartedAt: 0, buildEndsAt: 0,
+    builders: [], garrison: {}, garrisonBy: [], burnEndsAt: null, burnStartedAt: null, disconnectedAt: null, footholdUntil: null, linkedGateId: null, cost: zeroT(), placedAt: 0,
+  };
+}
+/** Whether two structures of the same alliance link (circle overlap not cut by a rival, or across a gate the alliance holds). */
 export function structuresLink(s: GameState, a: TerritoryStructure, b: TerritoryStructure): boolean {
+  return linkWith(s, a, b);
+}
+
+function rivalSeparates(f: Field, a: TerritoryStructure, b: TerritoryStructure, extra?: TerritoryStructure): boolean {
+  if (!f.multi && !extra) return false;
+  if (extra && !f.multi && f.claims.every((c) => c.key === a.allianceKey)) return false;
+
+  // Canonical direction keeps the result symmetric.
+  if (a.x > b.x || (a.x === b.x && a.y > b.y)) { const t = a; a = b; b = t; }
+  const key = a.allianceKey;
+  const d = dist(a.x, a.y, b.x, b.y);
+  if (d === 0) return false;
+
+  let relevant = false;
+  for (const c of f.claims) {
+    if (c.key === key) continue;
+    const rr = radiusOf(c.st);
+    if (dist(c.st.x, c.st.y, a.x, a.y) <= radiusOf(a) + rr || dist(c.st.x, c.st.y, b.x, b.y) <= radiusOf(b) + rr) { relevant = true; break; }
+  }
+  if (!relevant) return false;
+
+  const blocked = (x: number, y: number): boolean => {
+    const w = winnerAt(f, x, y, extra);
+    return !!w && w.key !== key;
+  };
+  const steps = Math.max(2, Math.ceil(d / 24));
+  let cut = false;
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    if (blocked(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t)) { cut = true; break; }
+  }
+  if (!cut) return false;
+  if (blocked(a.x, a.y) || blocked(b.x, b.y)) return true;
+
+  // The straight line is blocked; keep the link if friendly land still offers a way around.
+  const G = 40;
+  const minX = Math.floor((Math.min(a.x - radiusOf(a), b.x - radiusOf(b))) / G) * G;
+  const minY = Math.floor((Math.min(a.y - radiusOf(a), b.y - radiusOf(b))) / G) * G;
+  const maxX = Math.max(a.x + radiusOf(a), b.x + radiusOf(b));
+  const maxY = Math.max(a.y + radiusOf(a), b.y + radiusOf(b));
+  const w = Math.ceil((maxX - minX) / G) + 1;
+  const h = Math.ceil((maxY - minY) / G) + 1;
+  const state = new Int8Array(w * h); // 0 unknown, 1 open, -1 closed
+  const seen = new Uint8Array(w * h);
+  const ra2 = radiusOf(a) ** 2, rb2 = radiusOf(b) ** 2;
+  const open = (i: number): boolean => {
+    if (state[i] !== 0) return state[i] === 1;
+    const x = minX + (i % w) * G, y = minY + Math.floor(i / w) * G;
+    const inside = (x - a.x) ** 2 + (y - a.y) ** 2 <= ra2 || (x - b.x) ** 2 + (y - b.y) ** 2 <= rb2;
+    let ok = false;
+    if (inside) {
+      const win = winnerAt(f, x, y, extra);
+      ok = !!win && win.key === key;
+    }
+    state[i] = ok ? 1 : -1;
+    return ok;
+  };
+  const near = (p: Point): number[] => {
+    const out: number[] = [];
+    const cx = Math.round((p.x - minX) / G), cy = Math.round((p.y - minY) / G);
+    for (let y = cy - 1; y <= cy + 1; y++) for (let x = cx - 1; x <= cx + 1; x++) {
+      if (x < 0 || y < 0 || x >= w || y >= h) continue;
+      const i = y * w + x;
+      if (!open(i)) continue;
+      const mx = (p.x + minX + x * G) / 2, my = (p.y + minY + y * G) / 2;
+      if (!blocked(mx, my)) out.push(i);
+    }
+    return out;
+  };
+  const targets = new Set(near(b));
+  const queue = near(a);
+  for (const i of queue) seen[i] = 1;
+  for (let q = 0; q < queue.length; q++) {
+    const i = queue[q];
+    if (targets.has(i)) return false;
+    const x = i % w, y = Math.floor(i / w);
+    for (let k = 0; k < 4; k++) {
+      const nx = x + (k === 0 ? 1 : k === 1 ? -1 : 0);
+      const ny = y + (k === 2 ? 1 : k === 3 ? -1 : 0);
+      if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+      const j = ny * w + nx;
+      if (seen[j]) continue;
+      if (!open(j)) { seen[j] = 1; continue; }
+      if (blocked(minX + (x + nx) * G / 2, minY + (y + ny) * G / 2)) continue;
+      seen[j] = 1;
+      queue.push(j);
+    }
+  }
+  return true;
+}
+
+function linkWith(s: GameState, a: TerritoryStructure, b: TerritoryStructure, extra?: TerritoryStructure): boolean {
   if (a.allianceKey !== b.allianceKey) return false;
-  if (dist(a.x, a.y, b.x, b.y) <= radiusOf(a) + radiusOf(b) - LINK_OVERLAP) return true;
-  // A foothold is linked across its gate to the alliance's structures on the other side of that gate.
-  for (const [fh, other] of [[a, b], [b, a]] as const) {
-    if (!fh.linkedGateId) continue;
-    const g = gatesOf(s).find((x) => x.id === fh.linkedGateId);
-    if (!g || g.owner === null || allianceKeyOf(s, g.owner) !== a.allianceKey) continue;
-    if (other.zone !== fh.zone && (other.zone === g.a || other.zone === g.b)) return true;
+  if (dist(a.x, a.y, b.x, b.y) <= radiusOf(a) + radiusOf(b) - LINK_OVERLAP) {
+    const f = fieldOf(s);
+    if (extra) {
+      if (!rivalSeparates(f, a, b, extra)) return true;
+    } else {
+      let m = f.links.get(a);
+      if (!m) { m = new Map(); f.links.set(a, m); }
+      let cut = m.get(b);
+      if (cut === undefined) {
+        cut = rivalSeparates(f, a, b);
+        if (f.present.has(a) && f.present.has(b)) m.set(b, cut);
+      }
+      if (!cut) return true;
+    }
   }
-  for (const g of gatesOf(s)) {
-    if (g.owner === null || allianceKeyOf(s, g.owner) !== a.allianceKey) continue;
-    if (touchesGate(a, g) && touchesGate(b, g)) return true;
-  }
-  return false;
+  return gateLink(s, a, b);
 }
 
 export interface Connectivity { connected: Set<string>; fortress: TerritoryStructure | null }
 
-const connCache = new WeakMap<GameState, Map<string, { sig: string; result: Connectivity }>>();
-
-/** Signature of everything connectivity depends on: the alliance's structures and gate ownership / alliance membership. */
-function connectivitySig(s: GameState, key: string, a: AllianceTerritory): string {
+/** Signature of gate ownership / alliance membership, which also decides links. */
+function connectivitySig(s: GameState): string {
   let sig = '';
-  for (const st of a.structures) sig += st.id + ',' + st.x + ',' + st.y + ',' + st.status + ',' + (st.linkedGateId ?? '') + ',' + st.zone + ';';
-  sig += '|';
   for (const g of gatesOf(s)) if (g.owner !== null) sig += g.id + ':' + g.owner + ':' + (allianceKeyOf(s, g.owner) ?? '') + ';';
-  void key;
   return sig;
 }
 
@@ -313,9 +590,8 @@ function connectivitySig(s: GameState, key: string, a: AllianceTerritory): strin
 export function connectivityOf(s: GameState, key: string): Connectivity {
   const a = allianceTerritory(s, key);
   if (a) {
-    const sig = connectivitySig(s, key, a);
-    let m = connCache.get(s);
-    if (!m) { m = new Map(); connCache.set(s, m); }
+    const sig = connectivitySig(s);
+    const m = fieldOf(s).conn;
     const hit = m.get(key);
     if (hit && hit.sig === sig) return hit.result;
     const result = connectivityOfUncached(s, key);
@@ -334,8 +610,8 @@ function connectivityOfUncached(s: GameState, key: string): Connectivity {
   const live = a.structures.filter(projects);
   connected.add(fort.id);
   const queue = [fort];
-  while (queue.length) {
-    const cur = queue.shift()!;
+  for (let qi = 0; qi < queue.length; qi++) {
+    const cur = queue[qi];
     for (const o of live) {
       if (connected.has(o.id)) continue;
       if (structuresLink(s, cur, o)) { connected.add(o.id); queue.push(o); }
@@ -357,8 +633,12 @@ export function connectedStructures(s: GameState, key: string): TerritoryStructu
 
 /** True if (x, y) lies inside the alliance's connected territory. */
 export function inConnectedTerritory(s: GameState, key: string | null, x: number, y: number): boolean {
-  if (!key) return false;
-  for (const st of connectedStructures(s, key)) if (dist(st.x, st.y, x, y) <= radiusOf(st)) return true;
+  if (!key || !s.territory) return false;
+  const w = winnerAt(fieldOf(s), x, y);
+  if (!w || w.key !== key) return false;
+  if (connectivityOf(s, key).connected.has(w.st.id)) return true;
+  const zone = zoneAt(x, y);
+  for (const st of connectedStructures(s, key)) if (covers(st, x, y, zone)) return true;
   return false;
 }
 
@@ -455,11 +735,32 @@ export function allianceAccessibleZones(s: GameState, key: string): Set<number> 
 export function wouldConnect(s: GameState, key: string, x: number, y: number): boolean {
   const conn = connectedStructures(s, key);
   if (!conn.length) return false;
-  const fake: TerritoryStructure = {
-    id: '__preview', allianceKey: key, kind: 'watchpost', x, y, zone: zoneAt(x, y), status: 'intact', buildStartedAt: 0, buildEndsAt: 0,
-    builders: [], garrison: {}, garrisonBy: [], burnEndsAt: null, burnStartedAt: null, disconnectedAt: null, footholdUntil: null, linkedGateId: null, cost: zeroT(), placedAt: 0,
-  };
-  return conn.some((c) => structuresLink(s, c, fake));
+  // Structures already in the field were validated unchanged by connectedStructures above.
+  const fake = previewStructure(key, 'watchpost', x, y);
+  for (const c of conn) if (gateLink(s, c, fake)) return true;
+  // Prefer links whose current straight line is clear, then check with the new structure's own claim.
+  const f = fieldOf(s);
+  const candidates = conn.filter((c) => dist(c.x, c.y, fake.x, fake.y) <= radiusOf(c) + radiusOf(fake) - LINK_OVERLAP);
+  candidates.sort((a, b) => dist(a.x, a.y, fake.x, fake.y) - dist(b.x, b.y, fake.x, fake.y));
+  for (const c of candidates) if (!rivalSeparates(f, c, fake, fake)) return true;
+  return false;
+}
+
+function gateLink(s: GameState, a: TerritoryStructure, b: TerritoryStructure): boolean {
+  if (a.allianceKey !== b.allianceKey) return false;
+  // A foothold is linked across its gate to the alliance's structures on the other side of that gate.
+  for (let i = 0; i < 2; i++) {
+    const fh = i === 0 ? a : b, other = i === 0 ? b : a;
+    if (!fh.linkedGateId) continue;
+    const g = gatesOf(s).find((x) => x.id === fh.linkedGateId);
+    if (!g || g.owner === null || allianceKeyOf(s, g.owner) !== a.allianceKey) continue;
+    if (other.zone !== fh.zone && (other.zone === g.a || other.zone === g.b)) return true;
+  }
+  for (const g of gatesOf(s)) {
+    if (g.owner === null || allianceKeyOf(s, g.owner) !== a.allianceKey) continue;
+    if (touchesGate(a, g) && touchesGate(b, g)) return true;
+  }
+  return false;
 }
 
 /** Nearest connected structure to (x, y) for drawing the placement connection line. */
@@ -495,6 +796,8 @@ export function canPlaceWatchpost(s: GameState, actor: string, x: number, y: num
   if (clr) return { ok: false, reason: clr };
   if (!clearOfCastles(s, x, y)) return { ok: false, reason: 'Too close to a castle — pick a more open spot.' };
   if (!clearOfStructures(s, x, y)) return { ok: false, reason: 'Too close to another alliance structure.' };
+  const rival = rivalTerritoryReason(s, key, x, y);
+  if (rival) return { ok: false, reason: rival };
   if (watchpostCount(s, key, now) >= watchpostCap(s, key)) return { ok: false, reason: 'Watchpost cap reached (' + watchpostCount(s, key, now) + ' / ' + watchpostCap(s, key) + ').' };
   if (!wouldConnect(s, key, x, y)) return { ok: false, reason: 'Must overlap your alliance\'s connected territory (or link across a gate you hold).' };
   return { ok: true };
@@ -512,6 +815,8 @@ export function canPlaceFortress(s: GameState, actor: string, x: number, y: numb
   if (clr) return { ok: false, reason: clr };
   if (!clearOfCastles(s, x, y)) return { ok: false, reason: 'Too close to a castle — pick a more open spot.' };
   if (!clearOfStructures(s, x, y)) return { ok: false, reason: 'Too close to another alliance structure.' };
+  const rival = rivalTerritoryReason(s, key, x, y);
+  if (rival) return { ok: false, reason: rival };
   return { ok: true };
 }
 
@@ -833,15 +1138,33 @@ export function footholdSpot(s: GameState, key: string, g: Gate): Point | null {
   let dx = c.x - g.x, dy = c.y - g.y;
   const len = Math.hypot(dx, dy) || 1;
   dx /= len; dy /= len;
+  const at = (d: number, rot: number): Point => {
+    const rx = dx * Math.cos(rot) - dy * Math.sin(rot), ry = dx * Math.sin(rot) + dy * Math.cos(rot);
+    return { x: Math.round(g.x + rx * d), y: Math.round(g.y + ry * d) };
+  };
+  let rivalFallback: Point | null = null;
   for (const d of [FOOTHOLD_DISTANCE, 300, 340, 380, 220]) {
     for (const rot of [0, 0.35, -0.35, 0.7, -0.7, 1.05, -1.05]) {
-      const rx = dx * Math.cos(rot) - dy * Math.sin(rot), ry = dx * Math.sin(rot) + dy * Math.cos(rot);
-      const px = Math.round(g.x + rx * d), py = Math.round(g.y + ry * d);
-      if (spotOpen(s, px, py, far)) return { x: px, y: py };
+      const p = at(d, rot);
+      if (!spotOpen(s, p.x, p.y, far)) continue;
+      if (!rivalTerritoryReason(s, key, p.x, p.y)) return p;
+      rivalFallback ??= p;
     }
   }
   const near = openSpotNear(s, g.x + dx * FOOTHOLD_DISTANCE, g.y + dy * FOOTHOLD_DISTANCE, 'other', far);
-  return zoneAt(near.x, near.y) === far && !structureTerrainReason(near.x, near.y) ? near : null;
+  if (zoneAt(near.x, near.y) === far && !structureTerrainReason(near.x, near.y)) {
+    if (!rivalTerritoryReason(s, key, near.x, near.y)) return near;
+    rivalFallback ??= near;
+  }
+  // Look a little farther on the same side for land no rival owns.
+  for (const d of [420, 480, 560, 640, 720, 800]) {
+    for (const rot of [0, 0.35, -0.35, 0.7, -0.7, 1.05, -1.05, 1.4, -1.4]) {
+      const p = at(d, rot);
+      if (spotOpen(s, p.x, p.y, far) && !clearOfTargets(s, p.x, p.y) && !rivalTerritoryReason(s, key, p.x, p.y)) return p;
+    }
+  }
+  // Capturing a gate is the one exception: if the whole far side is rival land, the gate still grants its foothold.
+  return rivalFallback;
 }
 
 /** Spawn the free foothold Watchpost after a gate capture and open the 30-minute free relocation window. */
@@ -1095,12 +1418,21 @@ function findFortressSpot(s: GameState, key: string): Point | null {
     for (let i = 0; i < 16; i++) {
       const ang = (i / 16) * Math.PI * 2;
       const x = Math.round(leader.x + Math.cos(ang) * r), y = Math.round(leader.y + Math.sin(ang) * r);
-      if (!spotOpen(s, x, y, zone) || clearOfTargets(s, x, y)) continue;
+      if (!spotOpen(s, x, y, zone) || clearOfTargets(s, x, y) || rivalTerritoryReason(s, key, x, y)) continue;
       return { x, y };
     }
   }
   const p = openSpotNear(s, leader.x + 400, leader.y, 'other', zone);
-  return structureTerrainReason(p.x, p.y) ? null : p;
+  if (!structureTerrainReason(p.x, p.y) && !rivalTerritoryReason(s, key, p.x, p.y)) return p;
+  for (const r of [800, 900, 1000, 1200, 1400, 1600]) {
+    for (let i = 0; i < 24; i++) {
+      const ang = (i / 24) * Math.PI * 2;
+      const x = Math.round(leader.x + Math.cos(ang) * r), y = Math.round(leader.y + Math.sin(ang) * r);
+      if (!spotOpen(s, x, y, zone) || clearOfTargets(s, x, y) || rivalTerritoryReason(s, key, x, y)) continue;
+      return { x, y };
+    }
+  }
+  return null;
 }
 
 function nearestGateFor(s: GameState, key: string, from: Point): Gate | null {
@@ -1132,7 +1464,7 @@ export function seedAllianceTerritory(s: GameState, key: string, now: number): b
       for (const rot of [0, 0.3, -0.3, 0.6, -0.6, 0.9, -0.9, 1.3, -1.3]) {
         const rx = (dx / len) * Math.cos(rot) - (dy / len) * Math.sin(rot), ry = (dx / len) * Math.sin(rot) + (dy / len) * Math.cos(rot);
         const x = Math.round(fort.x + rx * d), y = Math.round(fort.y + ry * d);
-        if (!spotOpen(s, x, y, fort.zone) || clearOfTargets(s, x, y)) continue;
+        if (!spotOpen(s, x, y, fort.zone) || clearOfTargets(s, x, y) || rivalTerritoryReason(s, key, x, y)) continue;
         if (!wouldConnect(s, key, x, y)) continue;
         a.structures.push(newStructure(s, key, 'watchpost', x, y, now, 0, { ...WATCHPOST_COST_BASE }));
         placed = true;

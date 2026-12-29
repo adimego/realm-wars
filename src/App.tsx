@@ -51,6 +51,7 @@ import { AllianceEmbassy, CastleDiplomacy, RallyLauncher, AllyAidStatus, Request
 import { isAlly, landmarkHeldByAlly, allianceTag, activeAlliedRallies, rallyTargetInfo } from './game/sim/alliances';
 import { PixiWorldMap, type PixiWorldMapHandle, type RelocateView, type PlaceView } from './ui/PixiWorldMap';
 import { TerritoryPanel, TerritoryPlaceBanner, placeHere, type PlaceMode } from './ui/Territory';
+import { territoryPreview } from './ui/pixi/territoryBorders';
 import { canPlaceWatchpost, canPlaceFortress, nearestConnected, WATCHPOST_RADIUS, FORTRESS_RADIUS, connectedStructures, activeBreaches, structureById } from './game/sim/territory';
 import { zoneAt, relocationBlockReason, canRelocateTo, relocateTown, relocationZones, zoneLabel, zoneCenter } from './game/sim/engine';
 import { KingdomOverview, PalaceEventHud, PalaceEventPanel, RoyalCourtPanel, RoyalBadge, StrongholdPanel, GateBlockNotice, PalacePreviewSettings } from './ui/Kingdom';
@@ -1462,6 +1463,7 @@ function MapView({ s, now, openTarget, act, dispatchAction, highlightId, focusRe
   const placeView: PlaceView | null = placeMode.active ? {
     active: true, pick: placeMode.pick, radius: placeMode.kind === 'fortress' ? FORTRESS_RADIUS : WATCHPOST_RADIUS,
     valid: (x, y) => (placeMode.kind === 'fortress' ? canPlaceFortress(s, 'player', x, y) : canPlaceWatchpost(s, 'player', x, y, now)).ok,
+    outline: (x, y) => territoryPreview(s, placeMode.kind, x, y),
     link: (x, y) => { if (placeMode.kind === 'fortress') return null; const n = nearestConnected(s, 'player', x, y); return n ? { x: n.x, y: n.y } : null; },
   } : null;
   const confirmPlace = () => {

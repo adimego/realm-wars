@@ -13,7 +13,7 @@ import { pathLength, pointAlongPath } from '../../game/sim/pathing';
 import { asset, NODE_ART, LANDMARK_ART, monsterArt, castleTierArt, marchArt, STRONGHOLD_ART } from '../assets';
 import { dur } from '../format';
 import { ParticlePool, makeMotionTextures, mulberry, type MotionTextures } from './motion';
-import { territoryOutlines, territoryColorOf, territorySprite, TERRITORY_HEX } from './territoryBorders';
+import { territoryOutlines, territoryFillShapes, territoryColorOf, territorySprite, TERRITORY_HEX } from './territoryBorders';
 import { allStructures, connectivityOf, radiusOf, gateTerritoryStatus, structureById } from '../../game/sim/territory';
 import { allianceNameOf, paintedGateCenter } from '../../game/sim/kingdom';
 
@@ -613,18 +613,16 @@ export class WorldScene {
       const col = TERRITORY_HEX[territoryColorOf(s, o.key)];
       if (o.connected.loops.length) {
         const g = new Graphics();
-        for (const r of o.connected.fill) g.rect(r[0], r[1], r[2] + 0.5, r[3] + 0.5);
-        g.fill({ color: col, alpha: 0.11 });
+        fillTerritory(g, o.connected.loops, col, 0.11);
         for (const lp of o.connected.loops) g.poly(lp, true);
-        g.stroke({ color: col, width: 7, alpha: 0.95, join: 'round' });
+        g.stroke({ color: col, width: 7, alpha: 0.95, join: 'round', cap: 'round' });
         for (const lp of o.connected.loops) g.poly(lp, true);
-        g.stroke({ color: 0xffffff, width: 2, alpha: 0.35, join: 'round' });
+        g.stroke({ color: 0xffffff, width: 2, alpha: 0.35, join: 'round', cap: 'round' });
         this.territoryLayer.addChild(g);
       }
       if (o.disconnected.loops.length) {
         const g = new Graphics();
-        for (const r of o.disconnected.fill) g.rect(r[0], r[1], r[2] + 0.5, r[3] + 0.5);
-        g.fill({ color: 0x9a9a9a, alpha: 0.06 });
+        fillTerritory(g, o.disconnected.loops, 0x9a9a9a, 0.06);
         for (const lp of o.disconnected.loops) dashedLoop(g, lp, 34, 22);
         g.stroke({ color: 0xbdbdbd, width: 6, alpha: 0.85 });
         this.territoryLayer.addChild(g);
@@ -1277,10 +1275,16 @@ export class WorldScene {
   }
 
   private placeGhost: Graphics | null = null;
-  /** Territory placement preview: green/red radius ring plus a connection line to the nearest connected structure. */
-  setPlacementGhost(g: { x: number; y: number; valid: boolean; radius: number; link: { x: number; y: number } | null } | null) {
+  private placeGhostKey = '';
+  private placeGhostLoops: number[][] | null = null;
+  /** Territory placement preview: resulting smooth border plus a connection line to the nearest connected structure. */
+  setPlacementGhost(g: { x: number; y: number; valid: boolean; radius: number; link: { x: number; y: number } | null; outline?: number[][] } | null) {
     if (!this.placeGhost) { this.placeGhost = new Graphics(); this.placeGhost.eventMode = 'none'; this.ghost.addChild(this.placeGhost); }
     const pg = this.placeGhost;
+    const key = g ? JSON.stringify([g.x, g.y, g.valid, g.radius, g.link]) : '';
+    if (g && pg.visible && this.ghost.visible && this.ghostKey === 'territory' && key === this.placeGhostKey && (g.outline ?? null) === this.placeGhostLoops) return;
+    this.placeGhostKey = key;
+    this.placeGhostLoops = g?.outline ?? null;
     pg.clear();
     if (!g) { pg.visible = false; return; }
     this.ghost.visible = true;
@@ -1290,8 +1294,19 @@ export class WorldScene {
     pg.visible = true;
     this.ghost.position.set(g.x, g.y);
     const col = g.valid ? 0x3ddc5a : 0xff3b30;
-    pg.circle(0, 0, g.radius).fill({ color: col, alpha: 0.10 });
-    pg.circle(0, 0, g.radius).stroke({ color: col, width: 6, alpha: 0.95 });
+    if (g.outline) {
+      const local = g.outline.map((lp) => lp.map((v, i) => v - (i % 2 === 0 ? g.x : g.y)));
+      fillTerritory(pg, local, col, 0.16);
+      for (const lp of local) pg.poly(lp, true);
+      if (local.length) pg.stroke({ color: col, width: 6, alpha: 0.95, join: 'round' });
+      if (!g.valid || !local.length) {
+        dashedLoop(pg, Array.from({ length: 96 }, (_, i) => (i % 2 === 0 ? Math.cos(Math.floor(i / 2) / 48 * Math.PI * 2) : Math.sin(Math.floor(i / 2) / 48 * Math.PI * 2)) * g.radius), 34, 22);
+        pg.stroke({ color: col, width: 4, alpha: 0.8 });
+      }
+    } else {
+      pg.circle(0, 0, g.radius).fill({ color: col, alpha: 0.10 });
+      pg.circle(0, 0, g.radius).stroke({ color: col, width: 6, alpha: 0.95 });
+    }
     pg.circle(0, 0, 26).fill({ color: col, alpha: 0.55 });
     if (g.link) {
       pg.moveTo(0, 0).lineTo(g.link.x - g.x, g.link.y - g.y).stroke({ color: g.valid ? 0xd8ffd8 : 0xffd0c8, width: 5, alpha: 0.85 });
@@ -1364,6 +1379,16 @@ export async function createApp(canvas: HTMLCanvasElement, w: number, h: number)
 }
 
 export const MAP_SIZE = { w: MAP_W, h: MAP_H };
+
+function fillTerritory(g: Graphics, loops: number[][], color: number, alpha: number) {
+  for (const sh of territoryFillShapes(loops)) {
+    g.poly(sh.outer, true).fill({ color, alpha });
+    if (sh.holes.length) {
+      for (const h of sh.holes) g.poly(h, true);
+      g.cut();
+    }
+  }
+}
 
 /** Draw a closed polygon as dashes. */
 function dashedLoop(g: Graphics, lp: number[], dash: number, gap: number) {

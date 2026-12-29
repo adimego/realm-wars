@@ -37,6 +37,7 @@ export interface PlaceView {
   radius: number;
   valid: (x: number, y: number) => boolean;
   link: (x: number, y: number) => { x: number; y: number } | null;
+  outline?: (x: number, y: number) => number[][];
 }
 
 export interface RelocateView {
@@ -126,7 +127,7 @@ export const PixiWorldMap = forwardRef<PixiWorldMapHandle, Props>(function PixiW
         if (pl && pl.active) {
           scene.setRelocationGhost(null);
           const at = hover.on ? hover : pl.pick;
-          scene.setPlacementGhost(at ? { x: at.x, y: at.y, valid: pl.valid(at.x, at.y), radius: pl.radius, link: pl.link(at.x, at.y) } : null);
+          scene.setPlacementGhost(at ? { x: at.x, y: at.y, valid: pl.valid(at.x, at.y), radius: pl.radius, link: pl.link(at.x, at.y), outline: pl.outline?.(at.x, at.y) } : null);
           return;
         }
         scene.setPlacementGhost(null);
