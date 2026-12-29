@@ -11,6 +11,7 @@ import { strongholdById, strongholdDefenders, holderLabelOf, palaceLockReason, z
 import { botHeroOf, homeGarrisonBonus } from './heroesGear';
 import { isAlly } from './alliances';
 import { recordPushEvent } from './pushShared';
+import { resolveBotScout } from './botTactics';
 import { scoutWorld, humanByOwner, mpReinforcements, humanHeroIntel, mpRallyCount, mpScoutBlock, addHumanReport, switchScoutPerspective, tierLimitedIntel } from './multiplayerScout';
 
 export type ScoutTargetType = 'town' | 'landmark' | 'gate' | 'tower';
@@ -321,6 +322,7 @@ function resolveMultiplayerScout(s: GameState, m: March, now: number): boolean {
 
 export function resolveScoutArrival(s: GameState, m: March, now: number): boolean {
   if (m.kind !== 'scout') return false;
+  if (m.owner !== 'player' && resolveBotScout(s, m, now)) return true;
   if (scoutWorld(s) && resolveMultiplayerScout(s, m, now)) return true;
   const f = scoutTargetFacts(s, m.targetId);
   if (f && (f.type === 'landmark' || f.type === 'gate' || f.type === 'tower')) {

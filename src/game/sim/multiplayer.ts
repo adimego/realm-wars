@@ -967,6 +967,7 @@ export function projectStateForPlayer(world: MultiplayerWorld, userId: string): 
     // Public human/AI flag for map colouring: only a boolean, derived from the realm's player entries.
     for (const t of view.towns) t.isHuman = t.owner === 'player' || humanKeys.has(t.owner);
     view.bots = redactBots(view.bots);
+    delete view.botCastleLimits;
     {
       const viewer = world.players[userId];
       const sharedAlliance = viewer.allianceId ? world.alliances.find((x) => x.id === viewer.allianceId && x.members.includes(userId)) : undefined;

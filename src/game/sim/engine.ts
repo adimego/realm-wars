@@ -1418,6 +1418,7 @@ function onArrive(s: GameState, m: March, now: number) {
       s.stats.gathers++; questProgress(s, 'gather');
     }
     s.marches = s.marches.filter((x) => x.id !== m.id);
+    botMarchReturned(s, m, now);
     return;
   }
   if (m.kind === 'scout' && m.phase === 'outbound' && resolveScoutArrival(s, m, now)) return;
@@ -1667,6 +1668,7 @@ function rivalHeroLines(s: GameState, attacker: string, attackerHero: HeroId | n
   return out;
 }
 
+export function castleDefenders(s: GameState, town: Town): Troops { return defenderTroops(s, town); }
 function defenderTroops(s: GameState, town: Town): Troops {
   const d: Troops = { ...town.troops };
   const siege = town.siegeId ? s.sieges.find((g) => g.id === town.siegeId) : undefined;
@@ -1718,6 +1720,7 @@ function arriveAttack(s: GameState, m: March, now: number) {
     ],
     defense: { ...townDefenseFacts(s, town, defBefore), landmarkAttackPct: r1((landmarkBuffs(s, m.owner).armyAttack + royalBuffsFor(s, m.owner).armyAttack) * 100) },
   });
+  recordBotCastleBattle(s, m.owner, town, res.win, troopCount(res.atkLoss) / Math.max(1, troopCount(sentA)), now);
   AH()?.onBattle(s, m.owner, town.owner, now, res.win);
   if (m.owner === 'player' && res.win) AH()?.onPlayerVictory(s, town.owner);
   if (m.owner === 'player' && res.win) noteChapterEvent(s, 'castleWins');
@@ -2237,6 +2240,8 @@ function botAct(s: GameState, b: BotMind, now: number) {
     let roll = rand(s) * total;
     let action: 'farm' | 'hunt' | 'raid' | 'siege' = 'farm';
     for (const a of ['farm', 'hunt', 'raid', 'siege'] as const) { roll -= p[a]; if (roll <= 0) { action = a; break; } }
+    // A bot that was recently attacked may consider revenge, using the same scouting rules.
+    if (action !== 'raid' && action !== 'siege' && b.war?.revenge && b.war.revenge.until > now && now - s.createdAt >= 120 * MIN && rand(s) < 0.4) action = 'raid';
     if (action === 'farm') {
       const nodes = s.nodes.filter((n) => n.respawnAt === null && !n.gathererMarchId && dist(n.x, n.y, t.x, t.y) < 1100);
       if (nodes.length) {
@@ -2257,18 +2262,48 @@ function botAct(s: GameState, b: BotMind, now: number) {
     } else {
       // raid a rival (player or other bot); only once the world is older than 2 hours to give the player time
       if (now - s.createdAt < 2 * 60 * MIN) return;
-      const targets = s.towns.filter((o) => o.owner !== b.id && !o.siegeId && dist(o.x, o.y, t.x, t.y) < 1500 && (AH()?.allowsBotTarget(s, b.id, o.owner) ?? true));
-      if (!targets.length) return;
-      const target = pick(s, targets);
-      const send: Troops = {};
-      for (const u of UNIT_IDS) { const c = Math.floor((t.troops[u] ?? 0) * 0.6); if (c > 0) send[u] = c; }
-      if (troopCount(send) < 10) return;
-      startMarch(s, b.id, { kind: 'attack', targetId: target.id, troops: send, heroId: botMarchHeroId(s, b.id) }, now);
+      if (!botCastleRaid(s, b, now)) botPeacefulFallback(s, b, now);
     }
   }
 }
 
+/** No worthwhile castle to attack: gather, hunt, train or wait. */
+function botPeacefulFallback(s: GameState, b: BotMind, now: number) {
+  const t = townOf(s, b.id);
+  if (!t) return;
+  const hero = botMarchHeroId(s, b.id);
+  if (hero && rand(s) < 0.5) {
+    const mons = s.monsters.filter((m) => m.alive && !m.boss && dist(m.x, m.y, t.x, t.y) < 900 && !monsterHasInboundHunt(s, m.id));
+    if (mons.length) {
+      const m = pick(s, mons);
+      const send = pickArmy(t.troops, Math.floor(troopCount(t.troops) * 0.5));
+      if (troopCount(send) > 0 && huntBasePower(s, b.id, send, hero) >= m.power * 1.2) {
+        if (startMarch(s, b.id, { kind: 'hunt', targetId: m.id, troops: send, heroId: hero }, now) === null) return;
+      }
+    }
+  }
+  let node: GameState['nodes'][number] | undefined;
+  let best = 1100;
+  for (const n of s.nodes) {
+    if (n.respawnAt !== null || n.gathererMarchId) continue;
+    const d = dist(n.x, n.y, t.x, t.y);
+    if (d < best) { best = d; node = n; }
+  }
+  if (node) {
+    const send: Troops = {};
+    for (const u of UNIT_IDS) { const c = Math.floor((t.troops[u] ?? 0) * 0.35); if (c > 0 && UNITS[u].siege === 0) send[u] = c; }
+    if (troopCount(send) > 0 && startMarch(s, b.id, { kind: 'gather', targetId: node.id, troops: send, heroId: null }, now) === null) return;
+  }
+  if (t.trainQueue.length === 0 && !t.trainNext) {
+    const u: UnitId = 'militia';
+    let n = 10;
+    while (n > 0 && !canAfford(t.resources, UNITS[u].cost, n)) n--;
+    if (n > 0) trainTroops(s, b.id, u, n, now);
+  }
+}
+
 function processBots(s: GameState, now: number) {
+  processBotWarFollowUps(s, now);
   for (const b of s.bots) {
     if (b.groggyWakeAt !== null && !isSleepHour(b, now)) b.groggyWakeAt = null;
     if (now < b.nextLoginAt) {
@@ -2477,7 +2512,7 @@ function nextEventTime(s: GameState, from: number, to: number): number {
   for (const m of s.monsters) consider(m.respawnAt);
   for (const m of s.monsters) if (m.alive) consider(m.roamAt);
   for (const l of landmarksOf(s)) if (l.owner === null) consider(l.regenAt);
-  for (const b of s.bots) { consider(b.nextLoginAt); consider(b.groggyWakeAt); }
+  for (const b of s.bots) { consider(b.nextLoginAt); consider(b.groggyWakeAt); consider(b.war?.pending?.decideAt); }
   if (AH()) next = AH()!.nextEvent(s, from, next);
   if (s.multiplayer && AH()) next = otherHumanAllianceNextEvent(s, from, next, (st, f, t) => AH()!.nextEvent(st, f, t));
   next = territoryNextEvent(s, from, next);
@@ -3276,6 +3311,7 @@ import {
 import { installAllianceHooks, noteHoldingCaptured } from './alliances';
 import { processOtherHumanAlliances, otherHumanAllianceNextEvent } from './multiplayerScout';
 import { resolveScoutArrival, SCOUT_SPEED_MULT } from './scout';
+import { botCastleRaid, botMarchReturned, pickArmy, processBotWarFollowUps, recordBotCastleBattle } from './botTactics';
 installAllianceHooks(beginReturn);
 
 // ---------- progression & economy overhaul migration ----------

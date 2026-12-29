@@ -1,3 +1,5 @@
+import { botJoinCastleRally, botWithdrawFromHumanRally } from './botTactics';
+import { joinHumanRallyAfterScout } from './diplomacy';
 import { hospitalize, troopsDiff, sumTroops, mergeTroops, capTroops } from './wounds';
 import { arriveHumanAllyRallyJoin } from './mpAlliance';
 import { foreignAidAt, foreignAidTroops, unboundHostGarrison, applyForeignLosses } from './mpReinforce';
@@ -651,6 +653,7 @@ function allyJoinRally(s: GameState, r: Rally, botId: string, now: number) {
   const send = spareTroops(bt, 0.45);
   if (troopCount(send) < 3) { r.handled.push(botId); return; }
   r.handled.push(botId);
+  if (!botJoinCastleRally(s, botId, r.id, r.targetId, 'player', rallyCombinedTroops(r), send, now, true)) return;
   if (startMarch(s, botId, { kind: 'reinforce', targetId: p.id, troops: send, heroId: null }, now) !== null) return;
   const m = [...s.marches].reverse().find((x) => x.owner === botId && x.kind === 'reinforce' && x.targetId === p.id && x.phase === 'outbound' && !x.allianceRole);
   if (m) {
@@ -745,6 +748,17 @@ function departRally(s: GameState, r: Rally, now: number) {
     for (const j of r.joined) sendTroopsHomeMarch(s, j.owner, p, j.troops, now, 'Rally contingent returning');
     allianceOf(s).rallies = allianceOf(s).rallies.filter((x) => x.id !== r.id);
     return;
+  }
+  if (townById(s, r.targetId)) {
+    const combinedNow = rallyCombinedTroops(r);
+    const keep: typeof r.joined = [];
+    for (const j of r.joined) {
+      if (botWithdrawFromHumanRally(s, j.owner, r.targetId, combinedNow, r.heroId, now)) {
+        sendTroopsHomeMarch(s, j.owner, p, j.troops, now, 'Rally contingent returning');
+        report(s, 'info', lordName(s, j.owner) + ' withdrew from the rally', [lordName(s, j.owner) + ' withdrew its troops because the attack looked too dangerous.'], now);
+      } else keep.push(j);
+    }
+    r.joined = keep;
   }
   const combined = rallyCombinedTroops(r);
   const hero = marchHero(s, 'player', r.heroId);
@@ -1245,6 +1259,7 @@ const hooks: AllianceHooks = {
   },
 };
 
+joinHumanRallyAfterScout.current = allyJoinRally;
 export function installAllianceHooks(beginReturn: AllianceHooks['beginReturn']) {
   hooks.beginReturn = beginReturn;
   allianceHooks.current = hooks;

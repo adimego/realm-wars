@@ -3,6 +3,7 @@ import type { UnitId } from '../config/units';
 import type { HeroId, GearSlot, ResearchId } from '../config/heroes';
 import type { Personality } from '../config/ai';
 import type { NodeKind } from '../config/world';
+import type { UnitClass } from '../config/units';
 import type { AllianceState, MarchAllianceRole } from './allianceTypes';
 
 export interface Point { x: number; y: number }
@@ -59,6 +60,31 @@ export interface BotMind {
   groggyWakeAt: number | null;
   pendingAlerts: string[];
   lastActionAt: number;
+  /** SECRET scouting memory and war plans; absent in older saves. */
+  war?: BotWarMemory;
+}
+
+export interface BotIntel {
+  targetId: string;
+  owner: string;
+  x: number;
+  y: number;
+  at: number;
+  tier: number;
+  troops: Troops;
+  defenseBonus: number;
+  research?: Partial<Record<ResearchId, number>>;
+  classDefense?: Partial<Record<UnitClass, number>>;
+  t5?: number;
+  rallyDefense: number;
+  loot?: number;
+}
+
+export interface BotWarMemory {
+  intel: BotIntel[];
+  avoid: { targetId: string; until: number }[];
+  pending?: { marchId: string; targetId: string; purpose: 'raid' | 'rally' | 'join'; rallyId?: string; decideAt?: number };
+  revenge?: { targetId: string; until: number };
 }
 
 export interface Hero {
@@ -349,6 +375,8 @@ export interface GameState {
   nextId: number;
   towns: Town[];
   bots: BotMind[];
+  /** SECRET limits on bot scouting and repeated bot attacks. Never projected to clients. */
+  botCastleLimits?: { targetId: string; scoutAt?: number; attackAt?: number }[];
   heroes: Hero[];
   energy: number;
   energyUpdatedAt: number;
