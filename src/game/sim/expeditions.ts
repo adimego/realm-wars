@@ -4,12 +4,14 @@ import type { GameState, Troops, Res, Hero } from './types';
 import { UNIT_IDS, UNITS, type UnitId } from '../config/units';
 import type { HeroId } from '../config/heroes';
 import {
-  playerTown, heroById, heroBusy, heroBonus, armyPower, t5CombatBonus, rand, troopCount, hospitalCap, MIN,
+  playerTown, heroById, heroBusy, heroBonus, armyPower, t5CombatBonus, rand, troopCount, hospitalCap,
 } from './engine';
 import { isSiegeUnit } from './city';
 import { scoutWorld, switchScoutPerspective } from './multiplayerScout';
 
 export const EXPEDITION_STAGES = 14;
+// Local time unit: engine.ts also imports this module, so its MIN may not be initialized yet.
+const MIN = 60_000;
 export const EXPEDITION_REPEAT_COOLDOWN_MS = 30 * MIN;
 
 export interface ExpeditionStage {
@@ -91,9 +93,29 @@ export function expeditionState(s: GameState): ExpeditionState {
     // Migrate old Hero Stage Trial progress (5 trials map onto the first stages).
     c.expedition = { cleared: Math.min(EXPEDITION_STAGES, c.trialsCleared ?? 0), active: null, repeatReadyAt: Array.from({ length: EXPEDITION_STAGES }, () => 0) };
   }
-  const e = c.expedition;
-  if (!Array.isArray(e.repeatReadyAt) || e.repeatReadyAt.length !== EXPEDITION_STAGES) e.repeatReadyAt = Array.from({ length: EXPEDITION_STAGES }, (_, i) => e.repeatReadyAt?.[i] ?? 0);
-  return e;
+  normalizeExpeditionCooldowns(s);
+  return c.expedition!;
+}
+
+const validCooldown = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0;
+
+/** Repair cooldowns saved as NaN (null in JSON) by older versions, using the player's latest victory report. */
+export function normalizeExpeditionCooldowns(s: Pick<GameState, 'city' | 'reports'>): void {
+  const e = s.city?.expedition;
+  if (!e) return;
+  const arr = e.repeatReadyAt;
+  if (Array.isArray(arr) && arr.length === EXPEDITION_STAGES && Array.from(arr).every(validCooldown)) return;
+  const recovered = Array.from({ length: EXPEDITION_STAGES }, () => 0);
+  for (const r of s.reports ?? []) {
+    if (!r?.title?.startsWith('Expedition Victory:') || !Number.isFinite(r.at)) continue;
+    const match = /^Stage (\d+): /.exec(r.lines?.[0] ?? '');
+    const i = match ? Number(match[1]) - 1 : -1;
+    if (i >= 0 && i < EXPEDITION_STAGES) recovered[i] = Math.max(recovered[i], r.at + EXPEDITION_REPEAT_COOLDOWN_MS);
+  }
+  e.repeatReadyAt = Array.from({ length: EXPEDITION_STAGES }, (_, i) => {
+    const v = Array.isArray(arr) ? arr[i] : undefined;
+    return validCooldown(v) ? v : recovered[i];
+  });
 }
 
 export function expeditionHeroBusy(s: GameState, heroId: HeroId): boolean {
@@ -194,6 +216,7 @@ export interface ExpeditionHooks { grantXp: (s: GameState, h: Hero | undefined, 
 export function processExpeditions(s: GameState, now: number, grantXp: (s: GameState, h: Hero | undefined, xp: number) => string[]) {
   const e = s.city?.expedition;
   if (!e?.active || e.active.endsAt > now) return;
+  normalizeExpeditionCooldowns(s);
   const a = e.active;
   e.active = null;
   const st = EXPEDITIONS[a.stage - 1];

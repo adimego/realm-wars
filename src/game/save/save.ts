@@ -3,6 +3,7 @@ import { newGame, tick, sanitizeMapPlacement, migrateMonsterRoster, migrateResea
 import { migrateTutorial } from '../sim/tutorial';
 import { migrateCityBuildings } from '../sim/city';
 import { migrateReportsSeen } from '../sim/reports';
+import { normalizeExpeditionCooldowns } from '../sim/expeditions';
 
 export const SAVE_KEY = 'realm-wars-save-v1';
 
@@ -30,6 +31,7 @@ export function loadGame(storage: StorageLike, now: number): { state: GameState;
   // Saves made before the unread-report badge: existing reports count as already read.
   // Must run before the offline catch-up so reports that arrived while away show as new.
   migrateReportsSeen(s);
+  normalizeExpeditionCooldowns(s);
   // Saves made while individual castle sieges existed: send besieging armies home and clear siege state
   // before the offline catch-up, so no timed siege can complete.
   migrateCastleSieges(s);

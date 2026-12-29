@@ -30,7 +30,7 @@ import {   zoneAt, zoneBounds, OUTER_ZONE_IDS, tooCloseToGate, gatesOf, towersOf
 import { relocationTerrainReason } from './relocation';
 import { landmarksOf } from './landmarks';
 import { sendScout, isScoutReport, scoutTargetFacts, type ScoutIntel } from './scout';
-import { startExpedition } from './expeditions';
+import { startExpedition, normalizeExpeditionCooldowns } from './expeditions';
 import { parseExpeditionCommand, type ExpeditionCommand } from './expeditionCommand';
 import { attachScoutWorld, mpScoutBlock, tierLimitedIntel } from './multiplayerScout';
 import { heldBySameAlliance } from './kingdom';
@@ -898,6 +898,7 @@ export function migrateMultiplayerWorld(world: MultiplayerWorld, now = Date.now(
     if (!Array.isArray(rec.scouted)) rec.scouted = [];
     if (!Array.isArray(rec.reports)) rec.reports = [];
     if (!Array.isArray(rec.reportsSeenIds)) rec.reportsSeenIds = rec.reports.map((r) => r.id);
+    normalizeExpeditionCooldowns(rec);
     withPlayer(world, userId, (st) => {
       migrateCityBuildings(st);
       migrateResearchTree(st);
