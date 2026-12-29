@@ -318,7 +318,7 @@ describe('rival bot landmark activity', () => {
     }
     expect(captured).toBeGreaterThan(0);
     expect(attackedPlayer).toBeGreaterThan(0);
-  }, 60000);
+  }, 180000); // Simulates up to a full day across several random realms; CI can exceed 60 s.
 
   it('never sends bots after landmarks while they sleep', () => {
     const s = newGame(T0, 4);
