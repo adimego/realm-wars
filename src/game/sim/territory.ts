@@ -113,6 +113,8 @@ export interface AllianceTerritory {
 export interface TerritoryState {
   version: 1;
   alliances: AllianceTerritory[];
+  /** One-time multiplayer cleanup of automatically placed human alliance territory. */
+  autoSeedCleanupV1?: boolean;
 }
 
 declare module './types' {
@@ -1157,9 +1159,12 @@ export function bootstrapTerritory(s: GameState, now: number): number {
       continue;
     }
     const a = allianceTerritory(s, key);
+    // Players choose where to place their own free Fortress.
+    if (key === 'player') {
+      if (!a) ensureAllianceTerritory(s, key, now);
+      continue;
+    }
     if (a && a.structures.some((x) => x.kind === 'fortress')) continue;
-    // A player alliance that simply has not placed its free Fortress yet is left alone once it has a record.
-    if (a && key === 'player' && a.structures.length === 0 && (a as AllianceTerritory & { declinedSeed?: boolean }).declinedSeed) continue;
     if (seedAllianceTerritory(s, key, now)) n++;
   }
   return n;

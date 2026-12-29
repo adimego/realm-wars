@@ -148,6 +148,7 @@ export function TerritorySection({ s, now, act, focusMap, onPlace }: { s: GameSt
         <button type="button" className="btn small gold" onClick={() => act((st, t) => donateToTreasury(st, 'player', don, t), '🎁 Donated to the Alliance Treasury', { type: 'game_action', action: 'donate_treasury', args: [{ wood: don.wood, stone: don.stone, gold: don.gold }] })}>Donate</button>
       </div>
       <div style={{ marginTop: 6 }}>Frontier Watchposts: <b>{sum.count} / {sum.cap}</b> · next costs {tres(watchpostCost(s, 'player'))}</div>
+      {!hasFort && <div className="muted" style={{ fontSize: 13, marginTop: 6 }}>Choose a spot on the map for your free Alliance Fortress. It takes 60 minutes to build; after that you can build Watchposts.</div>}
       <div className="row" style={{ gap: 6, marginTop: 4, flexWrap: 'wrap' }}>
         {!hasFort && <button type="button" className="btn small gold" onClick={() => onPlace('fortress')}>🏰 Place Fortress</button>}
         <button type="button" className="btn small gold" disabled={!hasFort} onClick={() => onPlace('watchpost')}>🗼 Place Watchpost</button>

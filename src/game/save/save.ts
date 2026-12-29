@@ -1,5 +1,6 @@
 import type { GameState } from '../sim/types';
 import { newGame, tick, sanitizeMapPlacement, migrateMonsterRoster, migrateResearchTree, migrateHuntProgress, ensureProgressiveApexBosses, migrateMonsterRoam, migrateHeroesGear, migrateLandmarks, migrateAlliances, migrateKingdom, topUpMapResources, migrateRoyal, migrateOverhaul, bootstrapTerritory, migrateCastleSieges } from '../sim/engine';
+import { seedAllianceTerritory } from '../sim/territory';
 import { migrateTutorial } from '../sim/tutorial';
 import { migrateCityBuildings } from '../sim/city';
 import { migrateReportsSeen } from '../sim/reports';
@@ -37,6 +38,13 @@ export function loadGame(storage: StorageLike, now: number): { state: GameState;
   migrateCastleSieges(s);
   // Saves made before the progression & economy overhaul: rescale stockpiles and map resources once.
   migrateOverhaul(s);
+  // Only solo saves made before territory existed retain the old one-time starting territory.
+  const legacyTerritory = !s.territory && !s.multiplayer;
+  let seededLegacy = false;
+  if (legacyTerritory && s.kingdom && s.alliance?.founded) {
+    seedAllianceTerritory(s, 'player', s.lastTick);
+    seededLegacy = true;
+  }
   const offlineMs = Math.max(0, now - s.lastTick);
   tick(s, now);
   // Older saves may have castles/nodes/monsters in the river or stacked together.
@@ -64,8 +72,9 @@ export function loadGame(storage: StorageLike, now: number): { state: GameState;
   migrateKingdom(s, now);
   // Saves made before Monarch Powers: set up Royal Titles, Decrees and the Hall of Monarchs.
   migrateRoyal(s, now);
-  // Saves made before alliance territory: seed a free Fortress + linked Watchpost for every active alliance.
+  // Saves made before alliance territory: preserve the one-time starting territory of an existing alliance.
   bootstrapTerritory(s, now);
+  if (legacyTerritory && !seededLegacy && s.kingdom && s.alliance?.founded) seedAllianceTerritory(s, 'player', now);
   // Anything the roster top-up placed before the kingdom existed is re-checked against the new layout.
   sanitizeMapPlacement(s);
   migrateHeroesGear(s);

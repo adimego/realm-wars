@@ -31,7 +31,7 @@ function fresh(): GameState {
   return s;
 }
 
-/** Found the player's alliance (Embassy required) and seed its territory. */
+/** Found the player's alliance (Embassy required) and provide existing territory for these mechanics tests. */
 function withPlayerAlliance(): GameState {
   const s = fresh();
   const p = playerTown(s);
@@ -39,6 +39,7 @@ function withPlayerAlliance(): GameState {
   p.buildings.castle = Math.max(p.buildings.castle, 6);
   expect(createAlliance(s, 'Test Alliance', 'TST', T0)).toBeNull();
   bootstrapTerritory(s, T0);
+  seedAllianceTerritory(s, 'player', T0);
   return s;
 }
 
@@ -95,11 +96,29 @@ describe('territory: bootstrap & structures', () => {
     expect(loaded.territory!.alliances.length).toBe(loaded.kingdom!.aiAlliances.length);
   });
 
-  it('gives a newly founded player alliance a free Fortress and linked Watchpost', () => {
-    const s = withPlayerAlliance();
-    const a = allianceTerritory(s, 'player')!;
-    expect(a).toBeTruthy();
-    expect(a.structures.some((x) => x.kind === 'fortress' && x.status === 'intact')).toBe(true);
+  it('leaves a newly founded Solo alliance without structures until the player places a Fortress', () => {
+    const s = fresh();
+    const p = playerTown(s);
+    p.buildings.embassy = 5;
+    p.buildings.castle = 6;
+    expect(createAlliance(s, 'Test Alliance', 'TST', T0)).toBeNull();
+    bootstrapTerritory(s, T0);
+    tick(s, T0 + MIN);
+    tick(s, T0 + 2 * MIN);
+    expect(allianceTerritory(s, 'player')?.structures ?? []).toEqual([]);
+
+    // A saved game made before territory existed is still migrated once.
+    const old = structuredClone(s);
+    delete old.territory;
+    const storage = mem();
+    saveGame(storage, old);
+    const loaded = loadGame(storage, old.lastTick + MIN).state;
+    expect(allianceTerritory(loaded, 'player')?.structures.some((x) => x.kind === 'fortress' && x.status === 'intact')).toBe(true);
+
+    const current = mem();
+    saveGame(current, s);
+    const reloaded = loadGame(current, s.lastTick + MIN).state;
+    expect(allianceTerritory(reloaded, 'player')?.structures ?? []).toEqual([]);
   });
 
   it('uses the approved radii and link overlap rule', () => {

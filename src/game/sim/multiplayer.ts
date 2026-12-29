@@ -12,6 +12,7 @@ import { heroHallEnergy } from '../config/progression';
 import type { GameState, Town, Hero, Quest, Report, HuntProgress, CityFeatures, TutorialState, MarchKind, Troops, BotMind } from './types';
 import type { AllianceState } from './allianceTypes';
 import type { AllianceTerritory } from './territory';
+import { cleanupAutoSeededTerritory } from './mpTerritoryCleanup';
 import {
   newGame, tick, upgradeBuilding, trainTroops, startResearch, startMarch, claimQuest,
   healWounded, recallMarch, useSpeedup, unlockHero, grantChapterXp,
@@ -130,6 +131,8 @@ export interface MultiplayerWorld {
   lent?: string[];
   /** Set once existing players have been excused from the guided tutorial. */
   mpTutorialReady?: boolean;
+  /** Set once automatically seeded human alliance territory has been cleaned up. */
+  mpTerritoryCleanupV1?: boolean;
 }
 
 type Ext = GameState;
@@ -355,7 +358,7 @@ export function createMultiplayerWorld(seed = Math.floor(Math.random() * 1e9), n
   hostTown.id = 'town_host';
   return {
     version: 1, seed: s.seed, createdAt: now, state: s, players: {}, alliances: [], nextSeq: 1,
-    host, hostTown, bound: null,
+    host, hostTown, bound: null, mpTerritoryCleanupV1: true,
   };
 }
 
@@ -1016,6 +1019,7 @@ export function serializeMultiplayerWorld(world: MultiplayerWorld): string {
     alliances: world.alliances, nextSeq: world.nextSeq, host: world.host, hostTown: world.hostTown, bound: null,
     ...(world.push ? { push: world.push } : {}),
     ...(world.mpTutorialReady ? { mpTutorialReady: true } : {}),
+    ...(world.mpTerritoryCleanupV1 ? { mpTerritoryCleanupV1: true } : {}),
   });
 }
 
@@ -1027,6 +1031,11 @@ export function migrateMultiplayerWorld(world: MultiplayerWorld, now = Date.now(
   let topped = { addedNodes: 0, addedMonsters: 0 };
   unbind(world);
   clearHumanVassalage(world);
+  if (!world.mpTerritoryCleanupV1) {
+    stabilizeTerritoryKeys(world);
+    cleanupAutoSeededTerritory(world);
+    world.mpTerritoryCleanupV1 = true;
+  }
   // 1. Run solo-compatible migrations on the shared world state (bound to neutral host).
   bind(world, null);
   try {
@@ -1095,6 +1104,7 @@ export function deserializeMultiplayerWorld(json: string): MultiplayerWorld {
     alliances: raw.alliances ?? [], nextSeq: raw.nextSeq ?? 1, host: raw.host, hostTown: raw.hostTown ?? null, bound: null,
   };
   if (raw.mpTutorialReady) w.mpTutorialReady = true;
+  if (raw.mpTerritoryCleanupV1) w.mpTerritoryCleanupV1 = true;
   if (raw.push && typeof raw.push === 'object') w.push = raw.push;
   w.state.multiplayer = true;
   for (const rec of Object.values(w.players)) {

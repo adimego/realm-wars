@@ -1,4 +1,5 @@
 import { seedLegacyRivalAlliances } from './legacyAlliances';
+import { seedAllianceTerritory } from '../src/game/sim/territory';
 import { describe, it, expect } from 'vitest';
 import { inPlayerZone } from './homezone';
 import {
@@ -196,6 +197,7 @@ describe('Part 2: contested territory', () => {
   it('Emergency Repair and alliance decrees spend the treasury', () => {
     const s = fresh(5);
     found(s);
+    seedAllianceTerritory(s, 'player', s.lastTick);
     const a = allianceTerritory(s, 'player')!;
     a.treasury = { wood: 100000, stone: 100000, gold: 100000 };
     const st = a.structures[0];
