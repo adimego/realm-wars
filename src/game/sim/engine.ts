@@ -12,7 +12,7 @@ import {
   researchCityDefenseBonus, researchMarchSlotBonus, researchUnitAttackMult, researchUnitDefenseMult, isCavalry, type ResearchLevels,
 } from '../config/research';
 import { PERSONALITIES, WAKE_SPREAD, type Personality } from '../config/ai';
-import { STANDARD_SPEED, MAP_W, MAP_H, NODE_KINDS, NODE_NAMES, NODE_TIER_RATE, NODE_BASE_AMOUNT, NODE_GATHER_PER_MIN, NODE_RESPAWN_REAL_MIN, MONSTERS, MONSTER_POWER, BOSS_POWER_MULT, APEX_BOSSES, MONSTER_BY_KIND, monsterPool, regularLevels, tierForLevel, type MonsterTier, MONSTER_RESPAWN_REAL_MIN, BOSS_RESPAWN_REAL_MIN, MARCH, ENERGY, WOUNDED_SHARE, DEFENDER_WOUNDED_SHARE, HUNT_WOUNDED_SHARE, NEUTRAL_CAPTURE_WOUNDED_SHARE, footprintOnBlocked, spacingBetween, MAP_EDGE_MARGIN, ZONE_W, ZONE_H, type MapPlaceKind } from '../config/world';
+import { STANDARD_SPEED, MAP_W, MAP_H, NODE_KINDS, NODE_NAMES, NODE_TIER_RATE, NODE_BASE_AMOUNT, NODE_GATHER_PER_MIN, NODE_RESPAWN_REAL_MIN, MONSTERS, MONSTER_POWER, BOSS_POWER_MULT, APEX_BOSSES, MONSTER_BY_KIND, monsterPool, regularLevels, tierForLevel, type MonsterTier, MONSTER_RESPAWN_REAL_MIN, BOSS_RESPAWN_REAL_MIN, MARCH, ENERGY, WOUNDED_SHARE, DEFENDER_WOUNDED_SHARE, HUNT_WOUNDED_SHARE, NEUTRAL_CAPTURE_WOUNDED_SHARE, footprintOnBlocked, spacingBetween, RELOCATION_CASTLE_SPACING, MAP_EDGE_MARGIN, ZONE_W, ZONE_H, type MapPlaceKind } from '../config/world';
 import { freshTutorial } from './tutorial';
 import { cleanRound, productionAtLevel, storageAtLevel, upgradeTotalCost, upgradeTimeMinutes, splitByMix, RESEARCH_COST_ANCHORS, RESEARCH_TIME_ANCHORS, interpGeo, hospitalBedsAt, heroHallEnergy, heroHallXpMult, UPKEEP_ECONOMY_SCALE } from '../config/progression';
 import { freshCityFeatures, warehouseProtection, barracksTrainSpeedBonus, academyResearchSpeedBonus, watchtowerDefenseBonus, gearCosts, gearTierLockReason, wallsDefenseAt, wallsAttackerLossMult, siegeAttackBonus, siegeTrainSpeedBonus, unitUnlocked, unitLockText, isSiegeUnit, monumentXpBonus, monumentPowerBonus } from './city';
@@ -422,7 +422,7 @@ function relocateEntity(s: GameState, ref: { id: string; x: number; y: number },
  * exclusion zone or breaks the minimum spacing is moved to the nearest dry, well-spaced spot.
  * Valid entities never move. Used when loading saves made before these rules existed.
  */
-export function sanitizeMapPlacement(s: GameState): number {
+export function sanitizeMapPlacement(s: GameState, hiddenHost?: Town): number {
   if (!Array.isArray(s.towns) || !Array.isArray(s.nodes) || !Array.isArray(s.monsters)) return 0;
   const all: { ref: { id: string; x: number; y: number }; kind: MapPlaceKind; res?: boolean }[] = [];
   for (const t of s.towns) all.push({ ref: t, kind: 'castle' });
@@ -431,7 +431,17 @@ export function sanitizeMapPlacement(s: GameState): number {
   const accepted: Placed[] = [];
   let moved = 0;
   for (const e of all) {
-    if (fitsAgainst(e.ref.x, e.ref.y, e.kind, accepted)) { accepted.push({ x: e.ref.x, y: e.ref.y, kind: e.kind, ref: e.ref, res: e.res }); continue; }
+    // Existing saved maps may contain castles that were deliberately relocated closer together.
+    let existing = accepted;
+    if (e.kind === 'castle') {
+      existing = accepted.filter((o) => {
+        if (o.kind !== 'castle') return true;
+        // The hidden multiplayer host is invisible and must not push visible castles away.
+        if (hiddenHost && (e.ref === hiddenHost || o.ref === hiddenHost)) return false;
+        return Math.hypot(o.x - e.ref.x, o.y - e.ref.y) < RELOCATION_CASTLE_SPACING;
+      });
+    }
+    if (fitsAgainst(e.ref.x, e.ref.y, e.kind, existing)) { accepted.push({ x: e.ref.x, y: e.ref.y, kind: e.kind, ref: e.ref, res: e.res }); continue; }
     const spot = nearestValidSpot(e.kind, e.ref.x, e.ref.y, accepted);
     const spaced = !!spot && spacingOk(spot.x, spot.y, e.kind, accepted);
     const terrainOk = fitsTerrainAndEdge(e.ref.x, e.ref.y, e.kind);

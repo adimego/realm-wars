@@ -3,7 +3,7 @@
 // your alliance has opened by holding the connecting gates. A 4 game-hour cooldown applies.
 import type { GameState, Town } from './types';
 import {
-  MAP_W, MAP_H, MAP_EDGE_MARGIN, MAP_SPACING, footprintOnBlocked, footprintInWater, inStreamWater, isWaterAt, inBarrierCorridor,
+  MAP_W, MAP_H, MAP_EDGE_MARGIN, MAP_SPACING, RELOCATION_CASTLE_SPACING, footprintOnBlocked, footprintInWater, inStreamWater, isWaterAt, inBarrierCorridor,
   type MapPlaceKind,
 } from '../config/world';
 import { STANDARD_SPEED } from '../config/world';
@@ -143,8 +143,12 @@ export function canRelocateTo(s: GameState, owner: string, x: number, y: number,
   }
   if (Math.hypot(t.x - x, t.y - y) < 40) return { ok: false, reason: 'Your castle already stands here.' };
   for (const o of occupantsExcept(s, t.id)) {
-    const need = o.kind === 'castle' ? MAP_SPACING.castleCastle : MAP_SPACING.castleOther;
-    if (Math.hypot(o.x - x, o.y - y) < need) return { ok: false, reason: 'Too close to ' + o.what + ' — pick a more open spot.' };
+    const need = o.kind === 'castle' ? RELOCATION_CASTLE_SPACING : MAP_SPACING.castleOther;
+    // Check the rounded destination too: that is where the castle will actually stand after saving.
+    if (Math.hypot(o.x - x, o.y - y) < need ||
+        (o.kind === 'castle' && Math.hypot(o.x - Math.round(x), o.y - Math.round(y)) < need)) {
+      return { ok: false, reason: 'Too close to ' + o.what + ' — pick a more open spot.' };
+    }
   }
   return { ok: true, zone };
 }

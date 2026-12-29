@@ -1045,7 +1045,7 @@ export function migrateMultiplayerWorld(world: MultiplayerWorld, now = Date.now(
     migrateAlliances(s);
     migrateKingdom(s, now);
     migrateRoyal(s, now);
-    sanitizeMapPlacement(s);
+    sanitizeMapPlacement(s, world.hostTown ?? undefined);
     migrateHeroesGear(s);
     // Top up while the host castle is still part of s.towns, so new spawns keep 300 px from it.
     topped = topUpMapResources(s, now);

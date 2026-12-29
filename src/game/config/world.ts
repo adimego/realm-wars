@@ -314,6 +314,10 @@ export const MAP_SPACING = {
   resourceResource: 152,
 };
 
+/** Relocation allows castles closer together; initial generation keeps MAP_SPACING.castleCastle.
+ *  230 px clears even two maximum-level castle sprites (196 px wide, about 212 px tall). */
+export const RELOCATION_CASTLE_SPACING = 230;
+
 export function minSpacing(a: MapPlaceKind, b: MapPlaceKind): number {
   if (a === 'castle' && b === 'castle') return MAP_SPACING.castleCastle;
   if (a === 'castle' || b === 'castle') return MAP_SPACING.castleOther;
