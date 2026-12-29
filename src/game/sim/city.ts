@@ -8,7 +8,7 @@ import { MARCH } from '../config/world';
 import { researchProductionMult, researchMarchSlotBonus, researchHospitalCapMult, researchEnergyBonus } from '../config/research';
 import type { GameState, Town, Res, Troops, CityFeatures, Hero } from './types';
 import { landmarkBuffs, landmarksOf } from './landmarks';
-import { curveBonus, productionAtLevel, storageAtLevel, milestoneCount, hospitalBedsAt, heroHallEnergy, heroHallXpMult } from '../config/progression';
+import { curveBonus, productionAtLevel, cityStorageAt, warehouseStorageAt, milestoneCount, hospitalBedsAt, heroHallEnergy, heroHallXpMult } from '../config/progression';
 
 import { STANDARD_SPEED } from '../config/world';
 
@@ -539,7 +539,6 @@ function prodAt(s: GameState, t: Town, res: keyof Res, lvl: number): number {
   if (t.buildings.castle >= 25) rate *= 1.10;
   return rate * s.speed;
 }
-function storageAt(level: number): number { return storageAtLevel(level); }
 function marchSlotsAt(t: Town, castle: number): number {
   let n = MARCH.baseSlots;
   for (const l of [5, 10, 15, 20, 22, 24]) if (castle >= l) n++;
@@ -569,7 +568,7 @@ export function getBuildingUpgradeEffects(s: GameState, town: Town, buildingId: 
   switch (buildingId) {
     case 'castle': {
       out.push(num('Max building level', a + 1, b + 1));
-      out.push(num('Storage per resource', storageAt(a), storageAt(b)));
+      out.push(num('Storage per resource', cityStorageAt(a, town.buildings.warehouse), cityStorageAt(b, town.buildings.warehouse)));
       out.push(num('March slots', marchSlotsAt(town, a), marchSlotsAt(town, b)));
       const unlocks: string[] = [];
       for (let l = a + 1; l <= b; l++) unlocks.push(...unlockedAtCastle(l));
@@ -608,6 +607,8 @@ export function getBuildingUpgradeEffects(s: GameState, town: Town, buildingId: 
       break;
     }
     case 'warehouse':
+      out.push(num('Warehouse storage bonus', warehouseStorageAt(a), warehouseStorageAt(b)));
+      out.push(num('Storage per resource', cityStorageAt(town.buildings.castle, a), cityStorageAt(town.buildings.castle, b)));
       out.push(num('Protected per resource', warehouseProtectionAt(a), warehouseProtectionAt(b)));
       break;
     case 'watchtower': {

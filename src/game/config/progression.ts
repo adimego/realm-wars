@@ -15,6 +15,24 @@ export function storageAtLevel(level: number): number {
   return STORAGE_CAPS[Math.min(STORAGE_CAPS.length, Math.floor(level)) - 1];
 }
 
+/** Extra storage per resource by Warehouse level 1..25, added to the Castle's base storage. */
+export const WAREHOUSE_STORAGE: number[] = [
+  800, 1400, 2000, 2500, 3000,
+  3600, 4300, 5100, 6000, 7000,
+  8200, 9600, 11200, 13000, 15000,
+  17500, 20500, 24000, 28000, 36000,
+  46000, 58000, 72000, 88000, 105000,
+];
+export function warehouseStorageAt(level: number | undefined): number {
+  if (!level || level < 1) return 0;
+  const l = Math.floor(level);
+  return WAREHOUSE_STORAGE[Math.min(WAREHOUSE_STORAGE.length, l) - 1];
+}
+/** Total storage per resource. The only capacity formula used by simulation, UI, previews and bots. */
+export function cityStorageAt(castle: number, warehouse: number | undefined): number {
+  return storageAtLevel(castle) + warehouseStorageAt(warehouse);
+}
+
 /** Cost multiplier M(L) for reaching level L (index L-2). */
 export const COST_MULT: number[] = [
   1, 1.4, 1.9, 2.5,            // Lv 2-5

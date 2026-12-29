@@ -37,6 +37,7 @@ import {
 import type { GameState, Troops, MarchKind, Node, Landmark, Report } from './game/sim/types';
 import { BUILDINGS, BUILDING_IDS, type BuildingId } from './game/config/buildings';
 import { UNITS, UNIT_IDS, UNIT_CLASS_NAMES, unitsOfClass, type UnitId, type UnitClass } from './game/config/units';
+import { storageAtLevel, warehouseStorageAt } from './game/config/progression';
 import { HEROES, RESEARCH, RESEARCH_BRANCHES, researchInBranch, heroXpForLevel, type HeroId, type ResearchId, type ResearchBranch } from './game/config/heroes';
 import { researchCarryMult, rlvl } from './game/config/research';
 import { NODE_NAMES, MARCH, MONSTER_BY_KIND, MONSTER_TIER_NAMES, tierForLevel } from './game/config/world';
@@ -714,7 +715,7 @@ const CONSTRUCT_UNLOCKS: Partial<Record<BuildingId, string>> = {
   hospital: 'healing wounded troops after hunts and battles.',
   herohall: 'more hero energy and Hero Hall perks.',
   academy: 'researching economy, military and march technologies.',
-  warehouse: 'protecting your resources from enemy raids.',
+  warehouse: 'increasing storage for every resource and protecting your resources from enemy raids.',
   watchtower: 'warnings about incoming enemy marches.',
   marketplace: 'trading one resource for another.',
   smithy: 'discounted hero gear forging.',
@@ -975,7 +976,10 @@ function BuildingPanel({ s, now, id, close, act, dispatchAction, focusMap, openA
               })()}
               {def.produces && <p>Production: <b>{fmt(productionPerHour(p, def.produces) * s.speed)}</b> {def.produces} per hour.</p>}
               {id === 'hospital' && <p>Beds: <b>{hospitalCap(p)}</b></p>}
-              {id === 'warehouse' && lvl > 0 && <p>Protected from raids: <b>{fmt(warehouseProtection(p))}</b> of each resource.</p>}
+              {id === 'warehouse' && lvl > 0 && <>
+                <p>Warehouse storage bonus: <b>+{fmt(warehouseStorageAt(lvl))}</b> per resource. Total storage: <b>{fmt(storageCap(p))}</b> per resource.</p>
+                <p>Protected from raids: <b>{fmt(warehouseProtection(p))}</b> of each resource.</p>
+              </>}
               {lvl === 0 && <p className="unlock-hint">🔨 Construct the {def.name} to unlock: {CONSTRUCT_UNLOCKS[id] ?? def.desc}</p>}
               {lvl >= def.maxLevel ? <p>Maximum level reached.</p> : (
                 <div className="card">
@@ -1016,12 +1020,17 @@ function WarehousePanel({ s }: { s: GameState }) {
   const safe = warehouseProtection(p);
   return (
     <>
-      <p>Your Warehouse keeps supplies safe from raiders. Enemy raids cannot steal the protected amount of each resource.</p>
+      <p>Your Warehouse increases how much of each resource your city can hold and keeps supplies safe from raiders. Enemy raids cannot steal the protected amount of each resource.</p>
+      <div className="card">
+        <div className="row between"><b>Total storage per resource</b><b>{fmt(storageCap(p))}</b></div>
+        <div className="row between"><span className="muted">Castle storage</span><span>{fmt(storageAtLevel(p.buildings.castle))}</span></div>
+        <div className="row between"><span className="muted">Warehouse storage bonus</span><b>+{fmt(warehouseStorageAt(p.buildings.warehouse))}</b></div>
+      </div>
       <div className="card">
         <div className="row between"><b>Protected per resource</b><b>{fmt(safe)}</b></div>
         <div className="res-grid">
           {RES.map((k) => (
-            <div key={k} className="row"><img src={asset(RES_ICON[k])} alt={k} style={{ width: 20 }} /><span>{fmt(p.resources[k])}</span><span className="muted">· safe {fmt(Math.min(safe, p.resources[k]))}</span></div>
+            <div key={k} className="row"><img src={asset(RES_ICON[k])} alt={k} style={{ width: 20 }} /><span>{fmt(p.resources[k])} / {fmt(storageCap(p))}</span><span className="muted">· safe {fmt(Math.min(safe, p.resources[k]))}</span></div>
           ))}
         </div>
       </div>
@@ -2173,6 +2182,7 @@ function ResourceDetail({ s, now, which, close }: { s: GameState; now: number; w
     body = (
       <>
         <div className="detail-big">{fmt(p.resources[which])} <small className="muted">/ {fmt(cap)} storage</small></div>
+        {(p.buildings.warehouse ?? 0) > 0 && <div className="detail-row"><span>Warehouse storage bonus</span><b>+{fmt(warehouseStorageAt(p.buildings.warehouse))}</b></div>}
         <div className="detail-row"><span>Warehouse protection</span><b>{fmt(prot)} safe from raids</b></div>
         <div className="detail-row"><span>{BUILDINGS[b].name} Lv {lvl} (base)</span><b>+{fmt(base)}/h</b></div>
         <div className="detail-row"><span>{RESEARCH[tech as ResearchId]?.name ?? tech} Lv {techLvl}</span><b>+{techLvl * 10}%</b></div>
@@ -2181,7 +2191,7 @@ function ResourceDetail({ s, now, which, close }: { s: GameState; now: number; w
         {landmarkBuffs(s, 'player').production > 0 && <div className="detail-row"><span>Landmarks held</span><b>+{Math.round(landmarkBuffs(s, 'player').production * 100)}%</b></div>}
         {royalProd > 0 && <div className="detail-row"><span>Royal Title / Decree</span><b>+{Math.round(royalProd * 100)}%</b></div>}
         <div className="detail-row total"><span>Total production</span><b>+{fmt(total)}/h</b></div>
-        {p.resources[which] >= cap && <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>Storage is full — upgrade the Castle to store more.</div>}
+        {p.resources[which] >= cap && <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>Storage is full — upgrade the Warehouse or Castle to store more.</div>}
       </>
     );
   }

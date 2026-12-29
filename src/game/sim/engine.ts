@@ -14,7 +14,7 @@ import {
 import { PERSONALITIES, WAKE_SPREAD, type Personality } from '../config/ai';
 import { STANDARD_SPEED, MAP_W, MAP_H, NODE_KINDS, NODE_NAMES, NODE_TIER_RATE, NODE_BASE_AMOUNT, NODE_GATHER_PER_MIN, NODE_RESPAWN_REAL_MIN, MONSTERS, MONSTER_POWER, BOSS_POWER_MULT, APEX_BOSSES, MONSTER_BY_KIND, monsterPool, regularLevels, tierForLevel, type MonsterTier, MONSTER_RESPAWN_REAL_MIN, BOSS_RESPAWN_REAL_MIN, MARCH, ENERGY, WOUNDED_SHARE, DEFENDER_WOUNDED_SHARE, HUNT_WOUNDED_SHARE, NEUTRAL_CAPTURE_WOUNDED_SHARE, footprintOnBlocked, spacingBetween, RELOCATION_CASTLE_SPACING, MAP_EDGE_MARGIN, ZONE_W, ZONE_H, type MapPlaceKind } from '../config/world';
 import { freshTutorial } from './tutorial';
-import { cleanRound, productionAtLevel, storageAtLevel, upgradeTotalCost, upgradeTimeMinutes, splitByMix, RESEARCH_COST_ANCHORS, RESEARCH_TIME_ANCHORS, interpGeo, hospitalBedsAt, heroHallEnergy, heroHallXpMult, UPKEEP_ECONOMY_SCALE } from '../config/progression';
+import { cleanRound, productionAtLevel, cityStorageAt, upgradeTotalCost, upgradeTimeMinutes, splitByMix, RESEARCH_COST_ANCHORS, RESEARCH_TIME_ANCHORS, interpGeo, hospitalBedsAt, heroHallEnergy, heroHallXpMult, UPKEEP_ECONOMY_SCALE } from '../config/progression';
 import { freshCityFeatures, warehouseProtection, barracksTrainSpeedBonus, academyResearchSpeedBonus, watchtowerDefenseBonus, gearCosts, gearTierLockReason, wallsDefenseAt, wallsAttackerLossMult, siegeAttackBonus, siegeTrainSpeedBonus, unitUnlocked, unitLockText, isSiegeUnit, monumentXpBonus, monumentPowerBonus } from './city';
 import type { GameState, Town, Res, Troops, March, MarchKind, Hero, Report, BotMind, Quest, Monster, HuntProgress, BotHero } from './types';
 import { migrateHeroesGear, heroStatBonuses, classBonusOf, skillLevel, cityHeroBonus, homeGarrisonBonus, botHeroOf, progressBotHero, botHeroSummary, emptyGear, type BonusMap } from './heroesGear';
@@ -158,7 +158,7 @@ export function playerTown(s: GameState): Town { return townOf(s, 'player')!; }
 export function townById(s: GameState, id: string): Town | undefined { return s.towns.find((t) => t.id === id); }
 export function heroById(s: GameState, id: HeroId | null): Hero | undefined { return id ? s.heroes.find((h) => h.id === id) : undefined; }
 
-export function storageCap(t: Town): number { return storageAtLevel(t.buildings.castle); }
+export function storageCap(t: Town): number { return cityStorageAt(t.buildings.castle, t.buildings.warehouse); }
 export function hospitalCap(t: Town): number { return Math.round(hospitalCapBase(t) * researchHospitalCapMult(t.research)); }
 export function marchSlots(s: GameState, owner: string): number {
   const t = townOf(s, owner); if (!t) return 0;
@@ -2208,7 +2208,12 @@ function botAct(s: GameState, b: BotMind, now: number) {
     }
     if (affordable.length) {
       const wantsEmbassy = savingForEmbassy && affordable.includes('embassy') && rand(s) < 0.6;
-      upgradeBuilding(s, b.id, wantsEmbassy ? 'embassy' : affordable.includes('castle') && rand(s) < 0.3 ? 'castle' : pick(s, affordable), now);
+      // When storage is nearly full or too small for the next Castle upgrade, expand a lagging Warehouse.
+      const botCap = storageCap(t);
+      const castleCost = t.buildings.castle < BUILDINGS.castle.maxLevel ? buildingCost('castle', t.buildings.castle + 1) : null;
+      const wantsWarehouse = !wantsEmbassy && affordable.includes('warehouse') && (t.buildings.warehouse ?? 0) < t.buildings.castle
+        && RES_KEYS.some((k) => t.resources[k] >= botCap * 0.9 || (castleCost !== null && castleCost[k] > botCap));
+      upgradeBuilding(s, b.id, wantsEmbassy ? 'embassy' : wantsWarehouse ? 'warehouse' : affordable.includes('castle') && rand(s) < 0.3 ? 'castle' : pick(s, affordable), now);
     }
   }
   // train
@@ -2472,6 +2477,7 @@ function produce(s: GameState, t: Town, dtMs: number) {
     for (let i = 0; i < PROD_BUILDINGS.length; i++) if (c.b[i] !== t.buildings[PROD_BUILDINGS[i]]) { dirty = true; break; }
     if (c.b[PROD_BUILDINGS.length] !== t.buildings.castle) dirty = true;
   }
+  if (!dirty && c.cap !== storageCap(t)) dirty = true;
   if (!dirty) for (let i = 0; i < PROD_RESEARCH.length; i++) if (c.r[i] !== rlvlOf(t, PROD_RESEARCH[i])) { dirty = true; break; }
   if (!dirty && c.siege !== t.siegeId) dirty = true;
   let troopsSig = 0;
