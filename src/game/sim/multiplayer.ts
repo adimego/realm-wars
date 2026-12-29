@@ -194,6 +194,16 @@ function detachPrivate(s: GameState): void {
   delete (s as Ext).chapters;
 }
 
+/** Every human lord's own castle is immune to vassalage, whichever lord is bound as 'player'. */
+function clearHumanVassalage(w: MultiplayerWorld): void {
+  const keys = new Set(Object.values(w.players).map((p) => p.ownerKey));
+  for (const t of w.state.towns) {
+    if (!keys.has(t.owner) && t.owner !== 'player') continue;
+    if (t.owner === 'player' && (!w.bound || !w.players[w.bound])) continue;
+    if (t.vassalOf || t.vassalSince !== undefined || t.tributeAt !== undefined) { delete t.vassalOf; delete t.vassalSince; delete t.tributeAt; }
+  }
+}
+
 function boundId(w: MultiplayerWorld): string | null {
   if (w.bound) return w.bound;
   return null;
@@ -550,6 +560,7 @@ function nextHumanMarchEvent(w: MultiplayerWorld, ids: string[], target: number)
 export function tickMultiplayerWorld(world: MultiplayerWorld, dtSeconds: number): void {
   if (isMultiplayerWorldPaused(world)) return;
   unbind(world);
+  clearHumanVassalage(world);
   const s = world.state;
   const ids = Object.keys(world.players);
   const target = s.lastTick + Math.max(0, dtSeconds) * 1000;
@@ -1014,6 +1025,7 @@ export function serializeMultiplayerWorld(world: MultiplayerWorld): string {
 export function migrateMultiplayerWorld(world: MultiplayerWorld, now = Date.now()): { addedNodes: number; addedMonsters: number } {
   let topped = { addedNodes: 0, addedMonsters: 0 };
   unbind(world);
+  clearHumanVassalage(world);
   // 1. Run solo-compatible migrations on the shared world state (bound to neutral host).
   bind(world, null);
   try {

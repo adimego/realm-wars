@@ -167,7 +167,7 @@ export function runGameAction(s: GameState, cmd: GameActionCommand, now: number,
   if (LEADER_ONLY.has(cmd.action) && ctx.inSharedAlliance && !ctx.isLeader) return 'Only the alliance leader can do that.';
   switch (cmd.action) {
     case 'cancel_queue': return cancelQueueJob(s, S(0) as QueueKind, a[1] as unknown as 0 | 1, now);
-    case 'trade': return tradeResources(s, S(0) as keyof GameState['towns'][0]['resources'], S(1) as 'food', a[2] as unknown as number, now, a[3] as unknown as boolean);
+    case 'trade': if (S(0) === S(1)) return 'Choose two different resources.'; return tradeResources(s, S(0) as keyof GameState['towns'][0]['resources'], S(1) as 'food', a[2] as unknown as number, now, a[3] as unknown as boolean);
     case 'embassy_aid': return embassyAid(s, S(0) as AidTarget, now);
     case 'upgrade_hero_skill': return upgradeHeroSkill(s, S(0) as HeroId, S(1));
     case 'forge_gear': return forgeGearToBag(s, S(0) as GearSlot);
