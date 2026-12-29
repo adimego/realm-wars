@@ -377,6 +377,8 @@ export interface GameState {
   bots: BotMind[];
   /** SECRET limits on bot scouting and repeated bot attacks. Never projected to clients. */
   botCastleLimits?: { targetId: string; scoutAt?: number; attackAt?: number }[];
+  /** SECRET recent conflicts used to decide diplomatic offers. Never projected to clients. */
+  diplomaticConflicts?: { attacker: string; defender: string; at: number }[];
   heroes: Hero[];
   energy: number;
   energyUpdatedAt: number;

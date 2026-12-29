@@ -1,4 +1,5 @@
 import type { GameState } from '../sim/types';
+import { ensureBotOffers } from '../sim/diplomacy';
 import { newGame, tick, sanitizeMapPlacement, migrateMonsterRoster, migrateResearchTree, migrateHuntProgress, ensureProgressiveApexBosses, migrateMonsterRoam, migrateHeroesGear, migrateLandmarks, migrateAlliances, migrateKingdom, topUpMapResources, migrateRoyal, migrateOverhaul, bootstrapTerritory, migrateCastleSieges } from '../sim/engine';
 import { seedAllianceTerritory } from '../sim/territory';
 import { migrateTutorial } from '../sim/tutorial';
@@ -46,6 +47,7 @@ export function loadGame(storage: StorageLike, now: number): { state: GameState;
     seededLegacy = true;
   }
   const offlineMs = Math.max(0, now - s.lastTick);
+  if (s.alliance) ensureBotOffers(s, s.lastTick);
   tick(s, now);
   // Older saves may have castles/nodes/monsters in the river or stacked together.
   // Saves made before the tiered monster roster get the new monsters and Named Apex Bosses.
@@ -80,6 +82,8 @@ export function loadGame(storage: StorageLike, now: number): { state: GameState;
   migrateHeroesGear(s);
   // Existing solo kingdoms gain the extra gathering nodes and monsters of the current map density, per zone.
   if (s.kingdom) topUpMapResources(s, now);
+  // Trim offers left over from before diplomatic limits, after every other migration.
+  if (s.alliance) ensureBotOffers(s, s.lastTick);
   return { state: s, offlineMs, fresh: false };
 }
 

@@ -27,8 +27,9 @@ import {
 } from './engine';
 import { holdForJoiners } from './alliances';
 import { royalBuffsFor } from './royal';
-import { scoutWorld, switchScoutPerspective } from './multiplayerScout';
+import { humanByOwner, privateAlliance, sameMpAlliance, scoutWorld, stableOwner, switchScoutPerspective } from './multiplayerScout';
 import {
+  diplomaticConflictHooks,
   botCastleRallyFree, botIntel, botJoinCastleRally, botRallyDeparture, botRallyHooks, botRallyMargin,
   expectedRallyHelp, mergeBotTroops, mindOf, prepareBotCastleRally, recordBotCastleBattle, sendBotScout, trimBotRally,
   BOT_INTEL_FRESH_MS, botCanScout, botRallyRatio,
@@ -128,18 +129,30 @@ function powerOf(s: GameState, ids: string[]): number {
   for (const id of ids) { const t = townOf(s, id); if (t) p += troopCount(t.troops) + t.buildings.castle * 40; }
   return p;
 }
-function sharesBorder(s: GameState, key: string): boolean {
-  const pz = zoneAt(playerTown(s).x, playerTown(s).y);
-  return membersOfAllianceKey(s, key).some((id) => { const t = townOf(s, id); return !!t && Math.abs(zoneAt(t.x, t.y) - pz) <= 3 && dist(t.x, t.y, playerTown(s).x, playerTown(s).y) < 2600; });
-}
-
 // ---------- NAP queries ----------
 export function activePactWith(s: GameState, key: string, now = s.lastTick): NapPact | undefined {
   return s.alliance?.pacts?.find((p) => p.otherKey === key && p.expiresAt > now);
 }
 /** True when two lords belong to different sides that share an active Non-Aggression Pact. */
 export function napProtects(s: GameState, a: string | null | undefined, b: string | null | undefined, now = s.lastTick): boolean {
-  if (!a || !b || !s.alliance?.pacts?.length) return false;
+  if (!a || !b) return false;
+  const w = s.multiplayer ? scoutWorld(s) : undefined;
+  if (w) {
+    // A pact holds for every human, whichever human is bound while the bot acts.
+    for (const h of Object.values(w.players)) {
+      if (h.userId === w.bound) continue;
+      const ha = privateAlliance(w, h);
+      if (!ha?.pacts?.length) continue;
+      const own = new Set([h.ownerKey, ...ha.members.map((m) => stableOwner(w, m))]);
+      const sa = stableOwner(w, a), sb = stableOwner(w, b);
+      const other = own.has(sa) && !own.has(sb) ? sb : own.has(sb) && !own.has(sa) ? sa : null;
+      if (other) {
+        const k = intrinsicKey(s, other);
+        if (ha.pacts.some((p) => p.expiresAt > now && (p.otherKey === k || p.otherKey === other))) return true;
+      }
+    }
+  }
+  if (!s.alliance?.pacts?.length) return false;
   const ka = allianceKeyOf(s, a), kb = allianceKeyOf(s, b);
   if (!ka || !kb || ka === kb) return false;
   if (ka === 'player') return !!activePactWith(s, kb, now);
@@ -255,27 +268,346 @@ function answerOutgoing(s: GameState, botId: string, now: number) {
   report(s, res.accept ? 'Pact proposal accepted' : 'Pact proposal declined', [res.message], now);
 }
 
-/** AI alliance offers the player a pact (only while one of its lords is acting). */
-function aiOfferNap(s: GameState, botId: string, now: number) {
+// ---------- bot-initiated offers ----------
+const HOUR = 60 * MIN;
+export const MAX_PENDING_BOT_OFFERS = 2;
+export const BOT_OFFER_MIN_GAP_MS = 3 * HOUR;
+export const BOT_OFFER_SPREAD_MS = 2 * HOUR;
+export const BOT_OFFER_EXPIRY_MS = 2 * HOUR;
+export const BOT_OFFER_DECLINE_MS = 24 * HOUR;
+export const BOT_OFFER_REPEAT_MS = 12 * HOUR;
+export const BOT_OFFER_RANGE = 2600;
+const CONFLICT_MEMORY_MS = 4 * HOUR;
+
+type OfferReason = NonNullable<NapProposal['reason']>;
+interface OfferChoice { key: string; reason: OfferReason; text: string; score: number; }
+
+function intrinsicKey(s: GameState, id: string): string {
+  return s.kingdom?.aiAlliances.find((a) => a.members.includes(id))?.id ?? id;
+}
+/** The alliance key plus every lord in it, so a group can never ask through another member. */
+function offerIdentities(s: GameState, key: string): string[] {
+  const ai = s.kingdom?.aiAlliances.find((a) => a.id === key);
+  if (ai) return [key, ...ai.members];
+  const current = s.kingdom?.aiAlliances.find((a) => a.members.includes(key));
+  return current ? [key, current.id, ...current.members] : [key];
+}
+function overlaps(s: GameState, a: string, b: string): boolean {
+  if (a === b) return true;
+  const ids = new Set(offerIdentities(s, a));
+  return offerIdentities(s, b).some((id) => ids.has(id));
+}
+function setOfferCooldown(s: GameState, key: string, until: number) {
+  const st = ensureDiplomacy(s).botOffers;
+  if (!st) return;
+  for (const id of offerIdentities(s, key)) st.cooldowns[id] = Math.max(st.cooldowns[id] ?? 0, until);
+}
+function offerCooling(s: GameState, a: AllianceState, key: string, now: number): boolean {
+  const cd = a.botOffers?.cooldowns;
+  if (!cd) return false;
+  return offerIdentities(s, key).some((id) => (cd[id] ?? 0) > now);
+}
+
+export function recordDiplomaticConflict(s: GameState, attacker: string | null | undefined, defender: string | null | undefined, now: number) {
+  if (!attacker || !defender || attacker === defender) return;
+  const list = (s.diplomaticConflicts ?? []).filter((c) =>
+    now - c.at < CONFLICT_MEMORY_MS && !(c.attacker === attacker && c.defender === defender));
+  list.push({ attacker, defender, at: now });
+  if (list.length > 80) list.splice(0, list.length - 80);
+  s.diplomaticConflicts = list;
+}
+
+interface Conflict { attacker: string; defender: string; }
+
+function currentConflicts(s: GameState, now: number): Conflict[] {
+  const out: Conflict[] = (s.diplomaticConflicts ?? []).filter((c) => now - c.at < CONFLICT_MEMORY_MS);
+  for (const m of s.marches) {
+    if (m.phase !== 'outbound' && m.phase !== 'besieging') continue;
+    if (m.kind !== 'attack' && m.kind !== 'siege' && m.kind !== 'capture') continue;
+    if (m.allianceRole === 'rallyJoin' || m.allianceRole === 'alliedRallyJoin') continue;
+    const target = targetOwnerOf(s, m.targetId);
+    if (target && target !== m.owner) out.push({ attacker: m.owner, defender: target });
+  }
+  for (const b of s.bots) {
+    const r = b.war?.revenge;
+    if (!r || r.until <= now) continue;
+    const t = townById(s, r.targetId);
+    if (t?.owner && t.owner !== b.id) out.push({ attacker: t.owner, defender: b.id });
+  }
+  return out;
+}
+
+/** Does this rival have a genuine reason to propose peace to the currently bound human? */
+function evaluateOffer(s: GameState, key: string, now: number, conflicts: Conflict[], forMigration = false): OfferChoice | null {
   const a = ensureDiplomacy(s);
-  if (embassyLevel(s) < 1) return;
+  const me = townOf(s, 'player');
+  if (!me || (me.buildings.embassy ?? 0) < 1) return null;
+  if (!key || key === 'player') return null;
+  const members = membersOfAllianceKey(s, key);
+  if (!members.length) return null;
+  const mine = new Set(['player', ...a.members]);
+  const theirs = new Set<string>(members);
+  if (members.some((id) => mine.has(id))) return null;
+  if (a.pacts!.some((p) => p.expiresAt > now && overlaps(s, p.otherKey, key))) return null;
+  if ((a.napCooldowns![key] ?? 0) > now) return null;
+  if ((a.coalitions ?? []).some((c) => c.againstKey === 'player' && c.members.includes(key) && c.expiresAt > now)) return null;
+  if (!forMigration) {
+    if (a.pactProposals!.some((p) => overlaps(s, p.otherKey, key))) return null;
+    if (offerCooling(s, a, key, now)) return null;
+  }
+
+  let nearest = Infinity;
+  let nearestTown: Town | undefined;
+  for (const id of members) {
+    const t = townOf(s, id);
+    if (!t) continue;
+    const d = dist(t.x, t.y, me.x, me.y);
+    if (d < nearest) { nearest = d; nearestTown = t; }
+  }
+  if (!nearestTown || nearest > BOT_OFFER_RANGE) return null;
+  const trusts = members.map((id) => a.diplo.find((d) => d.botId === id)?.trust ?? 40);
+  const trust = trusts.reduce((x, y) => x + y, 0) / trusts.length;
+  if (trust < 40 || trusts.some((t) => t < 30)) return null;
+
+  const myEnemies = new Set<string>();
+  const theirEnemies = new Set<string>();
+  let pressed = false;
+  let presser: string | null = null;
+  for (const c of conflicts) {
+    const ca = c.attacker, cb = c.defender;
+    if ((mine.has(ca) && theirs.has(cb)) || (theirs.has(ca) && mine.has(cb))) return null;
+    if (mine.has(ca)) myEnemies.add(cb);
+    else if (mine.has(cb)) myEnemies.add(ca);
+    if (theirs.has(ca)) theirEnemies.add(cb);
+    else if (theirs.has(cb)) theirEnemies.add(ca);
+    if (theirs.has(cb) && !theirs.has(ca) && !mine.has(ca)) { pressed = true; presser = ca; }
+  }
+  const enemyKey = (id: string) => allianceKeyOf(s, id);
+  const myEnemyKeys = new Set([...myEnemies].map(enemyKey));
+  let shared: string | null = null;
+  for (const e of theirEnemies) {
+    if (mine.has(e) || theirs.has(e)) continue;
+    if (myEnemies.has(e) || (enemyKey(e) !== null && myEnemyKeys.has(enemyKey(e)))) { shared = e; break; }
+  }
+
+  // Humans in the same alliance are one party: another member should not receive the same approach.
+  const w = scoutWorld(s);
+  if (w && w.bound && w.players[w.bound]) {
+    const self = w.players[w.bound];
+    for (const other of Object.values(w.players)) {
+      if (!sameMpAlliance(w, self, other)) continue;
+      const oa = privateAlliance(w, other);
+      if (!oa) continue;
+      if ((oa.pacts ?? []).some((p) => p.expiresAt > now && overlaps(s, p.otherKey, key))) return null;
+      if ((oa.pactProposals ?? []).some((p) => p.expiresAt > now && overlaps(s, p.otherKey, key))) {
+        if (!forMigration) return null;
+      }
+      if (!forMigration && offerCooling(s, oa, key, now)) return null;
+    }
+  }
+
+  const army = (ids: Iterable<string>) => {
+    const set = new Set(ids);
+    let p = powerOf(s, [...set]);
+    for (const m of s.marches) if (set.has(m.owner)) p += troopCount(m.troops);
+    return Math.max(1, p);
+  };
+  const ratio = army(theirs) / army(mine);
+  // Much weaker lords, and overwhelmingly stronger ones, do not make useful partners.
+  if (ratio < 0.5 && !(pressed && ratio >= 0.3 && trust >= 40)) return null;
+  if (ratio > 3.5 && !(trust >= 60 && ratio <= 5)) return null;
+
+  const closeness = 15 * (1 - nearest / BOT_OFFER_RANGE);
+  const balance = 10 * (1 - Math.min(1, Math.abs(Math.log(ratio)) / 1.5));
+  const ai = s.kingdom?.aiAlliances.find((x) => x.id === key);
+  const voice = ai && members.length > 1 ? ' We speak for all our banners.' : '';
+  const make = (reason: OfferReason, text: string, score: number): OfferChoice =>
+    ({ key, reason, text: text + voice, score: score + closeness + balance + (trust - 40) / 4 });
+
+  if (shared) return make('shared_enemy', allianceNameOf(s, allianceKeyOf(s, shared)) + ' threatens us both. Let us keep peace between our banners.', 100);
+  if (pressed && ratio <= 1.25) {
+    const who = presser ? allianceNameOf(s, allianceKeyOf(s, presser)) : 'our enemies';
+    return make('protection', 'Our lands are under pressure from ' + who + '. We seek a pact with a strong neighbour.', 85);
+  }
+  if (trust >= 60) return make('good_relations', 'Our realms have kept good relations. Let us seal that friendship with a pact.', 65);
+  if (ratio >= 0.6 && ratio <= 2) return make('neighbors', 'We are neighbouring realms of similar strength. A pact would keep both our borders secure.', 45);
+  return null;
+}
+
+function offerMessage(s: GameState, c: OfferChoice): string {
+  return rivalAllianceName(s, c.key) + ' sends envoys: "' + c.text + '"';
+}
+
+const BOT_OFFER_FEED = (text: string) =>
+  / sends envoys: "/.test(text) || /^The pact offer from .* lapsed without an answer\.$/.test(text);
+
+/** One-time cleanup of saves made before bot offers were limited. Player-initiated proposals are untouched. */
+export function ensureBotOffers(s: GameState, now = s.lastTick): boolean {
+  if (!s.alliance) return false;
+  if (s.alliance.botOffers && typeof s.alliance.botOffers.nextAt === 'number' &&
+      s.alliance.botOffers.cooldowns && typeof s.alliance.botOffers.cooldowns === 'object') return false;
+  const a = ensureDiplomacy(s);
+  a.botOffers = { nextAt: 0, cooldowns: {} };
+  const incoming = a.pactProposals!.filter((p) => p.direction === 'incoming');
+  const hadOffers = incoming.length > 0 || a.diplomacyFeed!.some((f) => f.kind === 'proposal' && BOT_OFFER_FEED(f.text)) ||
+    (s.reports ?? []).some((r) => r.title.startsWith('Pact offered by '));
+  const kept = new Map<string, OfferChoice>();
+  if (incoming.length) {
+    const conflicts = currentConflicts(s, now);
+    const scored: { p: NapProposal; c: OfferChoice }[] = [];
+    for (const p of incoming) {
+      if (p.expiresAt <= now) continue;
+      if (a.pactProposals!.some((x) => x.direction === 'outgoing' && overlaps(s, x.otherKey, p.otherKey))) continue;
+      const c = evaluateOffer(s, p.otherKey, now, conflicts, true);
+      if (c) scored.push({ p, c });
+    }
+    scored.sort((x, y) => y.c.score - x.c.score || y.p.createdAt - x.p.createdAt);
+    const seen: string[] = [];
+    for (const { p, c } of scored) {
+      if (kept.size >= MAX_PENDING_BOT_OFFERS) break;
+      if (seen.some((k) => overlaps(s, k, p.otherKey))) continue;
+      seen.push(p.otherKey);
+      kept.set(p.id, c);
+    }
+  }
+  a.pactProposals = a.pactProposals!.filter((p) => p.direction !== 'incoming' || kept.has(p.id));
+  for (const p of incoming) {
+    setOfferCooldown(s, p.otherKey, now + BOT_OFFER_REPEAT_MS);
+    const c = kept.get(p.id);
+    if (c) {
+      p.message = offerMessage(s, c);
+      p.reason = c.reason;
+      p.expiresAt = now + BOT_OFFER_EXPIRY_MS;
+    }
+  }
+  if (hadOffers) {
+    a.botOffers.nextAt = now + BOT_OFFER_MIN_GAP_MS;
+    const retained = a.pactProposals.filter((p) => p.direction === 'incoming');
+    const retainedNames = new Map(retained.map((p) => ['Pact offered by ' + rivalAllianceName(s, p.otherKey), p]));
+    if (Array.isArray(s.reports)) {
+      const seenTitles = new Set<string>();
+      s.reports = s.reports.filter((r) => {
+        if (!r.title.startsWith('Pact offered by ')) return true;
+        const p = retainedNames.get(r.title);
+        if (!p || seenTitles.has(r.title)) return false;
+        seenTitles.add(r.title);
+        r.lines = [p.message, 'Answer from the Embassy.'];
+        return true;
+      });
+    }
+    const retainedFeed = new Map<string, string>();
+    for (const p of retained) {
+      retainedFeed.set(rivalAllianceName(s, p.otherKey) + ' sends envoys: "', p.message);
+    }
+    const seenFeed = new Set<string>();
+    a.diplomacyFeed = a.diplomacyFeed!.filter((f) => {
+      if (f.kind !== 'proposal' || !BOT_OFFER_FEED(f.text)) return true;
+      for (const [prefix, message] of retainedFeed) {
+        if (f.text.startsWith(prefix) && !seenFeed.has(prefix)) {
+          seenFeed.add(prefix);
+          f.text = message;
+          return true;
+        }
+      }
+      return false;
+    });
+  }
+  return true;
+}
+
+function offerWindowOpen(a: AllianceState | undefined, now: number): boolean {
+  if (!a) return true;
+  if (a.botOffers && now < a.botOffers.nextAt) return false;
+  let pending = 0;
+  for (const p of a.pactProposals ?? []) if (p.direction === 'incoming' && p.expiresAt > now) pending++;
+  return pending < MAX_PENDING_BOT_OFFERS;
+}
+
+/** The acting lord speaks for its whole alliance. Offers happen only on that lord's normal visit. */
+function aiOfferNap(s: GameState, botId: string, now: number) {
+  if (!townOf(s, 'player') || embassyLevel(s) < 1) return;
+  const a = ensureDiplomacy(s);
+  ensureBotOffers(s, now);
+  if (isAlly(s, botId) || !offerWindowOpen(a, now)) return;
   const key = allianceKeyOf(s, botId);
-  if (!key || key === 'player' || isAlly(s, botId)) return;
-  if (activePactWith(s, key, now)) return;
-  if (a.pactProposals!.some((p) => p.otherKey === key)) return;
-  if ((a.napCooldowns![key] ?? 0) > now) return;
-  if ((a.coalitions ?? []).some((c) => c.againstKey === 'player' && c.members.includes(key) && c.expiresAt > now)) return;
-  const trust = avgTrust(s, key);
-  if (trust < 40 && !sharesBorder(s, key)) return;
-  if (trust < 30) return;
-  if (rand(s) > 0.12) return;
+  if (!key || key === 'player') return;
+  const me = playerTown(s);
+  if (!membersOfAllianceKey(s, key).some((id) => {
+    const t = townOf(s, id);
+    return !!t && dist(t.x, t.y, me.x, me.y) <= BOT_OFFER_RANGE;
+  })) return;
+  const conflicts = currentConflicts(s, now);
+  const choice = evaluateOffer(s, key, now, conflicts);
+  if (!choice) return;
+
+  // Prefer the strongest strategic reasons; after a while any suitable nearby lord may send an envoy.
+  const st = a.botOffers!;
+  if (choice.reason === 'neighbors' || choice.reason === 'good_relations') {
+    const waitingLong = now >= (st.nextAt || s.createdAt) + HOUR;
+    if (!waitingLong) {
+      const nearby = new Set<string>();
+      for (const b of s.bots) {
+        const t = townOf(s, b.id);
+        if (!t || isAlly(s, b.id) || dist(t.x, t.y, me.x, me.y) > BOT_OFFER_RANGE) continue;
+        const k = allianceKeyOf(s, b.id);
+        if (k && k !== key && k !== 'player') nearby.add(k);
+      }
+      let better = 0;
+      for (const k of nearby) {
+        const other = evaluateOffer(s, k, now, conflicts);
+        if (other && other.score > choice.score + 20) better++;
+        if (better >= 2) return;
+      }
+    }
+  }
+
+  for (const id of Object.keys(st.cooldowns)) if (st.cooldowns[id] <= now) delete st.cooldowns[id];
   const name = rivalAllianceName(s, key);
-  const msg = trust >= 60
-    ? name + ' sends envoys: "Let us keep peace between our banners."'
-    : name + ' sends envoys: "Our borders touch. Let neither side strike the other."';
-  a.pactProposals!.push({ id: uid(s, 'p'), otherKey: key, direction: 'incoming', createdAt: now, expiresAt: now + gameHoursMs(s, NAP_PROPOSAL_GAME_HOURS), renew: false, message: msg });
+  const msg = offerMessage(s, choice);
+  a.pactProposals!.push({
+    id: uid(s, 'p'), otherKey: key, direction: 'incoming', createdAt: now,
+    expiresAt: now + BOT_OFFER_EXPIRY_MS, renew: false, message: msg, reason: choice.reason,
+  });
+  st.nextAt = now + BOT_OFFER_MIN_GAP_MS + rand(s) * BOT_OFFER_SPREAD_MS;
+  setOfferCooldown(s, key, now + BOT_OFFER_REPEAT_MS);
   pushFeed(s, 'proposal', msg, now);
   report(s, 'Pact offered by ' + name, [msg, 'Answer from the Embassy.'], now);
+}
+
+/** Every human is considered in the same bot visit; expensive perspective switches happen only when needed. */
+function diplomacyForAllHumans(s: GameState, botId: string, now: number) {
+  if (!isAlly(s, botId)) {
+    answerOutgoing(s, botId, now);
+    aiOfferNap(s, botId, now);
+  }
+  const w = scoutWorld(s);
+  if (!w) return;
+  const previous = w.bound ?? null;
+  const key = intrinsicKey(s, botId);
+  const group = offerIdentities(s, key);
+  for (const id of Object.keys(w.players)) {
+    if (id === previous) continue;
+    const p = w.players[id];
+    const t = s.towns.find((x) => x.id === (w.bound && w.players[w.bound]?.townId === p.townId ? 'town_player' : p.townId));
+    if (!t) continue;
+    const a = p.alliance;
+    if (a?.members.includes(botId)) continue;
+    const outgoing = !!a?.pactProposals?.some((x) => x.direction === 'outgoing' && (x.otherKey === key || x.otherKey === botId) && now - x.createdAt >= 20_000);
+    const nearby = offerWindowOpen(a, now) && (t.buildings.embassy ?? 0) >= 1 && group.some((member) => {
+      const bt = townOf(s, member);
+      return !!bt && dist(bt.x, bt.y, t.x, t.y) <= BOT_OFFER_RANGE;
+    });
+    if (!outgoing && !nearby) continue;
+    // Avoid switching merely to evaluate a rival that is cooling down.
+    if (!outgoing && a && offerCooling(s, a, key, now)) continue;
+    switchScoutPerspective(s, id);
+    try {
+      if (!isAlly(s, botId)) {
+        if (outgoing) answerOutgoing(s, botId, now);
+        if (nearby) aiOfferNap(s, botId, now);
+      }
+    } finally { switchScoutPerspective(s, previous); }
+  }
 }
 
 export function respondNapProposal(s: GameState, proposalId: string, accept: boolean, now: number): string | null {
@@ -285,9 +617,19 @@ export function respondNapProposal(s: GameState, proposalId: string, accept: boo
   if (!p) return 'That proposal is no longer open.';
   if (p.direction !== 'incoming') return 'You cannot answer your own proposal.';
   a.pactProposals = a.pactProposals!.filter((x) => x.id !== p.id);
+  // An answer to an offer from an old save still trims the rest of that save's backlog.
+  if (!a.botOffers) {
+    ensureBotOffers(s, now);
+    a.botOffers!.nextAt = Math.max(a.botOffers!.nextAt, now + BOT_OFFER_MIN_GAP_MS);
+  }
   const name = rivalAllianceName(s, p.otherKey);
+  if (p.expiresAt <= now) {
+    setOfferCooldown(s, p.otherKey, now + BOT_OFFER_REPEAT_MS);
+    return 'That proposal is no longer open.';
+  }
   if (accept) signPact(s, p.otherKey, 'ai', now);
   else {
+    setOfferCooldown(s, p.otherKey, now + BOT_OFFER_DECLINE_MS);
     pushFeed(s, 'proposal', 'You declined the Non-Aggression Pact offered by ' + name + '.', now);
     for (const id of membersOfAllianceKey(s, p.otherKey)) { const d = diploOf(s, id); d.trust = clamp(d.trust - 2, 0, 100); }
   }
@@ -786,6 +1128,23 @@ export function activeCoalitionAgainst(s: GameState, key: string, now = s.lastTi
   return s.alliance?.coalitions?.find((c) => c.againstKey === key && c.expiresAt > now);
 }
 
+/** Unrelated bot-to-bot coalition news is limited so it does not crowd out the human's own diplomacy. */
+const COALITION_FEED_GAP_MS = 2 * 60 * MIN;
+function coalitionFeedRecent(s: GameState, kind: 'formed' | 'dissolved', now: number): boolean {
+  return (s.alliance?.diplomacyFeed ?? []).some((f) => f.kind === 'coalition' && now - f.at < COALITION_FEED_GAP_MS &&
+    (kind === 'formed' ? f.text.includes('formed a Defense Coalition') : f.text.endsWith('dissolved.')));
+}
+function coalitionConcernsHuman(s: GameState, key: string): boolean {
+  if (key === 'player') return true;
+  const w = scoutWorld(s);
+  if (w) {
+    const me = w.bound ? w.players[w.bound] : undefined;
+    const other = humanByOwner(w, key);
+    if (other && (other === me || sameMpAlliance(w, me, other))) return true;
+  }
+  return false;
+}
+
 /** Called whenever a gate, watch-tower or landmark changes hands. */
 export function noteHoldingCaptured(s: GameState, attacker: string, targetId: string, now: number) {
   if (!s.kingdom) return;
@@ -814,9 +1173,16 @@ export function noteHoldingCaptured(s: GameState, attacker: string, targetId: st
     return;
   }
   a.coalitions!.push({ id: uid(s, 'c'), againstKey: key, members, formedAt: now, expiresAt: now + gameHoursMs(s, COALITION_GAME_HOURS), targetId, targetName: name, reason });
-  const names = members.map((k) => rivalAllianceName(s, k)).join(', ');
-  pushFeed(s, 'coalition', who + ' ' + reason + ' (' + name + '). Rival alliances formed a Defense Coalition: ' + names + '.', now);
-  if (key === 'player' || members.length) report(s, 'Defense Coalition formed', [who + ' ' + reason + ' (' + name + ').', 'Rival alliances (' + names + ') are banding together and may launch counter-rallies.'], now);
+  const shown = members.slice(0, 4).map((k) => rivalAllianceName(s, k)).join(', ');
+  const names = members.length > 4 ? shown + ' and ' + (members.length - 4) + ' others' : shown;
+  const relevant = coalitionConcernsHuman(s, key);
+  if (relevant || !coalitionFeedRecent(s, 'formed', now)) {
+    pushFeed(s, 'coalition', who + ' ' + reason + ' (' + name + '). Rival alliances formed a Defense Coalition: ' + names + '.', now);
+    const target = townById(s, targetId) ?? landmarksOf(s).find((l) => l.id === targetId) ?? strongholdById(s, targetId)?.sh;
+    const me = townOf(s, 'player');
+    const nearby = !!target && !!me && dist(target.x, target.y, me.x, me.y) <= BOT_OFFER_RANGE;
+    if (relevant || nearby) report(s, 'Defense Coalition formed', [who + ' ' + reason + ' (' + name + ').', 'Rival alliances (' + names + ') are banding together and may launch counter-rallies.'], now);
+  }
 }
 
 function coalitionSideKey(s: GameState, owner: string | null | undefined): string | null {
@@ -946,31 +1312,40 @@ export function diplomacyBotTurn(s: GameState, botId: string, now: number) {
   const b = s.bots.find((x) => x.id === botId);
   if (!b || botIsAsleep(b, now)) return;
   ensureDiplomacy(s);
+  ensureBotOffers(s, now);
+  diplomacyForAllHumans(s, botId, now);
   if (isAlly(s, botId)) {
     const a = s.alliance!;
     for (const r of a.alliedRallies ?? []) if (r.phase === 'prep' && now < r.departsAt) allyJoinAlliedRally(s, r, botId, now);
     allyMaybeStartRally(s, botId, now);
     return;
   }
-  answerOutgoing(s, botId, now);
-  aiOfferNap(s, botId, now);
   coalitionBotTurn(s, botId, now);
 }
 
 export function diplomacyProcess(s: GameState, now: number) {
   if (!s.alliance) return;
   const a = ensureDiplomacy(s);
+  ensureBotOffers(s, now);
   for (const p of [...a.pacts!]) if (p.expiresAt <= now) {
     a.pacts = a.pacts!.filter((x) => x.id !== p.id);
     pushFeed(s, 'pact', 'The Non-Aggression Pact with ' + rivalAllianceName(s, p.otherKey) + ' expired.', now);
   }
   for (const p of [...a.pactProposals!]) if (p.expiresAt <= now) {
     a.pactProposals = a.pactProposals!.filter((x) => x.id !== p.id);
+    if (p.direction === 'incoming') setOfferCooldown(s, p.otherKey, now + BOT_OFFER_REPEAT_MS);
     pushFeed(s, 'proposal', (p.direction === 'incoming' ? 'The pact offer from ' : 'Your pact proposal to ') + rivalAllianceName(s, p.otherKey) + ' lapsed without an answer.', now);
+  }
+  // Incoming offers become obsolete when the sender joins the human's alliance or changes sides.
+  if (a.pactProposals!.some((p) => p.direction === 'incoming')) {
+    a.pactProposals = a.pactProposals!.filter((p) => p.direction !== 'incoming' ||
+      (membersOfAllianceKey(s, p.otherKey).length > 0 && !activePactWith(s, p.otherKey, now)));
   }
   for (const c of [...a.coalitions!]) if (c.expiresAt <= now) {
     a.coalitions = a.coalitions!.filter((x) => x.id !== c.id);
-    pushFeed(s, 'coalition', 'The Defense Coalition against ' + (c.againstKey === 'player' ? 'your alliance' : allianceNameOf(s, c.againstKey)) + ' dissolved.', now);
+    if (coalitionConcernsHuman(s, c.againstKey) || !coalitionFeedRecent(s, 'dissolved', now)) {
+      pushFeed(s, 'coalition', 'The Defense Coalition against ' + (c.againstKey === 'player' ? 'your alliance' : allianceNameOf(s, c.againstKey)) + ' dissolved.', now);
+    }
   }
   for (const r of [...a.alliedRallies!]) {
     if (r.phase === 'prep' && r.departsAt <= now) departBotRally(s, r, now, 'alliedRally', 'alliedRallyJoin');
@@ -1096,3 +1471,5 @@ botRallyHooks.current = {
     joinBotAfterScout(s, botId, rallyId, now);
   },
 };
+
+diplomaticConflictHooks.record = recordDiplomaticConflict;

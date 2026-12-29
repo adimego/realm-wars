@@ -34,6 +34,7 @@ import { landmarksOf } from './landmarks';
 import { sendScout, isScoutReport, scoutTargetFacts, type ScoutIntel } from './scout';
 import { startExpedition, normalizeExpeditionCooldowns } from './expeditions';
 import { parseExpeditionCommand, type ExpeditionCommand } from './expeditionCommand';
+import { ensureBotOffers } from './diplomacy';
 import { attachScoutWorld, mpScoutBlock, tierLimitedIntel } from './multiplayerScout';
 import { heldBySameAlliance } from './kingdom';
 import type { PlayerPush, PushCategory, PushDevice } from './pushShared';
@@ -650,6 +651,8 @@ const MP_DIPLOMACY_FEED_CAP = 30;
 
 function isRealmWideDiplomacyEntry(entry: { kind: string; text: string }): boolean {
   if (entry.kind === 'coalition' || entry.kind === 'counter') return true;
+  // Proposals and pacts belong to their recipient and that lord's alliance.
+  if (entry.kind === 'proposal' || entry.kind === 'pact') return false;
   return !/\b(you|your)\b/i.test(entry.text);
 }
 
@@ -971,6 +974,7 @@ export function projectStateForPlayer(world: MultiplayerWorld, userId: string): 
     for (const t of view.towns) t.isHuman = t.owner === 'player' || humanKeys.has(t.owner);
     view.bots = redactBots(view.bots);
     delete view.botCastleLimits;
+    delete view.diplomaticConflicts;
     {
       const viewer = world.players[userId];
       const sharedAlliance = viewer.allianceId ? world.alliances.find((x) => x.id === viewer.allianceId && x.members.includes(userId)) : undefined;
@@ -989,6 +993,7 @@ export function projectStateForPlayer(world: MultiplayerWorld, userId: string): 
     if (view.kingdom?.aiPolitics) view.kingdom.aiPolitics = { nextFoundAt: 0 };
     if (view.alliance) {
       const a = view.alliance as AllianceState;
+      delete a.botOffers;
       delete a.diploAiNextAt; delete a.alliedRallyNextAt; delete a.counterNextAt;
       const rec = world.players[userId];
       const shared = rec.allianceId ? world.alliances.find((x) => x.id === rec.allianceId) : undefined;
@@ -1073,6 +1078,7 @@ export function migrateMultiplayerWorld(world: MultiplayerWorld, now = Date.now(
     if (!Array.isArray(rec.reportsSeenIds)) rec.reportsSeenIds = rec.reports.map((r) => r.id);
     normalizeExpeditionCooldowns(rec);
     withPlayer(world, userId, (st) => {
+      if (st.alliance) ensureBotOffers(st, st.lastTick);
       migrateCityBuildings(st);
       migrateResearchTree(st);
       migrateHeroesGear(st);

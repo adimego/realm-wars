@@ -224,6 +224,7 @@ export function processOtherHumanAlliances(s: GameState, now: number, process: (
       Array.isArray(a.diplomacyFeed) && Array.isArray(a.alliedRallies) && Array.isArray(a.coalitions) && Array.isArray(a.counterRallies);
     const due =
       !initialized ||
+      !a.botOffers ||
       (a.call && now > a.call.expiresAt) ||
       a.embassyGarrison.some((g) => g.leavesAt <= now) ||
       a.rallies.some((r) => r.phase === 'prep' && r.departsAt <= now) ||

@@ -97,6 +97,7 @@ export interface AllianceState {
   coalitions?: DefenseCoalition[];
   counterRallies?: CounterRally[];
   /** Internal cadence timers (never shown to the player). */
+  botOffers?: { nextAt: number; cooldowns: Record<string, number> };
   diploAiNextAt?: number;
   alliedRallyNextAt?: number;
   counterNextAt?: number;
@@ -130,6 +131,8 @@ export interface NapProposal {
   /** True when this renews an already active pact. */
   renew: boolean;
   message: string;
+  /** Public in-world reason for a bot-initiated offer. */
+  reason?: 'shared_enemy' | 'protection' | 'good_relations' | 'neighbors';
 }
 
 export interface DiplomacyFeedEntry {

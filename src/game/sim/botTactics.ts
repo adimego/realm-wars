@@ -33,6 +33,8 @@ const PROFILE: Record<Personality, { margin: number; reserve: number }> = {
   castellan: { margin: 1.45, reserve: 0.3 },
 };
 
+export const diplomaticConflictHooks: { record?: (s: GameState, attacker: string, defender: string | null, now: number) => void } = {};
+
 /** Diplomacy registers these so a returning scout can continue a planned rally. */
 export const botRallyHooks: {
   current: null | {
@@ -476,6 +478,7 @@ export function processBotWarFollowUps(s: GameState, now: number): void {
 
 /** Remember battle results. Called for every castle battle. */
 export function recordBotCastleBattle(s: GameState, attacker: string, target: Town, win: boolean, lossShare: number, now: number): void {
+  diplomaticConflictHooks.record?.(s, attacker, target.owner, now);
   const a = mindOf(s, attacker);
   if (a) {
     const m = mem(a);

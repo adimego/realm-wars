@@ -27,7 +27,7 @@ import { noteChapterEvent } from './chapters';
 import { siegeAttackBonus, warehouseProtection } from './city';
 import {
   diplomacyValidatePlayer, diplomacyAllowsBotTarget, diplomacyBlocksArrival, diplomacyOnArrive, diplomacyBotTurn,
-  diplomacyProcess, diplomacyNextEvent, playerNapBlock, noteHoldingCaptured, migrateDiplomacy,
+  diplomacyProcess, diplomacyNextEvent, playerNapBlock, noteHoldingCaptured, migrateDiplomacy, recordDiplomaticConflict,
 } from './diplomacy';
 import { strongholdById, strongholdDefenders, strongholdDefensePower, heldBySameAlliance, holderLabelOf, crossZoneBlock, computeMarchPathForState, palaceLockReason, rallyPrepMult, accruePoints, palaceTowerBonus, GRAND_PALACE_ID, allianceKeyOf, allianceNameOf } from './kingdom';
 import {
@@ -1186,6 +1186,7 @@ const hooks: AllianceHooks = {
   },
   onPlayerVictory(s, enemy) { onCommonEnemy(s, enemy); },
   onLandmarkAttack(s, attacker, lm, prevOwner, now) {
+    recordDiplomaticConflict(s, attacker, prevOwner, now);
     if (attacker === 'player' && prevOwner && prevOwner !== 'player') {
       onPlayerAggression(s, prevOwner, now);
     }
