@@ -1,6 +1,6 @@
 import { HolderLinks, type ProfileNav } from './Profiles';
 import { useState } from 'react';
-import { sendScout } from '../game/sim/scout';
+import { useScoutSender } from './ScoutContext';
 import type { GameState, Troops } from '../game/sim/types';
 import {
   playerTown, startMarch, heroBusy, travelMs, marchSlots, troopCountOf,
@@ -202,6 +202,7 @@ export function GateBlockNotice({ s, x, y, targetId, onShowGate }: { s: GameStat
 }
 
 export function StrongholdPanel({ s, now, id, close, act, onShowGate, nav }: { s: GameState; now: number; id: string; close: () => void; act: Act; onShowGate: (gateId: string) => void; nav?: ProfileNav }) {
+  const scout = useScoutSender(act);
   const p = playerTown(s);
   const f = strongholdById(s, id);
   const unlocked = s.heroes.filter((h) => h.unlocked);
@@ -244,7 +245,7 @@ export function StrongholdPanel({ s, now, id, close, act, onShowGate, nav }: { s
           {block && <GateBlockNotice s={s} x={sh.x} y={sh.y} targetId={sh.id} onShowGate={onShowGate} />}
           <div className="card">
             {hidden ? (
-              <div className="row between"><span>Garrison: <b>unknown</b></span><button className="btn small blue" onClick={() => act((st, t) => sendScout(st, sh.id, t), '🔭 Scouts dispatched')}>🔭 Scout</button></div>
+              <div className="row between"><span>Garrison: <b>unknown</b></span><button className="btn small blue" onClick={() => scout(sh.id)}>🔭 Scout</button></div>
             ) : (
               <>
                 <div>Garrison power: <b>{fmt(power(d.troops))}</b> · {troopCountOf(d.troops)} troops{d.watch ? ' (small local watch)' : ''}</div>
@@ -263,7 +264,7 @@ export function StrongholdPanel({ s, now, id, close, act, onShowGate, nav }: { s
             ))}
             {!mine && est && (
               <div className="hunt-odds" aria-live="polite">
-                <div className="hunt-odds-head"><b>{Math.round(est.winChance * 100)}% win chance</b></div>
+                <div className="hunt-odds-head"><b>{s.multiplayer && hidden ? 'Scout to learn win chance' : Math.round(est.winChance * 100) + '% win chance'}</b></div>
                 <div className="hunt-odds-sub">Your attack power: {Math.round(est.playerPower).toLocaleString('en-US')} vs Garrison: {hidden ? '?' : Math.round(est.defenderPower).toLocaleString('en-US')}</div>
               </div>
             )}

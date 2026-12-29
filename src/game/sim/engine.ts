@@ -1,3 +1,4 @@
+import { invalidateHoldingIntel } from './intelInvalidation';
 import { pathLength, pointAlongPath } from './pathing';
 // Pure TypeScript simulation for Realm Wars. No React imports allowed here.
 import { BUILDINGS, BUILDING_IDS, type BuildingId } from '../config/buildings';
@@ -2900,7 +2901,7 @@ function arriveCapture(s: GameState, m: March, now: number) {
     noteHoldingCaptured(s, m.owner, lm.id, now);
     lm.capturedAt = now;
     lm.regenAt = null;
-    lm.scouted = false;
+    lm.scouted = false; if (s.multiplayer) invalidateHoldingIntel(s, lm.id);
     lm.garrison = {};
     addInto(lm.garrison, m.troops);
     m.troops = {};
@@ -3028,7 +3029,7 @@ function strongholdAttackPower(s: GameState, owner: string, troops: Troops, hero
 
 function arriveStrongholdReinforce(s: GameState, m: March, sh: StrongholdLike, now: number) {
   if (!heldBySameAlliance(s, sh.owner, m.owner)) { beginReturn(s, m, sh.x, sh.y, now); return; }
-  if (sh.owner === null) sh.owner = m.owner;
+  if (sh.owner === null) { sh.owner = m.owner; if (s.multiplayer) invalidateHoldingIntel(s, sh.id); }
   for (const u of UNIT_IDS) if (m.troops[u]) sh.garrison[u] = (sh.garrison[u] ?? 0) + m.troops[u]!;
   if (m.owner === 'player') report(s, 'info', 'Reinforced: ' + sh.name, ['Your troops joined the garrison (' + troopList(sh.garrison) + ').'], now);
   m.troops = {};
@@ -3081,7 +3082,7 @@ function arriveStronghold(s: GameState, m: March, now: number) {
     noteHoldingCaptured(s, m.owner, sh.id, now);
     sh.capturedAt = now;
     sh.regenAt = null;
-    sh.scouted = false;
+    sh.scouted = false; if (s.multiplayer) invalidateHoldingIntel(s, sh.id);
     sh.garrison = {};
     addTroops(sh.garrison, m.troops, 1);
     m.troops = {};

@@ -70,6 +70,15 @@ export function validatePlayerCommand(raw: unknown): { ok: true; command: Player
       };
     }
 
+    case 'send_scout':
+      if (typeof c.targetId !== 'string' || !c.targetId.trim() || c.targetId.length > 80) return { ok: false, error: 'Invalid targetId.' };
+      return { ok: true, command: { type: 'send_scout', targetId: c.targetId } };
+
+    case 'share_scout_report':
+      if (typeof c.reportId !== 'string' || !c.reportId.trim() || c.reportId.length > 80) return { ok: false, error: 'Invalid report id.' };
+      if (Object.keys(c).some((k) => k !== 'type' && k !== 'reportId')) return { ok: false, error: 'Only a report id can be shared.' };
+      return { ok: true, command: { type: 'share_scout_report', reportId: c.reportId } };
+
     case 'recall_march':
       if (typeof c.marchId !== 'string' || !c.marchId || c.marchId.length > 80) return { ok: false, error: 'Invalid marchId.' };
       return { ok: true, command: { type: 'recall_march', marchId: c.marchId } };

@@ -160,7 +160,11 @@ export function relocationZones(s: GameState, owner: string): number[] {
 
 function retargetMarches(s: GameState, t: Town, ox: number, oy: number) {
   for (const m of s.marches) {
-    if (m.targetId === t.id && m.phase !== 'returning') { m.tx = t.x; m.ty = t.y; }
+    if (m.targetId === t.id && m.phase !== 'returning') {
+      if (s.multiplayer && m.kind === 'scout' && m.targetType === 'town') {
+        if (m.tx !== t.x || m.ty !== t.y) m.scoutTargetMoved = true;
+      } else { m.tx = t.x; m.ty = t.y; }
+    }
     if (m.phase === 'returning' && m.fromTownId === t.id && m.tx === ox && m.ty === oy) { m.tx = t.x; m.ty = t.y; }
   }
 }

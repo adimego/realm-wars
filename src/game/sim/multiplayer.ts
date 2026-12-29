@@ -23,12 +23,15 @@ import { migrateCityBuildings } from './city';
 import { migrateReportsSeen, validReportIds } from './reports';
 import { migrateTutorial } from './tutorial';
 import { claimChapterObjective, claimChapterChest, type ChapterState } from './chapters';
-import { createAlliance, leaveAlliance, allianceOf } from './alliances';
+import { createAlliance, leaveAlliance, allianceOf, isAlly } from './alliances';
 import {   zoneAt, zoneBounds, OUTER_ZONE_IDS, tooCloseToGate, gatesOf, towersOf,
   footprintNearBlocked, CASTLE_TERRAIN_MARGIN, topUpMapResources,
 } from './kingdom';
 import { relocationTerrainReason } from './relocation';
 import { landmarksOf } from './landmarks';
+import { sendScout, isScoutReport, scoutTargetFacts, type ScoutIntel } from './scout';
+import { attachScoutWorld, mpScoutBlock, tierLimitedIntel } from './multiplayerScout';
+import { heldBySameAlliance } from './kingdom';
 
 export const MULTIPLAYER_VERSION = 1;
 /** Human castles keep at least this many px from every Mountain Pass Gate (stricter than the 340 px solo rule). */
@@ -37,7 +40,25 @@ export const MP_OWNER_PREFIX = 'mp:';
 export const ALLIANCE_MAX_MEMBERS = 5;
 const HOST_KEY = 'mp:__host__';
 
-export interface AllianceChatMessage { id: string; userId: string; lordName: string; text: string; at: number }
+export interface AllianceChatMessage {
+  id: string; userId: string; lordName: string; text: string; at: number;
+  /** Immutable server-copied scout report. */
+  scout?: { reportId: string; intel: ScoutIntel };
+}
+const ALLIANCE_CHAT_CAP = 100;
+export const SHARED_SCOUT_REPORT_CAP = 20;
+
+function appendAllianceChat(al: MultiplayerAlliance, message: AllianceChatMessage): void {
+  al.chat.push(message);
+  let shared = al.chat.filter((c) => c.scout).length;
+  if (shared > SHARED_SCOUT_REPORT_CAP) {
+    al.chat = al.chat.filter((c) => {
+      if (c.scout && shared > SHARED_SCOUT_REPORT_CAP) { shared--; return false; }
+      return true;
+    });
+  }
+  if (al.chat.length > ALLIANCE_CHAT_CAP) al.chat.splice(0, al.chat.length - ALLIANCE_CHAT_CAP);
+}
 
 /** A player-founded alliance in the shared realm. */
 export interface MultiplayerAlliance {
@@ -180,6 +201,7 @@ function unbind(w: MultiplayerWorld): void {
 
 function bind(w: MultiplayerWorld, userId: string | null): void {
   const s = w.state;
+  attachScoutWorld(w, { switchTo: (id) => { unbind(w); bind(w, id); } });
   if (boundId(w) === userId && s.towns.some((t) => t.owner === 'player')) return;
   unbind(w);
   if (userId === null) {
@@ -540,6 +562,8 @@ export type PlayerCommand =
   | { type: 'train_troops'; unit: UnitId; count: number }
   | { type: 'start_research'; research: ResearchId }
   | { type: 'send_march'; kind: MarchKind; targetId: string; troops: Troops; heroId?: HeroId | null }
+  | { type: 'send_scout'; targetId: string }
+  | { type: 'share_scout_report'; reportId: string }
   | { type: 'recall_march'; marchId: string }
   | { type: 'heal_wounded' }
   | { type: 'create_alliance'; name?: string; tag?: string }
@@ -598,12 +622,44 @@ export function applyPlayerCommand(world: MultiplayerWorld, userId: string, comm
       case 'start_research':
         if (typeof command.research !== 'string') return fail('Choose a research.');
         return withPlayer(world, userId, (s) => fromErr(startResearch(s, 'player', command.research, now)));
+      case 'send_scout': {
+        const targetId = command.targetId;
+        if (typeof targetId !== 'string' || !targetId || targetId.length > 80) return fail('Invalid target.');
+        if (world.players[userId] && targetId === rec.townId) return fail('You cannot scout your own holding.');
+        return withPlayer(world, userId, (s) => fromErr(sendScout(s, targetId, now)));
+      }
+      case 'share_scout_report': {
+        const al = rec.allianceId ? world.alliances.find((x) => x.id === rec.allianceId) : undefined;
+        if (!al || !al.members.includes(userId)) return fail('Join an alliance to share scout reports.');
+        if (typeof command.reportId !== 'string' || !command.reportId || command.reportId.length > 80) return fail('Invalid report.');
+        const report = rec.reports.find((r) => r.id === command.reportId);
+        if (!report || !isScoutReport(report)) return fail('Scout report not found.');
+        if (report.sharedToAlliance === al.id || al.chat.some((c) => c.userId === userId && c.scout?.reportId === report.id)) {
+          return fail('This scout report is already shared with your alliance.');
+        }
+        const intel = tierLimitedIntel(report.scout);
+        if (intel.targetId === 'town_player') intel.targetId = rec.townId;
+        appendAllianceChat(al, {
+          id: 'c_' + world.nextSeq++, userId, lordName: rec.lordName,
+          text: '🔭 Shared a scout report: ' + intel.targetName, at: now,
+          scout: { reportId: report.id, intel },
+        });
+        report.sharedToAlliance = al.id;
+        return ok;
+      }
       case 'send_march': {
         if (typeof command.targetId !== 'string' || !command.troops || typeof command.troops !== 'object') return fail('Invalid march.');
         const req: MarchRequest = { kind: command.kind, targetId: command.targetId, troops: { ...command.troops }, heroId: command.heroId ?? null };
         return withPlayer(world, userId, (s) => {
           const target = s.towns.find((t) => t.id === command.targetId);
           if (target && target.owner === 'player') return fail('You cannot march against your own castle.');
+          if (command.kind === 'scout') {
+            // Legacy scout marches obey the same rules; the server still chooses the one-troop scout party.
+            const facts = scoutTargetFacts(s, command.targetId);
+            const blocked = facts ? mpScoutBlock(s, facts.owner) : null;
+            if (blocked) return fail(blocked);
+            return fromErr(sendScout(s, command.targetId, now));
+          }
           return fromErr(startMarch(s, 'player', req, now));
         });
       }
@@ -669,7 +725,7 @@ export function applyPlayerCommand(world: MultiplayerWorld, userId: string, comm
         if (al.members.length >= ALLIANCE_MAX_MEMBERS) return fail('That alliance is full.');
         rec.allianceId = al.id;
         al.members.push(userId);
-        al.chat.push({ id: 'c_' + world.nextSeq++, userId, lordName: rec.lordName, text: rec.lordName + ' joined the alliance.', at: now });
+        appendAllianceChat(al, { id: 'c_' + world.nextSeq++, userId, lordName: rec.lordName, text: rec.lordName + ' joined the alliance.', at: now });
         withPlayer(world, userId, (s) => syncAllianceView(world, userId, s));
         return ok;
       }
@@ -690,8 +746,7 @@ export function applyPlayerCommand(world: MultiplayerWorld, userId: string, comm
         if (!al) return fail('Join an alliance to chat.');
         const text = String(command.text ?? '').replace(/\s+/g, ' ').trim().slice(0, 240);
         if (!text) return fail('Enter a message.');
-        al.chat.push({ id: 'c_' + world.nextSeq++, userId, lordName: rec.lordName, text, at: now });
-        if (al.chat.length > 100) al.chat.splice(0, al.chat.length - 100);
+        appendAllianceChat(al, { id: 'c_' + world.nextSeq++, userId, lordName: rec.lordName, text, at: now });
         return ok;
       }
       default:
@@ -738,6 +793,21 @@ export function projectStateForPlayer(world: MultiplayerWorld, userId: string): 
     // Public human/AI flag for map colouring: only a boolean, derived from the realm's player entries.
     for (const t of view.towns) t.isHuman = t.owner === 'player' || humanKeys.has(t.owner);
     view.bots = redactBots(view.bots);
+    {
+      const viewer = world.players[userId];
+      const sharedAlliance = viewer.allianceId ? world.alliances.find((x) => x.id === viewer.allianceId && x.members.includes(userId)) : undefined;
+      view.mpAllianceId = sharedAlliance?.id ?? null;
+      view.mpTownId = viewer.townId;
+      // Rival-held gates, towers and landmarks reveal their garrison only to lords who scouted them.
+      const holdLandmarks = view.landmarks ?? [];
+      for (const lm of holdLandmarks) {
+        if (lm.owner && lm.owner !== 'player' && !isAlly(view, lm.owner) && !lm.scouted) lm.garrison = {};
+      }
+      for (const sh of [...gatesOf(view), ...towersOf(view)]) {
+        if (sh.owner && sh.owner !== 'player' && !heldBySameAlliance(view, sh.owner, 'player') && !sh.scouted) sh.garrison = {};
+      }
+      view.reports = view.reports.map((r) => isScoutReport(r) ? { ...r, scout: tierLimitedIntel(r.scout) } : r);
+    }
     if (view.kingdom?.aiPolitics) view.kingdom.aiPolitics = { nextFoundAt: 0 };
     if (view.alliance) {
       const a = view.alliance as AllianceState;
@@ -845,5 +915,9 @@ export function humanTown(world: MultiplayerWorld, userId: string): Town | undef
 export function allianceChatFor(world: MultiplayerWorld, userId: string): AllianceChatMessage[] {
   const rec = world.players[userId];
   const al = rec?.allianceId ? world.alliances.find((x) => x.id === rec.allianceId) : undefined;
-  return al ? al.chat.map((c) => ({ ...c })) : [];
+  if (!al || !al.members.includes(userId)) return [];
+  return al.chat.map((c) => {
+    const base = { id: c.id, userId: c.userId, lordName: c.lordName, text: c.text, at: c.at };
+    return c.scout ? { ...base, scout: { reportId: c.scout.reportId, intel: tierLimitedIntel(c.scout.intel) } } : base;
+  });
 }

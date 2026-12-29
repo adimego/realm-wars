@@ -1,6 +1,7 @@
 // AI Alliances, Embassy diplomacy, reinforcements and coordinated rallies.
 // Pure TypeScript. Bot sleep schedules, active hours and personalities are read here only to decide
 // WHEN an allied lord answers; nothing in this module ever writes them into reports, alerts or UI text.
+import { invalidateHoldingIntel } from './intelInvalidation';
 import type { GameState, March, Troops, Res, Town, Landmark, Report, BattleDetail } from './types';
 import type {
   AllianceState, DiploRecord, Standing, Rally, RallyTargetType, EmbassyGarrison, PlayerAid, AllianceAlert,
@@ -905,7 +906,7 @@ function resolveRally(s: GameState, m: March, now: number) {
           }
           const survivors = copyT(leader);
           addT(survivors, splitLosses(leader, lossFrac), -1);
-          sh.owner = 'player'; noteHoldingCaptured(s, 'player', sh.id, now); sh.capturedAt = now; sh.regenAt = null; sh.scouted = false;
+          sh.owner = 'player'; noteHoldingCaptured(s, 'player', sh.id, now); sh.capturedAt = now; sh.regenAt = null; sh.scouted = false; if (s.multiplayer) invalidateHoldingIntel(s, sh.id);
           sh.garrison = survivors;
           leaderStationed = true;
           lines.push('Victory! Your rally captured ' + sh.name + '. Your surviving troops hold it as the garrison.');
@@ -951,7 +952,7 @@ function resolveRally(s: GameState, m: March, now: number) {
           }
           const survivors = copyT(leader);
           addT(survivors, splitLosses(leader, lossFrac), -1);
-          lm.owner = 'player'; noteHoldingCaptured(s, 'player', lm.id, now); lm.capturedAt = now; lm.regenAt = null; lm.scouted = false;
+          lm.owner = 'player'; noteHoldingCaptured(s, 'player', lm.id, now); lm.capturedAt = now; lm.regenAt = null; lm.scouted = false; if (s.multiplayer) invalidateHoldingIntel(s, lm.id);
           lm.garrison = survivors;
           leaderStationed = true;
           loot.gold += 200;

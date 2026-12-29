@@ -151,6 +151,8 @@ export interface March {
   allianceRole?: MarchAllianceRole;
   /** Rally this march belongs to (ally joining, or the combined rally march). */
   rallyId?: string;
+  /** Multiplayer scout: the target castle moved after this march departed. */
+  scoutTargetMoved?: boolean;
   /** Allied contingents carried by a combined rally march. */
   rallyAllies?: { owner: string; troops: Troops }[];
 }
@@ -237,6 +239,8 @@ export interface Report {
   win?: boolean;
   /** Detailed battle breakdown (absent in reports saved before battle polish). */
   battleDetail?: BattleDetail;
+  /** Multiplayer: alliance this scout report was last shared with. */
+  sharedToAlliance?: string;
 }
 
 export interface Speedup { minutes: number; count: number }
@@ -317,6 +321,10 @@ import type { KingdomState } from './kingdom';
 export interface GameState {
   /** Shared online realm: solo-only debug controls are disabled. */
   multiplayer?: boolean;
+  /** Multiplayer projection only: the viewer's shared player alliance. Never stored. */
+  mpAllianceId?: string | null;
+  /** Multiplayer projection only: the viewer's stable castle id. Never stored. */
+  mpTownId?: string;
   /** 9-zone kingdom: gates, Palace Watch-Towers, rival AI alliances and the Grand Palace event (absent in older saves). */
   kingdom?: KingdomState;
   /** AI alliance, diplomacy, allied garrisons and rallies (absent in saves made before alliances). */

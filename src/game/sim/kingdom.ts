@@ -1,6 +1,7 @@
 // 9-zone kingdom: zones, alliance-controlled mountain-pass gates, the Grand Palace,
 // Palace Watch-Towers and the weekly Sunday 3-phase Grand Palace Siege Day.
 // Pure TypeScript, no React. Must not import engine.ts (engine imports this module).
+import { invalidateHoldingIntel } from './intelInvalidation';
 import { MAP_W, MAP_H, footprintOnBlocked, type BarrierType, minSpacing, MAP_SPACING, MAP_EDGE_MARGIN, GRAND_PALACE_CENTER, MAP_FOOTPRINT, MAP_GROUND_FOOTPRINT, NODE_KINDS, NODE_BASE_AMOUNT, MONSTERS, MONSTER_POWER, type MapPlaceKind } from '../config/world';
 import { OUTER_CASTLE_LAYOUTS } from '../config/castleLayouts';
 import { maskZoneAt, maskBytes, maskBlockedAt, MASK_W, MASK_H, MASK_CELL } from '../config/zoneMask';
@@ -484,7 +485,7 @@ export function resolvePalaceEvent(s: GameState, now: number) {
   if (palace && best) {
     const rep = representativeOf(s, best);
     if (palace.owner !== rep && !(palace.owner && allianceKeyOf(s, palace.owner) === best)) {
-      palace.owner = rep; palace.capturedAt = now; palace.scouted = false;
+      palace.owner = rep; palace.capturedAt = now; palace.scouted = false; if (s.multiplayer) invalidateHoldingIntel(s, palace.id);
       palace.garrison = cloneT(NEUTRAL_GARRISON.citadel);
     }
   }
@@ -500,6 +501,7 @@ export function resolvePalaceEvent(s: GameState, now: number) {
   }
   kreport(s, 'Grand Palace Siege decided', lines, now);
   for (const t of k.towers) { t.owner = null; t.garrison = cloneT(TOWER_GARRISON); t.regenAt = null; t.scouted = false; }
+  if (s.multiplayer) invalidateHoldingIntel(s, k.towers.map((t) => t.id));
 }
 
 /** Advance the event state machine to `now`. Called from the simulation tick. */

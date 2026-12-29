@@ -2,6 +2,7 @@
 // and counter-rallies, plus the Embassy Diplomacy feed.
 // Pure TypeScript. Bot sleep schedules and personalities are consulted only to decide WHEN a lord acts;
 // nothing here writes them into feed entries, reports, alerts or UI text.
+import { invalidateHoldingIntel } from './intelInvalidation';
 import type { GameState, March, Troops, Town } from './types';
 import type {
   AllianceState, NapPact, NapProposal, DiplomacyFeedEntry, AlliedRally, DefenseCoalition, CounterRally, RallyTargetType, RallyJoin,
@@ -522,7 +523,7 @@ function fightCombined(s: GameState, leaderId: string, targetId: string, leader:
     lossFrac = win ? clamp(0.35 / Math.max(0.2, ratio), 0.03, 0.6) : clamp(0.45 + 0.2 / Math.max(0.2, ratio), 0.45, 0.9);
     lines.push(lordName(s, leaderId) + "'s rally attacked " + sh.name + '. Combined power ' + Math.round(ap) + ' vs garrison ' + Math.round(dp) + '.');
     if (win) {
-      sh.owner = leaderId; sh.capturedAt = now; sh.regenAt = null; sh.scouted = false;
+      sh.owner = leaderId; sh.capturedAt = now; sh.regenAt = null; sh.scouted = false; if (s.multiplayer) invalidateHoldingIntel(s, sh.id);
       sh.garrison = {};
       captured = true;
       lines.push('Victory! ' + lordName(s, leaderId) + "'s rally captured " + sh.name + '.');
@@ -544,7 +545,7 @@ function fightCombined(s: GameState, leaderId: string, targetId: string, leader:
       const name = landmarkDef(lm).name;
       lines.push(lordName(s, leaderId) + "'s rally attacked " + name + '. Combined power ' + Math.round(ap) + ' vs garrison ' + Math.round(dp) + '.');
       if (win) {
-        lm.owner = leaderId; lm.capturedAt = now; lm.regenAt = null; lm.scouted = false;
+        lm.owner = leaderId; lm.capturedAt = now; lm.regenAt = null; lm.scouted = false; if (s.multiplayer) invalidateHoldingIntel(s, lm.id);
         lm.garrison = {};
         captured = true;
         lines.push('Victory! ' + lordName(s, leaderId) + "'s rally captured " + name + '.');

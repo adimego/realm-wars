@@ -33,7 +33,7 @@ import {
   syncTutorialProgress, advanceTutorial, skipTutorial, restartTutorial, finishTutorial, tutorialNextAvailable, stepOneIsBarracks,
   nearestResourceNode, nearestTier1Monster, TUTORIAL_STEPS, TUTORIAL_REWARD,
 } from './game/sim/tutorial';
-import type { GameState, Troops, MarchKind, Node, Landmark } from './game/sim/types';
+import type { GameState, Troops, MarchKind, Node, Landmark, Report } from './game/sim/types';
 import { BUILDINGS, BUILDING_IDS, type BuildingId } from './game/config/buildings';
 import { UNITS, UNIT_IDS, UNIT_CLASS_NAMES, unitsOfClass, type UnitId, type UnitClass } from './game/config/units';
 import { HEROES, RESEARCH, RESEARCH_BRANCHES, researchInBranch, heroXpForLevel, type HeroId, type ResearchId, type ResearchBranch } from './game/config/heroes';
@@ -57,7 +57,8 @@ import { palaceLockReason } from './game/sim/engine';
 import { ProfileOverlay, LordLink, AllianceLink, HolderLinks, type ProfileRef, type ProfileNav } from './ui/Profiles';
 import { allianceRefOf } from './game/sim/profiles';
 import { AllianceScreen, allianceAttentionCount, type AllianceSubTab } from './ui/AllianceScreen';
-import { sendScout, isScoutReport, type ScoutIntel } from './game/sim/scout';
+import { isScoutReport, type ScoutIntel } from './game/sim/scout';
+import { ScoutContext, useScoutSender, useScoutUi, friendlyScoutTarget } from './ui/ScoutContext';
 
 type Screen = 'city' | 'map' | 'heroes' | 'quests' | 'reports' | 'alliance';
 type Panel =
@@ -394,6 +395,7 @@ export default function App() {
   }
 
   return (
+    <ScoutContext.Provider value={isMp ? { dispatch: dispatchAction, share: (reportId) => sendMpCommand({ type: 'share_scout_report', reportId }, '🔭 Scout report shared with your alliance') } : null}>
     <div className="app">
       <div className="topbar">
         <span className="brand">Realm Wars</span>
@@ -447,7 +449,14 @@ export default function App() {
         {screen === 'reports' && <ReportsScreen s={state} now={now} act={act}
           jump={(x, y, id, open) => { focusAllianceTarget(x, y, id); if (open && id) openMapTarget(id); }} />}
         {screen === 'alliance' && (isMp
-          ? <MultiplayerAlliancePanel s={state} alliances={mpSnap?.alliances ?? []} chat={mpSnap?.allianceChat ?? []} sendCommand={sendMpCommand} />
+          ? <MultiplayerAlliancePanel s={state} now={now} alliances={mpSnap?.alliances ?? []} chat={mpSnap?.allianceChat ?? []} sendCommand={sendMpCommand}
+            jump={(x, y, id, open) => {
+              const mine = state.towns.find((t) => t.owner === 'player');
+              const known = !!id && (state.towns.some((t) => t.id === id) || (state.landmarks ?? []).some((l) => l.id === id) || !!state.kingdom?.gates.some((g) => g.id === id) || !!state.kingdom?.towers.some((g) => g.id === id));
+              const resolved = known ? id : mine && id && id === state.mpTownId ? mine.id : null;
+              focusAllianceTarget(x, y, resolved); if (open && resolved) openMapTarget(resolved);
+            }}
+            renderReport={(intel, jump) => <ScoutReportCard intel={intel} now={now} act={act} jump={jump} shared s={state} />} />
           : <AllianceScreen s={state} now={now} act={act} focusMap={focusAllianceTarget} sub={allianceSub} setSub={setAllianceSub} focusRallyId={focusRallyId} nav={profileNav} onPlaceTerritory={startPlace}
             goCity={() => { setScreen('city'); screenRef.current = 'city'; setPanel(null); }}
             browseTargets={() => { setScreen('map'); screenRef.current = 'map'; setPanel(null); }}
@@ -582,6 +591,7 @@ export default function App() {
         ))}
       </div>
     </div>
+    </ScoutContext.Provider>
   );
 }
 
@@ -1512,6 +1522,7 @@ function MapView({ s, now, openTarget, act, dispatchAction, highlightId, focusRe
 const carryNum = (v: number) => (Math.abs(v - Math.round(v)) < 1e-6 ? Math.round(v) : Math.round(v * 10) / 10).toLocaleString('en-US');
 
 function TargetPanel({ s, now, targetId, targetType, close, act, dispatchAction, showGate, onRelocate, nav }: { s: GameState; now: number; targetId: string; targetType: 'node' | 'monster' | 'town'; close: () => void; act: Act; dispatchAction: DispatchAction; showGate: (gateId: string) => void; onRelocate?: () => void; nav?: ProfileNav }) {
+  const scout = useScoutSender(act);
   const p = playerTown(s);
   const [troops, setTroops] = useState<Troops>(() => ({ militia: p.troops.militia ?? 0 }));
   const unlocked = s.heroes.filter((h) => h.unlocked);
@@ -1655,7 +1666,7 @@ function TargetPanel({ s, now, targetId, targetType, close, act, dispatchAction,
             {mon && <button className="btn" onClick={() => send('hunt')}>Hunt</button>}
             {town && !mine && !isAlly(s, town.owner) && <button className="btn red" onClick={() => send('attack')}>Attack</button>}
             {town && !mine && isAlly(s, town.owner) && <button className="btn blue" onClick={() => send('reinforce')}>🛡️ Reinforce Ally</button>}
-            {town && !mine && <button className="btn blue scout-btn" onClick={() => { const err = act((st, t) => sendScout(st, town.id, t), '🔭 Scouts dispatched to ' + town.name); if (!err) close(); }}>🔭 Scout</button>}
+            {town && !mine && !friendlyScoutTarget(s, town.id) && <button className="btn blue scout-btn" onClick={() => { const err = scout(town.id, '🔭 Scouts dispatched to ' + town.name); if (!err) close(); }}>🔭 Scout</button>}
           </div>
           {mon && <RallyLauncher s={s} targetId={mon.id} troops={chosen} heroId={hero} act={act} onLaunched={close} />}
           {town && !mine && !isAlly(s, town.owner) && <RallyLauncher s={s} targetId={town.id} troops={chosen} heroId={hero} act={act} onLaunched={close} />}
@@ -1674,6 +1685,7 @@ function holderLabel(lm: Landmark): string {
 }
 
 function LandmarkPanel({ s, now, id, close, act, dispatchAction, showGate, nav }: { s: GameState; now: number; id: string; close: () => void; act: Act; dispatchAction: DispatchAction; showGate: (gateId: string) => void; nav?: ProfileNav }) {
+  const scout = useScoutSender(act);
   const p = playerTown(s);
   const lm = (s.landmarks ?? []).find((l) => l.id === id);
   const unlocked = s.heroes.filter((h) => h.unlocked);
@@ -1714,7 +1726,7 @@ function LandmarkPanel({ s, now, id, close, act, dispatchAction, showGate, nav }
       <div className="card">
         {hidden ? (
           <div className="row between"><span>Garrison: <b>unknown</b> <span className="muted">(held by a rival lord)</span></span>
-            <button className="btn small blue" onClick={() => act((st, t) => sendScout(st, lm.id, t), '🔭 Scouts dispatched')}>🔭 Scout</button></div>
+            <button className="btn small blue" onClick={() => scout(lm.id)}>🔭 Scout</button></div>
         ) : (
           <>
             <div>Garrison power: <b>{fmt(d.troops ? Object.entries(d.troops).reduce((a, [u, n]) => a + (n ?? 0) * UNITS[u as UnitId].defense, 0) : 0)}</b> · {troopCountOf(d.troops)} troops{d.watch ? ' (small local watch)' : ''}</div>
@@ -1723,7 +1735,7 @@ function LandmarkPanel({ s, now, id, close, act, dispatchAction, showGate, nav }
             {lm.owner === null && <div className="muted lm-regen-note">Neutral garrison slowly recovers.</div>}
           </>
         )}
-        {!hidden && !mine && <div className="row" style={{ marginTop: 4 }}><button className="btn small blue scout-btn" onClick={() => act((st, t) => sendScout(st, lm.id, t), '🔭 Scouts dispatched')}>🔭 Scout</button></div>}
+        {!hidden && !mine && !friendlyScoutTarget(s, lm.id) && <div className="row" style={{ marginTop: 4 }}><button className="btn small blue scout-btn" onClick={() => scout(lm.id)}>🔭 Scout</button></div>}
         {inbound.length > 0 && <div className="lm-inbound">⚠️ {inbound.length} rival march{inbound.length > 1 ? 'es' : ''} heading here</div>}
         {myInbound.length > 0 && <div className="muted">Your march is on the way ({dur(myInbound[0].arriveAt - now)}).</div>}
       </div>
@@ -1877,11 +1889,14 @@ function QuestsScreen({ s, dispatchAction }: { s: GameState; dispatchAction: Dis
 
 type ScoutJump = (x: number, y: number, id: string | null, open: boolean) => void;
 
-function ScoutReportCard({ intel, now, act, jump }: { intel: ScoutIntel; now: number; act: Act; jump: ScoutJump }) {
+function ScoutReportCard({ intel, now, act, jump, report, shared = false, s }: { intel: ScoutIntel; now: number; act: Act; jump: ScoutJump; report?: Report; shared?: boolean; s?: GameState }) {
+  const scout = useScoutSender(act);
+  const ctx = useScoutUi();
   const ago = Math.max(0, now - intel.scoutedAt);
   const age = ago < 60_000 ? 'just now' : dur(ago) + ' ago';
   const approx = (n: number | undefined, a?: boolean) => (n === undefined ? '—' : (a ? '~' : '') + fmt(n));
-  const rescout = () => act((st, t) => sendScout(st, intel.targetId, t), '🔭 Scouts dispatched to ' + intel.targetName);
+  const rescout = () => scout(intel.targetId, '🔭 Scouts dispatched to ' + intel.targetName);
+  const friendly = !!s && friendlyScoutTarget(s, intel.targetId);
   return (
     <div className="scout-report">
       <div className="scout-head">
@@ -1909,13 +1924,19 @@ function ScoutReportCard({ intel, now, act, jump }: { intel: ScoutIntel; now: nu
       )}
       {intel.garrison && <div className="scout-units">{intel.garrison.length ? intel.garrison.map((g) => <span key={g.unit} className="pill">{g.approx ? '~' : ''}{fmt(g.count)} {g.name}</span>) : <span className="muted">No defenders</span>}</div>}
       {intel.hero && <div className="scout-line">🦸 Defending hero: <b>{intel.hero}</b></div>}
-      <div className="scout-line muted">⚔️ Your army power {fmt(intel.yourPower)}{intel.enemyPower !== undefined ? ' vs defenders ' + fmt(intel.enemyPower) : ''} · {intel.oddsNote}</div>
+      <div className="scout-line muted">⚔️ {shared ? "Sender's army power" : "Your army power"} {fmt(intel.yourPower)}{intel.enemyPower !== undefined ? ' vs defenders ' + fmt(intel.enemyPower) : ''} · {intel.oddsNote}</div>
       {intel.nextIntel && <div className="scout-line scout-next">🔒 {intel.nextIntel}</div>}
       <div className="row scout-actions">
         <button className="btn small blue" onClick={() => jump(intel.x, intel.y, intel.targetId, false)}>🗺️ Jump to Target</button>
-        <button className="btn small red" onClick={() => jump(intel.x, intel.y, intel.targetId, true)}>⚔️ Attack</button>
-        <button className="btn small" onClick={() => jump(intel.x, intel.y, intel.targetId, true)}>🏳️ Launch Rally</button>
-        <button className="btn small gold" onClick={rescout}>🔭 Re-Scout</button>
+        {!friendly && <button className="btn small red" onClick={() => jump(intel.x, intel.y, intel.targetId, true)}>⚔️ Attack</button>}
+        {!friendly && <button className="btn small" onClick={() => jump(intel.x, intel.y, intel.targetId, true)}>🏳️ Launch Rally</button>}
+        {!friendly && <button className="btn small gold" onClick={rescout}>🔭 Re-Scout</button>}
+        {friendly && <span className="muted">🤝 Friendly target — scouting is unavailable.</span>}
+        {!shared && ctx && report && s?.mpAllianceId && (
+          <button className="btn small blue" disabled={report.sharedToAlliance === s.mpAllianceId} onClick={() => ctx.share(report.id)}>
+            {report.sharedToAlliance === s.mpAllianceId ? '✓ Shared to Alliance' : '🤝 Share to Alliance'}
+          </button>
+        )}
       </div>
       <div className="muted scout-age">Scouted {age}</div>
     </div>
@@ -1943,7 +1964,7 @@ function ReportsScreen({ s, now, act, jump }: { s: GameState; now: number; act: 
             </div>
             {open && r.battleDetail && <BattleBreakdown d={r.battleDetail} />}
             {isScoutReport(r)
-              ? <ScoutReportCard intel={r.scout} now={now} act={act} jump={jump} />
+              ? <ScoutReportCard intel={r.scout} now={now} act={act} jump={jump} report={r} s={s} />
               : r.lines.filter(Boolean).map((l, i) => <div key={i} style={{ fontSize: 13 }}>{l}</div>)}
           </div>
         );

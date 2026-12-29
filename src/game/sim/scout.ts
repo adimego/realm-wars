@@ -10,6 +10,7 @@ import { landmarkDef, landmarkDefenders, landmarksOf } from './landmarks';
 import { strongholdById, strongholdDefenders, holderLabelOf, palaceLockReason, zoneAt, zoneLabel } from './kingdom';
 import { botHeroOf, homeGarrisonBonus } from './heroesGear';
 import { isAlly } from './alliances';
+import { scoutWorld, humanByOwner, mpReinforcements, humanHeroIntel, mpRallyCount, mpScoutBlock, addHumanReport, switchScoutPerspective, tierLimitedIntel } from './multiplayerScout';
 
 export type ScoutTargetType = 'town' | 'landmark' | 'gate' | 'tower';
 export type ScoutOdds = 'Favorable' | 'Even' | 'Risky' | 'Overwhelming';
@@ -122,13 +123,20 @@ export function scoutTargetFacts(s: GameState, targetId: string): TargetFacts | 
   if (town) {
     const reinforcements: Troops = {};
     const siege = town.siegeId ? s.sieges.find((g) => g.id === town.siegeId) : undefined;
-    if (siege) for (const r of siege.relief) addT(reinforcements, r.troops);
-    if (town.owner === 'player') for (const g of s.alliance?.embassyGarrison ?? []) addT(reinforcements, g.troops);
-    for (const aid of s.alliance?.playerAid ?? []) if (aid.targetId === town.id) addT(reinforcements, aid.troops);
+    const w = scoutWorld(s);
+    if (w) addT(reinforcements, mpReinforcements(w, town.id, town));
+    else {
+      if (siege) for (const r of siege.relief) addT(reinforcements, r.troops);
+      if (town.owner === 'player') for (const g of s.alliance?.embassyGarrison ?? []) addT(reinforcements, g.troops);
+      for (const aid of s.alliance?.playerAid ?? []) if (aid.targetId === town.id) addT(reinforcements, aid.troops);
+    }
     return { type: 'town', name: town.name, x: town.x, y: town.y, owner: town.owner, defenders: { ...town.troops }, reinforcements, town };
   }
   const lm = landmarksOf(s).find((l) => l.id === targetId);
-  if (lm) return { type: 'landmark', name: landmarkDef(lm).name, x: lm.x, y: lm.y, owner: lm.owner, defenders: { ...landmarkDefenders(lm).troops }, reinforcements: {} };
+  if (lm) {
+    const w = scoutWorld(s);
+    return { type: 'landmark', name: landmarkDef(lm).name, x: lm.x, y: lm.y, owner: lm.owner, defenders: { ...landmarkDefenders(lm).troops }, reinforcements: w ? mpReinforcements(w, lm.id) : {} };
+  }
   const sh = strongholdById(s, targetId);
   if (sh) return { type: sh.kind, name: sh.sh.name, x: sh.sh.x, y: sh.sh.y, owner: sh.sh.owner, defenders: { ...strongholdDefenders(s, sh.sh, sh.kind).troops }, reinforcements: {} };
   return null;
@@ -145,6 +153,8 @@ export function scoutBlockReason(s: GameState, targetId: string): string | null 
   const f = scoutTargetFacts(s, targetId);
   if (!f) return 'Target not found.';
   if (f.type === 'town' && f.owner === 'player') return 'You cannot scout your own castle.';
+  const mpBlock = mpScoutBlock(s, f.owner);
+  if (mpBlock) return mpBlock;
   if (troopCount(playerTown(s).troops) <= 0) return 'Train at least one troop to send as a scout.';
   return null;
 }
@@ -208,8 +218,12 @@ export function buildScoutIntel(s: GameState, targetId: string, now: number): Sc
     intel.garrisonTotal = tier >= 5 ? total : approxCount(total);
     intel.garrisonApprox = tier < 5;
   }
+  const w = scoutWorld(s);
   if (tier >= 3) {
-    if (f.owner && f.owner !== 'player' && f.type === 'town') {
+    const human = w ? humanByOwner(w, f.owner) : undefined;
+    if (w && human && f.owner !== 'player') {
+      intel.hero = humanHeroIntel(w, human);
+    } else if (f.owner && f.owner !== 'player' && f.type === 'town') {
       const bh = botHeroOf(s, f.owner);
       if (bh) {
         const away = s.marches.some((m) => m.owner === f.owner && m.heroId === bh.archetype);
@@ -220,10 +234,13 @@ export function buildScoutIntel(s: GameState, targetId: string, now: number): Sc
       intel.hero = g ? 'Garrison hero present' : 'No defending hero';
     } else intel.hero = 'Neutral garrison';
     intel.outgoingMarches = f.owner ? s.marches.filter((m) => m.owner === f.owner && m.phase === 'outbound').length : 0;
+    if (w) intel.activeRallies = f.owner ? mpRallyCount(w, f.owner) : 0;
+    else {
     const a = s.alliance;
     intel.activeRallies = f.owner === 'player' || (f.owner && isAlly(s, f.owner))
       ? (a?.rallies.length ?? 0) + (a?.alliedRallies?.length ?? 0)
       : (a?.counterRallies ?? []).filter((r) => r.leaderId === f.owner || r.joined.some((j) => j.owner === f.owner)).length;
+    }
     intel.reinforcements = troopCount(f.reinforcements);
   }
   if (tier >= 4) {
@@ -253,8 +270,56 @@ export function scoutLines(i: ScoutIntel): string[] {
 }
 
 /** Called when a scout march arrives. Returns true if handled. */
+function resolveMultiplayerScout(s: GameState, m: March, now: number): boolean {
+  const w = scoutWorld(s)!;
+  const scouter = humanByOwner(w, m.owner);
+  if (!scouter) return false;
+  // Two lords' scouts can arrive in the same instant: resolve each one from its own lord's point of view.
+  if (w.bound !== scouter.userId) {
+    const previous = w.bound ?? null;
+    switchScoutPerspective(s, scouter.userId);
+    try { resolveMultiplayerScout(s, m, now); }
+    finally { switchScoutPerspective(s, previous); }
+    return true;
+  }
+  const f = scoutTargetFacts(s, m.targetId);
+  const moved = f?.type === 'town' && (m.scoutTargetMoved || f.x !== m.tx || f.y !== m.ty);
+  const blocked = f ? mpScoutBlock(s, f.owner) : null;
+  if (!f || moved || blocked) {
+    const line = !f ? 'The target was no longer there. Your scout is returning without intel.'
+      : moved ? 'The castle relocated while your scout was travelling. Your scout is returning without intel.'
+      : 'The target is now held by you or an ally. Your scout is returning without intel.';
+    addHumanReport(w, scouter, { id: 'r' + (s.nextId++).toString(36), at: now, kind: 'info', title: '🔭 Scout returned without intel', lines: [line] });
+    beginReturn(s, m, m.tx, m.ty, now);
+    return true;
+  }
+  if (f.type === 'landmark' || f.type === 'gate' || f.type === 'tower') {
+    const lm = landmarksOf(s).find((l) => l.id === m.targetId);
+    if (lm) lm.scouted = true;
+    const sh = strongholdById(s, m.targetId);
+    if (sh) sh.sh.scouted = true;
+  }
+  const intel = buildScoutIntel(s, m.targetId, now);
+  if (intel) {
+    const safe = tierLimitedIntel(intel);
+    const r: ScoutReport = { id: 'r' + (s.nextId++).toString(36), at: now, kind: 'scout', title: '🔭 Scout report: ' + f.name, lines: scoutLines(safe), scout: safe };
+    addHumanReport(w, scouter, r);
+    const victim = f.type === 'town' ? humanByOwner(w, f.owner) : undefined;
+    if (victim && f.town && victim.userId !== scouter.userId) {
+      const known = (f.town.buildings.watchtower ?? 0) >= WATCH_INTEL_LEVELS.attacker;
+      addHumanReport(w, victim, {
+        id: 'r' + (s.nextId++).toString(36), at: now, kind: 'info', title: 'Your castle was scouted',
+        lines: [known ? 'Your castle was scouted by ' + scouter.lordName + '.' : 'Your castle was scouted by an unknown scout.'],
+      });
+    }
+  }
+  beginReturn(s, m, m.tx, m.ty, now);
+  return true;
+}
+
 export function resolveScoutArrival(s: GameState, m: March, now: number): boolean {
   if (m.kind !== 'scout') return false;
+  if (scoutWorld(s) && resolveMultiplayerScout(s, m, now)) return true;
   const f = scoutTargetFacts(s, m.targetId);
   if (f && (f.type === 'landmark' || f.type === 'gate' || f.type === 'tower')) {
     const lm = landmarksOf(s).find((l) => l.id === m.targetId);

@@ -1,4 +1,33 @@
-import { useState, type FormEvent } from 'react';
+import { useState, type FormEvent, type ReactNode } from 'react';
+import { scoutLines, type ScoutIntel } from '../game/sim/scout';
+import { dur } from './format';
+
+type ScoutJump = (x: number, y: number, id: string | null, open: boolean) => void;
+
+function SharedScoutMessage({ c, now, jump, renderReport }: {
+  c: AllianceChatMessage;
+  now: number;
+  jump?: ScoutJump;
+  renderReport?: (intel: ScoutIntel, jump: ScoutJump) => ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  const intel = c.scout!.intel;
+  const ago = Math.max(0, now - intel.scoutedAt);
+  const age = ago < 60_000 ? 'just now' : dur(ago) + ' ago';
+  const lines = scoutLines(intel);
+  return (
+    <div className="shared-scout" style={{ border: '1px solid rgba(120,160,220,0.45)', borderRadius: 8, padding: 8 }}>
+      <div><b>{c.lordName}:</b> {c.text}</div>
+      <div className="muted">Scouted {age} · Intel tier {intel.tier}/5</div>
+      {!open && <div>{lines[0]} {lines[1]} {lines[lines.length - 1]}</div>}
+      <div className="row" style={{ gap: 6, marginTop: 6, flexWrap: 'wrap' }}>
+        <button type="button" className="btn small blue" aria-expanded={open} onClick={() => setOpen((o) => !o)}>{open ? 'Hide full report' : 'View full report'}</button>
+        {jump && <button type="button" className="btn small" onClick={() => jump(intel.x, intel.y, intel.targetId, false)}>🗺️ Jump to Target</button>}
+      </div>
+      {open && <div style={{ marginTop: 8 }}>{renderReport ? renderReport(intel, jump ?? (() => {})) : lines.map((l, i) => <div key={i}>{l}</div>)}</div>}
+    </div>
+  );
+}
 import type { GameState } from '../game/sim/types';
 import type { AllianceChatMessage, PlayerCommand } from '../game/sim/multiplayer';
 import type { PublicAllianceSummary } from '../../server/protocol';
@@ -9,11 +38,17 @@ export function MultiplayerAlliancePanel({
   alliances,
   chat,
   sendCommand,
+  now = s.lastTick,
+  jump,
+  renderReport,
 }: {
   s: GameState;
   alliances: PublicAllianceSummary[];
   chat: AllianceChatMessage[];
   sendCommand: (cmd: PlayerCommand, okMsg?: string) => void;
+  now?: number;
+  jump?: ScoutJump;
+  renderReport?: (intel: ScoutIntel, jump: ScoutJump) => ReactNode;
 }) {
   const [name, setName] = useState('');
   const [tag, setTag] = useState('');
@@ -76,12 +111,12 @@ export function MultiplayerAlliancePanel({
 
           <div className="card">
             <h3 style={{ margin: '0 0 8px' }}>💬 Alliance Chat</h3>
-            <div style={{ maxHeight: 220, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 10, padding: '6px 0' }}>
+            <div style={{ maxHeight: chat.some((c) => c.scout) ? 520 : 220, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 10, padding: '6px 0' }}>
               {chat.length === 0 ? (
                 <div className="muted">No messages yet. Say hello to your allies!</div>
               ) : (
                 chat.map((c) => (
-                  <div key={c.id} style={{ fontSize: 13 }}>
+                  c.scout ? <SharedScoutMessage key={c.id} c={c} now={now} jump={jump} renderReport={renderReport} /> : <div key={c.id} style={{ fontSize: 13 }}>
                     <b>{c.lordName}:</b> {c.text}
                   </div>
                 ))
