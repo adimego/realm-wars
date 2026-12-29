@@ -1,4 +1,5 @@
 import type { GameState } from '../sim/types';
+import type { PushSummary } from '../sim/pushShared';
 import type { AllianceChatMessage, CommandResult, PlayerCommand } from '../sim/multiplayer';
 import type { PublicAllianceSummary, ServerMessage } from '../../../server/protocol';
 
@@ -15,6 +16,7 @@ export interface MpSnapshot {
   onlineCount: number;
   serverTime: number;
   error: string | null;
+  push?: PushSummary;
 }
 
 export interface MpClientOptions {
@@ -59,14 +61,43 @@ export class MultiplayerClient {
     this.opts.onUpdate(this.snap);
   }
 
+  private sendPresence = (): void => {
+    if (typeof document === 'undefined' || !this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+    this.ws.send(JSON.stringify({ type: 'presence', visible: document.visibilityState !== 'hidden' }));
+  };
+
+  private onPageHide = (): void => {
+    if (this.ws && this.ws.readyState === WebSocket.OPEN && this.snap.status === 'connected') {
+      this.ws.send(JSON.stringify({ type: 'presence', visible: false }));
+    }
+  };
+
+  private onVisibility = (): void => {
+    if (this.snap.status === 'connected') this.sendPresence();
+  };
+
+  private removeVisibilityListeners(): void {
+    if (typeof document === 'undefined') return;
+    document.removeEventListener('visibilitychange', this.onVisibility);
+    window.removeEventListener('pagehide', this.onPageHide);
+    window.removeEventListener('pageshow', this.onVisibility);
+  }
+
   start(): void {
     this.closed = false;
     this.retryDelayMs = 1000;
+    if (typeof document !== 'undefined') {
+      this.removeVisibilityListeners();
+      document.addEventListener('visibilitychange', this.onVisibility);
+      window.addEventListener('pagehide', this.onPageHide);
+      window.addEventListener('pageshow', this.onVisibility);
+    }
     void this.connect(false);
   }
 
   disconnect(): void {
     this.closed = true;
+    this.removeVisibilityListeners();
     if (this.retryTimer) { clearTimeout(this.retryTimer); this.retryTimer = null; }
     for (const [, p] of this.pending) {
       clearTimeout(p.timer);
@@ -119,6 +150,7 @@ export class MultiplayerClient {
       }
       if (msg.type === 'welcome') {
         this.retryDelayMs = 1000;
+        this.sendPresence();
         this.emit({
           status: 'connected',
           userId: msg.userId,
@@ -136,6 +168,7 @@ export class MultiplayerClient {
           onlineCount: msg.onlineCount ?? this.snap.onlineCount,
           serverTime: msg.serverTime ?? Date.now(),
           error: null,
+          push: msg.push,
         });
       } else if (msg.type === 'ack') {
         if (msg.id && this.pending.has(msg.id)) {
@@ -186,7 +219,7 @@ export class MultiplayerClient {
       const timer = setTimeout(() => {
         this.pending.delete(id);
         resolve({ ok: false, error: 'Server did not respond in time.' });
-      }, 10_000);
+      }, command.type === 'push_test' ? 20_000 : 10_000);
       this.pending.set(id, { resolve, timer });
       try {
         this.ws!.send(JSON.stringify({ type: 'command', id, command }));

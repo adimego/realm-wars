@@ -1,4 +1,5 @@
 import { invalidateHoldingIntel } from './intelInvalidation';
+import { recordPushEvent } from './pushShared';
 import { pathLength, pointAlongPath } from './pathing';
 // Pure TypeScript simulation for Realm Wars. No React imports allowed here.
 import { BUILDINGS, BUILDING_IDS, type BuildingId } from '../config/buildings';
@@ -1737,6 +1738,7 @@ function arriveAttack(s: GameState, m: March, now: number) {
   } else lines.push('The defenders held.');
   if (isPlayer(m.owner)) { lines.push(`Your losses: ${troopList(res.atkLoss)} (${al.wounded} wounded).`); lines.push(...grantXp(hero, res.win ? 40 : 10, s)); }
   if (isPlayer(town.owner)) lines.push(`Your losses: ${troopList(garrisonLoss)} (${dl.wounded} wounded).`);
+  if (s.multiplayer) recordPushEvent(s, () => ({ type: 'result', owner: town.owner, marchId: m.id, attacker: m.owner, attackerWon: res.win, troops: Object.values(sentA).reduce<number>((a, b) => a + (b ?? 0), 0) + (m.rallyAllies ?? []).reduce<number>((a, r) => a + Object.values(r.troops).reduce<number>((c, d) => c + (d ?? 0), 0), 0), at: now }));
   if (isPlayer(m.owner) || isPlayer(town.owner)) withDetail(report(s, 'battle', `Battle at ${town.name}`, lines, now, isPlayer(m.owner) ? res.win : !res.win), attackDetail());
   beginReturn(s, m, town.x, town.y, now);
 }
@@ -2290,6 +2292,7 @@ function completeQueues(s: GameState, t: Town, now: number) {
   for (const j of [...t.buildQueue]) if (j.endsAt <= now) {
     t.buildings[j.building] = j.toLevel;
     t.buildQueue = t.buildQueue.filter((x) => x !== j);
+    if (s.multiplayer) recordPushEvent(s, () => ({ type: 'building', owner: t.owner, building: j.building, level: j.toLevel, at: now }));
     if (isPlayer(t.owner)) { s.stats.upgrades++; questProgress(s, 'upgrade'); }
     if (isPlayer(t.owner) && j.building === 'castle') announceUnlocks(s, t, j.toLevel, now);
     if (t.buildNext) startNextJobs(s, t, j.endsAt, now);

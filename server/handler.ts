@@ -12,6 +12,9 @@ import {
 } from '../src/game/sim/multiplayer';
 import { parseClientMessage, type PublicAllianceSummary, type ServerMessage } from './protocol';
 import { CommandRateLimiter } from './rateLimit';
+import { PushService, type PushOptions } from './push';
+import { PushDetector, playerPush, setPushPreference, subscribePush, unsubscribePush } from '../src/game/sim/pushNotifications';
+import { defaultPushPreferences, type PushSummary } from '../src/game/sim/pushShared';
 import type { TokenVerifier, WorldStore } from './store';
 
 export interface ClientSocket {
@@ -29,6 +32,7 @@ interface ConnState {
   connectedAt: number;
   authTimer: ReturnType<typeof setTimeout> | null;
   dirty: boolean;
+  hidden?: boolean;
 }
 
 export interface RealmServerOptions {
@@ -42,6 +46,7 @@ export interface RealmServerOptions {
   rateLimitWindowMs?: number;
   now?: () => number;
   log?: (msg: string) => void;
+  push?: PushOptions;
 }
 
 export class MultiplayerRealmServer {
@@ -54,12 +59,36 @@ export class MultiplayerRealmServer {
   private startedAt: number;
   private lastTickWall: number;
   private worldDirty = false;
+  private push: PushService | null = null;
+  private pushDetector: PushDetector | null = null;
 
   constructor(world: MultiplayerWorld, opts: RealmServerOptions) {
     this.world = world;
     this.opts = opts;
     this.startedAt = this.now();
     this.lastTickWall = this.now();
+    if (opts.push) {
+      this.push = new PushService(world, opts.push, () => { this.worldDirty = true; }, (msg) => this.log(msg));
+      this.pushDetector = new PushDetector(world);
+    }
+  }
+
+  private flushPush(): void {
+    if (!this.push || !this.pushDetector) return;
+    try {
+      const active = new Set<string>();
+      for (const c of this.conns.values()) if (c.userId && !c.hidden && c.socket.readyState === WS_OPEN) active.add(c.userId);
+      const notifications = this.pushDetector.collect(this.now(), (id) => active.has(id));
+      for (const n of notifications) void this.push.send(n.userId, n.payload);
+    } catch {
+      this.log('Push notification detection failed.');
+    }
+  }
+
+  private pushSummary(userId: string): PushSummary {
+    if (this.push) return this.push.summary(userId);
+    const pp = playerPush(this.world, userId);
+    return { enabled: false, publicKey: null, preferences: { ...(pp?.preferences ?? defaultPushPreferences()) }, devices: pp?.devices.length ?? 0 };
   }
 
   private now(): number {
@@ -105,6 +134,7 @@ export class MultiplayerRealmServer {
     const mem = typeof process !== 'undefined' && process.memoryUsage ? process.memoryUsage() : null;
     return {
       ok: true,
+      pushEnabled: this.push !== null,
       worldId: this.opts.worldId ?? 'main',
       players: Object.keys(this.world.players).length,
       paused: isMultiplayerWorldPaused(this.world),
@@ -143,6 +173,7 @@ export class MultiplayerRealmServer {
     if (dtSec > 0) {
       tickMultiplayerWorld(this.world, dtSec);
       this.worldDirty = true;
+      this.flushPush();
     }
     this.broadcastStates();
   }
@@ -202,6 +233,11 @@ export class MultiplayerRealmServer {
     }
     const msg = parsed.message;
 
+    if (msg.type === 'presence') {
+      if (conn.userId) conn.hidden = !msg.visible;
+      return;
+    }
+
     if (msg.type === 'ping') {
       this.send(socket, { type: 'pong', t: msg.t, serverTime: this.now() });
       return;
@@ -248,7 +284,25 @@ export class MultiplayerRealmServer {
         this.send(socket, { type: 'ack', id: msg.id, ok: false, error: 'Too many commands — slow down.' });
         return;
       }
-      const res = applyPlayerCommand(this.world, conn.userId, msg.command);
+      const command = msg.command;
+      let res: ReturnType<typeof applyPlayerCommand>;
+      if (command.type === 'push_subscribe' || command.type === 'push_unsubscribe' || command.type === 'push_unsubscribe_all' || command.type === 'push_preferences' || command.type === 'push_test') {
+        const userId = conn.userId;
+        if (!this.world.players[userId]) res = { ok: false, error: 'Unknown player.' };
+        else if (command.type === 'push_unsubscribe_all') { const pp = playerPush(this.world, userId); if (pp) pp.devices = []; res = { ok: true }; }
+        else if (command.type === 'push_unsubscribe') { unsubscribePush(this.world, userId, command.endpoint); res = { ok: true }; }
+        else if (!this.push) res = { ok: false, error: 'Notifications are not available on this server.' };
+        else if (command.type === 'push_subscribe') {
+          const error = subscribePush(this.world, userId, command.subscription, this.now());
+          res = error ? { ok: false, error } : { ok: true };
+        } else if (command.type === 'push_preferences') {
+          const error = setPushPreference(this.world, userId, command.category, command.enabled);
+          res = error ? { ok: false, error } : { ok: true };
+        } else res = await this.push.test(userId, this.now());
+      } else {
+        res = applyPlayerCommand(this.world, conn.userId, command);
+        if (res.ok) this.flushPush();
+      }
       this.send(socket, { type: 'ack', id: msg.id, ok: res.ok, error: res.ok ? undefined : res.error });
       if (res.ok) {
         this.worldDirty = true;
@@ -283,6 +337,7 @@ export class MultiplayerRealmServer {
       alliances: this.publicAlliances(),
       onlineCount: this.onlineUserCount(),
       serverTime: this.now(),
+      push: this.pushSummary(conn.userId),
     });
   }
 

@@ -8,6 +8,7 @@ import { ModeSelectScreen } from './ui/ModeSelectScreen';
 import { MultiplayerClient, type MpSnapshot } from './game/net/mpClient';
 import type { PlayerCommand } from './game/sim/multiplayer';
 import { MultiplayerAlliancePanel } from './ui/MultiplayerAlliance';
+import { PushNotificationSettings } from './ui/PushNotificationSettings';
 import {
   tick, playerTown, upgradeBuilding, trainTroops, healWounded, startResearch, startMarch, recallMarch,
   unlockHero, useSpeedup, buildingCost, buildingTimeMs, researchCost, healCost, storageCap, hospitalCap,
@@ -542,6 +543,7 @@ export default function App() {
                     }}
                   >Rename Lord</button>
                 </div>
+                {mpClientRef.current && <PushNotificationSettings key={mpSnap?.userId ?? ''} snap={mpSnap} send={(command) => mpClientRef.current?.sendCommand(command) ?? Promise.resolve({ ok: false, error: 'Not connected to the server.' })} />}
               </>
             ) : (
               <p>Realm Wars is a strategy game. In Solo mode, rival castles are run by computer players. There are no purchases: every speedup and boost is earned by hunting monsters, completing quests and winning battles.</p>

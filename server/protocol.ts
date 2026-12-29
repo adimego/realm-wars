@@ -1,4 +1,5 @@
 import type { GameState } from '../src/game/sim/types';
+import { allowedPushEndpoint, parsePushSubscription, PUSH_CATEGORIES, type PushCategory, type PushSummary } from '../src/game/sim/pushShared';
 import { validReportIds } from '../src/game/sim/reports';
 import { isPalacePreviewCommand, PALACE_PREVIEW_DISABLED, type AllianceChatMessage, type PlayerCommand } from '../src/game/sim/multiplayer';
 
@@ -7,11 +8,12 @@ export const MAX_WS_PAYLOAD_BYTES = 16 * 1024;
 export type ClientMessage =
   | { type: 'auth'; token: string; lordName?: string }
   | { type: 'command'; id?: string; command: PlayerCommand }
-  | { type: 'ping'; t?: number };
+  | { type: 'ping'; t?: number }
+  | { type: 'presence'; visible: boolean };
 
 export type ServerMessage =
   | { type: 'welcome'; userId: string; lordName: string; serverTime: number; onlineCount: number }
-  | { type: 'state'; state: GameState; allianceChat: AllianceChatMessage[]; alliances: PublicAllianceSummary[]; onlineCount: number; serverTime: number }
+  | { type: 'state'; state: GameState; allianceChat: AllianceChatMessage[]; alliances: PublicAllianceSummary[]; onlineCount: number; serverTime: number; push?: PushSummary }
   | { type: 'ack'; id?: string; ok: boolean; error?: string }
   | { type: 'error'; error: string; code?: string }
   | { type: 'pong'; t?: number; serverTime: number };
@@ -78,6 +80,24 @@ export function validatePlayerCommand(raw: unknown): { ok: true; command: Player
       if (typeof c.reportId !== 'string' || !c.reportId.trim() || c.reportId.length > 80) return { ok: false, error: 'Invalid report id.' };
       if (Object.keys(c).some((k) => k !== 'type' && k !== 'reportId')) return { ok: false, error: 'Only a report id can be shared.' };
       return { ok: true, command: { type: 'share_scout_report', reportId: c.reportId } };
+
+    case 'push_subscribe': {
+      const subscription = parsePushSubscription(c.subscription);
+      if (!subscription) return { ok: false, error: 'Invalid or unsupported push subscription.' };
+      return { ok: true, command: { type: 'push_subscribe', subscription } };
+    }
+    case 'push_unsubscribe':
+      if (!allowedPushEndpoint(c.endpoint)) return { ok: false, error: 'Invalid push subscription.' };
+      return { ok: true, command: { type: 'push_unsubscribe', endpoint: c.endpoint } };
+    case 'push_preferences':
+      if (typeof c.category !== 'string' || !(PUSH_CATEGORIES as string[]).includes(c.category) || typeof c.enabled !== 'boolean') {
+        return { ok: false, error: 'Invalid notification preference.' };
+      }
+      return { ok: true, command: { type: 'push_preferences', category: c.category as PushCategory, enabled: c.enabled } };
+    case 'push_unsubscribe_all':
+      return { ok: true, command: { type: 'push_unsubscribe_all' } };
+    case 'push_test':
+      return { ok: true, command: { type: 'push_test' } };
 
     case 'recall_march':
       if (typeof c.marchId !== 'string' || !c.marchId || c.marchId.length > 80) return { ok: false, error: 'Invalid marchId.' };
@@ -155,6 +175,10 @@ export function parseClientMessage(rawText: string): { ok: true; message: Client
     return { ok: false, error: 'Message must be a JSON object.' };
   }
   const m = parsed as Record<string, unknown>;
+  if (m.type === 'presence') {
+    if (typeof m.visible !== 'boolean') return { ok: false, error: 'Invalid presence.' };
+    return { ok: true, message: { type: 'presence', visible: m.visible } };
+  }
   if (m.type === 'ping') {
     const t = typeof m.t === 'number' && Number.isFinite(m.t) ? m.t : undefined;
     return { ok: true, message: { type: 'ping', t } };

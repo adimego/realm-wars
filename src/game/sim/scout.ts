@@ -10,6 +10,7 @@ import { landmarkDef, landmarkDefenders, landmarksOf } from './landmarks';
 import { strongholdById, strongholdDefenders, holderLabelOf, palaceLockReason, zoneAt, zoneLabel } from './kingdom';
 import { botHeroOf, homeGarrisonBonus } from './heroesGear';
 import { isAlly } from './alliances';
+import { recordPushEvent } from './pushShared';
 import { scoutWorld, humanByOwner, mpReinforcements, humanHeroIntel, mpRallyCount, mpScoutBlock, addHumanReport, switchScoutPerspective, tierLimitedIntel } from './multiplayerScout';
 
 export type ScoutTargetType = 'town' | 'landmark' | 'gate' | 'tower';
@@ -307,6 +308,7 @@ function resolveMultiplayerScout(s: GameState, m: March, now: number): boolean {
     const victim = f.type === 'town' ? humanByOwner(w, f.owner) : undefined;
     if (victim && f.town && victim.userId !== scouter.userId) {
       const known = (f.town.buildings.watchtower ?? 0) >= WATCH_INTEL_LEVELS.attacker;
+      if (s.multiplayer) recordPushEvent(s, () => ({ type: 'scouting', owner: victim.userId === w.bound ? 'player' : victim.ownerKey, id: m.id, scouter: scouter.userId === w.bound ? 'player' : scouter.ownerKey, at: now }));
       addHumanReport(w, victim, {
         id: 'r' + (s.nextId++).toString(36), at: now, kind: 'info', title: 'Your castle was scouted',
         lines: [known ? 'Your castle was scouted by ' + scouter.lordName + '.' : 'Your castle was scouted by an unknown scout.'],

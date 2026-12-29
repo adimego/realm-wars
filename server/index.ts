@@ -3,6 +3,7 @@ import { WebSocketServer, type WebSocket } from 'ws';
 import { MAX_WS_PAYLOAD_BYTES } from './protocol';
 import { MultiplayerRealmServer } from './handler';
 import { SupabaseWorldStore } from './store';
+import { pushOptionsFromEnv } from './push';
 
 const PORT = Number(process.env.PORT ?? 8080);
 const HOST = process.env.HOST ?? '0.0.0.0';
@@ -29,6 +30,7 @@ async function main() {
     tickMs: 1000,
     snapshotMs: 60_000,
     log: (msg) => console.log('[realm]', msg),
+    push: pushOptionsFromEnv(),
   });
 
   const server = http.createServer((req, res) => {

@@ -1,0 +1,25 @@
+{
+  "id": "/realm-wars/",
+  "name": "Realm Wars",
+  "short_name": "Realm Wars",
+  "description": "Build your kingdom and defend your castle in Realm Wars.",
+  "start_url": "/realm-wars/",
+  "scope": "/realm-wars/",
+  "display": "standalone",
+  "background_color": "#3a2414",
+  "theme_color": "#3a2414",
+  "icons": [
+    {
+      "src": "/realm-wars/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/realm-wars/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

@@ -2,6 +2,7 @@
 // Pure TypeScript. Bot sleep schedules, active hours and personalities are read here only to decide
 // WHEN an allied lord answers; nothing in this module ever writes them into reports, alerts or UI text.
 import { invalidateHoldingIntel } from './intelInvalidation';
+import { recordPushEvent } from './pushShared';
 import type { GameState, March, Troops, Res, Town, Landmark, Report, BattleDetail } from './types';
 import type {
   AllianceState, DiploRecord, Standing, Rally, RallyTargetType, EmbassyGarrison, PlayerAid, AllianceAlert,
@@ -874,6 +875,7 @@ function resolveRally(s: GameState, m: March, now: number) {
           if (safe > 0) lines.push(town.name + "'s Warehouse protected up to " + safe.toLocaleString('en-US') + ' of each resource.');
           lines.push('The rally broke the defenders and plundered ' + resList(loot) + '.');
         } else lines.push('The defenders held.');
+        if (s.multiplayer) recordPushEvent(s, () => ({ type: 'result', owner: victim, marchId: m.id, attacker: m.owner, attackerWon: win, troops: Object.values(combined).reduce<number>((a, b) => a + (b ?? 0), 0), at: now }));
         onPlayerAggression(s, victim, now);
         if (win) { onCommonEnemy(s, victim); noteChapterEvent(s, 'castleWins'); }
       }

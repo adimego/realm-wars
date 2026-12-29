@@ -3,6 +3,7 @@
 // Pure TypeScript. Bot sleep schedules and personalities are consulted only to decide WHEN a lord acts;
 // nothing here writes them into feed entries, reports, alerts or UI text.
 import { invalidateHoldingIntel } from './intelInvalidation';
+import { recordPushEvent } from './pushShared';
 import type { GameState, March, Troops, Town } from './types';
 import type {
   AllianceState, NapPact, NapProposal, DiplomacyFeedEntry, AlliedRally, DefenseCoalition, CounterRally, RallyTargetType, RallyJoin,
@@ -482,7 +483,7 @@ function turnBackJoiners(s: GameState, role: March['allianceRole'], rallyId: str
 interface FightOutcome { win: boolean; title: string; lines: string[]; captured: boolean; calledOff: boolean }
 
 /** Resolve a bot-led combined rally against its target. Leader survivors garrison a captured holding. */
-function fightCombined(s: GameState, leaderId: string, targetId: string, leader: Troops, joined: RallyJoin[], heroId: HeroId | null, now: number, label: string): FightOutcome & { leaderBack: Troops; joinerBack: RallyJoin[] } {
+function fightCombined(s: GameState, leaderId: string, targetId: string, leader: Troops, joined: RallyJoin[], heroId: HeroId | null, now: number, label: string, marchId?: string): FightOutcome & { leaderBack: Troops; joinerBack: RallyJoin[] } {
   const combined = copyT(leader);
   for (const j of joined) addT(combined, j.troops);
   const lt = townOf(s, leaderId)!;
@@ -512,6 +513,7 @@ function fightCombined(s: GameState, leaderId: string, targetId: string, leader:
       lines.push(lordName(s, leaderId) + "'s rally struck " + town.name + '. Combined power ' + Math.round(ap) + ' vs defense ' + Math.round(dp) + '.');
       lines.push(win ? 'The rally broke the defenders.' : 'The defenders held.');
       title = label + (win ? ' Victory: ' : ' Defeat: ') + town.name;
+      if (s.multiplayer) recordPushEvent(s, () => ({ type: 'result', owner: town.owner, marchId: marchId ?? ('rally:' + now + ':' + town.id), attacker: leaderId, attackerWon: win, troops: Object.values(combined).reduce<number>((a, b) => a + (b ?? 0), 0), at: now }));
     }
   } else if (shf) {
     const { sh, kind } = shf;
@@ -613,7 +615,7 @@ function resolveBotRally(s: GameState, m: March, now: number) {
   const a = ensureDiplomacy(s);
   const counter = m.allianceRole === 'counterRally';
   const joined: RallyJoin[] = (m.rallyAllies ?? []).map((j) => ({ owner: j.owner, troops: copyT(j.troops), heroId: null }));
-  const res = fightCombined(s, m.owner, m.targetId, copyT(m.troops), joined, m.heroId, now, counter ? 'Counter-Rally' : 'Allied Rally');
+  const res = fightCombined(s, m.owner, m.targetId, copyT(m.troops), joined, m.heroId, now, counter ? 'Counter-Rally' : 'Allied Rally', m.id);
   const playerInvolved = joined.some((j) => j.owner === 'player') || allianceKeyOf(s, targetOwnerOf(s, m.targetId)) === 'player' || !counter;
   if (playerInvolved) report(s, res.title, res.lines, now, counter ? !res.win : res.win);
   if (counter) pushFeed(s, 'counter', res.title + '.', now);

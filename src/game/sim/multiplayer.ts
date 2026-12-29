@@ -32,6 +32,7 @@ import { landmarksOf } from './landmarks';
 import { sendScout, isScoutReport, scoutTargetFacts, type ScoutIntel } from './scout';
 import { attachScoutWorld, mpScoutBlock, tierLimitedIntel } from './multiplayerScout';
 import { heldBySameAlliance } from './kingdom';
+import type { PlayerPush, PushCategory, PushDevice } from './pushShared';
 
 export const MULTIPLAYER_VERSION = 1;
 /** Human castles keep at least this many px from every Mountain Pass Gate (stricter than the 340 px solo rule). */
@@ -117,6 +118,8 @@ export interface MultiplayerWorld {
   hostTown: Town | null;
   /** userId currently bound as 'player' (transient; normally null between calls). */
   bound?: string | null;
+  /** Server-only push subscriptions and preferences, by user id. Never projected to clients. */
+  push?: Record<string, PlayerPush>;
 }
 
 type Ext = GameState;
@@ -319,6 +322,7 @@ export function removeMultiplayerPlayer(world: MultiplayerWorld, userId: string)
     }
   }
   delete world.players[userId];
+  if (world.push) delete world.push[userId];
   return true;
 }
 
@@ -562,6 +566,11 @@ export type PlayerCommand =
   | { type: 'train_troops'; unit: UnitId; count: number }
   | { type: 'start_research'; research: ResearchId }
   | { type: 'send_march'; kind: MarchKind; targetId: string; troops: Troops; heroId?: HeroId | null }
+  | { type: 'push_subscribe'; subscription: Omit<PushDevice, 'addedAt'> }
+  | { type: 'push_unsubscribe'; endpoint: string }
+  | { type: 'push_preferences'; category: PushCategory; enabled: boolean }
+  | { type: 'push_test' }
+  | { type: 'push_unsubscribe_all' }
   | { type: 'send_scout'; targetId: string }
   | { type: 'share_scout_report'; reportId: string }
   | { type: 'recall_march'; marchId: string }
@@ -834,6 +843,7 @@ export function serializeMultiplayerWorld(world: MultiplayerWorld): string {
   return JSON.stringify({
     version: MULTIPLAYER_VERSION, seed: world.seed, createdAt: world.createdAt, state: world.state, players: world.players,
     alliances: world.alliances, nextSeq: world.nextSeq, host: world.host, hostTown: world.hostTown, bound: null,
+    ...(world.push ? { push: world.push } : {}),
   });
 }
 
@@ -897,6 +907,7 @@ export function deserializeMultiplayerWorld(json: string): MultiplayerWorld {
     version: 1, seed: raw.seed, createdAt: raw.createdAt, state: raw.state, players: raw.players,
     alliances: raw.alliances ?? [], nextSeq: raw.nextSeq ?? 1, host: raw.host, hostTown: raw.hostTown ?? null, bound: null,
   };
+  if (raw.push && typeof raw.push === 'object') w.push = raw.push;
   w.state.multiplayer = true;
   for (const rec of Object.values(w.players)) {
     if (!rec.chapters || rec.chapters.version !== 1) rec.chapters = freshChapters();
