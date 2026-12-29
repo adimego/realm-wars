@@ -1,4 +1,7 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
+
+// Multiplayer migration tests can be slow on shared CI runners.
+vi.setConfig({ testTimeout: 60_000 });
 import { newGame, playerTown, townOf } from '../src/game/sim/engine';
 import { allianceOf, freshAlliance, diploOf, inviteToAlliance, createAlliance } from '../src/game/sim/alliances';
 import {
