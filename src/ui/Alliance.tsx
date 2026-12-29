@@ -1,3 +1,4 @@
+import type { PlayerCommand } from '../game/sim/multiplayer';
 import { useState } from 'react';
 import { zoneAt } from '../game/sim/engine';
 import { playHorn } from './sfx';
@@ -17,7 +18,7 @@ import { dur, fmt } from './format';
 import { DiplomacyPanel, CastlePactActions } from './Diplomacy';
 import { RallyTroopPicker, cleanTroops, shareOfGarrison } from './RallyTroops';
 
-export type Act = (fn: (s: GameState, now: number) => string | null, okMsg?: string) => string | null;
+export type Act = (fn: (s: GameState, now: number) => string | null, okMsg?: string, mp?: PlayerCommand) => string | null;
 export type FocusMap = (x: number, y: number, id: string | null) => void;
 
 const RES = ['food', 'wood', 'stone', 'gold'] as const;
@@ -36,7 +37,7 @@ export function RequestReinforcementsButton({ s, now, act, small }: { s: GameSta
   const wait = a.reinforceReadyAt - now;
   const disabled = !a.founded || a.members.length === 0 || wait > 0;
   return (
-    <button className={'btn blue' + (small ? ' small' : '')} disabled={disabled} onClick={() => act((st, t) => requestReinforcements(st, t), '📯 Reinforcements requested')}>
+    <button className={'btn blue' + (small ? ' small' : '')} disabled={disabled} onClick={() => act((st, t) => requestReinforcements(st, t), '📯 Reinforcements requested', { type: 'game_action', action: 'request_reinforcements', args: [] })}>
       📯 Request Reinforcements{wait > 0 ? ' · ' + dur(wait) : ''}
     </button>
   );
@@ -58,7 +59,7 @@ export function AllianceAlertsList({ s, now, act, focusMap, openRally }: { s: Ga
               return r ? <button className="btn small" onClick={() => openRally(r.id)}>⚔️ Join Rally</button> : null;
             })()}
             {focusMap && <button className="btn small blue" onClick={() => focusMap(al.x, al.y, al.targetId)}>🗺️ Show on map</button>}
-            <button className="btn small gold" onClick={() => act((st) => { dismissAllianceAlert(st, al.id); return null; })}>Dismiss</button>
+            <button className="btn small gold" onClick={() => act((st) => { dismissAllianceAlert(st, al.id); return null; }, undefined, { type: 'game_action', action: 'dismiss_alert', args: [al.id] })}>Dismiss</button>
           </div>
         </div>
       ))}
@@ -92,7 +93,7 @@ export function RallyCards({ s, now, act, focusMap }: { s: GameState; now: numbe
             })()}
             <div className="row" style={{ marginTop: 4 }}>
               {focusMap && info && <button className="btn small blue" onClick={() => focusMap(info.x, info.y, r.targetId)}>🗺️ Target</button>}
-              {r.phase === 'prep' && <button className="btn small red" onClick={() => act((st, t) => cancelRally(st, r.id, t), 'Rally cancelled')}>Cancel Rally</button>}
+              {r.phase === 'prep' && <button className="btn small red" onClick={() => act((st, t) => cancelRally(st, r.id, t), 'Rally cancelled', { type: 'game_action', action: 'cancel_rally', args: [r.id] })}>Cancel Rally</button>}
             </div>
           </div>
         );
@@ -129,7 +130,7 @@ export function AllianceEmbassy({ s, now, act, focusMap, openAlliance }: { s: Ga
             <input aria-label="Alliance name" className="ally-input" value={name} maxLength={24} onChange={(e) => setName(e.target.value)} placeholder={DEFAULT_ALLIANCE_NAME} />
             <input aria-label="Alliance tag" className="ally-input tag" value={tag} maxLength={3} onChange={(e) => setTag(e.target.value.toUpperCase())} placeholder={DEFAULT_ALLIANCE_TAG} />
           </div>
-          <button className="btn" onClick={() => act((st, t) => createAlliance(st, name, tag, t), '🤝 Alliance founded')}>Found Alliance</button>
+          <button className="btn" onClick={() => act((st, t) => createAlliance(st, name, tag, t), '🤝 Alliance founded', { type: 'create_alliance', name, tag })}>Found Alliance</button>
         </div>
       ) : (
         <div className="card ally-head">
@@ -142,25 +143,25 @@ export function AllianceEmbassy({ s, now, act, focusMap, openAlliance }: { s: Ga
             <div className="row ally-name-row">
               <input aria-label="Alliance name" className="ally-input" value={name} maxLength={24} onChange={(e) => setName(e.target.value)} />
               <input aria-label="Alliance tag" className="ally-input tag" value={tag} maxLength={3} onChange={(e) => setTag(e.target.value.toUpperCase())} />
-              <button className="btn small" onClick={() => { const err = act((st) => renameAlliance(st, name, tag), 'Alliance renamed'); if (!err) setEditing(false); }}>Save</button>
+              <button className="btn small" onClick={() => { const err = act((st) => renameAlliance(st, name, tag), 'Alliance renamed', { type: 'game_action', action: 'rename_alliance', args: [name, tag] }); if (!err) setEditing(false); }}>Save</button>
               <button className="btn small gold" onClick={() => setEditing(false)}>Cancel</button>
             </div>
           )}
           <div className="muted" style={{ marginTop: 4 }}>Embassy Lv {lvl}: up to {slots} allied lord{slots === 1 ? '' : 's'} · reinforcement garrison {fmt(stationedPop)}/{fmt(cap)} pop</div>
           <div className="row" style={{ marginTop: 6 }}>
             <RequestReinforcementsButton s={s} now={now} act={act} small />
-            <button className="btn small red" onClick={() => { if (confirm('Disband your alliance? All allies will leave.')) act((st, t) => leaveAlliance(st, t), 'Alliance disbanded'); }}>Disband</button>
+            <button className="btn small red" onClick={() => { if (confirm('Disband your alliance? All allies will leave.')) act((st, t) => leaveAlliance(st, t), 'Alliance disbanded', { type: 'leave_alliance' }); }}>Disband</button>
           </div>
         </div>
       )}
 
       {a.embassyGarrison.length > 0 && (
         <div className="card">
-          <div className="row between"><b>🛡️ Allied reinforcements in your Embassy</b><button className="btn small gold" onClick={() => act((st, t) => sendAlliesHome(st, null, t), 'Allies sent home')}>Send All Home</button></div>
+          <div className="row between"><b>🛡️ Allied reinforcements in your Embassy</b><button className="btn small gold" onClick={() => act((st, t) => sendAlliesHome(st, null, t), 'Allies sent home', { type: 'game_action', action: 'send_allies_home', args: [null] })}>Send All Home</button></div>
           {a.embassyGarrison.map((g) => (
             <div className="row between ally-garrison-row" key={g.id}>
               <span><b>{s.towns.find((t) => t.owner === g.from)?.name ?? 'Ally'}</b> · {UNIT_IDS.filter((u) => (g.troops[u] ?? 0) > 0).map((u) => g.troops[u] + ' ' + UNITS[u].name).join(', ')} <span className="muted">· returns in {dur(Math.max(0, g.leavesAt - now))}</span></span>
-              <button className="btn small gold" onClick={() => act((st, t) => sendAlliesHome(st, g.id, t), 'Ally sent home')}>Send Home</button>
+              <button className="btn small gold" onClick={() => act((st, t) => sendAlliesHome(st, g.id, t), 'Ally sent home', { type: 'game_action', action: 'send_allies_home', args: [g.id] })}>Send Home</button>
             </div>
           ))}
           <div className="muted" style={{ fontSize: 12 }}>Stationed allies fight alongside your garrison against incoming attacks.</div>
@@ -172,7 +173,7 @@ export function AllianceEmbassy({ s, now, act, focusMap, openAlliance }: { s: Ga
           {a.playerAid.map((aid) => (
             <div className="row between ally-garrison-row" key={aid.id}>
               <span>{troopCount(aid.troops)} troops at <b>{aid.targetType === 'town' ? s.towns.find((t) => t.id === aid.targetId)?.name : aid.targetId}</b> ({s.towns.find((t) => t.owner === aid.ally)?.name})</span>
-              <button className="btn small gold" onClick={() => act((st, t) => recallAllyReinforcement(st, aid.targetId, t), 'Reinforcements recalled')}>Recall</button>
+              <button className="btn small gold" onClick={() => act((st, t) => recallAllyReinforcement(st, aid.targetId, t), 'Reinforcements recalled', { type: 'game_action', action: 'recall_ally_reinforcement', args: [aid.targetId] })}>Recall</button>
             </div>
           ))}
         </div>
@@ -192,7 +193,7 @@ export function AllianceEmbassy({ s, now, act, focusMap, openAlliance }: { s: Ga
           </div>
           <div className="row" style={{ marginTop: 4 }}>
             {focusMap && <button className="btn small blue" onClick={() => focusMap(r.x, r.y, r.townId)}>🗺️ Show on map</button>}
-            <button className="btn small red" onClick={() => act((st, t) => dismissAlly(st, r.botId, t), 'Ally dismissed')}>Dismiss Ally</button>
+            <button className="btn small red" onClick={() => act((st, t) => dismissAlly(st, r.botId, t), 'Ally dismissed', { type: 'game_action', action: 'dismiss_ally', args: [r.botId] })}>Dismiss Ally</button>
           </div>
         </div>
       ))}
@@ -207,8 +208,8 @@ export function AllianceEmbassy({ s, now, act, focusMap, openAlliance }: { s: Ga
           </div>
           <div className="trust-bar" aria-hidden="true"><div className={'trust-fill ' + r.standing.toLowerCase()} style={{ width: r.trust + '%' }} /></div>
           <div className="row" style={{ marginTop: 4 }}>
-            <button className="btn small gold" disabled={r.giftReadyIn > 0 || RES.some((k) => p.resources[k] < GIFT_COST[k])} onClick={() => act((st, t) => sendGift(st, r.botId, t), '🎁 Gift sent to ' + r.name)}>🎁 {r.giftReadyIn > 0 ? 'Gift in ' + dur(r.giftReadyIn) : 'Send Gift'}</button>
-            <button className="btn small" disabled={!!r.inviteWhy} title={r.inviteWhy ?? 'Invite to alliance'} onClick={() => act((st, t) => inviteToAlliance(st, r.botId, t), '🤝 ' + r.name + ' joined your alliance')}>Invite to Alliance</button>
+            <button className="btn small gold" disabled={r.giftReadyIn > 0 || RES.some((k) => p.resources[k] < GIFT_COST[k])} onClick={() => act((st, t) => sendGift(st, r.botId, t), '🎁 Gift sent to ' + r.name, { type: 'game_action', action: 'send_gift', args: [r.botId] })}>🎁 {r.giftReadyIn > 0 ? 'Gift in ' + dur(r.giftReadyIn) : 'Send Gift'}</button>
+            <button className="btn small" disabled={!!r.inviteWhy} title={r.inviteWhy ?? 'Invite to alliance'} onClick={() => act((st, t) => inviteToAlliance(st, r.botId, t), '🤝 ' + r.name + ' joined your alliance', { type: 'game_action', action: 'invite_ally', args: [r.botId] })}>Invite to Alliance</button>
             {focusMap && <button className="btn small blue" onClick={() => focusMap(r.x, r.y, r.townId)}>🗺️</button>}
           </div>
           {r.inviteWhy && a.founded && r.standing !== 'Friendly' && <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>{r.inviteWhy}</div>}
@@ -237,9 +238,9 @@ export function CastleDiplomacy({ s, now, townId, act }: { s: GameState; now: nu
         <span className={'standing ' + (r.allied ? 'friendly' : r.standing.toLowerCase())}>{r.allied ? 'Ally' : r.standing} · Trust {r.trust}</span>
       </div>
       <div className="row" style={{ marginTop: 4 }}>
-        {!r.allied && <button className="btn small gold" disabled={r.giftReadyIn > 0} onClick={() => act((st, t) => sendGift(st, r.botId, t), '🎁 Gift sent to ' + r.name)}>🎁 {r.giftReadyIn > 0 ? 'Gift in ' + dur(r.giftReadyIn) : 'Send Gift'}</button>}
-        {!r.allied && <button className="btn small" disabled={!!r.inviteWhy} title={r.inviteWhy ?? ''} onClick={() => act((st, t) => inviteToAlliance(st, r.botId, t), '🤝 ' + r.name + ' joined your alliance')}>Invite to Alliance</button>}
-        {r.allied && <button className="btn small red" onClick={() => act((st, t) => dismissAlly(st, r.botId, t), 'Ally dismissed')}>Dismiss Ally</button>}
+        {!r.allied && <button className="btn small gold" disabled={r.giftReadyIn > 0} onClick={() => act((st, t) => sendGift(st, r.botId, t), '🎁 Gift sent to ' + r.name, { type: 'game_action', action: 'send_gift', args: [r.botId] })}>🎁 {r.giftReadyIn > 0 ? 'Gift in ' + dur(r.giftReadyIn) : 'Send Gift'}</button>}
+        {!r.allied && <button className="btn small" disabled={!!r.inviteWhy} title={r.inviteWhy ?? ''} onClick={() => act((st, t) => inviteToAlliance(st, r.botId, t), '🤝 ' + r.name + ' joined your alliance', { type: 'game_action', action: 'invite_ally', args: [r.botId] })}>Invite to Alliance</button>}
+        {r.allied && <button className="btn small red" onClick={() => act((st, t) => dismissAlly(st, r.botId, t), 'Ally dismissed', { type: 'game_action', action: 'dismiss_ally', args: [r.botId] })}>Dismiss Ally</button>}
       </div>
       {!r.allied && r.inviteWhy && <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>{r.inviteWhy}</div>}
       {!r.allied && <CastlePactActions s={s} now={now} botId={r.botId} act={act} />}
@@ -270,7 +271,7 @@ export function RallyLauncher({ s, targetId, troops, heroId, act, onLaunched }: 
           <button type="button" className="btn small best-squad" title="Send every troop in your castle garrison" onClick={() => setPick(shareOfGarrison(s, 1))}>⭐ Best Squad</button>
           {pick !== null && <button type="button" className="btn small gold" title="Use the squad chosen above" onClick={() => setPick(null)}>↩ Panel squad</button>}
         </>} />
-      <button className="btn blue small" style={{ marginTop: 4 }} disabled={!!why} onClick={() => { const err = act((st, t) => launchRally(st, targetId, squad, heroId, prep, t), '⚔️ Rally launched with ' + fmt(total) + ' troops'); if (!err) { playHorn(); onLaunched?.(); } }}>⚔️ Launch Rally ({fmt(total)} troops · {prep}m)</button>
+      <button className="btn blue small" style={{ marginTop: 4 }} disabled={!!why} onClick={() => { const err = act((st, t) => launchRally(st, targetId, squad, heroId, prep, t), '⚔️ Rally launched with ' + fmt(total) + ' troops', { type: 'game_action', action: 'launch_rally', args: [targetId, squad, heroId, prep] }); if (!err) { playHorn(); onLaunched?.(); } }}>⚔️ Launch Rally ({fmt(total)} troops · {prep}m)</button>
       {why && <div className="muted" style={{ fontSize: 12 }}>{why}</div>}
     </div>
   );
@@ -284,7 +285,7 @@ export function AllyAidStatus({ s, targetId, act }: { s: GameState; targetId: st
   return (
     <div className="card ally-aid-status row between">
       <span>🛡️ Your reinforcements stationed here: <b>{n}</b> troops</span>
-      <button className="btn small gold" onClick={() => act((st, t) => recallAllyReinforcement(st, targetId, t), 'Reinforcements recalled — heading home')}>Recall</button>
+      <button className="btn small gold" onClick={() => act((st, t) => recallAllyReinforcement(st, targetId, t), 'Reinforcements recalled — heading home', { type: 'game_action', action: 'recall_ally_reinforcement', args: [targetId] })}>Recall</button>
     </div>
   );
 }

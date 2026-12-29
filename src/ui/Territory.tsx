@@ -32,7 +32,7 @@ export function TerritoryPanel({ s, now, id, close, act, onRelocateHere }: { s: 
   const garrison = UNIT_IDS.reduce((a, u) => a + (st.garrison[u] ?? 0), 0);
   const myStationed = (st.garrisonBy ?? []).find((g) => g.owner === 'player');
   const send = (kind: 'attack' | 'reinforce') => {
-    const err = act((stt, t) => startMarch(stt, 'player', { kind, targetId: st.id, troops: chosen, heroId: null }, t), kind === 'attack' ? '⚔️ Attack march dispatched' : '🛡️ Reinforcements marching');
+    const err = act((stt, t) => startMarch(stt, 'player', { kind, targetId: st.id, troops: chosen, heroId: null }, t), kind === 'attack' ? '⚔️ Attack march dispatched' : '🛡️ Reinforcements marching', { type: 'send_march', kind, targetId: st.id, troops: chosen, heroId: null });
     if (!err) close();
   };
   return (
@@ -82,11 +82,11 @@ export function TerritoryPanel({ s, now, id, close, act, onRelocateHere }: { s: 
           {mine && (
             <div className="card">
               <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
-                {st.status === 'building' && <button type="button" className="btn small" disabled={st.builders.includes('player') || st.builders.length >= 4} onClick={() => act((stt, t) => sendBuilders(stt, 'player', st.id, t), '🔨 Builders sent (−10% remaining time)')}>🔨 Send Builders</button>}
-                {st.status === 'burning' && <button type="button" className="btn small" onClick={() => act((stt, t) => extinguishStructure(stt, 'player', st.id, t), 'Fire extinguished')}>🧯 Extinguish</button>}
-                {st.status === 'ruined' && <button type="button" className="btn gold small" onClick={() => act((stt, t) => rebuildFortress(stt, 'player', t), 'Fortress rebuild started')}>🔧 Repair Fortress ({tres(fortressRebuildCost())})</button>}
-                {myStationed && <button type="button" className="btn small" onClick={() => act((stt, t) => recallStructureGarrison(stt, 'player', st.id, t), 'Garrison recalled')}>Recall my troops</button>}
-                {st.kind === 'watchpost' && <button type="button" className="btn small red" onClick={() => { if (confirm('Demolish this Frontier Watchpost?')) { act((stt, t) => demolishStructure(stt, 'player', st.id, t), 'Watchpost demolished'); close(); } }}>Demolish</button>}
+                {st.status === 'building' && <button type="button" className="btn small" disabled={st.builders.includes('player') || st.builders.length >= 4} onClick={() => act((stt, t) => sendBuilders(stt, 'player', st.id, t), '🔨 Builders sent (−10% remaining time)', { type: 'game_action', action: 'send_builders', args: [st.id] })}>🔨 Send Builders</button>}
+                {st.status === 'burning' && <button type="button" className="btn small" onClick={() => act((stt, t) => extinguishStructure(stt, 'player', st.id, t), 'Fire extinguished', { type: 'game_action', action: 'extinguish_structure', args: [st.id] })}>🧯 Extinguish</button>}
+                {st.status === 'ruined' && <button type="button" className="btn gold small" onClick={() => act((stt, t) => rebuildFortress(stt, 'player', t), 'Fortress rebuild started', { type: 'game_action', action: 'rebuild_fortress', args: [] })}>🔧 Repair Fortress ({tres(fortressRebuildCost())})</button>}
+                {myStationed && <button type="button" className="btn small" onClick={() => act((stt, t) => recallStructureGarrison(stt, 'player', st.id, t), 'Garrison recalled', { type: 'game_action', action: 'recall_structure_garrison', args: [st.id] })}>Recall my troops</button>}
+                {st.kind === 'watchpost' && <button type="button" className="btn small red" onClick={() => { if (confirm('Demolish this Frontier Watchpost?')) { act((stt, t) => demolishStructure(stt, 'player', st.id, t), 'Watchpost demolished', { type: 'game_action', action: 'demolish_structure', args: [st.id] }); close(); } }}>Demolish</button>}
                 {onRelocateHere && conn && st.status !== 'building' && <button type="button" className="btn small blue" onClick={() => { close(); onRelocateHere(st.x, st.y); }}>🏰 Relocate Here</button>}
               </div>
             </div>
@@ -145,7 +145,7 @@ export function TerritorySection({ s, now, act, focusMap, onPlace }: { s: GameSt
         {(['wood', 'stone', 'gold'] as const).map((k) => (
           <label key={k} style={{ fontSize: 12 }}>{k} <input type="number" min={0} style={{ width: 70 }} value={don[k]} onChange={(e) => setDon({ ...don, [k]: Math.max(0, Math.floor(+e.target.value || 0)) })} /></label>
         ))}
-        <button type="button" className="btn small gold" onClick={() => act((st, t) => donateToTreasury(st, 'player', don, t), '🎁 Donated to the Alliance Treasury')}>Donate</button>
+        <button type="button" className="btn small gold" onClick={() => act((st, t) => donateToTreasury(st, 'player', don, t), '🎁 Donated to the Alliance Treasury', { type: 'game_action', action: 'donate_treasury', args: [{ wood: don.wood, stone: don.stone, gold: don.gold }] })}>Donate</button>
       </div>
       <div style={{ marginTop: 6 }}>Frontier Watchposts: <b>{sum.count} / {sum.cap}</b> · next costs {tres(watchpostCost(s, 'player'))}</div>
       <div className="row" style={{ gap: 6, marginTop: 4, flexWrap: 'wrap' }}>
@@ -169,15 +169,15 @@ export function TerritorySection({ s, now, act, focusMap, onPlace }: { s: GameSt
             <b>🏦 Treasury spending</b>
             <div className="muted" style={{ fontSize: 12 }}>Alliance decrees cost {tres(ALLIANCE_DECREE_COST)} and last 4 game hours.</div>
             <div className="row" style={{ gap: 6, flexWrap: 'wrap', marginTop: 4 }}>
-              <button type="button" className="btn small gold" disabled={cd > 0 || (at.warBannerUntil ?? 0) > now} onClick={() => act((st, t) => proclaimAllianceDecree(st, 'player', 'war', t), '🚩 Alliance War Banner raised')}>🚩 War Banner (+{Math.round(ALLIANCE_WAR_BANNER_BONUS * 100)}% attack & defense){(at.warBannerUntil ?? 0) > now ? ' · ' + dur((at.warBannerUntil ?? 0) - now) : ''}</button>
-              <button type="button" className="btn small gold" disabled={cd > 0 || (at.harvestUntil ?? 0) > now} onClick={() => act((st, t) => proclaimAllianceDecree(st, 'player', 'harvest', t), '🌾 Alliance Harvest Decree proclaimed')}>🌾 Harvest Decree (+{Math.round(ALLIANCE_HARVEST_BONUS * 100)}% gathering){(at.harvestUntil ?? 0) > now ? ' · ' + dur((at.harvestUntil ?? 0) - now) : ''}</button>
+              <button type="button" className="btn small gold" disabled={cd > 0 || (at.warBannerUntil ?? 0) > now} onClick={() => act((st, t) => proclaimAllianceDecree(st, 'player', 'war', t), '🚩 Alliance War Banner raised', { type: 'game_action', action: 'alliance_decree', args: ['war'] })}>🚩 War Banner (+{Math.round(ALLIANCE_WAR_BANNER_BONUS * 100)}% attack & defense){(at.warBannerUntil ?? 0) > now ? ' · ' + dur((at.warBannerUntil ?? 0) - now) : ''}</button>
+              <button type="button" className="btn small gold" disabled={cd > 0 || (at.harvestUntil ?? 0) > now} onClick={() => act((st, t) => proclaimAllianceDecree(st, 'player', 'harvest', t), '🌾 Alliance Harvest Decree proclaimed', { type: 'game_action', action: 'alliance_decree', args: ['harvest'] })}>🌾 Harvest Decree (+{Math.round(ALLIANCE_HARVEST_BONUS * 100)}% gathering){(at.harvestUntil ?? 0) > now ? ' · ' + dur((at.harvestUntil ?? 0) - now) : ''}</button>
             </div>
             {cd > 0 && <div className="muted" style={{ fontSize: 12 }}>Next decree in {dur(cd)}</div>}
             <div style={{ marginTop: 6 }}>
               {damaged.length === 0 ? <div className="muted" style={{ fontSize: 12 }}>🧯 Emergency Repair: no structures are burning or burned down.</div> : damaged.map((st) => (
                 <div className="row between" key={st.id} style={{ marginTop: 3 }}>
                   <span>🔥 {nameOf(st)} · {st.status === 'ruined' ? 'burned down' : 'burning'}</span>
-                  <button type="button" className="btn small" onClick={() => act((x, t) => emergencyRepair(x, 'player', st.id, t), '🧯 Emergency Repair complete')}>🧯 Repair ({tres(emergencyRepairCost(st))})</button>
+                  <button type="button" className="btn small" onClick={() => act((x, t) => emergencyRepair(x, 'player', st.id, t), '🧯 Emergency Repair complete', { type: 'game_action', action: 'emergency_repair', args: [st.id] })}>🧯 Repair ({tres(emergencyRepairCost(st))})</button>
                 </div>
               ))}
             </div>

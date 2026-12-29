@@ -180,22 +180,22 @@ function AllianceProfileBody(p: ProfileOverlayProps & { akey: string }) {
         <div className="row profile-actions profile-diplo">
           {d.kind === 'incoming' && <>
             <span className="muted">Offered a Non-Aggression Pact</span>
-            <button className="btn small" onClick={() => p.act((st, t) => respondNapProposal(st, d.proposalId, true, t), '🕊️ Pact accepted')}>Accept</button>
-            <button className="btn small red" onClick={() => p.act((st, t) => respondNapProposal(st, d.proposalId, false, t), 'Proposal declined')}>Decline</button>
+            <button className="btn small" onClick={() => p.act((st, t) => respondNapProposal(st, d.proposalId, true, t), '🕊️ Pact accepted', { type: 'game_action', action: 'respond_nap', args: [d.proposalId, true] })}>Accept</button>
+            <button className="btn small red" onClick={() => p.act((st, t) => respondNapProposal(st, d.proposalId, false, t), 'Proposal declined', { type: 'game_action', action: 'respond_nap', args: [d.proposalId, false] })}>Decline</button>
           </>}
           {d.kind === 'outgoing' && <>
             <span className="muted">Pact proposal sent · awaiting reply</span>
-            <button className="btn small gold" onClick={() => p.act((st, t) => withdrawNapProposal(st, d.proposalId, t), 'Proposal withdrawn')}>Withdraw</button>
+            <button className="btn small gold" onClick={() => p.act((st, t) => withdrawNapProposal(st, d.proposalId, t), 'Proposal withdrawn', { type: 'game_action', action: 'withdraw_nap', args: [d.proposalId] })}>Withdraw</button>
           </>}
           {d.kind === 'pact' && <>
             <span className="diplo-pact-badge">🕊️ Pact · {dur(Math.max(0, d.expiresAt - now))} left</span>
             {d.renewalPending
               ? <span className="muted">Renewal sent · awaiting reply</span>
-              : <button className="btn small blue" onClick={() => p.act((st, t) => proposeNap(st, 'player', vm.key, t), '✉️ Renewal offered')}>Renew Pact</button>}
-            <button className="btn small red" onClick={() => { if (confirm('Break the Non-Aggression Pact with ' + vm.label + '? Trust will fall.')) p.act((st, t) => breakNap(st, 'player', d.pactId, t), 'Pact broken'); }}>Break Pact</button>
+              : <button className="btn small blue" onClick={() => p.act((st, t) => proposeNap(st, 'player', vm.key, t), '✉️ Renewal offered', { type: 'game_action', action: 'propose_nap', args: [vm.key] })}>Renew Pact</button>}
+            <button className="btn small red" onClick={() => { if (confirm('Break the Non-Aggression Pact with ' + vm.label + '? Trust will fall.')) p.act((st, t) => breakNap(st, 'player', d.pactId, t), 'Pact broken', { type: 'game_action', action: 'break_nap', args: [d.pactId] }); }}>Break Pact</button>
           </>}
           {d.kind === 'propose' && (
-            <button className="btn small blue" disabled={cd > 0} onClick={() => p.act((st, t) => proposeNap(st, 'player', vm.key, t), '✉️ Pact proposed to ' + vm.label)}>
+            <button className="btn small blue" disabled={cd > 0} onClick={() => p.act((st, t) => proposeNap(st, 'player', vm.key, t), '✉️ Pact proposed to ' + vm.label, { type: 'game_action', action: 'propose_nap', args: [vm.key] })}>
               🕊️ {cd > 0 ? 'Envoys refused · ' + dur(cd) : 'Propose NAP'}
             </button>
           )}

@@ -2479,6 +2479,7 @@ function nextEventTime(s: GameState, from: number, to: number): number {
   for (const l of landmarksOf(s)) if (l.owner === null) consider(l.regenAt);
   for (const b of s.bots) { consider(b.nextLoginAt); consider(b.groggyWakeAt); }
   if (AH()) next = AH()!.nextEvent(s, from, next);
+  if (s.multiplayer && AH()) next = otherHumanAllianceNextEvent(s, from, next, (st, f, t) => AH()!.nextEvent(st, f, t));
   next = territoryNextEvent(s, from, next);
   if (s.multiplayer) next = nextMultiplayerExpedition(s, from, next);
   return next;
@@ -2522,6 +2523,7 @@ function processEvents(s: GameState, now: number) {
   syncRoyal(s, now);
   processBots(s, now);
   AH()?.process(s, now);
+  if (s.multiplayer && AH()) forEachOtherHuman(s, () => AH()!.process(s, now));
   // After arrivals and bot decisions, so a hunt that lands exactly now resolves before its target wanders off.
   processMonsterRoaming(s, now);
 }
@@ -3242,6 +3244,7 @@ import {
 
 // Install alliance hooks once the engine module is fully initialised.
 import { installAllianceHooks, noteHoldingCaptured } from './alliances';
+import { forEachOtherHuman, otherHumanAllianceNextEvent } from './multiplayerScout';
 import { resolveScoutArrival, SCOUT_SPEED_MULT } from './scout';
 installAllianceHooks(beginReturn);
 

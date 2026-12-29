@@ -1,3 +1,4 @@
+import type { PlayerCommand } from '../game/sim/multiplayer';
 import { useState } from 'react';
 import type { GameState, Hero } from '../game/sim/types';
 import { HEROES, GEAR_SLOTS, GEAR_MAX_TIER, type GearSlot } from '../game/config/heroes';
@@ -9,7 +10,7 @@ import {
 } from '../game/sim/engine';
 import { playForge } from './sfx';
 
-type Act = (fn: (s: GameState, now: number) => string | null, okMsg?: string) => string | null;
+type Act = (fn: (s: GameState, now: number) => string | null, okMsg?: string, mp?: PlayerCommand) => string | null;
 
 export function RarityBadge({ tier }: { tier: number }) {
   const r = rarityOfTier(tier);
@@ -36,7 +37,7 @@ export function HeroSkills({ s, h, act }: { s: GameState; h: Hero; act: Act }) {
             </div>
             {!info.maxed && (
               <div className="skill-up">
-                <button className="btn small gold" disabled={!info.canUpgrade} onClick={() => act((st) => upgradeHeroSkill(st, h.id, sk.id), `${sk.name} upgraded!`)}>
+                <button className="btn small gold" disabled={!info.canUpgrade} onClick={() => act((st) => upgradeHeroSkill(st, h.id, sk.id), `${sk.name} upgraded!`, { type: 'game_action', action: 'upgrade_hero_skill', args: [h.id, sk.id] })}>
                   Upgrade ({info.medalCost} 🏅)
                 </button>
                 {!info.heroLevelOk && <div className="muted skill-req">Needs hero Lv {info.heroLevelReq}</div>}
@@ -66,9 +67,9 @@ export function HeroGearSlots({ s, h, act, compact }: { s: GameState; h: Hero; a
             <div className="gear-slot-head"><SlotIcon slot={slot} /> <b>{SLOT_NAMES[slot]}</b> <RarityBadge tier={tier} /></div>
             <div className="muted gear-stats">{gearStatText(slot, tier)}</div>
             <div className="gear-actions">
-              {tier > 0 && <button className="btn small blue" onClick={() => act((st) => unequipGear(st, h.id, slot), 'Gear unequipped')}>Unequip</button>}
+              {tier > 0 && <button className="btn small blue" onClick={() => act((st) => unequipGear(st, h.id, slot), 'Gear unequipped', { type: 'game_action', action: 'unequip_gear', args: [h.id, slot] })}>Unequip</button>}
               {bagForSlot.length > 0 && (
-                <select className="gear-select" value="" aria-label={`Equip ${SLOT_NAMES[slot]} from bag`} onChange={(e) => { const id = e.target.value; if (id) act((st) => equipGear(st, h.id, id), 'Gear equipped'); }}>
+                <select className="gear-select" value="" aria-label={`Equip ${SLOT_NAMES[slot]} from bag`} onChange={(e) => { const id = e.target.value; if (id) act((st) => equipGear(st, h.id, id), 'Gear equipped', { type: 'game_action', action: 'equip_gear', args: [h.id, id] }); }}>
                   <option value="">{tier > 0 ? 'Swap from bag…' : 'Equip from bag…'}</option>
                   {bagForSlot.map((g) => <option key={g.id} value={g.id}>{RARITY_NAMES[rarityOfTier(g.tier)!]} {SLOT_NAMES[slot]}</option>)}
                 </select>
@@ -78,7 +79,7 @@ export function HeroGearSlots({ s, h, act, compact }: { s: GameState; h: Hero; a
             {swapSlot === slot && (
               <div className="gear-actions">
                 {others.map((o) => (
-                  <button key={o.id} className="btn small" onClick={() => { act((st) => swapGearBetweenHeroes(st, h.id, o.id, slot), 'Gear swapped'); setSwapSlot(null); }}>
+                  <button key={o.id} className="btn small" onClick={() => { act((st) => swapGearBetweenHeroes(st, h.id, o.id, slot), 'Gear swapped', { type: 'game_action', action: 'swap_gear', args: [h.id, o.id, slot] }); setSwapSlot(null); }}>
                     → {HEROES[o.id].name}{(o.gear[slot] ?? 0) > 0 ? ` (swaps ${RARITY_NAMES[rarityOfTier(o.gear[slot])!]})` : ''}
                   </button>
                 ))}
@@ -100,7 +101,7 @@ export function GearBag({ s, act }: { s: GameState; act: Act }) {
       <div className="gear-actions">
         {GEAR_SLOTS.map((slot) => {
           const c = gearCosts(s, 1);
-          return <button key={slot} className="btn small" onClick={() => { if (!act((st) => forgeGearToBag(st, slot), 'Common gear forged')) playForge(); }}>{SLOT_ICONS[slot]} {SLOT_NAMES[slot]} ({c.materials} mat, {c.gold} gold)</button>;
+          return <button key={slot} className="btn small" onClick={() => { if (!act((st) => forgeGearToBag(st, slot), 'Common gear forged', { type: 'game_action', action: 'forge_gear', args: [slot] })) playForge(); }}>{SLOT_ICONS[slot]} {SLOT_NAMES[slot]} ({c.materials} mat, {c.gold} gold)</button>;
         })}
       </div>
       <div className="section-label">Gear Bag ({bag.length})</div>
@@ -113,8 +114,8 @@ export function GearBag({ s, act }: { s: GameState; act: Act }) {
                 <div className="gear-slot-head"><SlotIcon slot={g.slot} /> <b>{SLOT_NAMES[g.slot]}</b> <RarityBadge tier={g.tier} /></div>
                 <div className="muted gear-stats">{gearStatText(g.slot, g.tier)}</div>
                 <div className="gear-actions">
-                  {g.tier < GEAR_MAX_TIER && <button className="btn small" onClick={() => { if (!act((st) => upgradeBagGear(st, g.id), 'Rarity upgraded')) playForge(); }}>Upgrade Rarity ({c.materials} mat, {c.gold} gold)</button>}
-                  {unlocked.map((h) => <button key={h.id} className="btn small blue" onClick={() => act((st) => equipGear(st, h.id, g.id), 'Gear equipped')}>Equip {HEROES[h.id].name}</button>)}
+                  {g.tier < GEAR_MAX_TIER && <button className="btn small" onClick={() => { if (!act((st) => upgradeBagGear(st, g.id), 'Rarity upgraded', { type: 'game_action', action: 'upgrade_gear', args: [g.id] })) playForge(); }}>Upgrade Rarity ({c.materials} mat, {c.gold} gold)</button>}
+                  {unlocked.map((h) => <button key={h.id} className="btn small blue" onClick={() => act((st) => equipGear(st, h.id, g.id), 'Gear equipped', { type: 'game_action', action: 'equip_gear', args: [h.id, g.id] })}>Equip {HEROES[h.id].name}</button>)}
                 </div>
               </div>
             );

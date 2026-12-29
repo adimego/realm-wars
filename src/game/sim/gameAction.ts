@@ -1,0 +1,227 @@
+// Validated bridge that lets the multiplayer server run the same engine actions Solo mode runs locally.
+// The client only names an allowlisted action and passes structural arguments; the server supplies the time,
+// checks ownership and runs the ordinary engine function with the acting lord bound as 'player'.
+import { UNIT_IDS } from '../config/units';
+import { HERO_IDS, type HeroId } from '../config/heroes';
+import { ALL_GEAR_SLOTS } from '../config/heroSkills';
+import type { GearSlot } from '../config/heroes';
+import type { GameState, Troops } from './types';
+import { cancelQueueJob, recallLandmarkGarrison, recallStronghold, type QueueKind } from './engine';
+import { tradeResources, embassyAid, type AidTarget } from './city';
+import { upgradeHeroSkill, forgeGearToBag, upgradeBagGear, equipGear, unequipGear, swapGearBetweenHeroes } from './heroesGear';
+import { relocateTown } from './relocation';
+import { tooCloseToGate } from './kingdom';
+import {
+  requestReinforcements, dismissAllianceAlert, cancelRally, renameAlliance, sendAlliesHome, recallAllyReinforcement,
+  dismissAlly, sendGift, inviteToAlliance, launchRally,
+} from './alliances';
+import { sendAllyResources } from './scout';
+import { joinAlliedRally, respondNapProposal, proposeNap, breakNap, withdrawNapProposal } from './diplomacy';
+import {
+  placeFortress, placeWatchpost, sendBuilders, extinguishStructure, rebuildFortress, recallStructureGarrison, demolishStructure,
+  donateToTreasury, proclaimAllianceDecree, emergencyRepair,
+} from './territory';
+import { claimMonarchChest } from './kingdom';
+import { revokeRoyalTitle, assignRoyalTitle, activateRoyalDecree, type RoyalTitleId, type RoyalDecreeId } from './royal';
+import { startMarch, heroBusy } from './engine';
+import { humanRallyLeader, joinHumanAllyRally } from './mpAlliance';
+import { advanceTutorial, skipTutorial, restartTutorial, finishTutorial, syncTutorialProgress, type TutorialScreen } from './tutorial';
+
+export const MP_GATE_CLEARANCE_RELOC = 342;
+
+type Spec = 'id' | 'idOrNull' | 'str' | 'int' | 'slot01' | 'num' | 'bool' | 'res' | 'tres' | 'troops' | 'hero' | 'heroOrNull'
+  | 'queue' | 'aid' | 'gear' | 'placeKind' | 'decree' | 'title' | 'screen' | 'coord';
+
+/** Allowlisted actions and their argument shapes. Anything not listed is rejected. */
+export const GAME_ACTIONS: Record<string, Spec[]> = {
+  // Stage 1: city
+  cancel_queue: ['queue', 'slot01'],
+  trade: ['res', 'res', 'int', 'bool'],
+  embassy_aid: ['aid'],
+  // Stage 2: heroes and smithy
+  upgrade_hero_skill: ['hero', 'id'],
+  forge_gear: ['gear'],
+  upgrade_gear: ['id'],
+  equip_gear: ['hero', 'id'],
+  unequip_gear: ['hero', 'gear'],
+  swap_gear: ['hero', 'hero', 'gear'],
+  // Stage 3: relocation
+  relocate: ['coord', 'coord'],
+  // Stage 4: reinforcements
+  request_reinforcements: [],
+  send_allies_home: ['idOrNull'],
+  recall_ally_reinforcement: ['id'],
+  // Stage 5: territory
+  place_structure: ['placeKind', 'coord', 'coord'],
+  send_builders: ['id'],
+  extinguish_structure: ['id'],
+  rebuild_fortress: [],
+  recall_structure_garrison: ['id'],
+  demolish_structure: ['id'],
+  donate_treasury: ['tres'],
+  alliance_decree: ['decree'],
+  emergency_repair: ['id'],
+  // Stage 6: gates and landmarks
+  recall_landmark_garrison: ['id'],
+  recall_stronghold: ['id'],
+  // Stage 7: rallies
+  launch_rally: ['id', 'troops', 'heroOrNull', 'int'],
+  join_allied_rally: ['id', 'troops', 'heroOrNull'],
+  cancel_rally: ['id'],
+  dismiss_alert: ['id'],
+  // Stage 8: alliance management and diplomacy
+  rename_alliance: ['str', 'str'],
+  dismiss_ally: ['id'],
+  send_gift: ['id'],
+  invite_ally: ['id'],
+  send_ally_resources: ['id'],
+  propose_nap: ['id'],
+  respond_nap: ['id', 'bool'],
+  withdraw_nap: ['id'],
+  break_nap: ['id'],
+  // Stage 9: royal court
+  claim_monarch_chest: [],
+  royal_decree: ['id'],
+  assign_title: ['title', 'id'],
+  revoke_title: ['title'],
+  // Stage 10: tutorial
+  tutorial_advance: [],
+  tutorial_skip: [],
+  tutorial_restart: [],
+  tutorial_finish: [],
+  tutorial_sync: ['screen'],
+};
+
+export interface GameActionCommand { type: 'game_action'; action: string; args: unknown[] }
+
+const RES = ['food', 'wood', 'stone', 'gold'];
+const ID_RE = /^[A-Za-z0-9_:.#-]{1,80}$/;
+
+function checkArg(spec: Spec, v: unknown): boolean {
+  switch (spec) {
+    case 'id': return typeof v === 'string' && ID_RE.test(v);
+    case 'idOrNull': return v === null || (typeof v === 'string' && ID_RE.test(v));
+    case 'str': return typeof v === 'string' && v.length <= 40;
+    case 'int': return typeof v === 'number' && Number.isSafeInteger(v) && v > 0 && v <= 10_000_000;
+    case 'slot01': return v === 0 || v === 1;
+    case 'num': return typeof v === 'number' && Number.isFinite(v);
+    case 'coord': return typeof v === 'number' && Number.isFinite(v) && v >= -1000 && v <= 100_000;
+    case 'bool': return typeof v === 'boolean';
+    case 'res': return typeof v === 'string' && RES.includes(v);
+    case 'queue': return v === 'build' || v === 'train' || v === 'research';
+    case 'aid': return v === 'build' || v === 'research' || v === 'train';
+    case 'gear': return typeof v === 'string' && (ALL_GEAR_SLOTS as string[]).includes(v);
+    case 'hero': return typeof v === 'string' && (HERO_IDS as string[]).includes(v);
+    case 'heroOrNull': return v === null || (typeof v === 'string' && (HERO_IDS as string[]).includes(v));
+    case 'placeKind': return v === 'fortress' || v === 'watchpost';
+    case 'decree': return v === 'war' || v === 'harvest';
+    case 'title': return v === 'duke' || v === 'architect' || v === 'marshal' || v === 'warden';
+    case 'screen': return v === null || ['city', 'map', 'heroes', 'quests', 'reports', 'alliance'].includes(v as string);
+    case 'tres': {
+      if (!v || typeof v !== 'object' || Array.isArray(v)) return false;
+      for (const [k, n] of Object.entries(v as Record<string, unknown>)) {
+        if (!['wood', 'stone', 'gold'].includes(k)) return false;
+        if (typeof n !== 'number' || !Number.isSafeInteger(n) || n < 0 || n > 10_000_000) return false;
+      }
+      return true;
+    }
+    case 'troops': {
+      if (!v || typeof v !== 'object' || Array.isArray(v)) return false;
+      let total = 0;
+      for (const [k, n] of Object.entries(v as Record<string, unknown>)) {
+        if (!(UNIT_IDS as readonly string[]).includes(k)) return false;
+        if (typeof n !== 'number' || !Number.isSafeInteger(n) || n < 0 || n > 1_000_000) return false;
+        total += n;
+      }
+      return total > 0;
+    }
+  }
+}
+
+export function parseGameAction(raw: unknown): { ok: true; command: GameActionCommand } | { ok: false; error: string } {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { ok: false, error: 'Invalid action.' };
+  const c = raw as Record<string, unknown>;
+  if (typeof c.action !== 'string' || !Object.prototype.hasOwnProperty.call(GAME_ACTIONS, c.action)) return { ok: false, error: 'That action is not available in multiplayer.' };
+  if (Object.keys(c).some((k) => k !== 'type' && k !== 'action' && k !== 'args')) return { ok: false, error: 'Unexpected action fields.' };
+  const spec = GAME_ACTIONS[c.action];
+  const args = c.args === undefined ? [] : c.args;
+  if (!Array.isArray(args) || args.length !== spec.length) return { ok: false, error: 'Invalid action arguments.' };
+  for (let i = 0; i < spec.length; i++) if (!checkArg(spec[i], args[i])) return { ok: false, error: 'Invalid action arguments.' };
+  return { ok: true, command: { type: 'game_action', action: c.action, args: structuredClone(args) } };
+}
+
+export interface GameActionContext {
+  userId: string;
+  /** Leadership-only actions are refused for non-leaders of a shared human alliance. */
+  isLeader: boolean;
+  inSharedAlliance: boolean;
+}
+
+const LEADER_ONLY = new Set(['rename_alliance', 'dismiss_ally', 'alliance_decree', 'demolish_structure']);
+
+/** Runs a validated action on `s` with the acting lord bound as 'player'. Returns an error string or null. */
+export function runGameAction(s: GameState, cmd: GameActionCommand, now: number, ctx: GameActionContext): string | null {
+  const a = cmd.args as never[];
+  const S = (i: number) => a[i] as unknown as string;
+  if (LEADER_ONLY.has(cmd.action) && ctx.inSharedAlliance && !ctx.isLeader) return 'Only the alliance leader can do that.';
+  switch (cmd.action) {
+    case 'cancel_queue': return cancelQueueJob(s, S(0) as QueueKind, a[1] as unknown as 0 | 1, now);
+    case 'trade': return tradeResources(s, S(0) as keyof GameState['towns'][0]['resources'], S(1) as 'food', a[2] as unknown as number, now, a[3] as unknown as boolean);
+    case 'embassy_aid': return embassyAid(s, S(0) as AidTarget, now);
+    case 'upgrade_hero_skill': return upgradeHeroSkill(s, S(0) as HeroId, S(1));
+    case 'forge_gear': return forgeGearToBag(s, S(0) as GearSlot);
+    case 'upgrade_gear': return upgradeBagGear(s, S(0));
+    case 'equip_gear': return equipGear(s, S(0) as HeroId, S(1));
+    case 'unequip_gear': return unequipGear(s, S(0) as HeroId, S(1) as GearSlot);
+    case 'swap_gear': return swapGearBetweenHeroes(s, S(0) as HeroId, S(1) as HeroId, S(2) as GearSlot);
+    case 'relocate': {
+      const x = a[0] as unknown as number, y = a[1] as unknown as number;
+      if (tooCloseToGate(x, y, 'castle', MP_GATE_CLEARANCE_RELOC)) return 'Castles must stay farther from Mountain Pass Gates in the Multiplayer Realm.';
+      const r = relocateTown(s, 'player', x, y, now);
+      return r.ok ? null : r.reason;
+    }
+    case 'request_reinforcements': return requestReinforcements(s, now);
+    case 'send_allies_home': return sendAlliesHome(s, a[0] as unknown as string | null, now);
+    case 'recall_ally_reinforcement': return recallAllyReinforcement(s, S(0), now);
+    case 'place_structure': return S(0) === 'fortress' ? placeFortress(s, 'player', a[1] as unknown as number, a[2] as unknown as number, now) : placeWatchpost(s, 'player', a[1] as unknown as number, a[2] as unknown as number, now);
+    case 'send_builders': return sendBuilders(s, 'player', S(0), now);
+    case 'extinguish_structure': return extinguishStructure(s, 'player', S(0), now);
+    case 'rebuild_fortress': return rebuildFortress(s, 'player', now);
+    case 'recall_structure_garrison': return recallStructureGarrison(s, 'player', S(0), now);
+    case 'demolish_structure': return demolishStructure(s, 'player', S(0), now);
+    case 'donate_treasury': return donateToTreasury(s, 'player', a[0] as unknown as { wood?: number; stone?: number; gold?: number }, now);
+    case 'alliance_decree': return proclaimAllianceDecree(s, 'player', S(0) as 'war' | 'harvest', now);
+    case 'emergency_repair': return emergencyRepair(s, 'player', S(0), now);
+    case 'recall_landmark_garrison': return recallLandmarkGarrison(s, 'player', S(0), now);
+    case 'recall_stronghold': return recallStronghold(s, 'player', S(0), now);
+    case 'launch_rally': return launchRally(s, S(0), a[1] as unknown as Troops, a[2] as unknown as HeroId | null, a[3] as unknown as number, now);
+    case 'join_allied_rally': {
+      const leader = humanRallyLeader(s, S(0));
+      if (leader) return joinHumanAllyRally(s, S(0), leader, a[1] as unknown as Troops, a[2] as unknown as HeroId | null, now,
+        (st, targetId, troops, heroId, t) => startMarch(st, 'player', { kind: 'reinforce', targetId, troops, heroId }, t),
+        (st, h) => heroBusy(st, 'player', h));
+      return joinAlliedRally(s, S(0), a[1] as unknown as Troops, a[2] as unknown as HeroId | null, now);
+    }
+    case 'cancel_rally': return cancelRally(s, S(0), now);
+    case 'dismiss_alert': dismissAllianceAlert(s, S(0)); return null;
+    case 'rename_alliance': return renameAlliance(s, S(0), S(1));
+    case 'dismiss_ally': return dismissAlly(s, S(0), now);
+    case 'send_gift': return sendGift(s, S(0), now);
+    case 'invite_ally': return inviteToAlliance(s, S(0), now);
+    case 'send_ally_resources': return sendAllyResources(s, S(0), now);
+    case 'propose_nap': return proposeNap(s, 'player', S(0), now);
+    case 'respond_nap': return respondNapProposal(s, S(0), a[1] as unknown as boolean, now);
+    case 'withdraw_nap': return withdrawNapProposal(s, S(0), now);
+    case 'break_nap': return breakNap(s, 'player', S(0), now);
+    case 'claim_monarch_chest': return claimMonarchChest(s, now);
+    case 'royal_decree': return activateRoyalDecree(s, 'player', S(0) as RoyalDecreeId, now);
+    case 'assign_title': return assignRoyalTitle(s, 'player', S(0) as RoyalTitleId, S(1), now);
+    case 'revoke_title': return revokeRoyalTitle(s, 'player', S(0) as RoyalTitleId, now);
+    case 'tutorial_advance': advanceTutorial(s); syncTutorialProgress(s); return null;
+    case 'tutorial_skip': skipTutorial(s); return null;
+    case 'tutorial_restart': restartTutorial(s); return null;
+    case 'tutorial_finish': finishTutorial(s); return null;
+    case 'tutorial_sync': syncTutorialProgress(s, (a[0] ?? undefined) as TutorialScreen | undefined); return null;
+  }
+  return 'That action is not available in multiplayer.';
+}

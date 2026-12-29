@@ -177,8 +177,8 @@ function MembersTab({ s, now, act, focusMap, reinforce, nav }: AllianceScreenPro
             <div className="row member-actions">
               <button className="btn small blue" onClick={() => focusMap(r.x, r.y, r.townId)}>🗺️ Jump to Castle</button>
               <button className="btn small" onClick={() => reinforce(r.townId)}>🛡️ Reinforce</button>
-              <button className="btn small gold" disabled={!market} title={market ? 'Send ' + ALLY_RESOURCE_GIFT + ' of each resource' : 'Build the Marketplace to send resources'} onClick={() => act((st, t) => sendAllyResources(st, r.botId, t), '🎁 Resources sent to ' + r.name)}>🎁 Send Resources</button>
-              <button className="btn small red" onClick={() => act((st, t) => dismissAlly(st, r.botId, t), 'Ally dismissed')}>Dismiss</button>
+              <button className="btn small gold" disabled={!market} title={market ? 'Send ' + ALLY_RESOURCE_GIFT + ' of each resource' : 'Build the Marketplace to send resources'} onClick={() => act((st, t) => sendAllyResources(st, r.botId, t), '🎁 Resources sent to ' + r.name, { type: 'game_action', action: 'send_ally_resources', args: [r.botId] })}>🎁 Send Resources</button>
+              <button className="btn small red" onClick={() => act((st, t) => dismissAlly(st, r.botId, t), 'Ally dismissed', { type: 'game_action', action: 'dismiss_ally', args: [r.botId] })}>Dismiss</button>
             </div>
             {!market && <div className="muted" style={{ fontSize: 12 }}>Build the Marketplace to send resources to allies.</div>}
           </div>
@@ -199,8 +199,8 @@ function MembersTab({ s, now, act, focusMap, reinforce, nav }: AllianceScreenPro
           </div>
           <div className="trust-bar" aria-hidden="true"><div className={'trust-fill ' + r.standing.toLowerCase()} style={{ width: r.trust + '%' }} /></div>
           <div className="row" style={{ marginTop: 4 }}>
-            <button className="btn small gold" disabled={r.giftReadyIn > 0} onClick={() => act((st, t) => sendGift(st, r.botId, t), '🎁 Gift sent to ' + r.name)}>🎁 {r.giftReadyIn > 0 ? 'Gift in ' + dur(r.giftReadyIn) : 'Send Gift'}</button>
-            <button className="btn small" disabled={!!r.inviteWhy} title={r.inviteWhy ?? 'Invite to alliance'} onClick={() => act((st, t) => inviteToAlliance(st, r.botId, t), '🤝 ' + r.name + ' joined your alliance')}>Invite to Alliance</button>
+            <button className="btn small gold" disabled={r.giftReadyIn > 0} onClick={() => act((st, t) => sendGift(st, r.botId, t), '🎁 Gift sent to ' + r.name, { type: 'game_action', action: 'send_gift', args: [r.botId] })}>🎁 {r.giftReadyIn > 0 ? 'Gift in ' + dur(r.giftReadyIn) : 'Send Gift'}</button>
+            <button className="btn small" disabled={!!r.inviteWhy} title={r.inviteWhy ?? 'Invite to alliance'} onClick={() => act((st, t) => inviteToAlliance(st, r.botId, t), '🤝 ' + r.name + ' joined your alliance', { type: 'game_action', action: 'invite_ally', args: [r.botId] })}>Invite to Alliance</button>
             <button className="btn small blue" onClick={() => focusMap(r.x, r.y, r.townId)}>🗺️</button>
           </div>
           {r.inviteWhy && a.founded && r.standing !== 'Friendly' && <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>{r.inviteWhy}</div>}
@@ -276,7 +276,7 @@ function RalliesTab({ s, now, act, focusMap, focusRallyId, browseTargets, nav }:
               <div className="diplo-join">
                 <RallyTroopPicker s={s} value={send} onChange={(t) => setPicks((prev) => ({ ...prev, [r.id]: t }))} label="Troops to send to the rally" />
                 <div className="row diplo-actions">
-                  <button className="btn" disabled={sendTotal <= 0} onClick={() => act((st, t) => joinAlliedRally(st, r.id, send, null, t), '⚔️ Contingent of ' + fmt(sendTotal) + ' marching to join the rally')}>⚔️ Join Rally ({fmt(sendTotal)})</button>
+                  <button className="btn" disabled={sendTotal <= 0} onClick={() => act((st, t) => joinAlliedRally(st, r.id, send, null, t), '⚔️ Contingent of ' + fmt(sendTotal) + ' marching to join the rally', { type: 'game_action', action: 'join_allied_rally', args: [r.id, send, null] })}>⚔️ Join Rally ({fmt(sendTotal)})</button>
                 </div>
               </div>
             )}
@@ -297,7 +297,7 @@ function RalliesTab({ s, now, act, focusMap, focusRallyId, browseTargets, nav }:
             <div className="muted diplo-msg">Combined {fmt(troopCount(rallyCombinedTroops(r)))} troops · Allied lords joined: {r.joined.length ? r.joined.map((j) => (s.towns.find((t) => t.owner === j.owner)?.name ?? 'Ally') + ' (' + troopCount(j.troops) + ')').join(', ') : 'none yet'}</div>
             <div className="row diplo-actions">
               {info && <button className="btn small blue" onClick={() => focusMap(info.x, info.y, r.targetId)}>🗺️ Jump to Target</button>}
-              {r.phase === 'prep' && <button className="btn small red" onClick={() => act((st, t) => cancelRally(st, r.id, t), 'Rally cancelled')}>Cancel Rally</button>}
+              {r.phase === 'prep' && <button className="btn small red" onClick={() => act((st, t) => cancelRally(st, r.id, t), 'Rally cancelled', { type: 'game_action', action: 'cancel_rally', args: [r.id] })}>Cancel Rally</button>}
             </div>
           </div>
         );

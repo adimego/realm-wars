@@ -41,8 +41,8 @@ export function DiplomacyPanel({ s, now, act, focusMap, hideRallies, nav }: { s:
           <div className="diplo-line"><b><KeyLink s={s} akey={p.otherKey} nav={nav}>{rivalAllianceName(s, p.otherKey)}</KeyLink></b> <span className="muted">· offer expires in {dur(Math.max(0, p.expiresAt - now))}</span></div>
           <div className="muted diplo-msg">{p.message}</div>
           <div className="row diplo-actions">
-            <button className="btn small" onClick={() => act((st, t) => respondNapProposal(st, p.id, true, t), '🕊️ Pact accepted')}>Accept</button>
-            <button className="btn small red" onClick={() => act((st, t) => respondNapProposal(st, p.id, false, t), 'Proposal declined')}>Decline</button>
+            <button className="btn small" onClick={() => act((st, t) => respondNapProposal(st, p.id, true, t), '🕊️ Pact accepted', { type: 'game_action', action: 'respond_nap', args: [p.id, true] })}>Accept</button>
+            <button className="btn small red" onClick={() => act((st, t) => respondNapProposal(st, p.id, false, t), 'Proposal declined', { type: 'game_action', action: 'respond_nap', args: [p.id, false] })}>Decline</button>
           </div>
         </div>
       ))}
@@ -55,8 +55,8 @@ export function DiplomacyPanel({ s, now, act, focusMap, hideRallies, nav }: { s:
           <div className="row diplo-actions">
             {r.outgoing
               ? <span className="muted">Renewal sent · awaiting reply</span>
-              : <button className="btn small blue" onClick={() => act((st, t) => proposeNap(st, 'player', r.key, t), '✉️ Renewal offered')}>Renew Pact</button>}
-            <button className="btn small red" onClick={() => { if (confirm('Break the Non-Aggression Pact with ' + r.name + '? Trust will fall.')) act((st, t) => breakNap(st, 'player', r.pact!.id, t), 'Pact broken'); }}>Break Pact</button>
+              : <button className="btn small blue" onClick={() => act((st, t) => proposeNap(st, 'player', r.key, t), '✉️ Renewal offered', { type: 'game_action', action: 'propose_nap', args: [r.key] })}>Renew Pact</button>}
+            <button className="btn small red" onClick={() => { if (confirm('Break the Non-Aggression Pact with ' + r.name + '? Trust will fall.')) act((st, t) => breakNap(st, 'player', r.pact!.id, t), 'Pact broken', { type: 'game_action', action: 'break_nap', args: [r.pact!.id] }); }}>Break Pact</button>
           </div>
         </div>
       ))}
@@ -80,12 +80,12 @@ export function DiplomacyPanel({ s, now, act, focusMap, hideRallies, nav }: { s:
               {r.outgoing ? (
                 <>
                   <span className="muted">Proposal sent · awaiting reply</span>
-                  <button className="btn small gold" onClick={() => act((st, t) => withdrawNapProposal(st, r.outgoing!.id, t), 'Proposal withdrawn')}>Withdraw</button>
+                  <button className="btn small gold" onClick={() => act((st, t) => withdrawNapProposal(st, r.outgoing!.id, t), 'Proposal withdrawn', { type: 'game_action', action: 'withdraw_nap', args: [r.outgoing!.id] })}>Withdraw</button>
                 </>
               ) : r.incoming ? (
                 <span className="muted">They offered a pact · answer above</span>
               ) : (
-                <button className="btn small blue" disabled={cd > 0} onClick={() => act((st, t) => proposeNap(st, 'player', r.key, t), '✉️ Pact proposed to ' + r.name)}>
+                <button className="btn small blue" disabled={cd > 0} onClick={() => act((st, t) => proposeNap(st, 'player', r.key, t), '✉️ Pact proposed to ' + r.name, { type: 'game_action', action: 'propose_nap', args: [r.key] })}>
                   🕊️ {cd > 0 ? 'Envoys refused · ' + dur(cd) : 'Propose NAP'}
                 </button>
               )}
@@ -124,7 +124,7 @@ export function DiplomacyPanel({ s, now, act, focusMap, hideRallies, nav }: { s:
               <div className="diplo-join">
                 <RallyTroopPicker s={s} value={send} onChange={(t) => setPicks((prev) => ({ ...prev, [r.id]: t }))} label="Troops to send to the rally" />
                 <div className="row diplo-actions">
-                  <button className="btn small" disabled={sendTotal <= 0} onClick={() => act((st, t) => joinAlliedRally(st, r.id, send, null, t), '⚔️ Contingent of ' + fmt(sendTotal) + ' marching to join the rally')}>⚔️ Join Rally ({fmt(sendTotal)})</button>
+                  <button className="btn small" disabled={sendTotal <= 0} onClick={() => act((st, t) => joinAlliedRally(st, r.id, send, null, t), '⚔️ Contingent of ' + fmt(sendTotal) + ' marching to join the rally', { type: 'game_action', action: 'join_allied_rally', args: [r.id, send, null] })}>⚔️ Join Rally ({fmt(sendTotal)})</button>
                 </div>
               </div>
             )}
@@ -181,19 +181,19 @@ export function CastlePactActions({ s, now, botId, act }: { s: GameState; now: n
       {row.pact ? (
         <div className="row diplo-actions">
           <span className="diplo-pact-badge">🕊️ Pact · {dur(Math.max(0, row.pact.expiresAt - now))} left</span>
-          <button className="btn small red" onClick={() => { if (confirm('Break the Non-Aggression Pact with ' + row.name + '? Trust will fall.')) act((st, t) => breakNap(st, 'player', row.pact!.id, t), 'Pact broken'); }}>Break Pact</button>
+          <button className="btn small red" onClick={() => { if (confirm('Break the Non-Aggression Pact with ' + row.name + '? Trust will fall.')) act((st, t) => breakNap(st, 'player', row.pact!.id, t), 'Pact broken', { type: 'game_action', action: 'break_nap', args: [row.pact!.id] }); }}>Break Pact</button>
         </div>
       ) : row.incoming ? (
         <div className="row diplo-actions">
           <span className="muted">{row.name} offered a pact</span>
-          <button className="btn small" onClick={() => act((st, t) => respondNapProposal(st, row.incoming!.id, true, t), '🕊️ Pact accepted')}>Accept</button>
-          <button className="btn small red" onClick={() => act((st, t) => respondNapProposal(st, row.incoming!.id, false, t), 'Proposal declined')}>Decline</button>
+          <button className="btn small" onClick={() => act((st, t) => respondNapProposal(st, row.incoming!.id, true, t), '🕊️ Pact accepted', { type: 'game_action', action: 'respond_nap', args: [row.incoming!.id, true] })}>Accept</button>
+          <button className="btn small red" onClick={() => act((st, t) => respondNapProposal(st, row.incoming!.id, false, t), 'Proposal declined', { type: 'game_action', action: 'respond_nap', args: [row.incoming!.id, false] })}>Decline</button>
         </div>
       ) : row.outgoing ? (
         <div className="muted">Pact proposal sent to {row.name} · awaiting reply</div>
       ) : (
         <div className="row diplo-actions">
-          <button className="btn small blue" disabled={cd > 0} onClick={() => act((st, t) => proposeNap(st, 'player', key, t), '✉️ Pact proposed to ' + row.name)}>🕊️ {cd > 0 ? 'Envoys refused · ' + dur(cd) : 'Propose NAP'}</button>
+          <button className="btn small blue" disabled={cd > 0} onClick={() => act((st, t) => proposeNap(st, 'player', key, t), '✉️ Pact proposed to ' + row.name, { type: 'game_action', action: 'propose_nap', args: [key] })}>🕊️ {cd > 0 ? 'Envoys refused · ' + dur(cd) : 'Propose NAP'}</button>
           {row.inCoalitionAgainstYou && <span className="diplo-coalition-tag">🛡️ In coalition against you</span>}
         </div>
       )}

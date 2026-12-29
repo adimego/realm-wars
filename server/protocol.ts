@@ -2,6 +2,7 @@ import type { GameState } from '../src/game/sim/types';
 import { allowedPushEndpoint, parsePushSubscription, PUSH_CATEGORIES, type PushCategory, type PushSummary } from '../src/game/sim/pushShared';
 import { validReportIds } from '../src/game/sim/reports';
 import { parseExpeditionCommand } from '../src/game/sim/expeditionCommand';
+import { parseGameAction } from '../src/game/sim/gameAction';
 import { isPalacePreviewCommand, PALACE_PREVIEW_DISABLED, type AllianceChatMessage, type PlayerCommand } from '../src/game/sim/multiplayer';
 
 export const MAX_WS_PAYLOAD_BYTES = 16 * 1024;
@@ -160,6 +161,10 @@ export function validatePlayerCommand(raw: unknown): { ok: true; command: Player
       if (typeof c.text !== 'string' || c.text.length > 500) return { ok: false, error: 'Invalid chat message.' };
       return { ok: true, command: { type: 'send_alliance_chat', text: c.text } };
 
+    case 'game_action': {
+      const parsed = parseGameAction(c);
+      return parsed.ok ? { ok: true, command: parsed.command } : { ok: false, error: parsed.error };
+    }
     default:
       return { ok: false, error: 'Unknown command type.' };
   }

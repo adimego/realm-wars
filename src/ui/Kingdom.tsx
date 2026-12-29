@@ -181,7 +181,7 @@ export function PalaceEventPanel({ s, now, close, act, onJump, onCourt }: { s: G
           <div className="card muted" style={{ fontSize: 12 }}>
             Sunday 00:00–06:00 Phase 1 Vanguard: Watch-Towers unlock. 06:00–20:00 Phase 2 Open Siege: the Palace opens. 20:00–24:00 Phase 3 Final Stand: double points and 50% faster rally prep. At midnight the alliance with the most Crown Points wins the Palace and a Monarch Chest, and the Palace locks for 6 days.
           </div>
-          {ev.chest && <button className="btn gold" onClick={() => act((stt, t) => claimMonarchChest(stt, t), '👑 Monarch Chest claimed')}>🎁 Claim Monarch Chest</button>}
+          {ev.chest && <button className="btn gold" onClick={() => act((stt, t) => claimMonarchChest(stt, t), '👑 Monarch Chest claimed', { type: 'game_action', action: 'claim_monarch_chest', args: [] })}>🎁 Claim Monarch Chest</button>}
           {onCourt && <button type="button" className="btn gold royal-court-open" onClick={onCourt}>👑 Royal Court — Monarch Powers & Royal Titles</button>}
           <div className="row target-actions"><button className="btn blue" onClick={() => { onJump(); close(); }}>Jump to Palace</button></div>
         </div>
@@ -223,7 +223,7 @@ export function StrongholdPanel({ s, now, id, close, act, onShowGate, nav }: { s
   const block = crossZoneBlock(s, 'player', sh.x, sh.y, sh.id);
   const stationed = troopCountOf(sh.garrison);
   const send = () => {
-    const err = act((st, t) => startMarch(st, 'player', { kind: action, targetId: sh.id, troops: chosen, heroId: hero }, t), action === 'capture' ? 'Capture march departed' : 'Reinforcements departed');
+    const err = act((st, t) => startMarch(st, 'player', { kind: action, targetId: sh.id, troops: chosen, heroId: hero }, t), action === 'capture' ? 'Capture march departed' : 'Reinforcements departed', { type: 'send_march', kind: action, targetId: sh.id, troops: chosen, heroId: hero });
     if (!err) { playHorn(); close(); }
   };
   const power = (t: Troops) => Object.entries(t).reduce((a, [u, n]) => a + (n ?? 0) * UNITS[u as UnitId].defense, 0);
@@ -287,7 +287,7 @@ export function StrongholdPanel({ s, now, id, close, act, onShowGate, nav }: { s
           <div className="row target-actions">
             {!mine && !allied && <button className="btn red" disabled={!!lock || !!block} onClick={send}>⚔️ {sh.owner === null ? 'Capture' : 'Attack'}</button>}
             {(mine || allied) && <button className="btn blue" onClick={send}>🛡️ Reinforce</button>}
-            {mine && <button className="btn gold" disabled={stationed === 0} onClick={() => act((st, t) => recallStronghold(st, 'player', sh.id, t), 'Garrison recalled — heading home')}>Recall Garrison</button>}
+            {mine && <button className="btn gold" disabled={stationed === 0} onClick={() => act((st, t) => recallStronghold(st, 'player', sh.id, t), 'Garrison recalled — heading home', { type: 'game_action', action: 'recall_stronghold', args: [sh.id] })}>Recall Garrison</button>}
           </div>
         </div>
       </div>
@@ -376,7 +376,7 @@ export function RoyalCourtPanel({ s, now, close, act }: { s: GameState; now: num
                 <div className="muted" style={{ fontSize: 12, margin: '4px 0' }}>{cdLeft > 0 ? 'Next decree available in ' + dur(cdLeft) + '.' : 'Choose a decree to proclaim to the whole kingdom.'}</div>
                 <div className="royal-decree-grid">
                   {ROYAL_DECREES.map((d) => (
-                    <button key={d.id} type="button" className="btn gold royal-decree-btn" disabled={cdLeft > 0} onClick={() => act((st, t) => activateRoyalDecree(st, 'player', d.id, t), d.icon + ' ' + d.name + ' proclaimed')}>
+                    <button key={d.id} type="button" className="btn gold royal-decree-btn" disabled={cdLeft > 0} onClick={() => act((st, t) => activateRoyalDecree(st, 'player', d.id, t), d.icon + ' ' + d.name + ' proclaimed', { type: 'game_action', action: 'royal_decree', args: [d.id] })}>
                       <b>{d.icon} {d.name}</b><small>{d.buffText}</small>
                     </button>
                   ))}
@@ -404,8 +404,8 @@ export function RoyalCourtPanel({ s, now, close, act }: { s: GameState; now: num
                       <select aria-label={'Recipient for ' + t.name} value={candidates.includes(sel) ? sel : 'player'} onChange={(e) => setPick({ ...pick, [t.id]: e.target.value })}>
                         {candidates.map((c) => <option key={c} value={c}>{label(c)}{royalTitleOf(s, c) && royalTitleOf(s, c) !== t.id ? ' (' + ROYAL_TITLE_BY_ID[royalTitleOf(s, c)!].name + ')' : ''}</option>)}
                       </select>
-                      <button type="button" className="btn gold small" disabled={holder === sel} onClick={() => act((st, tm) => assignRoyalTitle(st, 'player', t.id, candidates.includes(sel) ? sel : 'player', tm), t.name + ' granted')}>{holder ? 'Reassign' : 'Grant'}</button>
-                      {holder && <button type="button" className="btn small" onClick={() => act((st, tm) => revokeRoyalTitle(st, 'player', t.id, tm), t.name + ' revoked')}>Revoke</button>}
+                      <button type="button" className="btn gold small" disabled={holder === sel} onClick={() => act((st, tm) => assignRoyalTitle(st, 'player', t.id, candidates.includes(sel) ? sel : 'player', tm), t.name + ' granted', { type: 'game_action', action: 'assign_title', args: [t.id, candidates.includes(sel) ? sel : 'player'] })}>{holder ? 'Reassign' : 'Grant'}</button>
+                      {holder && <button type="button" className="btn small" onClick={() => act((st, tm) => revokeRoyalTitle(st, 'player', t.id, tm), t.name + ' revoked', { type: 'game_action', action: 'revoke_title', args: [t.id] })}>Revoke</button>}
                     </div>
                   )}
                 </div>

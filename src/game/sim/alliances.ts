@@ -1,3 +1,4 @@
+import { arriveHumanAllyRallyJoin } from './mpAlliance';
 // AI Alliances, Embassy diplomacy, reinforcements and coordinated rallies.
 // Pure TypeScript. Bot sleep schedules, active hours and personalities are read here only to decide
 // WHEN an allied lord answers; nothing in this module ever writes them into reports, alerts or UI text.
@@ -640,6 +641,7 @@ function allyJoinRally(s: GameState, r: Rally, botId: string, now: number) {
 }
 
 function arriveRallyJoin(s: GameState, m: March, now: number) {
+  if (s.multiplayer && m.rallyId && !(s.alliance?.rallies ?? []).some((x) => x.id === m.rallyId) && arriveHumanAllyRallyJoin(s, m, now)) return;
   const a = allianceOf(s);
   const r = a.rallies.find((x) => x.id === m.rallyId);
   const p = playerTown(s);

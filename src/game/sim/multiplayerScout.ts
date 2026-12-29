@@ -193,3 +193,28 @@ export function tierLimitedIntel(i: ScoutIntel): ScoutIntel {
 
 
 setHoldingIntelInvalidator(invalidateHoldingIntel);
+
+/**
+ * Multiplayer: run `fn` once for every human lord that is not currently bound, with that lord bound as 'player',
+ * then restore the previous perspective. Lets per-lord timers (rallies, diplomacy, alliance upkeep) advance for
+ * every human, including offline ones.
+ */
+export function forEachOtherHuman(s: GameState, fn: (userId: string) => void): void {
+  const w = scoutWorld(s);
+  if (!w) return;
+  const previous = w.bound ?? null;
+  for (const id of Object.keys(w.players)) {
+    if ((w.bound ?? null) === id) continue;
+    switchScoutPerspective(s, id);
+    try { fn(id); } finally { switchScoutPerspective(s, previous); }
+  }
+}
+
+/** Earliest pending alliance/diplomacy timer across unbound humans. */
+export function otherHumanAllianceNextEvent(s: GameState, from: number, to: number, nextOf: (s: GameState, from: number, to: number) => number): number {
+  const w = scoutWorld(s);
+  if (!w) return to;
+  let next = to;
+  forEachOtherHuman(s, () => { next = Math.min(next, nextOf(s, from, next)); });
+  return next;
+}

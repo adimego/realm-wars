@@ -224,8 +224,12 @@ export default function App() {
     });
   }, [notify]);
 
-  const act = useCallback((fn: (s: GameState, now: number) => string | null, okMsg?: string) => {
+  const act = useCallback((fn: (s: GameState, now: number) => string | null, okMsg?: string, mp?: PlayerCommand) => {
     if (modeRef.current === 'multiplayer') {
+      if (mp) {
+        sendMpCommand(mp, okMsg);
+        return null;
+      }
       notify('That action is Solo-only for now.');
       return 'Solo-only';
     }
@@ -237,7 +241,7 @@ export default function App() {
     saveGame(localStorage, soloStateRef.current); cloud.markDirty();
     force((x) => x + 1);
     return err;
-  }, [notify, cloud]);
+  }, [notify, cloud, sendMpCommand]);
 
   const dispatchAction = useCallback((command: PlayerCommand, soloFn: (s: GameState, now: number) => string | null, okMsg?: string): string | null => {
     if (modeRef.current === 'multiplayer') {
@@ -334,7 +338,7 @@ export default function App() {
   });
 
   const tut = state.tutorial;
-  const tutOn = !isMp && !!tut?.active;
+  const tutOn = !!tut?.active;
   const cityHighlight: BuildingId | null = tutOn && (tut.step === 1 || tut.step === 2) ? 'barracks' : null;
   const tutNode = tutOn && tut.step === 4 ? nearestResourceNode(state) : null;
   const tutMonster = tutOn && tut.step === 5 ? nearestTier1Monster(state) : null;
@@ -348,7 +352,11 @@ export default function App() {
     const tgt = tutNode ?? tutMonster;
     if (tgt) setFocusReq((f) => ({ x: tgt.x, y: tgt.y, n: (f?.n ?? 0) + 1 }));
   };
-  const tutorialAction = (fn: (st: GameState) => void) => {
+  const tutorialAction = (fn: (st: GameState) => void, mp?: PlayerCommand) => {
+    if (modeRef.current === 'multiplayer') {
+      if (mp) sendMpCommand(mp);
+      return;
+    }
     fn(stateRef.current);
     syncTutorialProgress(stateRef.current, screenRef.current);
     saveGame(localStorage, stateRef.current); cloud.markDirty();
@@ -450,7 +458,7 @@ export default function App() {
         {screen === 'reports' && <ReportsScreen s={state} now={now} act={act}
           jump={(x, y, id, open) => { focusAllianceTarget(x, y, id); if (open && id) openMapTarget(id); }} />}
         {screen === 'alliance' && (isMp
-          ? <MultiplayerAlliancePanel s={state} now={now} alliances={mpSnap?.alliances ?? []} chat={mpSnap?.allianceChat ?? []} sendCommand={sendMpCommand}
+          ? <MultiplayerAlliancePanel s={state} now={now} alliances={mpSnap?.alliances ?? []} chat={mpSnap?.allianceChat ?? []} sendCommand={sendMpCommand} act={act} onPlaceTerritory={startPlace}
             jump={(x, y, id, open) => {
               const mine = state.towns.find((t) => t.owner === 'player');
               const known = !!id && (state.towns.some((t) => t.id === id) || (state.landmarks ?? []).some((l) => l.id === id) || !!state.kingdom?.gates.some((g) => g.id === id) || !!state.kingdom?.towers.some((g) => g.id === id));
@@ -465,13 +473,13 @@ export default function App() {
         {tutOn && !panel && (
           <TutorialBanner
             s={state} screen={screen}
-            onNext={() => tutorialAction(advanceTutorial)}
-            onSkip={() => tutorialAction(skipTutorial)}
+            onNext={() => tutorialAction(advanceTutorial, { type: 'game_action', action: 'tutorial_advance', args: [] })}
+            onSkip={() => tutorialAction(skipTutorial, { type: 'game_action', action: 'tutorial_skip', args: [] })}
             onFocus={focusTutorialTarget}
             canFocus={!!(tutNode ?? tutMonster) && screen === 'map'}
             onFinish={() => {
               let granted = false;
-              tutorialAction((st) => { granted = finishTutorial(st); });
+              tutorialAction((st) => { granted = finishTutorial(st); }, { type: 'game_action', action: 'tutorial_finish', args: [] });
               notify(granted ? `🎁 Starter Gift claimed: +${TUTORIAL_REWARD.food} food, +${TUTORIAL_REWARD.wood} wood, +${TUTORIAL_REWARD.stone} stone, +${TUTORIAL_REWARD.gold} gold, +${TUTORIAL_REWARD.speedupMin}m speedup!` : 'Tutorial complete. Good luck, commander!');
             }}
           />
@@ -552,7 +560,7 @@ export default function App() {
             <div className="row">
               <button className="btn sfx-menu-toggle" onClick={() => toggleSfx()} aria-pressed={sfxOn}>{sfxOn ? '🔊 Sound: On' : '🔇 Sound: Off'}</button>
               <button className="btn gold" onClick={() => setPanel({ kind: 'credits' })}>Art Credits</button>
-              {!isMp && <button className="btn" onClick={() => { tutorialAction(restartTutorial); setScreen('city'); setPanel(null); }}>🎓 Replay Tutorial</button>}
+              {<button className="btn" onClick={() => { tutorialAction(restartTutorial, { type: 'game_action', action: 'tutorial_restart', args: [] }); setScreen('city'); setPanel(null); }}>🎓 Replay Tutorial</button>}
             </div>
             <div className="row">
               <button className="btn blue switch-mode-btn" onClick={() => {
@@ -582,6 +590,7 @@ export default function App() {
               if (modeRef.current === 'solo' && markReportsSeen(soloStateRef.current)) { saveGame(localStorage, soloStateRef.current); cloud.markDirty(); }
             }
             if (modeRef.current === 'solo') syncTutorialProgress(soloStateRef.current, id);
+            else if (modeRef.current === 'multiplayer' && stateRef.current.tutorial?.active) mpClientRef.current?.sendCommand({ type: 'game_action', action: 'tutorial_sync', args: [id] });
             force((x) => x + 1);
           }} aria-label={id === 'reports' && unreadCount > 0 ? 'Reports, ' + unreadCount + ' new' : id === 'quests' && unclaimed > 0 ? 'Quests, ' + unclaimed + ' ready to claim' : undefined}>
             {label}
@@ -659,7 +668,7 @@ function TutorialBanner({ s, screen, onNext, onSkip, onFocus, canFocus, onFinish
   );
 }
 
-type Act = (fn: (s: GameState, now: number) => string | null, okMsg?: string) => string | null;
+type Act = (fn: (s: GameState, now: number) => string | null, okMsg?: string, mp?: PlayerCommand) => string | null;
 type DispatchAction = (command: PlayerCommand, soloFn: (s: GameState, now: number) => string | null, okMsg?: string) => string | null;
 
 function Modal({ title, close, children, icon, className }: { title: string; close: () => void; children: React.ReactNode; icon?: string; className?: string }) {
@@ -896,7 +905,7 @@ function QueueSlots({ s, now, kind, act }: { s: GameState; now: number; kind: Qu
       : kind === 'train' ? 'Training ' + j.count + ' ' + UNITS[j.unit!].name
         : RESEARCH[j.research!].name + ' → Lv ' + j.toLevel;
   if (!active && !next) return null;
-  const cancel = (slot: 0 | 1) => act((st, t) => cancelQueueJob(st, kind, slot, t), slot === 1 ? 'Queued project cancelled · full refund' : 'Cancelled · 50% refund');
+  const cancel = (slot: 0 | 1) => act((st, t) => cancelQueueJob(st, kind, slot, t), slot === 1 ? 'Queued project cancelled · full refund' : 'Cancelled · 50% refund', { type: 'game_action', action: 'cancel_queue', args: [kind, slot] });
   return (
     <div className="queue-slots" data-queue={kind}>
       {active && (
@@ -1085,10 +1094,10 @@ function MarketplacePanel({ s, now, act }: { s: GameState; now: number; act: Act
           <b>→</b>
           <span><img src={asset(RES_ICON[get])} alt={get} style={{ width: 18, verticalAlign: 'middle' }} /> {fmt(receive)} {get}</span>
         </div>
-        <button className="btn" disabled={p.resources[give] < amount} onClick={() => act((st) => { const err = tradeResources(st, give, get, amount); if (!err) { playCoin(); } return err; }, `Traded ${fmt(amount)} ${give} for ${fmt(receive)} ${get}`)}>Trade</button>
+        <button className="btn" disabled={p.resources[give] < amount} onClick={() => act((st) => { const err = tradeResources(st, give, get, amount); if (!err) { playCoin(); } return err; }, `Traded ${fmt(amount)} ${give} for ${fmt(receive)} ${get}`, { type: 'game_action', action: 'trade', args: [give, get, amount, false] })}>Trade</button>
         {lvl >= 25 && (
           <div style={{ marginTop: 6 }}>
-            <button className="btn gold" disabled={!freeReady || p.resources[give] < amount} onClick={() => act((st, t) => { const err = tradeResources(st, give, get, amount, t, true); if (!err) { playCoin(); } return err; }, `No-loss trade: ${fmt(amount)} ${give} for ${fmt(amount)} ${get}`)}>
+            <button className="btn gold" disabled={!freeReady || p.resources[give] < amount} onClick={() => act((st, t) => { const err = tradeResources(st, give, get, amount, t, true); if (!err) { playCoin(); } return err; }, `No-loss trade: ${fmt(amount)} ${give} for ${fmt(amount)} ${get}`, { type: 'game_action', action: 'trade', args: [give, get, amount, true] })}>
               {freeReady ? `Daily no-loss trade (${fmt(amount)} ${give} → ${fmt(amount)} ${get})` : `No-loss trade ready in ${dur(freeWait)}`}
             </button>
           </div>
@@ -1171,7 +1180,7 @@ function EmbassyPanel({ s, now, act, focusMap, openAlliance }: { s: GameState; n
         return (
           <div className="card" key={k}>
             <div className="row between"><b>{label}</b><span className="muted">{job ? dur(job.endsAt - now) + ' left' : 'Idle'}</span></div>
-            <button className="btn small blue" disabled={!job || used} onClick={() => act((st, t) => embassyAid(st, k, t), `Kingdom Aid: −${embassyAidMinutes(lvl) + (lvl >= 25 ? 10 : 0)}m`)}>{used ? 'Aid already sent' : `Send Kingdom Aid (−${embassyAidMinutes(lvl) + (lvl >= 25 ? 10 : 0)}m)`}</button>
+            <button className="btn small blue" disabled={!job || used} onClick={() => act((st, t) => embassyAid(st, k, t), `Kingdom Aid: −${embassyAidMinutes(lvl) + (lvl >= 25 ? 10 : 0)}m`, { type: 'game_action', action: 'embassy_aid', args: [k] })}>{used ? 'Aid already sent' : `Send Kingdom Aid (−${embassyAidMinutes(lvl) + (lvl >= 25 ? 10 : 0)}m)`}</button>
           </div>
         );
       })}
@@ -1452,7 +1461,7 @@ function MapView({ s, now, openTarget, act, dispatchAction, highlightId, focusRe
   } : null;
   const confirmPlace = () => {
     let ok = false;
-    const err = act((st, t) => { const e = placeHere(st, placeMode, t); ok = !e; return e; }, placeMode.kind === 'fortress' ? 'Alliance Fortress construction started' : 'Frontier Watchpost construction started');
+    const err = act((st, t) => { const e = placeHere(st, placeMode, t); ok = !e; return e; }, placeMode.kind === 'fortress' ? 'Alliance Fortress construction started' : 'Frontier Watchpost construction started', { type: 'game_action', action: 'place_structure', args: [placeMode.kind, placeMode.pick?.x ?? -1, placeMode.pick?.y ?? -1] });
     if (!err && ok) { playBuild(); if (placeMode.pick) mapRef.current?.focus(placeMode.pick.x, placeMode.pick.y, 0.6); setPlaceMode({ ...placeMode, active: false, pick: null }); }
   };
   const relocView: RelocateView | null = reloc.active ? { active: true, pick: reloc.pick, valid: (x, y) => canRelocateTo(s, 'player', x, y, now).ok, art: castleTierArt(me.buildings.castle), level: me.buildings.castle } : null;
@@ -1464,7 +1473,7 @@ function MapView({ s, now, openTarget, act, dispatchAction, highlightId, focusRe
     if (!reloc.pick) return;
     const { x, y } = reloc.pick;
     let ok = false;
-    const err = act((st, t) => { const r = relocateTown(st, 'player', x, y, t); ok = r.ok; return r.ok ? null : r.reason; }, 'Castle relocated');
+    const err = act((st, t) => { const r = relocateTown(st, 'player', x, y, t); ok = r.ok; return r.ok ? null : r.reason; }, 'Castle relocated', { type: 'game_action', action: 'relocate', args: [x, y] });
     if (!err && ok) { playBuild(); setReloc({ active: false, pick: null }); mapRef.current?.focus(x, y, 0.8); }
   };
   return (
@@ -1787,7 +1796,7 @@ function LandmarkPanel({ s, now, id, close, act, dispatchAction, showGate, nav }
         {!mine && !allyHeld && <button className="btn red" onClick={send}>⚔️ {lm.owner === null ? 'Capture' : 'Attack'}</button>}
         {mine && <button className="btn blue" onClick={send}>Reinforce</button>}
         {allyHeld && <button className="btn blue" onClick={send}>🛡️ Reinforce Ally</button>}
-        {mine && <button className="btn gold" disabled={stationed === 0} onClick={() => act((st, t) => recallLandmarkGarrison(st, 'player', lm.id, t), 'Garrison recalled — heading home')}>Recall Garrison</button>}
+        {mine && <button className="btn gold" disabled={stationed === 0} onClick={() => act((st, t) => recallLandmarkGarrison(st, 'player', lm.id, t), 'Garrison recalled — heading home', { type: 'game_action', action: 'recall_landmark_garrison', args: [lm.id] })}>Recall Garrison</button>}
       </div>
       <span style={{ display: 'none' }}>{now}</span>
     </Modal>
@@ -2051,7 +2060,7 @@ function ActivityHud({ s, now, open, setOpen, openBuilding, speedup, focusMarch,
       <button type="button" className="activity-main" onClick={() => openBuilding(bldg)} title="Open building">
         <span className="activity-ico">{icon}</span><span className="activity-text">{text}</span><b className="activity-time">queued</b>
       </button>
-      <button type="button" className="activity-speed" onClick={() => act((st, t) => cancelQueueJob(st, kind, 1, t), 'Queued project cancelled · full refund')} title="Cancel queued job (full refund)" aria-label="Cancel queued job">✕</button>
+      <button type="button" className="activity-speed" onClick={() => act((st, t) => cancelQueueJob(st, kind, 1, t), 'Queued project cancelled · full refund', { type: 'game_action', action: 'cancel_queue', args: [kind, 1] })} title="Cancel queued job (full refund)" aria-label="Cancel queued job">✕</button>
     </div>
   );
   const jobRow = (key: string, icon: string, text: string, left: number, target: SpeedupTarget, bldg: BuildingId) => (
@@ -2060,7 +2069,7 @@ function ActivityHud({ s, now, open, setOpen, openBuilding, speedup, focusMarch,
         <span className="activity-ico">{icon}</span><span className="activity-text">{text}</span><b className="activity-time">{dur(left)}</b>
       </button>
       <button type="button" className="activity-speed" disabled={!canSpeed} onClick={() => speedup(target)} title={'Use ' + Math.min(5, Math.floor(s.speedups)) + 'm speedup'} aria-label="Speed up">⏩</button>
-      {target !== 'heal' && <button type="button" className="activity-speed" onClick={() => act((st, t) => cancelQueueJob(st, target, 0, t), 'Cancelled · 50% refund')} title="Cancel (50% refund)" aria-label="Cancel job">✕</button>}
+      {target !== 'heal' && <button type="button" className="activity-speed" onClick={() => act((st, t) => cancelQueueJob(st, target, 0, t), 'Cancelled · 50% refund', { type: 'game_action', action: 'cancel_queue', args: [target, 0] })} title="Cancel (50% refund)" aria-label="Cancel job">✕</button>}
     </div>
   );
   return (

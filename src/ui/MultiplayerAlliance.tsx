@@ -1,3 +1,6 @@
+import { TerritorySection } from './Territory';
+import { RallyCards, AllianceAlertsList, type Act } from './Alliance';
+import { DiplomacyPanel } from './Diplomacy';
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { scoutLines, type ScoutIntel } from '../game/sim/scout';
 import { dur } from './format';
@@ -9,6 +12,8 @@ function SharedScoutMessage({ c, now, jump, renderReport }: {
   now: number;
   jump?: ScoutJump;
   renderReport?: (intel: ScoutIntel, jump: ScoutJump) => ReactNode;
+  act?: Act;
+  onPlaceTerritory?: (kind: 'fortress' | 'watchpost') => void;
 }) {
   const [open, setOpen] = useState(false);
   const intel = c.scout!.intel;
@@ -41,6 +46,8 @@ export function MultiplayerAlliancePanel({
   now = s.lastTick,
   jump,
   renderReport,
+  act,
+  onPlaceTerritory,
 }: {
   s: GameState;
   alliances: PublicAllianceSummary[];
@@ -49,6 +56,8 @@ export function MultiplayerAlliancePanel({
   now?: number;
   jump?: ScoutJump;
   renderReport?: (intel: ScoutIntel, jump: ScoutJump) => ReactNode;
+  act?: Act;
+  onPlaceTerritory?: (kind: 'fortress' | 'watchpost') => void;
 }) {
   const [name, setName] = useState('');
   const [tag, setTag] = useState('');
@@ -109,6 +118,10 @@ export function MultiplayerAlliancePanel({
             </div>
           </div>
 
+          {act && <RallyCards s={s} now={now} act={act} />}
+          {act && <AllianceAlertsList s={s} now={now} act={act} focusMap={jump ? (x, y, id) => jump(x, y, id ?? null, false) : undefined} />}
+          {act && onPlaceTerritory && <TerritorySection s={s} now={now} act={act} focusMap={(x, y, id) => jump?.(x, y, id ?? null, false)} onPlace={onPlaceTerritory} />}
+          {act && <DiplomacyPanel s={s} now={now} act={act} />}
           <div className="card">
             <h3 style={{ margin: '0 0 8px' }}>💬 Alliance Chat</h3>
             <div style={{ maxHeight: chat.some((c) => c.scout) ? 520 : 220, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 10, padding: '6px 0' }}>
