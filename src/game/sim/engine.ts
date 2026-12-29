@@ -1587,7 +1587,7 @@ function arriveHunt(s: GameState, m: March, now: number) {
   const ratio = ap / Math.max(1, mon.power);
   const lossFrac = win ? clamp(0.3 / Math.max(0.3, ratio), 0.02, 0.45) : clamp(0.4 + 0.15 / Math.max(0.2, ratio), 0.4, 0.8);
   const losses = splitLosses(m.troops, lossFrac);
-  const share = clamp(HUNT_WOUNDED_SHARE - hb.woundReduce, 0.2, 0.9);
+  const share = clamp(HUNT_WOUNDED_SHARE + hb.woundReduce, 0.2, 0.9);
   const huntSent: Troops = { ...m.troops };
   const lr = applyLosses(s, home, m.troops, losses, share);
   const huntDetail = (): BattleDetail => makeBattleDetail({
@@ -2827,7 +2827,7 @@ function arriveCapture(s: GameState, m: March, now: number) {
   const atkLoss = splitLosses(m.troops, atkFrac);
   const defLoss = splitLosses(def.troops, defFrac);
   const landmarkFightVsLord = !landmarkWatch || troopCount(AH()?.landmarkExtraDefenders(s, lm) ?? {}) > 0;
-  const share = landmarkFightVsLord ? WOUNDED_SHARE : clamp(NEUTRAL_CAPTURE_WOUNDED_SHARE - hb.woundReduce, 0.2, 0.9);
+  const share = landmarkFightVsLord ? WOUNDED_SHARE : clamp(NEUTRAL_CAPTURE_WOUNDED_SHARE + hb.woundReduce, 0.2, 0.9);
   const capSent: Troops = { ...m.troops };
   const al = applyLosses(s, home, m.troops, atkLoss, share);
   const name = landmarkDef(lm).name;
@@ -3076,7 +3076,7 @@ function arriveStronghold(s: GameState, m: March, now: number) {
   const atkLoss = splitLosses(m.troops, atkFrac);
   const defLoss = splitLosses(def.troops, defFrac);
   const strongholdVsLord = prevOwner !== null && !def.watch;
-  const share = strongholdVsLord ? WOUNDED_SHARE : clamp(NEUTRAL_CAPTURE_WOUNDED_SHARE - hb.woundReduce, 0.2, 0.9);
+  const share = strongholdVsLord ? WOUNDED_SHARE : clamp(NEUTRAL_CAPTURE_WOUNDED_SHARE + hb.woundReduce, 0.2, 0.9);
   const shDefWounded = strongholdVsLord ? hospitalize(s, prevOwner, capTroops(defLoss, sh.garrison), 'defender') : null;
   const al = applyLosses(s, home, m.troops, atkLoss, share);
   const noun = kind === 'gate' ? 'Gate' : 'Watch-Tower';

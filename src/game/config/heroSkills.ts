@@ -64,7 +64,7 @@ export const SKILL_EFFECT_LABEL: Record<SkillEffect, string> = {
   infantryAttack: 'Infantry attack', archerAttack: 'Archer attack', cavalryAttack: 'Cavalry attack',
   infantryDefense: 'Infantry defense', archerDefense: 'Archer defense', cavalryDefense: 'Cavalry defense',
   march: 'March speed', gather: 'Gather speed', production: 'Resource production', research: 'Research speed',
-  build: 'Construction speed', siege: 'Siege attack', woundReduce: 'Fewer wounded',
+  build: 'Construction speed', siege: 'Siege attack', woundReduce: 'Saves troops from dying (hunts and neutral captures)',
 };
 
 // ======================= Gear: 6 slots, 5 rarities =======================

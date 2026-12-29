@@ -250,7 +250,7 @@ describe('wounded ratios in fights between lords', () => {
     expect(town(s, 'bot6').wounded.spearman).toBe(Math.round((300 - (st.garrison.spearman ?? 0)) * 0.8));
   });
 
-  it('hunts still wound 80%, including the previous Paladin behavior; monster rallies remain unchanged', () => {
+  it('hunts still wound 80%, and the Paladin saves troops from dying; monster rallies remain unchanged', () => {
     for (const paladin of [false, true]) {
       const s = fresh();
       const mon = s.monsters.find((x) => x.alive && !x.boss)!;
@@ -260,7 +260,7 @@ describe('wounded ratios in fights between lords', () => {
       const m = march(s, 'player', mon, 'hunt', 'monster', { militia: 200 }, { heroId: paladin ? 'paladin' : null });
       const lost = 200 - (m.troops.militia ?? 0);
       expect(lost).toBeGreaterThan(0);
-      expect(playerTown(s).wounded.militia).toBe(Math.round(lost * (paladin ? 0.75 : 0.8)));
+      expect(playerTown(s).wounded.militia).toBe(Math.round(lost * (paladin ? 0.85 : 0.8)));
     }
     const s = fresh();
     const mon = s.monsters.find((x) => x.alive && !x.boss)!;
@@ -269,5 +269,31 @@ describe('wounded ratios in fights between lords', () => {
     expect(m.troops.militia ?? 0).toBeLessThan(100);
     expect(count(playerTown(s).wounded)).toBe(0);
     expect(count(town(s, 'bot1').wounded)).toBe(0);
+  });
+  it('Paladin saves troops from dying in hunts and neutral captures, up to 90% wounded', () => {
+    for (const kind of ['hunt', 'gate', 'landmark'] as const) {
+      for (const level of [5, 30]) {
+        const s = fresh();
+        const h = s.heroes.find((x) => x.id === 'paladin')!;
+        h.unlocked = true; h.level = level; h.skills = {};
+        let m: March;
+        if (kind === 'hunt') {
+          const mon = s.monsters.find((x) => x.alive && !x.boss)!;
+          mon.power = 100;
+          m = march(s, 'player', mon, 'hunt', 'monster', { militia: 200 }, { heroId: 'paladin' });
+          const lost = 200 - (m.troops.militia ?? 0);
+          expect(lost).toBeGreaterThan(0);
+          expect(playerTown(s).wounded.militia).toBe(Math.round(lost * (level === 5 ? 0.85 : 0.9)));
+        } else {
+          const hold = kind === 'gate' ? gatesOf(s)[0] : s.landmarks!.find((l) => l.id !== GRAND_PALACE_ID)!;
+          hold.owner = 'bot6'; hold.garrison = {};
+          m = march(s, 'player', hold, 'capture', kind, { militia: 1000 }, { heroId: 'paladin' });
+          const survivors = hold.owner === 'player' ? count(hold.garrison) : count(m.troops);
+          const lost = 1000 - survivors;
+          expect(lost, kind).toBeGreaterThan(0);
+          expect(playerTown(s).wounded.militia, kind).toBe(Math.round(lost * (level === 5 ? 0.7 : 0.9)));
+        }
+      }
+    }
   });
 });
