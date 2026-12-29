@@ -25,6 +25,7 @@ import { claimMonarchChest } from './kingdom';
 import { revokeRoyalTitle, assignRoyalTitle, activateRoyalDecree, type RoyalTitleId, type RoyalDecreeId } from './royal';
 import { startMarch, heroBusy } from './engine';
 import { humanRallyLeader, joinHumanAllyRally } from './mpAlliance';
+import { dismissForeignAid, returnAidOnRelocation, MP_AID_PREFIX, dismissBorrowedAiAlly, sharedInviteBlock } from './mpReinforce';
 import { advanceTutorial, skipTutorial, restartTutorial, finishTutorial, syncTutorialProgress, type TutorialScreen } from './tutorial';
 
 export const MP_GATE_CLEARANCE_RELOC = 342;
@@ -178,10 +179,19 @@ export function runGameAction(s: GameState, cmd: GameActionCommand, now: number,
       const x = a[0] as unknown as number, y = a[1] as unknown as number;
       if (tooCloseToGate(x, y, 'castle', MP_GATE_CLEARANCE_RELOC)) return 'Castles must stay farther from Mountain Pass Gates in the Multiplayer Realm.';
       const r = relocateTown(s, 'player', x, y, now);
+      if (r.ok && s.multiplayer) returnAidOnRelocation(s, now);
       return r.ok ? null : r.reason;
     }
     case 'request_reinforcements': return requestReinforcements(s, now);
-    case 'send_allies_home': return sendAlliesHome(s, a[0] as unknown as string | null, now);
+    case 'send_allies_home': {
+      const gid = a[0] as unknown as string | null;
+      if (s.multiplayer && gid !== null && gid.startsWith(MP_AID_PREFIX)) {
+        return dismissForeignAid(s, gid, now) ? null : 'No allied reinforcements are stationed here.';
+      }
+      const foreign = s.multiplayer && gid === null ? dismissForeignAid(s, null, now) : 0;
+      const err = sendAlliesHome(s, gid, now);
+      return foreign > 0 ? null : err;
+    }
     case 'recall_ally_reinforcement': return recallAllyReinforcement(s, S(0), now);
     case 'place_structure': return S(0) === 'fortress' ? placeFortress(s, 'player', a[1] as unknown as number, a[2] as unknown as number, now) : placeWatchpost(s, 'player', a[1] as unknown as number, a[2] as unknown as number, now);
     case 'send_builders': return sendBuilders(s, 'player', S(0), now);
@@ -205,9 +215,15 @@ export function runGameAction(s: GameState, cmd: GameActionCommand, now: number,
     case 'cancel_rally': return cancelRally(s, S(0), now);
     case 'dismiss_alert': dismissAllianceAlert(s, S(0)); return null;
     case 'rename_alliance': return renameAlliance(s, S(0), S(1));
-    case 'dismiss_ally': return dismissAlly(s, S(0), now);
+    case 'dismiss_ally': {
+      const borrowed = s.multiplayer && !!s.alliance?.members.includes(S(0));
+      const err = dismissAlly(s, S(0), now);
+      if (s.multiplayer && dismissBorrowedAiAlly(s, S(0), now)) return null;
+      void borrowed;
+      return err;
+    }
     case 'send_gift': return sendGift(s, S(0), now);
-    case 'invite_ally': return inviteToAlliance(s, S(0), now);
+    case 'invite_ally': return (s.multiplayer ? sharedInviteBlock(s) : null) ?? inviteToAlliance(s, S(0), now);
     case 'send_ally_resources': return sendAllyResources(s, S(0), now);
     case 'propose_nap': return proposeNap(s, 'player', S(0), now);
     case 'respond_nap': return respondNapProposal(s, S(0), a[1] as unknown as boolean, now);

@@ -1,4 +1,5 @@
 import { arriveHumanAllyRallyJoin } from './mpAlliance';
+import { foreignAidAt, foreignAidTroops, unboundHostGarrison, applyForeignLosses } from './mpReinforce';
 // AI Alliances, Embassy diplomacy, reinforcements and coordinated rallies.
 // Pure TypeScript. Bot sleep schedules, active hours and personalities are read here only to decide
 // WHEN an allied lord answers; nothing in this module ever writes them into reports, alerts or UI text.
@@ -426,6 +427,11 @@ function defenderExtras(s: GameState, town: Town): Troops {
   const out: Troops = {};
   if (town.owner === 'player') addT(out, embassyGarrisonTroops(s));
   else addT(out, playerAidTroops(s, town.id));
+  if (s.multiplayer) {
+    addT(out, foreignAidTroops(foreignAidAt(s, town.id, town)));
+    const g = unboundHostGarrison(s, town);
+    if (g) for (const e of g.alliance.embassyGarrison) addT(out, e.troops);
+  }
   return out;
 }
 
@@ -467,6 +473,10 @@ function applyDefenderLosses(s: GameState, town: Town, losses: Troops, defBefore
         report(s, 'battle', 'Your reinforcements defended ' + town.name, ['Your stationed troops helped defend your ally ' + town.name + '.', 'Your reinforcements lost: ' + troopList(lost) + '.', 'Trust with your ally increased.'], now);
       }
     }
+  }
+  if (s.multiplayer) {
+    const lost = applyForeignLosses(s, town, losses, defBefore);
+    if (troopCount(lost) > 0) lines.push('Allied reinforcements from fellow lords lost: ' + troopList(lost) + '.');
   }
   return lines;
 }
@@ -1141,7 +1151,9 @@ const hooks: AllianceHooks = {
     return !!s.alliance?.rallies.some((r) => r.phase === 'prep' && r.heroId === heroId);
   },
   landmarkExtraDefenders(s, lm) {
-    return playerAidTroops(s, lm.id);
+    const out = playerAidTroops(s, lm.id);
+    if (s.multiplayer) addT(out, foreignAidTroops(foreignAidAt(s, lm.id)));
+    return out;
   },
   landmarkDefenderLosses(s, lm, losses, defendersBefore) {
     const aids = playerAidAt(s, lm.id);
@@ -1156,6 +1168,14 @@ const hooks: AllianceHooks = {
     }
     void all;
     allianceOf(s).playerAid = allianceOf(s).playerAid.filter((x) => troopCount(x.troops) > 0);
+    if (s.multiplayer) for (const f of foreignAidAt(s, lm.id)) {
+      for (const u of UNIT_IDS) {
+        const t = defendersBefore[u] ?? 0;
+        const n = t > 0 ? Math.min(f.aid.troops[u] ?? 0, Math.round((losses[u] ?? 0) * (f.aid.troops[u] ?? 0) / t)) : 0;
+        if (n > 0) { f.aid.troops[u] = (f.aid.troops[u] ?? 0) - n; if (!f.aid.troops[u]) delete f.aid.troops[u]; }
+      }
+      f.alliance.playerAid = f.alliance.playerAid.filter((x) => troopCount(x.troops) > 0);
+    }
   },
 };
 

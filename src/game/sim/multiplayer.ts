@@ -38,6 +38,7 @@ import { heldBySameAlliance } from './kingdom';
 import type { PlayerPush, PushCategory, PushDevice } from './pushShared';
 import { humanAllyRalliesFor } from './mpAlliance';
 import { parseGameAction, runGameAction, type GameActionCommand } from './gameAction';
+import { foreignGarrisonRows, returnAidForLeaver, sharedAllianceSize } from './mpReinforce';
 
 export const MULTIPLAYER_VERSION = 1;
 /** Human castles keep at least this many px from every Mountain Pass Gate (stricter than the 340 px solo rule). */
@@ -862,7 +863,7 @@ function applyPlayerCommandInner(world: MultiplayerWorld, userId: string, comman
         if (!al) return fail('Alliance not found.');
         if (rec.allianceId === al.id) return fail('You are already in this alliance.');
         if (rec.allianceId) return fail('Leave your current alliance first.');
-        if (al.members.length >= ALLIANCE_MAX_MEMBERS) return fail('That alliance is full.');
+        if (sharedAllianceSize(world, al.id) >= ALLIANCE_MAX_MEMBERS) return fail('That alliance is full.');
         rec.allianceId = al.id;
         al.members.push(userId);
         appendAllianceChat(al, { id: 'c_' + world.nextSeq++, userId, lordName: rec.lordName, text: rec.lordName + ' joined the alliance.', at: now });
@@ -873,12 +874,15 @@ function applyPlayerCommandInner(world: MultiplayerWorld, userId: string, comman
         if (!rec.allianceId) return fail('You have no alliance.');
         const al = world.alliances.find((x) => x.id === rec.allianceId);
         rec.allianceId = null;
+        const former = al ? [...al.members] : [userId];
         if (al) {
           al.members = al.members.filter((m) => m !== userId);
           if (!al.members.length) world.alliances = world.alliances.filter((x) => x !== al);
           else if (al.leaderId === userId) al.leaderId = al.members[0];
         }
         withPlayer(world, userId, (s) => { if (s.alliance?.founded) leaveAlliance(s, now); });
+        unbind(world);
+        returnAidForLeaver(world, userId, former, now);
         return ok;
       }
       case 'send_alliance_chat': {
@@ -975,6 +979,9 @@ export function projectStateForPlayer(world: MultiplayerWorld, userId: string): 
       const shared = rec.allianceId ? world.alliances.find((x) => x.id === rec.allianceId) : undefined;
       const humanRallies = humanAllyRalliesFor(world, userId);
       if (humanRallies.length) a.alliedRallies = [...(a.alliedRallies ?? []), ...humanRallies.filter((r) => !(a.alliedRallies ?? []).some((x) => x.id === r.id))];
+      // Human allies' reinforcements stationed at this castle show up as Embassy garrison rows the host can send home.
+      const foreignRows = foreignGarrisonRows(world, userId, s.lastTick);
+      if (foreignRows.length) a.embassyGarrison = [...a.embassyGarrison, ...foreignRows];
       if (shared) {
         a.founded = true; a.name = shared.name; a.tag = shared.tag;
         for (const m of shared.members) {

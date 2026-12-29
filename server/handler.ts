@@ -13,6 +13,7 @@ import {
 import { parseClientMessage, type PublicAllianceSummary, type ServerMessage } from './protocol';
 import { CommandRateLimiter } from './rateLimit';
 import { PushService, type PushOptions } from './push';
+import { sharedAllianceSize } from '../src/game/sim/mpReinforce';
 import { PushDetector, playerPush, setPushPreference, subscribePush, unsubscribePush } from '../src/game/sim/pushNotifications';
 import { defaultPushPreferences, type PushSummary } from '../src/game/sim/pushShared';
 import type { TokenVerifier, WorldStore } from './store';
@@ -320,7 +321,7 @@ export class MultiplayerRealmServer {
       name: a.name,
       tag: a.tag,
       leaderId: a.leaderId,
-      memberCount: a.members.length,
+      memberCount: sharedAllianceSize(world, a.id),
       maxMembers: ALLIANCE_MAX_MEMBERS,
     }));
   }
