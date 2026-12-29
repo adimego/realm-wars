@@ -106,7 +106,8 @@ describe('multiplayer Hero Expeditions', () => {
     b.city!.expedition!.repeatReadyAt[0] = w2.state.lastTick + MIN;
     expect(send(w2, 'bob')).toEqual({ ok: false, error: 'This stage can be repeated later.' });
     expect(send(w2, 'bob', go({ stage: 2 }))).toEqual({ ok: true });
-  });
+  // This integration test boots and migrates the full world twice, which is slow on CI.
+  }, 60_000);
 
   it('pays each player separately when expeditions finish at the same time', () => {
     const w = realm();

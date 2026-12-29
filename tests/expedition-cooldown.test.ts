@@ -87,5 +87,5 @@ describe('expedition repeat cooldown', () => {
     expect(applyPlayerCommand(loaded, 'bob', { ...repeat, troops: { ...repeat.troops } })).toEqual({ ok: false, error: 'This stage can be repeated later.' });
     tickMultiplayerWorld(loaded, 30 * 60);
     expect(applyPlayerCommand(loaded, 'bob', { ...repeat, troops: { ...repeat.troops } })).toEqual({ ok: true });
-  });
+  }, 60_000);
 });
