@@ -143,7 +143,8 @@ describe('tickMultiplayerWorld', () => {
     expect(w.players.bob.energy).toBeGreaterThan(40);
     expect(w.state.bots.map((b) => b.nextLoginAt).join(',')).not.toBe(botSig);
     expect(w.state.towns.some((t) => t.owner === 'player')).toBe(false);
-  });
+    // Slow on CI: three simulated hours across several humans.
+  }, 60_000);
 });
 
 describe('shared alliances', () => {

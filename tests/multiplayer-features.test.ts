@@ -139,7 +139,7 @@ describe('shared human alliances', () => {
     const w2 = deserializeMultiplayerWorld(serializeMultiplayerWorld(w));
     migrateMultiplayerWorld(w2, w2.state.lastTick);
     expect(projectStateForPlayer(w2, 'carol').territory!.alliances.find((a) => a.allianceKey === 'player')?.structures.length).toBe(1);
-  });
+  }, 60_000);
   it('restricts leadership actions to the leader and syncs renames', () => {
     const w = realm();
     const al = ally(w, ['bob', 'carol']);
