@@ -194,27 +194,47 @@ export function tierLimitedIntel(i: ScoutIntel): ScoutIntel {
 
 setHoldingIntelInvalidator(invalidateHoldingIntel);
 
-/**
- * Multiplayer: run `fn` once for every human lord that is not currently bound, with that lord bound as 'player',
- * then restore the previous perspective. Lets per-lord timers (rallies, diplomacy, alliance upkeep) advance for
- * every human, including offline ones.
- */
-export function forEachOtherHuman(s: GameState, fn: (userId: string) => void): void {
-  const w = scoutWorld(s);
-  if (!w) return;
-  const previous = w.bound ?? null;
-  for (const id of Object.keys(w.players)) {
-    if ((w.bound ?? null) === id) continue;
-    switchScoutPerspective(s, id);
-    try { fn(id); } finally { switchScoutPerspective(s, previous); }
-  }
-}
 
 /** Earliest pending alliance/diplomacy timer across unbound humans. */
 export function otherHumanAllianceNextEvent(s: GameState, from: number, to: number, nextOf: (s: GameState, from: number, to: number) => number): number {
   const w = scoutWorld(s);
   if (!w) return to;
   let next = to;
-  forEachOtherHuman(s, () => { next = Math.min(next, nextOf(s, from, next)); });
+  // Alliance timers depend only on the lord's alliance; read it without the costly full perspective switch.
+  const view: GameState = Object.create(s);
+  for (const id of Object.keys(w.players)) {
+    if ((w.bound ?? null) === id) continue;
+    const alliance = w.players[id].alliance;
+    if (!alliance) continue;
+    view.alliance = alliance;
+    next = Math.min(next, nextOf(view, from, next));
+  }
   return next;
+}
+
+/** Skip binding other lords whose alliance has no pending work at this time. */
+export function processOtherHumanAlliances(s: GameState, now: number, process: () => void): void {
+  const w = scoutWorld(s);
+  if (!w) return;
+  for (const id of Object.keys(w.players)) {
+    if ((w.bound ?? null) === id) continue;
+    const a = w.players[id].alliance;
+    if (!a) continue;
+    const initialized = Array.isArray(a.pacts) && Array.isArray(a.pactProposals) && a.napCooldowns &&
+      Array.isArray(a.diplomacyFeed) && Array.isArray(a.alliedRallies) && Array.isArray(a.coalitions) && Array.isArray(a.counterRallies);
+    const due =
+      !initialized ||
+      (a.call && now > a.call.expiresAt) ||
+      a.embassyGarrison.some((g) => g.leavesAt <= now) ||
+      a.rallies.some((r) => r.phase === 'prep' && r.departsAt <= now) ||
+      a.pacts!.some((p) => p.expiresAt <= now) ||
+      a.pactProposals!.some((p) => p.expiresAt <= now) ||
+      a.coalitions!.some((c) => c.expiresAt <= now) ||
+      a.alliedRallies!.length > 0 ||
+      a.counterRallies!.some((r) => r.phase === 'prep' && r.departsAt <= now);
+    if (!due) continue;
+    const previous = w.bound ?? null;
+    switchScoutPerspective(s, id);
+    try { process(); } finally { switchScoutPerspective(s, previous); }
+  }
 }

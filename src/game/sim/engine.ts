@@ -2523,7 +2523,7 @@ function processEvents(s: GameState, now: number) {
   syncRoyal(s, now);
   processBots(s, now);
   AH()?.process(s, now);
-  if (s.multiplayer && AH()) forEachOtherHuman(s, () => AH()!.process(s, now));
+  if (s.multiplayer && AH()) processOtherHumanAlliances(s, now, () => AH()!.process(s, now));
   // After arrivals and bot decisions, so a hunt that lands exactly now resolves before its target wanders off.
   processMonsterRoaming(s, now);
 }
@@ -3244,7 +3244,7 @@ import {
 
 // Install alliance hooks once the engine module is fully initialised.
 import { installAllianceHooks, noteHoldingCaptured } from './alliances';
-import { forEachOtherHuman, otherHumanAllianceNextEvent } from './multiplayerScout';
+import { processOtherHumanAlliances, otherHumanAllianceNextEvent } from './multiplayerScout';
 import { resolveScoutArrival, SCOUT_SPEED_MULT } from './scout';
 installAllianceHooks(beginReturn);
 
