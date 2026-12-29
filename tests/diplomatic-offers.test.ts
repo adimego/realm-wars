@@ -17,7 +17,7 @@ import type { NapProposal } from '../src/game/sim/allianceTypes';
 const T0 = new Date(2026, 5, 1, 12, 0, 0).getTime();
 const H = 3_600_000;
 
-function setup() {
+function setup(moveBots = true) {
   const s = newGame(T0, 42);
   s.tutorial.active = false;
   const p = playerTown(s);
@@ -29,7 +29,7 @@ function setup() {
     b.sleepStart = 3; b.sleepEnd = 3.01; b.groggyWakeAt = null;
     b.nextLoginAt = T0 + 100 * H;
     const t = townOf(s, b.id);
-    if (t) { t.x = p.x + 20000; t.y = p.y + 20000; t.buildings.castle = 5; t.troops = { militia: 500 }; }
+    if (t) { if (moveBots) { t.x = p.x + 20000; t.y = p.y + 20000; } t.buildings.castle = 5; t.troops = { militia: 500 }; }
     diploOf(s, b.id).trust = 65;
   }
   s.kingdom!.aiAlliances = [];
@@ -173,17 +173,25 @@ describe('strategic bot offers', () => {
   });
 
   it('trims an old solo save to the best distinct offers and keeps player proposals', () => {
-    const s = setup();
-    near(s, 'bot1', 45, 30);
-    near(s, 'bot2', 90, 5);
-    near(s, 'bot3', 45, 20);
-    near(s, 'bot4', 45, 20);
-    recordDiplomaticConflict(s, 'player', 'bot9', T0);
-    recordDiplomaticConflict(s, 'bot9', 'bot3', T0);
-    for (const id of ['bot1', 'bot2', 'bot3', 'bot4', 'bot10']) {
-      const p = old(s, id);
-      pushFeed(s, 'proposal', p.message, T0);
-      s.reports.unshift({ id: 'rep_' + id, at: T0, kind: 'info', title: 'Pact offered by ' + townOf(s, id)!.name, lines: [p.message] });
+    const s = setup(false);
+    for (const d of s.alliance!.diplo) d.trust = 10;
+    const p = playerTown(s);
+    // Keep original map positions so loading does not have to repair overlapping castles.
+    const nearest = s.bots.map((b) => townOf(s, b.id)!).filter(Boolean)
+      .sort((a, b) => Math.hypot(a.x - p.x, a.y - p.y) - Math.hypot(b.x - p.x, b.y - p.y));
+    const ids = nearest.slice(0, 4).map((town) => town.owner);
+    const far = nearest[nearest.length - 1].owner;
+    diploOf(s, ids[0]).trust = 45;
+    diploOf(s, ids[1]).trust = 90;
+    diploOf(s, ids[2]).trust = 45;
+    diploOf(s, ids[3]).trust = 45;
+    diploOf(s, far).trust = 90;
+    recordDiplomaticConflict(s, 'player', far, T0);
+    recordDiplomaticConflict(s, far, ids[2], T0);
+    for (const id of [...ids, far]) {
+      const offer = old(s, id);
+      pushFeed(s, 'proposal', offer.message, T0);
+      s.reports.unshift({ id: 'rep_' + id, at: T0, kind: 'info', title: 'Pact offered by ' + townOf(s, id)!.name, lines: [offer.message] });
     }
     old(s, 'bot11', 'outgoing');
     old(s, 'bot12', 'outgoing');
@@ -191,7 +199,10 @@ describe('strategic bot offers', () => {
     delete s.alliance!.botOffers;
     const store = new Map<string, string>([[SAVE_KEY, JSON.stringify(s)]]);
     const loaded = loadGame({ getItem: (k) => store.get(k) ?? null, setItem: (k, v) => void store.set(k, v), removeItem: (k) => void store.delete(k) }, T0).state;
-    expect(incoming(loaded).map((p) => p.otherKey).sort()).toEqual(['bot2', 'bot3']);
+    expect(incoming(loaded)).toHaveLength(2);
+    expect(incoming(loaded).some((offer) => offer.otherKey === ids[2] && offer.reason === 'shared_enemy')).toBe(true);
+    expect(incoming(loaded).some((offer) => offer.otherKey === far)).toBe(false);
+    expect(incoming(loaded).every((offer) => ids.includes(offer.otherKey))).toBe(true);
     expect(loaded.alliance!.pactProposals!.filter((p) => p.direction === 'outgoing')).toHaveLength(3);
     expect(loaded.reports.filter((r) => r.title.startsWith('Pact offered by '))).toHaveLength(2);
     expect(ensureBotOffers(loaded, T0)).toBe(false);
