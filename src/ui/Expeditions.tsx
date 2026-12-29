@@ -9,9 +9,11 @@ import { UNIT_IDS, UNITS } from '../game/config/units';
 import { HEROES, type HeroId } from '../game/config/heroes';
 import type { Act } from './Alliance';
 import { dur, fmt } from './format';
+import { useScoutUi } from './ScoutContext';
 
 /** Hero Expeditions: timed hero + troop missions that replaced Tavern Bounties and Hero Stage Trials. */
 export function ExpeditionPanel({ s, now, act }: { s: GameState; now: number; act: Act }) {
+  const mp = useScoutUi();
   const p = playerTown(s);
   const e = expeditionState(s);
   const unlocked = s.heroes.filter((h) => h.unlocked);
@@ -59,7 +61,11 @@ export function ExpeditionPanel({ s, now, act }: { s: GameState; now: number; ac
           ))}
         </div>
         <div className="muted" style={{ fontSize: 12 }}>Squad power {fmt(Math.round(squad))} vs enemy {fmt(enemy)} · {squad > enemy * 1.08 ? 'likely victory' : squad > enemy * 0.92 ? 'close fight' : 'likely defeat'}</div>
-        <button className="btn gold" style={{ marginTop: 6 }} disabled={!!why || !!active || repeatWait > 0 || !hero} onClick={() => act((s2, t) => startExpedition(s2, stage, hero, chosen, t), '🧭 Expedition departed')}>
+        <button className="btn gold" style={{ marginTop: 6 }} disabled={!!why || !!active || repeatWait > 0 || !hero} onClick={() => {
+          const local = (s2: GameState, t: number) => startExpedition(s2, stage, hero, chosen, t);
+          if (mp && hero) mp.dispatch({ type: 'start_expedition', stage, heroId: hero, troops: chosen }, local, '🧭 Expedition departed');
+          else act(local, '🧭 Expedition departed');
+        }}>
           {active ? 'Expedition underway' : repeatWait > 0 ? 'Repeat in ' + dur(repeatWait) : '🧭 Dispatch Expedition'}
         </button>
       </div>

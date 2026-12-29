@@ -20,7 +20,7 @@ import type { GameState, Town, Res, Troops, March, MarchKind, Hero, Report, BotM
 import { migrateHeroesGear, heroStatBonuses, classBonusOf, skillLevel, cityHeroBonus, homeGarrisonBonus, botHeroOf, progressBotHero, botHeroSummary, emptyGear, type BonusMap } from './heroesGear';
 import { HERO_SKILLS, SLOT_STATS } from '../config/heroSkills';
 import type { ResearchLevels as RL } from '../config/research';
-import { processExpeditions, expeditionHeroBusy } from './expeditions';
+import { processExpeditions, expeditionHeroBusy, processOtherExpeditions, nextMultiplayerExpedition, unboundExpeditionHeroBusy } from './expeditions';
 import { migrateChapters, noteChapterEvent } from './chapters';
 import { migrateVassals } from './vassals';
 import {
@@ -949,7 +949,7 @@ export function heroBonus(h: Hero | undefined, s?: GameState): HeroBonus {
   };
 }
 export function heroBusy(s: GameState, owner: string, heroId: HeroId): boolean {
-  return s.marches.some((m) => m.owner === owner && m.heroId === heroId) || s.sieges.some((g) => g.attacker === owner && g.heroId === heroId) || (owner === 'player' && !!AH()?.heroBusy(s, heroId)) || (owner === 'player' && expeditionHeroBusy(s, heroId));
+  return s.marches.some((m) => m.owner === owner && m.heroId === heroId) || s.sieges.some((g) => g.attacker === owner && g.heroId === heroId) || (owner === 'player' && !!AH()?.heroBusy(s, heroId)) || (owner === 'player' && expeditionHeroBusy(s, heroId)) || (s.multiplayer === true && owner !== 'player' && owner.startsWith('mp:') && unboundExpeditionHeroBusy(s, owner, heroId));
 }
 function grantXp(h: Hero | undefined, xp: number, s?: GameState): string[] {
   if (!h) return [];
@@ -2480,11 +2480,13 @@ function nextEventTime(s: GameState, from: number, to: number): number {
   for (const b of s.bots) { consider(b.nextLoginAt); consider(b.groggyWakeAt); }
   if (AH()) next = AH()!.nextEvent(s, from, next);
   next = territoryNextEvent(s, from, next);
+  if (s.multiplayer) next = nextMultiplayerExpedition(s, from, next);
   return next;
 }
 
 function processEvents(s: GameState, now: number) {
   processExpeditions(s, now, (st, h, xp) => grantXp(h, xp, st));
+  if (s.multiplayer) processOtherExpeditions(s, now, (st, h, xp) => grantXp(h, xp, st));
   migrateVassals(s);
   if (s.chapters?.version !== 1) migrateChapters(s, () => {});
   for (const t of s.towns) completeQueues(s, t, now);

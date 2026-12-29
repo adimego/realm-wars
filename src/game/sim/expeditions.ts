@@ -7,6 +7,7 @@ import {
   playerTown, heroById, heroBusy, heroBonus, armyPower, t5CombatBonus, rand, troopCount, hospitalCap, MIN,
 } from './engine';
 import { isSiegeUnit } from './city';
+import { scoutWorld, switchScoutPerspective } from './multiplayerScout';
 
 export const EXPEDITION_STAGES = 14;
 export const EXPEDITION_REPEAT_COOLDOWN_MS = 30 * MIN;
@@ -242,6 +243,44 @@ export function processExpeditions(s: GameState, now: number, grantXp: (s: GameS
   }
   s.reports.unshift({ id: 'r' + (s.nextId++).toString(36), at: now, kind: 'battle', title: (win ? 'Expedition Victory: ' : 'Expedition Defeat: ') + st.name, lines, win });
   if (s.reports.length > 200) s.reports.length = 200;
+}
+
+/** Multiplayer: the shared world usually runs as the first lord, so resolve every other lord's expedition as that lord. */
+export function processOtherExpeditions(s: GameState, now: number, grantXp: (s: GameState, h: Hero | undefined, xp: number) => string[]) {
+  const w = scoutWorld(s);
+  if (!w) return;
+  for (const id of Object.keys(w.players)) {
+    if (w.bound === id) continue;
+    const active = w.players[id].city?.expedition?.active;
+    if (!active || active.endsAt > now) continue;
+    const previous = w.bound ?? null;
+    switchScoutPerspective(s, id);
+    try { processExpeditions(s, now, grantXp); }
+    finally { switchScoutPerspective(s, previous); }
+  }
+}
+
+export function nextMultiplayerExpedition(s: GameState, from: number, next: number): number {
+  const w = scoutWorld(s);
+  if (!w) {
+    const end = s.city?.expedition?.active?.endsAt;
+    return end !== undefined && end > from && end < next ? end : next;
+  }
+  for (const id of Object.keys(w.players)) {
+    const p = w.players[id];
+    const end = (w.bound === id ? s.city : p.city)?.expedition?.active?.endsAt;
+    if (end !== undefined && end > from && end < next) next = end;
+  }
+  return next;
+}
+
+export function unboundExpeditionHeroBusy(s: GameState, owner: string, heroId: HeroId): boolean {
+  const w = scoutWorld(s);
+  if (!w) return false;
+  for (const p of Object.values(w.players)) {
+    if (p.ownerKey === owner) return w.bound !== p.userId && p.city?.expedition?.active?.heroId === heroId;
+  }
+  return false;
 }
 
 /** True when an expedition can be dispatched right now (for the city nudge). */

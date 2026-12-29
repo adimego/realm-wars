@@ -30,6 +30,8 @@ import {   zoneAt, zoneBounds, OUTER_ZONE_IDS, tooCloseToGate, gatesOf, towersOf
 import { relocationTerrainReason } from './relocation';
 import { landmarksOf } from './landmarks';
 import { sendScout, isScoutReport, scoutTargetFacts, type ScoutIntel } from './scout';
+import { startExpedition } from './expeditions';
+import { parseExpeditionCommand, type ExpeditionCommand } from './expeditionCommand';
 import { attachScoutWorld, mpScoutBlock, tierLimitedIntel } from './multiplayerScout';
 import { heldBySameAlliance } from './kingdom';
 import type { PlayerPush, PushCategory, PushDevice } from './pushShared';
@@ -571,6 +573,7 @@ export type PlayerCommand =
   | { type: 'push_preferences'; category: PushCategory; enabled: boolean }
   | { type: 'push_test' }
   | { type: 'push_unsubscribe_all' }
+  | ExpeditionCommand
   | { type: 'send_scout'; targetId: string }
   | { type: 'share_scout_report'; reportId: string }
   | { type: 'recall_march'; marchId: string }
@@ -631,6 +634,12 @@ export function applyPlayerCommand(world: MultiplayerWorld, userId: string, comm
       case 'start_research':
         if (typeof command.research !== 'string') return fail('Choose a research.');
         return withPlayer(world, userId, (s) => fromErr(startResearch(s, 'player', command.research, now)));
+      case 'start_expedition': {
+        const parsed = parseExpeditionCommand(command);
+        if (!parsed.ok) return fail(parsed.error);
+        const c = parsed.command;
+        return withPlayer(world, userId, (s) => fromErr(startExpedition(s, c.stage, c.heroId, c.troops, now)));
+      }
       case 'send_scout': {
         const targetId = command.targetId;
         if (typeof targetId !== 'string' || !targetId || targetId.length > 80) return fail('Invalid target.');

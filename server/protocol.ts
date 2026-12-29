@@ -1,6 +1,7 @@
 import type { GameState } from '../src/game/sim/types';
 import { allowedPushEndpoint, parsePushSubscription, PUSH_CATEGORIES, type PushCategory, type PushSummary } from '../src/game/sim/pushShared';
 import { validReportIds } from '../src/game/sim/reports';
+import { parseExpeditionCommand } from '../src/game/sim/expeditionCommand';
 import { isPalacePreviewCommand, PALACE_PREVIEW_DISABLED, type AllianceChatMessage, type PlayerCommand } from '../src/game/sim/multiplayer';
 
 export const MAX_WS_PAYLOAD_BYTES = 16 * 1024;
@@ -71,6 +72,9 @@ export function validatePlayerCommand(raw: unknown): { ok: true; command: Player
         command: { type: 'send_march', kind: c.kind as never, targetId: c.targetId, troops: troops as never, heroId: heroId as never },
       };
     }
+
+    case 'start_expedition':
+      return parseExpeditionCommand(c);
 
     case 'send_scout':
       if (typeof c.targetId !== 'string' || !c.targetId.trim() || c.targetId.length > 80) return { ok: false, error: 'Invalid targetId.' };
