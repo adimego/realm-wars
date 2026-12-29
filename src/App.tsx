@@ -217,10 +217,15 @@ export default function App() {
 
   const sendMpCommand = useCallback((command: PlayerCommand, okMsg?: string) => {
     const client = mpClientRef.current;
-    if (!client) { notify('Not connected to the Multiplayer Realm.'); return; }
-    void client.sendCommand(command).then((res) => {
-      if (!res.ok) notify(res.error);
+    if (!client) {
+      const error = 'Not connected to the Multiplayer Realm.';
+      notify(error);
+      return Promise.resolve({ ok: false as const, error });
+    }
+    return client.sendCommand(command).catch(() => ({ ok: false as const, error: 'Could not send the action. Check your connection and try again.' })).then((res) => {
+      if (!res.ok) notify(res.error || 'The action could not be completed.');
       else if (okMsg) notify(okMsg);
+      return res;
     });
   }, [notify]);
 

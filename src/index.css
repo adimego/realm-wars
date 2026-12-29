@@ -1892,3 +1892,19 @@ button.res:active { transform: translateY(1px); }
 /* Multiplayer world map: legend for real-player (yellow) castle markers. */
 .mp-human-legend { position: absolute; left: 8px; bottom: 8px; z-index: 3; pointer-events: auto; display: flex; align-items: center; gap: 5px; padding: 3px 8px; border-radius: 10px; font-size: 11px; font-weight: 700; color: #ffe680; background: rgba(30, 20, 8, 0.72); border: 1px solid rgba(255, 210, 31, 0.7); }
 .mp-human-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: #ffd21f; border: 1.5px solid #8a5a00; }
+
+/* Multiplayer Alliance: the whole page scrolls between the top bar and navigation. */
+.list-screen.mp-alliance-screen {
+  position: absolute; inset: 0;
+  overflow-x: hidden; overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: contain;
+  touch-action: pan-y pinch-zoom;
+  min-height: 0;
+  padding: 10px max(10px, env(safe-area-inset-right)) calc(18px + env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
+}
+.mp-alliance-screen > .screen-pad { width: 100%; min-width: 0; }
+.mp-alliance-screen > .screen-pad > * { flex-shrink: 0; min-width: 0; }
+.mp-alliance-screen .card { overflow-wrap: anywhere; }
+.mp-alliance-screen input { min-width: 0; max-width: 100%; }
+.mp-alliance-screen .diplo-feed { max-height: none; overflow: visible; }

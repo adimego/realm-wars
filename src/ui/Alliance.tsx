@@ -118,7 +118,9 @@ export function AllianceEmbassy({ s, now, act, focusMap, openAlliance }: { s: Ga
   const cap = embassyGarrisonCap(lvl);
   const stationedPop = embassyGarrisonPop(s);
 
-  if (lvl < 1) return <p className="muted">Construct the Embassy to found an alliance.</p>;
+  if (lvl < 1) return <p className="muted">{p.buildings.castle < 5
+    ? 'Upgrade your Castle to Lv 5, then construct the Embassy to found an alliance.'
+    : 'Construct the Embassy to found an alliance.'}</p>;
 
   return (
     <div className="alliance-embassy">

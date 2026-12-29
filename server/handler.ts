@@ -321,7 +321,7 @@ export class MultiplayerRealmServer {
       name: a.name,
       tag: a.tag,
       leaderId: a.leaderId,
-      memberCount: sharedAllianceSize(world, a.id),
+      memberCount: sharedAllianceSize(this.world, a.id),
       maxMembers: ALLIANCE_MAX_MEMBERS,
     }));
   }

@@ -34,9 +34,10 @@ function SharedScoutMessage({ c, now, jump, renderReport }: {
   );
 }
 import type { GameState } from '../game/sim/types';
-import type { AllianceChatMessage, PlayerCommand } from '../game/sim/multiplayer';
+import type { AllianceChatMessage, CommandResult, PlayerCommand } from '../game/sim/multiplayer';
 import type { PublicAllianceSummary } from '../../server/protocol';
 import { diplomacyFeed } from '../game/sim/diplomacy';
+import { playerTown } from '../game/sim/engine';
 
 export function MultiplayerAlliancePanel({
   s,
@@ -52,7 +53,7 @@ export function MultiplayerAlliancePanel({
   s: GameState;
   alliances: PublicAllianceSummary[];
   chat: AllianceChatMessage[];
-  sendCommand: (cmd: PlayerCommand, okMsg?: string) => void;
+  sendCommand: (cmd: PlayerCommand, okMsg?: string) => void | Promise<CommandResult | void>;
   now?: number;
   jump?: ScoutJump;
   renderReport?: (intel: ScoutIntel, jump: ScoutJump) => ReactNode;
@@ -62,15 +63,36 @@ export function MultiplayerAlliancePanel({
   const [name, setName] = useState('');
   const [tag, setTag] = useState('');
   const [msg, setMsg] = useState('');
+  const [createError, setCreateError] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
   const a = s.alliance;
   const founded = !!a?.founded;
   const feed = diplomacyFeed(s);
+  const buildings = playerTown(s)?.buildings;
+  const castle = buildings?.castle ?? 0;
+  const embassy = buildings?.embassy ?? 0;
+  const requirement = embassy >= 1 ? null : castle < 5
+    ? 'Upgrade your Castle to Lv 5 (now Lv ' + castle + '), then build an Embassy to found an alliance.'
+    : 'Build an Embassy (Lv 1) in your City to found an alliance.';
 
   const onCreate = (e: FormEvent) => {
     e.preventDefault();
-    sendCommand({ type: 'create_alliance', name: name.trim() || undefined, tag: tag.trim() || undefined }, 'Alliance founded!');
-    setName('');
-    setTag('');
+    if (creating) return;
+    setCreateError(null);
+    if (requirement) { setCreateError(requirement); return; }
+    if (tag.trim() && tag.trim().length !== 3) {
+      setCreateError('The alliance tag must be exactly 3 letters.');
+      return;
+    }
+    const result = sendCommand({ type: 'create_alliance', name: name.trim() || undefined, tag: tag.trim() || undefined }, 'Alliance founded!');
+    if (!result) { setName(''); setTag(''); return; }
+    setCreating(true);
+    void result.then((res) => {
+      if (res && !res.ok) setCreateError(res.error || 'Could not found the alliance. Please try again.');
+      else if (res?.ok) { setName(''); setTag(''); }
+    }).catch(() => {
+      setCreateError('Could not found the alliance. Check your connection and try again.');
+    }).finally(() => setCreating(false));
   };
 
   const onChat = (e: FormEvent) => {
@@ -81,6 +103,7 @@ export function MultiplayerAlliancePanel({
   };
 
   return (
+    <div className="list-screen alliance-screen mp-alliance-screen">
     <div className="screen-pad" style={{ maxWidth: 760, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 14 }}>
       <div className="card">
         <h2 style={{ margin: '0 0 6px' }}>🤝 Multiplayer Alliances</h2>
@@ -124,7 +147,7 @@ export function MultiplayerAlliancePanel({
           {act && <DiplomacyPanel s={s} now={now} act={act} />}
           <div className="card">
             <h3 style={{ margin: '0 0 8px' }}>💬 Alliance Chat</h3>
-            <div style={{ maxHeight: chat.some((c) => c.scout) ? 520 : 220, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 10, padding: '6px 0' }}>
+            <div style={{ maxHeight: chat.some((c) => c.scout) ? 520 : 220, overflowY: 'auto', WebkitOverflowScrolling: 'touch', touchAction: 'pan-y', display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 10, padding: '6px 0' }}>
               {chat.length === 0 ? (
                 <div className="muted">No messages yet. Say hello to your allies!</div>
               ) : (
@@ -155,6 +178,7 @@ export function MultiplayerAlliancePanel({
             <p className="muted" style={{ fontSize: 13, marginTop: 0 }}>
               Requires Castle Lv 5 and an Embassy Lv 1+.
             </p>
+            {requirement && <p role="status" style={{ margin: '0 0 8px', fontWeight: 700 }}>{requirement}</p>}
             <form onSubmit={onCreate} className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
               <input
                 type="text"
@@ -167,13 +191,15 @@ export function MultiplayerAlliancePanel({
               <input
                 type="text"
                 value={tag}
-                onChange={(e) => setTag(e.target.value.replace(/[^a-zA-Z]/g, '').toUpperCase().slice(0, 4))}
+                onChange={(e) => setTag(e.target.value.replace(/[^a-zA-Z]/g, '').toUpperCase().slice(0, 3))}
                 placeholder="TAG"
-                maxLength={4}
+                aria-label="Alliance tag (3 letters)"
+                maxLength={3}
                 style={{ width: 90 }}
               />
-              <button type="submit" className="btn gold">Found Alliance</button>
+              <button type="submit" className="btn gold" disabled={!!requirement || creating}>{creating ? 'Founding…' : 'Found Alliance'}</button>
             </form>
+            {createError && <p role="alert" style={{ color: '#a32020', margin: '8px 0 0', fontWeight: 700 }}>{createError}</p>}
           </div>
 
           <div className="card">
@@ -207,7 +233,7 @@ export function MultiplayerAlliancePanel({
       {feed.length > 0 && (
         <div className="card">
           <h3 style={{ margin: '0 0 8px' }}>📯 Realm Diplomacy Feed</h3>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 200, overflowY: 'auto' }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6, overflowWrap: 'anywhere' }}>
             {feed.slice(0, 20).map((f) => (
               <div key={f.id} style={{ fontSize: 13 }} className="muted">
                 {f.text}
@@ -216,6 +242,7 @@ export function MultiplayerAlliancePanel({
           </div>
         </div>
       )}
+    </div>
     </div>
   );
 }
