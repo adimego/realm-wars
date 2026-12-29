@@ -1,6 +1,6 @@
 import type { GameState } from '../sim/types';
-import { ensureBotOffers } from '../sim/diplomacy';
-import { newGame, tick, sanitizeMapPlacement, migrateMonsterRoster, migrateResearchTree, migrateHuntProgress, ensureProgressiveApexBosses, migrateMonsterRoam, migrateHeroesGear, migrateLandmarks, migrateAlliances, migrateKingdom, topUpMapResources, migrateRoyal, migrateOverhaul, bootstrapTerritory, migrateCastleSieges } from '../sim/engine';
+// Load through the engine so alliance hooks are initialised in the correct order.
+import { ensureBotOffers, newGame, tick, sanitizeMapPlacement, migrateMonsterRoster, migrateResearchTree, migrateHuntProgress, ensureProgressiveApexBosses, migrateMonsterRoam, migrateHeroesGear, migrateLandmarks, migrateAlliances, migrateKingdom, topUpMapResources, migrateRoyal, migrateOverhaul, bootstrapTerritory, migrateCastleSieges } from '../sim/engine';
 import { seedAllianceTerritory } from '../sim/territory';
 import { migrateTutorial } from '../sim/tutorial';
 import { migrateCityBuildings } from '../sim/city';
