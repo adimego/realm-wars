@@ -2,6 +2,7 @@
 import { newGame, playerTown, marchSlots, hospitalHealSpeedMult } from '../src/game/sim/engine';
 import { describe, it, expect } from 'vitest';
 import { RESEARCH, RESEARCH_IDS } from '../src/game/config/research';
+import { SCOUT_ATTACK_PER_LEVEL, SCOUT_DEFENSE_PER_LEVEL, SCOUT_STEALTH_DEEP_LEVEL, SCOUT_RESEARCH_MAX } from '../src/game/config/scoutConfig';
 import { curveBonus } from '../src/game/config/progression';
 import { getBuildingUpgradeEffects, getResearchUpgradeEffects, watchtowerDefenseAt, hospitalHealSpeedBonusAt } from '../src/game/sim/city';
 import { researchProductionMult } from '../src/game/config/research';
@@ -10,12 +11,21 @@ const T0 = new Date(2026, 5, 1, 12, 0, 0).getTime();
 
 describe('research and building tooltips match the simulation', () => {
   it('describes every research item from the curve the simulation uses', () => {
-    expect(RESEARCH_IDS.length).toBe(18);
+    expect(RESEARCH_IDS.length).toBe(21);
+    const linearScouts = ['scoutAttack', 'scoutDefense', 'scoutStealth'];
     for (const id of RESEARCH_IDS) {
       expect(RESEARCH[id].desc).not.toMatch(/per level early/);
+      if (linearScouts.includes(id)) {
+        expect(RESEARCH[id].maxLevel).toBe(SCOUT_RESEARCH_MAX);
+        continue;
+      }
       expect(RESEARCH[id].desc).toMatch(/Lv 1 \+/);
       expect(RESEARCH[id].desc).toMatch(/Lv 25 \+/);
     }
+    expect(RESEARCH.scoutAttack.desc).toContain('+' + Math.round(SCOUT_ATTACK_PER_LEVEL * 100) + '%');
+    expect(RESEARCH.scoutDefense.desc).toContain('+' + Math.round(SCOUT_DEFENSE_PER_LEVEL * 100) + '%');
+    expect(RESEARCH.scoutStealth.desc).toContain('from level ' + SCOUT_STEALTH_DEEP_LEVEL);
+    expect(RESEARCH.signalScouts.desc).toContain('Level 5 raises your maximum scout intel by one tier');
     expect(RESEARCH.farming.desc).toContain('Lv 1 +' + curveBonus('prod', 1) + '%');
     expect(RESEARCH.farming.desc).toContain('Lv 25 +' + curveBonus('prod', 25) + '%');
     expect(RESEARCH.siegeEngineering.desc).toMatch(/every attack/);
