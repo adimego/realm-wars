@@ -345,6 +345,7 @@ export interface Landmark {
 }
 
 import type { KingdomState } from './kingdom';
+import type { TradeState } from './trade';
 
 export interface GameState {
   /** Shared online realm: solo-only debug controls are disabled. */
@@ -355,6 +356,8 @@ export interface GameState {
   mpTownId?: string;
   /** 9-zone kingdom: gates, Palace Watch-Towers, rival AI alliances and the Grand Palace event (absent in older saves). */
   kingdom?: KingdomState;
+  /** Player Marketplace and alliance-owned Docks (absent in older saves). */
+  trade?: TradeState;
   /** AI alliance, diplomacy, allied garrisons and rallies (absent in saves made before alliances). */
   alliance?: AllianceState;
   /** Capturable landmarks (absent in saves made before kingdom landmarks). */

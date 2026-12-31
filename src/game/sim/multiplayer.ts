@@ -18,7 +18,7 @@ import {
   healWounded, recallMarch, useSpeedup, unlockHero, grantChapterXp,
   sanitizeMapPlacement, migrateMonsterRoster, migrateResearchTree, migrateHuntProgress,
   ensureProgressiveApexBosses, migrateMonsterRoam, migrateHeroesGear, migrateLandmarks,
-  migrateAlliances, migrateKingdom, migrateRoyal, migrateOverhaul, migrateCastleSieges,
+  migrateAlliances, migrateKingdom, migrateRoyal, migrateTrade, migrateOverhaul, migrateCastleSieges,
   type MarchRequest, type SpeedupTarget,
 } from './engine';
 import { migrateCityBuildings } from './city';
@@ -164,7 +164,7 @@ function remap(value: unknown, map: Record<string, string>): void {
 }
 
 function scoutables(s: GameState): { id: string; scouted?: boolean }[] {
-  return [...(s.landmarks ?? []), ...gatesOf(s), ...towersOf(s)];
+  return [...(s.landmarks ?? []), ...gatesOf(s), ...towersOf(s), ...(s.trade?.docks ?? [])];
 }
 
 function takePrivate(s: GameState): LordPrivate {
@@ -1030,7 +1030,16 @@ export function projectStateForPlayer(world: MultiplayerWorld, userId: string): 
       if (al.allianceKey === 'player') continue;
       for (const st of al.structures) { const x = st as typeof st & { scouts?: number; scoutsBy?: unknown }; delete x.scouts; delete x.scoutsBy; }
     }
-    view.towns = view.towns.filter((t) => t.owner !== HOST_KEY);
+    if (view.trade) {
+      delete view.trade.botNextAt;
+      view.trade.deliveries = view.trade.deliveries.filter((d) => d.recipient === 'player');
+      view.trade.history = view.trade.history.filter((h) => h.seller === 'player' || h.buyer === 'player');
+      view.trade.dailyVolume = view.trade.dailyVolume?.['player'] ? { player: view.trade.dailyVolume['player'] } : {};
+      for (const dk of view.trade.docks ?? []) {
+        if (dk.owner && dk.owner !== 'player' && !heldBySameAlliance(view, dk.owner, 'player') && !dk.scouted) dk.garrison = {};
+      }
+    }
+        view.towns = view.towns.filter((t) => t.owner !== HOST_KEY);
     return view;
   });
 }
@@ -1080,6 +1089,7 @@ export function migrateMultiplayerWorld(world: MultiplayerWorld, now = Date.now(
     migrateAlliances(s);
     migrateKingdom(s, now);
     migrateRoyal(s, now);
+    migrateTrade(s, now);
     sanitizeMapPlacement(s, world.hostTown ?? undefined);
     migrateHeroesGear(s);
     // Top up while the host castle is still part of s.towns, so new spawns keep 300 px from it.

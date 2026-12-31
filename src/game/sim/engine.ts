@@ -40,6 +40,8 @@ import {
 import { setPalaceAlliance } from './landmarks';
 setPalaceAlliance(allianceKeyOf);
 export * from './landmarks';
+import { ensureTrade, processTrade, tradeNextEvent, botConsiderTrade } from './trade';
+export * from './trade';
 export * from './heroesGear';
 export * from './alliances';
 export * from './kingdom';
@@ -558,6 +560,7 @@ export function newGame(now: number, seed = Math.floor(Math.random() * 1e9)): Ga
   legacyZoneOnly = false;
   // Lay out the 9-zone kingdom: the starting realm moves into Southreach, gates, landmarks and rival zones are added.
   ensureKingdom(s, now, { newGame: true });
+  ensureTrade(s, now);
   // The pre-layout starter realm is generated on the legacy top-left patch, which overlaps painted mountains; when the
   // random home zone is the outer zone covering that patch, crowded fallback spots can survive the move. Re-space them.
   respaceKingdomPlacement(s);
@@ -2218,6 +2221,7 @@ function botAct(s: GameState, b: BotMind, now: number) {
   // alliance territory: defend burning posts, donate, expand Watchposts
   botConsiderOrganicFortress(s, b.id, now);
   botConsiderTerritory(s, b.id, now);
+  botConsiderTrade(s, b.id, now);
   // monarch powers: an awake bot holding the Grand Palace may grant titles or proclaim a decree
   botConsiderRoyal(s, b.id, now, () => rand(s));
 
@@ -2555,6 +2559,7 @@ function nextEventTime(s: GameState, from: number, to: number): number {
   if (AH()) next = AH()!.nextEvent(s, from, next);
   if (s.multiplayer && AH()) next = otherHumanAllianceNextEvent(s, from, next, (st, f, t) => AH()!.nextEvent(st, f, t));
   next = territoryNextEvent(s, from, next);
+  next = tradeNextEvent(s, from, next);
   if (s.multiplayer) next = nextMultiplayerExpedition(s, from, next);
   return next;
 }
@@ -2593,6 +2598,7 @@ function processEvents(s: GameState, now: number) {
   processNeutralLandmarkRegen(s, now);
   processStrongholdRegen(s, now);
   processTerritory(s, now);
+  processTrade(s, now);
   processPalaceEvent(s, now);
   syncRoyal(s, now);
   processBots(s, now);

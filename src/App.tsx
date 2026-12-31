@@ -21,6 +21,7 @@ import {
 import { unreadReports, markReportsSeen } from './game/sim/reports';
 import { ExpeditionPanel } from './ui/Expeditions';
 import { ArmyScreen } from './ui/ArmyScreen';
+import { MarketplaceBoard } from './ui/MarketplaceBoard';
 import { expeditionReady } from './game/sim/expeditions';
 import { chapterViews, claimChapterObjective, claimChapterChest, claimableChapterCount, type ChapterReward } from './game/sim/chapters';
 import { grantChapterXp } from './game/sim/engine';
@@ -1102,7 +1103,7 @@ function MarketplacePanel({ s, now, act }: { s: GameState; now: number; act: Act
   const receive = marketReceive(lvl, amount);
   const freeReady = freeTradeReady(s, now);
   const freeWait = Math.max(0, (s.city?.freeTradeAt ?? 0) + FREE_TRADE_COOLDOWN_MS - now);
-  return (
+  const convertPanel = (
     <>
       <p>Exchange rate: <b>{Math.round(marketRate(lvl) * 1000) / 10}%</b> · {fmt(base)} → <b>{fmt(marketReceive(lvl))}</b>{lvl >= 23 && <span className="muted"> · trade size +50% (Lv 23 perk)</span>}</p>
       <div className="card">
@@ -1125,6 +1126,7 @@ function MarketplacePanel({ s, now, act }: { s: GameState; now: number; act: Act
       </div>
     </>
   );
+  return <MarketplaceBoard s={s} now={now} act={act} convertPanel={convertPanel} />;
 }
 
 function GearForge({ s, act }: { s: GameState; act: Act }) {

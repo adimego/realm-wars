@@ -79,3 +79,160 @@ describe('Shrine income', () => {
     expect(after.gold - before.gold).toBeCloseTo(LANDMARK_TREASURY_INCOME.shrine.gold / 60, 0);
   });
 });
+
+
+import {
+  postMarketListing, buyMarketListing, cancelMarketListing, processTrade,
+  marketTaxRate, marketPriceBand, dailyTradeLimit, dailyVolumeUsed,
+  MARKET_LISTING_TTL_MS, MARKET_TRAVEL_SAME_ZONE_MS, MARKET_TRAVEL_CROSS_ZONE_MS,
+  botConsiderTrade, previewMarketPurchase, storageCap, docksOf,
+} from '../src/game/sim/engine';
+
+describe('Player Marketplace', () => {
+  function setupMarketSolo(t0 = 1_700_000_000_000) {
+    const s = newGame(101, t0);
+    const p = s.towns[0];
+    p.buildings.castle = 6;
+    p.buildings.marketplace = 5;
+    p.buildings.warehouse = 5;
+    p.resources = { food: 3000, wood: 3000, stone: 3000, gold: 2000 };
+    const bot = s.towns.find((t) => t.owner !== 'player')!;
+    bot.buildings.castle = 6;
+    bot.buildings.marketplace = 5;
+    bot.buildings.warehouse = 5;
+    bot.resources = { food: 3000, wood: 3000, stone: 3000, gold: 2000 };
+    return { s, p, bot, t0 };
+  }
+
+  it('enforces Castle Lv 5 minimum and ±30% price band', () => {
+    const { s, p, t0 } = setupMarketSolo();
+    p.buildings.castle = 4;
+    expect(postMarketListing(s, 'player', 'wood', 200, 'stone', 160, t0)).toMatch(/Castle to Lv 5/);
+
+    p.buildings.castle = 6;
+    const band = marketPriceBand('wood', 200, 'stone');
+    expect(postMarketListing(s, 'player', 'wood', 200, 'stone', band.min - 1, t0)).toMatch(/±30%/);
+    expect(postMarketListing(s, 'player', 'wood', 200, 'stone', band.max + 1, t0)).toMatch(/±30%/);
+    expect(postMarketListing(s, 'player', 'wood', 200, 'stone', band.fair, t0)).toBeNull();
+  });
+
+  it('escrows seller goods, burns market tax, delivers after travel time, and enforces daily limit', () => {
+    const { s, p, bot, t0 } = setupMarketSolo();
+    // Place bot in same zone as player for same-zone test
+    bot.x = p.x + 120;
+    bot.y = p.y;
+
+    const woodBefore = p.resources.wood;
+    const band = marketPriceBand('wood', 400, 'food');
+    expect(postMarketListing(s, 'player', 'wood', 400, 'food', band.fair, t0)).toBeNull();
+    expect(p.resources.wood).toBe(woodBefore - 400); // escrowed
+    expect(dailyVolumeUsed(s, 'player', t0)).toBe(400);
+
+    const listing = s.trade!.listings[0];
+    const prev = previewMarketPurchase(s, bot.owner, listing);
+    expect(prev.crossZone).toBe(false);
+    expect(prev.dockTariff).toBe(0);
+    expect(prev.marketTax).toBe(Math.floor(400 * marketTaxRate(bot.buildings.marketplace!)));
+
+    const botFoodBefore = bot.resources.food;
+    const botWoodBefore = bot.resources.wood;
+    expect(buyMarketListing(s, bot.owner, listing.id, t0)).toBeNull();
+    expect(bot.resources.food).toBe(botFoodBefore - band.fair);
+    // Not delivered yet before travel time
+    processTrade(s, t0 + MARKET_TRAVEL_SAME_ZONE_MS - 1000);
+    expect(bot.resources.wood).toBe(botWoodBefore);
+    // Delivered after travel time
+    processTrade(s, t0 + MARKET_TRAVEL_SAME_ZONE_MS + 100);
+    expect(bot.resources.wood).toBe(botWoodBefore + prev.netReceive);
+    expect(p.resources.food).toBe(3000 + band.fair);
+
+    // Tax rate decreases with Marketplace level (8% at Lv 1 -> 5% at Lv 25)
+    expect(marketTaxRate(1)).toBeCloseTo(0.08, 4);
+    expect(marketTaxRate(25)).toBeCloseTo(0.05, 4);
+
+    // Daily limit scales with Marketplace level and blocks excess
+    expect(dailyTradeLimit(10)).toBeGreaterThan(dailyTradeLimit(1));
+    s.trade!.dailyVolume['player'] = { day: Math.floor(t0 / 86_400_000), used: dailyTradeLimit(p.buildings.marketplace!) };
+    expect(postMarketListing(s, 'player', 'wood', 100, 'food', 100, t0)).toMatch(/Daily trade limit/);
+  });
+
+  it('blocks purchase when buyer lacks storage headroom and refunds on cancel or expiry', () => {
+    const { s, p, bot, t0 } = setupMarketSolo();
+    bot.x = p.x + 120;
+    bot.y = p.y;
+    expect(postMarketListing(s, 'player', 'wood', 300, 'food', 300, t0)).toBeNull();
+    const l1 = s.trade!.listings[0];
+
+    // Fill buyer wood storage to cap
+    bot.resources.wood = storageCap(bot) - 10;
+    expect(buyMarketListing(s, bot.owner, l1.id, t0)).toMatch(/storage/i);
+
+    // Cancel refunds escrow and daily volume
+    const woodAfterEscrow = p.resources.wood;
+    expect(cancelMarketListing(s, 'player', l1.id, t0)).toBeNull();
+    expect(p.resources.wood).toBe(woodAfterEscrow + 300);
+    expect(dailyVolumeUsed(s, 'player', t0)).toBe(0);
+
+    // Expiry refunds escrow
+    expect(postMarketListing(s, 'player', 'wood', 200, 'food', 200, t0)).toBeNull();
+    expect(p.resources.wood).toBe(woodAfterEscrow + 100);
+    processTrade(s, t0 + MARKET_LISTING_TTL_MS + 1000);
+    expect(s.trade!.listings.length).toBe(0);
+    expect(p.resources.wood).toBe(woodAfterEscrow + 300);
+  });
+
+  it('works in Multiplayer via game_action and preserves projection privacy', () => {
+    const t0 = 1_700_000_000_000;
+    const w = createMultiplayerWorld(88, t0);
+    joinMultiplayerWorld(w, { userId: 'u1', lordName: 'Seller', now: t0 });
+    joinMultiplayerWorld(w, { userId: 'u2', lordName: 'Buyer', now: t0 });
+    const t1 = humanTown(w, 'u1')!;
+    const t2 = humanTown(w, 'u2')!;
+    t1.buildings.castle = 6; t1.buildings.marketplace = 5; t1.buildings.warehouse = 5;
+    t2.buildings.castle = 6; t2.buildings.marketplace = 5; t2.buildings.warehouse = 5;
+    t1.resources = { food: 2500, wood: 2500, stone: 2500, gold: 1500 };
+    t2.resources = { food: 2500, wood: 2500, stone: 2500, gold: 1500 };
+
+    const post = applyPlayerCommand(w, 'u1', { type: 'game_action', action: 'market_post', args: ['wood', 300, 'stone', 250] });
+    expect(post.ok).toBe(true);
+
+    // Projection privacy: u2 sees the public listing, NOT u1's private resource totals, dailyVolume, or deliveries
+    const v2 = projectStateForPlayer(w, 'u2');
+    expect(v2.trade!.listings.length).toBe(1);
+    expect(v2.trade!.botNextAt).toBeUndefined();
+    expect(Object.keys(v2.trade!.dailyVolume)).not.toContain(w.players['u1'].ownerKey);
+    const u1TownInV2 = v2.towns.find((t) => t.id === t1.id)!;
+    expect(u1TownInV2.resources.wood).toBe(0); // hidden by hideTownPrivate
+
+    const listingId = v2.trade!.listings[0].id;
+    const buy = applyPlayerCommand(w, 'u2', { type: 'game_action', action: 'market_buy', args: [listingId] });
+    expect(buy.ok).toBe(true);
+
+    // u1 sees only u1's delivery; u2 sees only u2's delivery
+    const v1After = projectStateForPlayer(w, 'u1');
+    const v2After = projectStateForPlayer(w, 'u2');
+    expect(v1After.trade!.deliveries.every((d) => d.recipient === 'player')).toBe(true);
+    expect(v2After.trade!.deliveries.every((d) => d.recipient === 'player')).toBe(true);
+    expect(v1After.trade!.deliveries.length).toBe(1);
+    expect(v2After.trade!.deliveries.length).toBe(1);
+
+    // Deliveries complete after cross-zone or same-zone travel
+    tickMultiplayerWorld(w, Math.ceil(MARKET_TRAVEL_CROSS_ZONE_MS / 1000) + 5);
+    expect(w.state.trade!.deliveries.length).toBe(0);
+    expect(docksOf(w.state).length).toBe(13);
+  });
+
+  it('has bots post fair listings and buy sensibly without dumping to humans', () => {
+    const { s, bot, t0 } = setupMarketSolo();
+    bot.resources = { food: 4000, wood: 500, stone: 500, gold: 400 };
+    // Run several bot turns until it posts a listing
+    for (let i = 0; i < 15 && s.trade!.listings.length === 0; i++) {
+      botConsiderTrade(s, bot.owner, t0 + i * 70 * 60_000);
+    }
+    expect(s.trade!.listings.length).toBeGreaterThan(0);
+    const l = s.trade!.listings[0];
+    const band = marketPriceBand(l.offerRes, l.offerAmount, l.askRes);
+    // Bot never dumps cheaply (< 90% of fair value)
+    expect(l.askAmount).toBeGreaterThanOrEqual(Math.floor(band.fair * 0.90));
+  });
+});
