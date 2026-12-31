@@ -3378,6 +3378,7 @@ export function migrateOverhaul(s: GameState): boolean {
 
 // ---------- full combat for alliance territory structures ----------
 structureCombatHook.current = {
+  startMarch: (s, owner, req, now) => startMarch(s, owner, req, now),
   fight(s, attacker, st, atk, def, heroId) {
     const home = townOf(s, attacker);
     const hero = marchHero(s, attacker, heroId as HeroId | null);
