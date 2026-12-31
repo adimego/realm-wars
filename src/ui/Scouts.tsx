@@ -7,6 +7,7 @@ import {
 } from '../game/sim/trainedScouts';
 import { sendScout, scoutIntelTier, stationScouts, recallStationedScouts, scoutBlockReason } from '../game/sim/scout';
 import { structureById } from '../game/sim/territory';
+import { allianceNameOf } from '../game/sim/kingdom';
 import { allianceKeyOf } from '../game/sim/engine';
 import { rlvl } from '../game/config/research';
 import { structureScouts } from '../game/sim/trainedScouts';
@@ -67,7 +68,12 @@ export function ScoutPicker({ s, targetId, message, close, act }: { s: GameState
   const [err, setErr] = useState<string | null>(null);
   const n = Math.max(1, Math.min(count, Math.max(1, have)));
   const block = scoutBlockReason(s, targetId);
-  const name = s.towns.find((t) => t.id === targetId)?.name ?? structureById(s, targetId)?.id ?? 'target';
+  const st = structureById(s, targetId);
+  const name = s.towns.find((t) => t.id === targetId)?.name
+    ?? (st ? allianceNameOf(s, st.allianceKey) + (st.kind === 'fortress' ? ' Alliance Fortress' : ' Frontier Watchpost') : undefined)
+    ?? s.landmarks?.find((l) => l.id === targetId)?.id
+    ?? [...(s.kingdom?.gates ?? []), ...(s.kingdom?.towers ?? [])].find((g) => g.id === targetId)?.name
+    ?? 'target';
   const send = () => {
     const solo = (st: GameState, t: number) => {
       return sendScout(st, targetId, t, undefined, n);

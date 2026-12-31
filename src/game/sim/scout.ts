@@ -476,7 +476,7 @@ export function finishScout(s: GameState, m: March, now: number): void {
 }
 
 export function attackerFailedReport(s: GameState, _m: March, f: TargetFacts, o: ScoutOutcome, now: number): Report {
-  return { id: 'r' + (s.nextId++).toString(36), at: now, kind: 'info', title: '🔭 Scouts lost at ' + f.name, lines: ['All ' + o.sent + ' of your scouts were caught by the defenders at ' + f.name + '. No report was brought back.', 'The defenders lost ' + o.defenderLost + ' scouts.'] };
+  return { id: 'r' + (s.nextId++).toString(36), at: now, kind: 'info', title: '🔭 Scouts lost at ' + f.name, lines: ['All ' + o.sent + ' of your scouts were caught by the defenders at ' + f.name + '. No report was brought back.', 'The defenders lost ' + o.defenderLost + (o.defenderLost === 1 ? ' scout.' : ' scouts.')] };
 }
 
 /** Called when a scout march arrives. Returns true if handled. */
