@@ -1933,6 +1933,10 @@ function aiExpand(s: GameState, key: string, now: number): boolean {
       }
     }
   }
+  if (!cut && target && territoryGapTo(s, key, target.x, target.y) < 700) {
+    // Close to the objective already: try to anchor a post beside its neutral ring so the local-assault rule is met.
+    if (tryAssaultAnchor(s, key, target, now)) return true;
+  }
   if (!target) {
     // Territory already reaches its objectives from afar, but the local-assault rule needs a post close to the
     // objective's neutral ring. Add one closer post toward a gate or Dock the alliance wants.
@@ -1959,7 +1963,7 @@ function aiExpand(s: GameState, key: string, now: number): boolean {
   if (watchpostCount(s, key, now) >= watchpostCap(s, key)) return false;
   const cost = watchpostCost(s, key);
   if (!canPay(a.treasury, cost)) return false;
-  const actor = membersOfKey(s, key).find((m) => m !== 'player') ?? (key === 'player' ? 'player' : key);
+  const actor = membersOfKey(s, key).find((m) => isBotLord(s, m)) ?? key;
   if (key === 'player') return false; // the player's alliance expands only by player decision
   for (const p of expansionCandidates(s, key, target.x, target.y)) {
     if (!canPlaceWatchpost(s, actor, p.x, p.y, now).ok) continue;
@@ -2008,9 +2012,36 @@ function assaultAnchorCandidates(tx: number, ty: number, conn: TerritoryStructur
 }
 
 function anchorOpens(s: GameState, key: string, target: Point, placed: TerritoryStructure): boolean {
-  void placed;
+  // Judge the post as it will stand once construction finishes (building posts project nothing yet).
+  const was = placed.status;
+  placed.status = 'intact';
   refreshConnectivity(s, allianceTerritory(s, key)!, s.lastTick);
-  return isTerritoryTouchingTarget(s, key, target.x, target.y);
+  const opens = isTerritoryTouchingTarget(s, key, target.x, target.y);
+  placed.status = was;
+  refreshConnectivity(s, allianceTerritory(s, key)!, s.lastTick);
+  return opens;
+}
+
+/** Try to place one Watchpost beside an objective's neutral ring that opens the local assault. */
+function tryAssaultAnchor(s: GameState, key: string, target: Point, now: number): boolean {
+  const a = allianceTerritory(s, key);
+  if (!a) return false;
+  if (watchpostCount(s, key, now) >= watchpostCap(s, key)) return false;
+  const c0 = watchpostCost(s, key);
+  if (!canPay(a.treasury, c0)) return false;
+  const actor0 = membersOfKey(s, key).find((m) => isBotLord(s, m));
+  if (!actor0) return false;
+  for (const p of assaultAnchorCandidates(target.x, target.y, connectedStructures(s, key))) {
+    if (!canPlaceWatchpost(s, actor0, p.x, p.y, now).ok) continue;
+    if (placeWatchpost(s, actor0, p.x, p.y, now) !== null) continue;
+    const placed = a.structures[a.structures.length - 1];
+    if (placed && anchorOpens(s, key, target, placed)) return true;
+    if (placed) {
+      a.structures.pop();
+      a.treasury.wood += c0.wood; a.treasury.stone += c0.stone; a.treasury.gold += c0.gold;
+    }
+  }
+  return false;
 }
 
 /** Rival attack on an enemy structure: used by tests and future rally hooks. */

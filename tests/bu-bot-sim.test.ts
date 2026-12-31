@@ -98,6 +98,7 @@ function runMp(seed: number): Metrics {
       collect(w.state, m, seen, trades, cargo);
     }
   } catch (e) { m.crashes++; console.error(e); }
+  m.blocked = botDiag.blocked; m.attempts = botDiag.attempts;
   finish(w.state, m);
   // Secrecy: the projected view must not reveal bot minds or trade cooldowns.
   const view = projectStateForPlayer(w, 'u1');
