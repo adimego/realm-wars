@@ -27,6 +27,9 @@ const worlds = new WeakMap<GameState, WorldLike>();
 
 export function attachHumanAlliances(w: WorldLike): void { worlds.set(w.state, w); }
 
+/** The Multiplayer world attached to this shared state, if the server attached it. */
+export function humanAllianceWorld(s: GameState): WorldLike | undefined { return worlds.get(s); }
+
 export function publicHumanAlliances(w: WorldLike): PublicHumanAlliance[] {
   const out: PublicHumanAlliance[] = [];
   for (const al of w.alliances) {

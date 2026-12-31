@@ -80,7 +80,7 @@ export function AllianceTradeTab({ s, now, act, isLeader = true, focusMap }: All
                     <span>{def.icon} <b>{def.name}</b></span>{' '}
                     <span className="pill" style={{ fontSize: 10 }}>{LANDMARK_TIER_NAMES[def.tier]}</span>
                     <div className="muted" style={{ fontSize: 11 }}>
-                      {holdingBenefitsActive(s, lm.owner, lm.x, lm.y) ? <>+{fmt(inc.wood)} wood · +{fmt(inc.stone)} stone · +{fmt(inc.gold)} gold / hr</> : holdingBenefitStatus(s, lm, true)}
+                      {holdingBenefitsActive(s, lm.owner, lm.x, lm.y, lm) ? <>+{fmt(inc.wood)} wood · +{fmt(inc.stone)} stone · +{fmt(inc.gold)} gold / hr</> : holdingBenefitStatus(s, lm, true)}
                     </div>
                   </div>
                   {focusMap && (

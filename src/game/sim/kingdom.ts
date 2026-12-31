@@ -150,6 +150,8 @@ export interface Gate {
   y: number;
   /** Lord id holding the gate (null = Neutral). Control belongs to that lord's alliance. */
   owner: string | null;
+  /** Alliance (or solo lord) the capture attached to; see allianceHoldings.ts. */
+  allianceHolder?: string | null;
   garrison: Troops;
   neutralMax: Troops;
   regenAt: number | null;
@@ -163,6 +165,8 @@ export interface WatchTower {
   x: number;
   y: number;
   owner: string | null;
+  /** Alliance (or solo lord) the capture attached to; see allianceHoldings.ts. */
+  allianceHolder?: string | null;
   garrison: Troops;
   neutralMax: Troops;
   regenAt: number | null;
@@ -302,6 +306,20 @@ export function holderLabelOf(s: GameState, owner: string | null): string {
   return ai ? '[' + ai.tag + '] ' + lord : lord;
 }
 
+/** Registered by allianceHoldings.ts: alliance key that a captured structure is attached to. */
+let holdingResolver: ((s: GameState, h: { owner: string | null; allianceHolder?: string | null }) => string | null) | null = null;
+export function setHoldingResolver(fn: typeof holdingResolver): void { holdingResolver = fn; }
+/** Alliance key (current point of view) that holds a Shrine, Dock, gate or Watch-Tower; null when neutral. */
+export function holdingAllianceKey(s: GameState, h: { owner: string | null; allianceHolder?: string | null }): string | null {
+  if (h.owner === null) return null;
+  return holdingResolver ? holdingResolver(s, h) : allianceKeyOf(s, h.owner);
+}
+/** True when `lord`'s alliance holds this structure. */
+export function holdsForLord(s: GameState, h: { owner: string | null; allianceHolder?: string | null }, lord: string): boolean {
+  const k = holdingAllianceKey(s, h);
+  return k !== null && k === allianceKeyOf(s, lord);
+}
+
 export function heldBySameAlliance(s: GameState, holder: string | null, owner: string): boolean {
   return holder !== null && allianceKeyOf(s, holder) === allianceKeyOf(s, owner);
 }
@@ -311,7 +329,7 @@ export interface GateBlock { message: string; gateId: string; gateName: string }
 
 /** Only an alliance that controls a gate may pass through it. Individual lords have no personal passage rights. */
 export function canPassGate(s: GameState, g: Gate, owner: string): boolean {
-  return isAllianceKey(s, allianceKeyOf(s, owner)) && heldBySameAlliance(s, g.owner, owner);
+  return isAllianceKey(s, allianceKeyOf(s, owner)) && holdsForLord(s, g, owner);
 }
 
 const touches = (g: Gate, z: number) => g.a === z || g.b === z;
@@ -482,7 +500,7 @@ export function rallyPrepMult(s: GameState, now: number): number {
 
 function palaceHolderKey(s: GameState): string | null {
   const p = grandPalace(s);
-  return p ? allianceKeyOf(s, p.owner) : null;
+  return p ? holdingAllianceKey(s, p) : null;
 }
 
 function kreport(s: GameState, title: string, lines: string[], at: number) {
@@ -534,7 +552,7 @@ export function resolvePalaceEvent(s: GameState, now: number) {
   ev.lockedUntil = nextSundayStart(now - 1000);
   if (palace && best) {
     const rep = representativeOf(s, best);
-    if (palace.owner !== rep && !(palace.owner && allianceKeyOf(s, palace.owner) === best)) {
+    if (palace.owner !== rep && !(palace.owner && holdingAllianceKey(s, palace) === best)) {
       palace.owner = rep; palace.capturedAt = now; palace.scouted = false; if (s.multiplayer) invalidateHoldingIntel(s, palace.id);
       palace.garrison = cloneT(NEUTRAL_GARRISON.citadel);
     }
@@ -640,7 +658,7 @@ export function crownLeaderboard(s: GameState): CrownRow[] {
 
 export function towersHeldByAlliance(s: GameState, owner: string): number {
   const key = allianceKeyOf(s, owner);
-  return towersOf(s).filter((t) => t.owner !== null && allianceKeyOf(s, t.owner) === key).length;
+  return towersOf(s).filter((t) => t.owner !== null && holdingAllianceKey(s, t) === key).length;
 }
 
 /** Palace combat bonus from Watch-Towers during an active event. */
@@ -665,7 +683,7 @@ export function palaceLockReason(s: GameState, targetId: string, now: number): s
 /** True if the alliance of `owner` holds the Grand Palace. */
 export function allianceHoldsPalace(s: GameState, owner: string): boolean {
   const p = grandPalace(s);
-  return !!p && p.owner !== null && allianceKeyOf(s, p.owner) === allianceKeyOf(s, owner);
+  return !!p && p.owner !== null && holdingAllianceKey(s, p) === allianceKeyOf(s, owner);
 }
 
 // ---------- placement helpers ----------
@@ -1576,7 +1594,7 @@ export function migrateKingdom(s: GameState, now: number): boolean { return ensu
 
 // ---------- gate / tower strongholds ----------
 export interface StrongholdLike {
-  id: string; name: string; x: number; y: number; owner: string | null; garrison: Troops; neutralMax: Troops; regenAt: number | null; capturedAt: number | null; scouted?: boolean;
+  id: string; name: string; x: number; y: number; owner: string | null; allianceHolder?: string | null; garrison: Troops; neutralMax: Troops; regenAt: number | null; capturedAt: number | null; scouted?: boolean;
 }
 
 export function strongholdById(s: GameState, id: string): { sh: StrongholdLike; kind: 'gate' | 'tower' | 'dock' } | null {

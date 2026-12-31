@@ -1,6 +1,7 @@
+import { holdingAllianceKey, holdsForLord } from './kingdom';
 // Gate trade tariffs. Separate from army passage rules: armies still need control of gates.
 import type { GameState, Res } from './types';
-import { allianceKeyOf, gateById, gatesOf, heldBySameAlliance, type Gate } from './kingdom';
+import { allianceKeyOf, gateById, gatesOf, type Gate } from './kingdom';
 import { allianceTerritory, bootstrapTerritory } from './territory';
 import type { TradeRoute } from './tradeRoutes';
 
@@ -38,7 +39,7 @@ function currentState(s: GameState, g: Gate): GateTariffState | undefined {
   const v = s.trade?.gateTariffs?.[g.id];
   if (!v || g.owner === null) return undefined;
   if (v.capturedAt !== g.capturedAt) return undefined;
-  if (v.owner !== g.owner && (v.alliance === null || v.alliance !== allianceKeyOf(s, g.owner))) return undefined;
+  if (v.owner !== g.owner && (v.alliance === null || v.alliance !== holdingAllianceKey(s, g))) return undefined;
   return v;
 }
 
@@ -46,7 +47,7 @@ function ensureState(s: GameState, g: Gate, pct: number): GateTariffState {
   const existing = currentState(s, g);
   if (existing) return existing;
   const v: GateTariffState = {
-    owner: g.owner!, alliance: allianceKeyOf(s, g.owner), capturedAt: g.capturedAt,
+    owner: g.owner!, alliance: holdingAllianceKey(s, g), capturedAt: g.capturedAt,
     pct, collected: { wood: 0, stone: 0, gold: 0 },
   };
   if (s.trade) (s.trade.gateTariffs ??= {})[g.id] = v;
@@ -60,7 +61,7 @@ export function effectiveGateTariffPct(s: GameState, g: Gate): number {
 }
 
 export function canSetGateTariff(s: GameState, actor: string, g: Gate): boolean {
-  if (g.owner === null || !heldBySameAlliance(s, g.owner, actor)) return false;
+  if (g.owner === null || !holdsForLord(s, g, actor)) return false;
   if (actor === 'player') {
     if (s.multiplayer) return s.mpIsAllianceLeader ?? true;
     return true;
@@ -73,7 +74,7 @@ export function setGateTariff(s: GameState, actor: string, gateId: string, pct: 
   const g = gateById(s, gateId);
   if (!g) return 'Gate not found.';
   if (g.owner === null) return 'This gate is not held by any alliance.';
-  if (!heldBySameAlliance(s, g.owner, actor)) return 'Your alliance does not hold this gate.';
+  if (!holdsForLord(s, g, actor)) return 'Your alliance does not hold this gate.';
   if (!canSetGateTariff(s, actor, g)) return 'Only the alliance leader can change this gate tariff.';
   if (!Number.isInteger(pct) || pct < GATE_TARIFF_MIN || pct > GATE_TARIFF_MAX) return 'Gate tariff must be a whole number from 0% to 5%.';
   if (!s.trade) return 'Trade is not available.';

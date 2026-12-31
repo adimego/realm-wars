@@ -1,3 +1,5 @@
+import { holdingAllianceKey, holdsForLord } from './kingdom';
+import { attachHoldingToAlliance } from './allianceHoldings';
 import { noteBotProgress } from './botGrowth';
 import { strikeWall, wallHitLines, type WallHit } from './wallDurability';
 import { territoryAssaultBlock } from './territory';
@@ -19,7 +21,7 @@ import {
   allianceOf, isAlly, embassyLevel, diploOf, standingOf, rallyTargetInfo, validateExactTroops,
 } from './alliances';
 import {
-  allianceKeyOf, allianceNameOf, gatesOf, strongholdById, strongholdDefenders, strongholdDefensePower, heldBySameAlliance,
+  allianceKeyOf, allianceNameOf, gatesOf, strongholdById, strongholdDefenders, strongholdDefensePower,
   crossZoneBlock, computeMarchPathForState, palaceLockReason, zoneAt, GRAND_PALACE_ID,
 } from './kingdom';
 import { pathLength } from './pathing';
@@ -693,14 +695,14 @@ function pickAlliedRallyTarget(s: GameState, leaderId: string): { id: string } |
   const lt = townOf(s, leaderId)!;
   const cands: { id: string; score: number }[] = [];
   for (const g of gatesOf(s)) {
-    if (heldBySameAlliance(s, g.owner, leaderId)) continue;
+    if (holdsForLord(s, g, leaderId)) continue;
     if (territoryAssaultBlock(s, leaderId, g.id)) continue;
     if (g.owner && napProtects(s, leaderId, g.owner)) continue;
     if (crossZoneBlock(s, leaderId, g.x, g.y, g.id)) continue;
     cands.push({ id: g.id, score: 3 + (g.owner === null ? 0.5 : 0) - dist(lt.x, lt.y, g.x, g.y) / 3000 });
   }
   for (const lm of landmarksOf(s)) {
-    if (lm.owner && allianceKeyOf(s, lm.owner) === 'player') continue;
+    if (lm.owner && holdingAllianceKey(s, lm) === 'player') continue;
     if (lm.owner && napProtects(s, leaderId, lm.owner)) continue;
     if (palaceLockReason(s, lm.id, s.lastTick)) continue;
     if (crossZoneBlock(s, leaderId, lm.x, lm.y, lm.id)) continue;
@@ -1011,7 +1013,7 @@ function fightCombined(s: GameState, leaderId: string, targetId: string, leader:
         vsLord = true;
         hospitalizePooled(s, sh, sh.owner, { ...sh.garrison }, defWounded);
       }
-      sh.owner = leaderId;
+      sh.owner = leaderId; attachHoldingToAlliance(s, sh, leaderId);
       delete sh.pooledContributors; sh.capturedAt = now; sh.regenAt = null; sh.scouted = false; if (s.multiplayer) invalidateHoldingIntel(s, sh.id);
       sh.garrison = {};
       captured = true;
@@ -1048,7 +1050,7 @@ function fightCombined(s: GameState, leaderId: string, targetId: string, leader:
           vsLord = true;
           hospitalize(s, lm.owner, { ...lm.garrison }, 'defender', defWounded);
         }
-        lm.owner = leaderId; lm.capturedAt = now; lm.regenAt = null; lm.scouted = false; if (s.multiplayer) invalidateHoldingIntel(s, lm.id);
+        lm.owner = leaderId; attachHoldingToAlliance(s, lm, leaderId); lm.capturedAt = now; lm.regenAt = null; lm.scouted = false; if (s.multiplayer) invalidateHoldingIntel(s, lm.id);
         lm.garrison = {};
         captured = true;
         lines.push('Victory! ' + lordName(s, leaderId) + "'s rally captured " + name + '.');

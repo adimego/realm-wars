@@ -1,3 +1,4 @@
+import { holdingAllianceKey } from '../../game/sim/kingdom';
 import { gateTerritoryNodes, territoryExtent, gateTerritoryVisibleAt, OBJECTIVE_NEUTRAL_RADIUS, territoryVisualSampler, territoryOwnerAt, TERRITORY_JOIN_RADIUS } from '../../game/sim/territory';
 import { gateShape, copyGateShape, insideGateCorridor } from '../../game/sim/gateShape';
 import { zoneAt, type Gate } from '../../game/sim/kingdom';
@@ -217,7 +218,7 @@ const cache = new WeakMap<GameState, { ts: object | undefined; version: object; 
 
 function gateSig(s: GameState): string {
   let sig = '';
-  for (const g of s.kingdom?.gates ?? []) sig += g.id + ':' + (g.owner ? allianceKeyOf(s, g.owner) : '') + ',';
+  for (const g of s.kingdom?.gates ?? []) sig += g.id + ':' + (g.owner ? holdingAllianceKey(s, g) : '') + ',';
   for (const a of s.territory?.alliances ?? []) {
     sig += a.allianceKey + ':';
     const c = connectivityOf(s, a.allianceKey).connected;
@@ -337,7 +338,7 @@ function neutralOutline(s: GameState, gate: Gate, territory: ReturnType<typeof u
 
 /** All neutral gate outlines for one map update, validating the territory cache only once. */
 export function neutralGateTerritoryOutlines(s: GameState): number[][][] {
-  const neutral = (s.kingdom?.gates ?? []).filter((g) => !isAllianceKey(s, g.owner === null ? null : allianceKeyOf(s, g.owner)));
+  const neutral = (s.kingdom?.gates ?? []).filter((g) => !isAllianceKey(s, g.owner === null ? null : holdingAllianceKey(s, g)));
   if (!neutral.length) return [];
   const territory = updateTerritory(s);
   return neutral.map((g) => neutralOutline(s, g, territory));

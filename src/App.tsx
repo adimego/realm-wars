@@ -1866,7 +1866,7 @@ function LandmarkPanel({ s, now, id, close, act, dispatchAction, showGate, nav }
         return (
           <div className="card lm-income">
             <b>Alliance Treasury income while held:</b> +{fmt(inc.wood)} wood · +{fmt(inc.stone)} stone · +{fmt(inc.gold)} gold / hr
-            {(mine || allyHeld) ? <span className="lm-active"> · {holdingBenefitsActive(s, lm.owner, lm.x, lm.y) ? 'Paying into your alliance treasury' : holdingBenefitStatus(s, lm, true)}</span> : null}
+            {(mine || allyHeld) ? <span className="lm-active"> · {holdingBenefitsActive(s, lm.owner, lm.x, lm.y, lm) ? 'Paying into your alliance treasury' : holdingBenefitStatus(s, lm, true)}</span> : null}
           </div>
         );
       })()}

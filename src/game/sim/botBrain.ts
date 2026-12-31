@@ -1,3 +1,4 @@
+import { holdingAllianceKey } from './kingdom';
 // Smarter bot decisions: economy, gathering, hunting and structure odds.
 // Pure helpers over public game state. Nothing here is shown in the UI (bot behavior stays secret).
 import type { GameState, Town, Troops, Res } from './types';
@@ -204,7 +205,7 @@ export function botConsiderFortressMove(s: GameState, botId: string, now: number
   for (const r of [...(s.alliance?.counterRallies ?? []), ...(s.alliance?.alliedRallies ?? [])]) if (members.has(r.leaderId)) pressing.add(r.targetId);
   const reach = reachableZones(s, botId, fort.zone);
   const gates = gatesOf(s)
-    .filter((g) => !(g.owner !== null && allianceKeyOf(s, g.owner) === key))
+    .filter((g) => !(g.owner !== null && holdingAllianceKey(s, g) === key))
     .filter((g) => reach.has(g.a) || reach.has(g.b))
     .filter((g) => pressing.has(g.id) || isTerritoryTouchingTarget(s, key, g.x, g.y))
     .filter((g) => Math.hypot(g.x - fort.x, g.y - fort.y) > 950);

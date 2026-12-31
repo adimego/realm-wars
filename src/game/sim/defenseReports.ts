@@ -1,3 +1,4 @@
+import { holdingAllianceKey } from './kingdom';
 import { wallHitLines, wallHitDetail } from './wallDurability';
 import type { WallHit } from './wallDurability';
 // Personal defense reports for alliance structures, reinforced cities and rallies.
@@ -282,7 +283,7 @@ function inspect(s: GameState, id: string): Target | null {
       // Independent or newly placed aid cannot make a neutral landmark an alliance holding.
       return null;
     }
-    const key = allianceKeyOf(s, lm.owner);
+    const key = holdingAllianceKey(s, lm);
     addContingent(s, defenders, lm.owner, lm.garrison);
     addAid(s, id, undefined, defenders);
     const d = landmarkDefenders(lm);
@@ -292,7 +293,7 @@ function inspect(s: GameState, id: string): Target | null {
   if (f) {
     const sh = f.sh;
     if (!sh.owner) return null;
-    const key = allianceKeyOf(s, sh.owner);
+    const key = holdingAllianceKey(s, sh);
     for (const p of pooledShares(s, sh)) addContingent(s, defenders, p.owner, p.troops);
     const d = strongholdDefenders(s, sh, f.kind);
     return { kind: f.kind, id, name: sh.name, x: sh.x, y: sh.y, alliance: key, owner: stable(s, sh.owner), leader: leaderOf(s, key), defenders, watch: d.watch ? clone(d.troops) : {} };

@@ -1,3 +1,4 @@
+import { holdsForLord } from '../game/sim/kingdom';
 import { territoryAssaultBlock, holdingBenefitStatus } from '../game/sim/territory';
 import { HolderLinks, type ProfileNav } from './Profiles';
 import { useState } from 'react';
@@ -218,7 +219,7 @@ export function StrongholdPanel({ s, now, id, close, act, onShowGate, nav }: { s
   const dock = kind === 'dock' ? dockById(s, id) : undefined;
   const [tariffDraft, setTariffDraft] = useState<number>(() => dock?.tariffPct ?? 5);
   const mine = sh.owner === 'player';
-  const allied = !mine && heldBySameAlliance(s, sh.owner, 'player');
+  const allied = !mine && holdsForLord(s, sh, 'player');
   const own = sh.owner === null ? 'neutral' : mine ? 'mine' : allied ? 'ally' : 'rival';
   const d = strongholdDefenders(s, sh, kind);
   const chosen: Troops = {};
