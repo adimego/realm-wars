@@ -9,6 +9,7 @@ import type { GameState, Troops } from './types';
 import { cancelQueueJob, recallLandmarkGarrison, recallStronghold, type QueueKind } from './engine';
 import { tradeResources, embassyAid, type AidTarget } from './city';
 import { postMarketListing, buyMarketListing, cancelMarketListing, setDockTariff, type ResKey } from './trade';
+import { setGateTariff } from './gateTariffs';
 import { upgradeHeroSkill, forgeGearToBag, upgradeBagGear, equipGear, unequipGear, swapGearBetweenHeroes } from './heroesGear';
 import { relocateTown } from './relocation';
 import { tooCloseToGate } from './kingdom';
@@ -45,6 +46,7 @@ export const GAME_ACTIONS: Record<string, Spec[]> = {
   market_buy: ['id'],
   market_cancel: ['id'],
   dock_set_tariff: ['id', 'int'],
+  gate_set_tariff: ['id', 'num'],
   embassy_aid: ['aid'],
   // Stage 2: heroes and smithy
   upgrade_hero_skill: ['hero', 'id'],
@@ -116,7 +118,7 @@ function checkArg(spec: Spec, v: unknown): boolean {
     case 'id': return typeof v === 'string' && ID_RE.test(v);
     case 'idOrNull': return v === null || (typeof v === 'string' && ID_RE.test(v));
     case 'str': return typeof v === 'string' && v.length <= 40;
-    case 'quote': return typeof v === 'string' && v.length <= 120 && /^(land|sea|fallback)\|[A-Za-z0-9_:.#-]*\|\d+\|\d+\|\d+$/.test(v);
+    case 'quote': return typeof v === 'string' && v.length <= 120 && /^(land|sea)\|[A-Za-z0-9_:.#-]*\|\d+\|\d+\|\d+$/.test(v);
     case 'int': return typeof v === 'number' && Number.isSafeInteger(v) && v > 0 && v <= 10_000_000;
     case 'slot01': return v === 0 || v === 1;
     case 'num': return typeof v === 'number' && Number.isFinite(v);
@@ -173,7 +175,7 @@ export interface GameActionContext {
   inSharedAlliance: boolean;
 }
 
-const LEADER_ONLY = new Set(['rename_alliance', 'dismiss_ally', 'alliance_decree', 'demolish_structure', 'start_alliance_research', 'dock_set_tariff']);
+const LEADER_ONLY = new Set(['rename_alliance', 'dismiss_ally', 'alliance_decree', 'demolish_structure', 'start_alliance_research', 'dock_set_tariff', 'gate_set_tariff']);
 
 /** Runs a validated action on `s` with the acting lord bound as 'player'. Returns an error string or null. */
 export function runGameAction(s: GameState, cmd: GameActionCommand, now: number, ctx: GameActionContext): string | null {
@@ -186,6 +188,9 @@ export function runGameAction(s: GameState, cmd: GameActionCommand, now: number,
     case 'market_post': return postMarketListing(s, 'player', S(0) as ResKey, a[1] as unknown as number, S(2) as ResKey, a[3] as unknown as number, now);
     case 'market_buy': return buyMarketListing(s, 'player', S(0), now, a.length > 1 ? S(1) : undefined);
     case 'market_cancel': return cancelMarketListing(s, 'player', S(0), now);
+    case 'gate_set_tariff':
+      if (ctx.inSharedAlliance && !ctx.isLeader) return 'Only the alliance leader can change this gate tariff.';
+      return setGateTariff(s, 'player', S(0), a[1] as unknown as number);
     case 'dock_set_tariff': return setDockTariff(s, 'player', S(0), a[1] as unknown as number, now);
     case 'embassy_aid': return embassyAid(s, S(0) as AidTarget, now);
     case 'upgrade_hero_skill': return upgradeHeroSkill(s, S(0) as HeroId, S(1));

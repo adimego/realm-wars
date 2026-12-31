@@ -64,7 +64,7 @@ export function AllianceTradeTab({ s, now, act, isLeader = true, focusMap }: All
             <b>+{fmt(shrineIncome.gold)}</b>/hr
           </span>
         </div>
-        {titheMult !== 1 && <div className="muted" style={{ fontSize: 11, marginTop: 6 }}>Includes +{Math.round((titheMult - 1) * 100)}% from Guild Tithes. Dock tariffs are not affected.</div>}
+        {titheMult !== 1 && <div className="muted" style={{ fontSize: 11, marginTop: 6 }}>Includes +{Math.round((titheMult - 1) * 100)}% from Guild Tithes. Dock and gate tariffs are not affected.</div>}
         {heldLandmarks.length === 0 ? (
           <p className="muted" style={{ fontSize: 12, marginTop: 6 }}>
             Capture Shrines, Sanctums, or the Sovereign Citadel and connect them to your alliance territory to generate hourly resources for your Alliance Treasury.
@@ -102,7 +102,7 @@ export function AllianceTradeTab({ s, now, act, isLeader = true, focusMap }: All
           <span className="pill">{heldDocks.length} held</span>
         </div>
         <div className="muted" style={{ fontSize: 12, marginBottom: 6 }}>
-          Only sea trades pay Dock tariffs; land routes are tariff-free.<br />Lifetime Dock tariffs collected: <b>{fmt(dockTotals.wood)}</b> wood · <b>{fmt(dockTotals.stone)}</b> stone · <b>{fmt(dockTotals.gold)}</b> gold
+          Only sea deliveries pay Dock tariffs.<br />Lifetime Dock tariffs collected: <b>{fmt(dockTotals.wood)}</b> wood · <b>{fmt(dockTotals.stone)}</b> stone · <b>{fmt(dockTotals.gold)}</b> gold
         </div>
         {heldDocks.length === 0 ? (
           <p className="muted" style={{ fontSize: 12 }}>

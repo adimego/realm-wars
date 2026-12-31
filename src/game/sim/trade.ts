@@ -10,6 +10,8 @@ import { maskBlockedAt } from '../config/zoneMask';
 import { DOCK_SHORE_SITES, dockShoreSite, migratedDockShore } from '../config/dockShores';
 import type { GameState, Res, Town, Troops } from './types';
 import { computeTradeRoute, type TradeRoute, type TradeRouteKind } from './tradeRoutes';
+import { collectGateTariffs, routeGateTariff, updateBotGateTariffs, TRADE_TARIFF_CAP_PCT, type GateTariffState, type RouteTariff } from './gateTariffs';
+export * from './gateTariffs';
 export { computeTradeRoute, tradeRouteLabel, TRADE_CARAVAN_SPEED, TRADE_WATER_TIME_FACTOR, type TradeRoute, type TradeRouteKind } from './tradeRoutes';
 import { ZONES, zoneAt, zoneById, zoneCenter, allianceKeyOf, heldBySameAlliance } from './kingdom';
 import { allianceTerritory, bootstrapTerritory, STRUCTURE_CLEARANCE, OBJECTIVE_NEUTRAL_RADIUS } from './territory';
@@ -76,6 +78,8 @@ export interface MarketDelivery {
   routeKind?: TradeRouteKind;
   dockName?: string;
   dockTariffPaid?: number;
+  gateTariffsPaid?: number;
+  gateNames?: string[];
   marketTaxPaid?: number;
   kind: 'buy' | 'sale' | 'refund' | 'ally_aid';
 }
@@ -93,6 +97,7 @@ export interface MarketHistoryEntry {
   askAmount: number;
   marketTax: number;
   dockTariff: number;
+  gateTariff?: number;
   dockId?: string;
   dockName?: string;
   crossZone: boolean;
@@ -143,6 +148,7 @@ export interface TradeState {
   docks: Dock[];
   /** Secret per-bot cooldown map (owner -> nextAt ms). Stripped in projectStateForPlayer. */
   botNextAt?: Record<string, number>;
+  gateTariffs?: Record<string, GateTariffState>;
 }
 
 const cloneTroops = (t: Troops): Troops => {
@@ -319,6 +325,8 @@ export function previewMarketPurchase(s: GameState, buyer: string, listing: Mark
   marketTax: number;
   dockTariffPct: number;
   dockTariff: number;
+  tariff: RouteTariff;
+  gates: TradeRoute['gates'];
   netReceive: number;
   travelMs: number;
   routeKind: TradeRouteKind;
@@ -335,17 +343,29 @@ export function previewMarketPurchase(s: GameState, buyer: string, listing: Mark
   const dock = crossZone && route.kind === 'sea' ? route.dock : null;
   const marketTaxPct = marketTaxRate(mLvl);
   const marketTax = Math.max(1, Math.floor(listing.offerAmount * marketTaxPct));
-  const dockTariffPct = crossZone ? (dock ? effectiveDockTariffPct(dock) : route.kind === 'fallback' ? DOCK_UNHELD_FEE_PCT : 0) : 0;
+  const dockTariffPct = crossZone && dock ? Math.min(TRADE_TARIFF_CAP_PCT, effectiveDockTariffPct(dock)) : 0;
   const dockTariff = crossZone && dockTariffPct > 0 ? Math.max(1, Math.floor(listing.offerAmount * (dockTariffPct / 100))) : 0;
-  const netReceive = Math.max(1, listing.offerAmount - marketTax - dockTariff);
-  return { crossZone, dock, marketTaxPct, marketTax, dockTariffPct, dockTariff, netReceive, travelMs: route.travelMs, routeKind: route.kind, paymentRoute };
+  const tariff: RouteTariff = dock
+    ? { charges: [{ type: 'dock', id: dock.id, name: dock.name, owner: dock.owner, pct: dockTariffPct, amount: dockTariff }], totalPct: dockTariffPct, total: dockTariff, capped: false }
+    : routeGateTariff(s, route, listing.offerAmount);
+  const netReceive = Math.max(1, listing.offerAmount - marketTax - tariff.total);
+  return { crossZone, dock, marketTaxPct, marketTax, dockTariffPct, dockTariff, tariff, gates: route.gates, netReceive, travelMs: route.travelMs, routeKind: route.kind, paymentRoute };
 }
 
 /** Quote confirmed by the buyer. The server rejects the purchase if any quoted term changed. */
 export type MarketQuote = Pick<ReturnType<typeof previewMarketPurchase>, 'netReceive' | 'travelMs' | 'routeKind' | 'dockTariff'> & { dockId: string | null };
 
 export function marketQuoteKey(p: ReturnType<typeof previewMarketPurchase>): string {
-  return [p.routeKind, p.dock?.id ?? '', p.travelMs, p.dockTariff, p.netReceive].join('|');
+  // Encode the charged gates in the route identifier so a changed gate or toll invalidates confirmation.
+  let id = p.dock?.id ?? '';
+  const gates = p.tariff.charges.filter((c) => c.type === 'gate');
+  if (gates.length) {
+    const text = gates.map((c) => [c.id, c.owner ?? '', c.pct, c.amount].join(',')).join(';');
+    let h = 2166136261;
+    for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619);
+    id = 'gates_' + (h >>> 0).toString(36);
+  }
+  return [p.routeKind, id, p.travelMs, p.tariff.total, p.netReceive].join('|');
 }
 
 // ---------- Dock placement (1 fixed coast/river site per outer-ring zone) ----------
@@ -509,6 +529,7 @@ export function ensureTrade(s: GameState, _now = s.lastTick): TradeState {
     if (typeof dk.recentVolume !== 'number') dk.recentVolume = 0;
     if (!Array.isArray(dk.tariffLog)) dk.tariffLog = [];
   }
+  updateBotGateTariffs(s);
   return ts;
 }
 
@@ -654,6 +675,7 @@ export function buyMarketListing(s: GameState, buyer: string, listingId: string,
   if (prev.crossZone && prev.dock) {
     collectDockTariff(s, prev.dock, l.offerRes, prev.dockTariff, l.offerAmount, l.sellerZone, buyerZone, now);
   }
+  if (prev.routeKind === 'land') collectGateTariffs(s, prev.tariff.charges, l.offerRes, now);
 
   ts.deliveries.push({
     id: nextTradeId(s, 'dlv'),
@@ -667,6 +689,7 @@ export function buyMarketListing(s: GameState, buyer: string, listingId: string,
     routeKind: prev.routeKind,
     dockName: prev.dock?.name,
     dockTariffPaid: prev.dockTariff,
+    ...(prev.gates.length ? { gateTariffsPaid: prev.tariff.total, gateNames: prev.gates.map((g) => g.name) } : {}),
     marketTaxPaid: prev.marketTax,
     kind: 'buy',
   });
@@ -698,6 +721,7 @@ export function buyMarketListing(s: GameState, buyer: string, listingId: string,
     askAmount: l.askAmount,
     marketTax: prev.marketTax,
     dockTariff: prev.dockTariff,
+    ...(prev.gates.length ? { gateTariff: prev.tariff.total } : {}),
     dockId: prev.dock?.id,
     dockName: prev.dock?.name,
     crossZone: prev.crossZone,
@@ -746,6 +770,7 @@ function expireListing(s: GameState, idx: number, now: number) {
 export function processTrade(s: GameState, now: number) {
   const ts = s.trade;
   if (!ts) return;
+  updateBotGateTariffs(s);
 
   // 1. Expire listings
   for (let i = ts.listings.length - 1; i >= 0; i--) {

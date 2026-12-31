@@ -37,7 +37,7 @@ function list(s: E.GameState | any, seller: string, offer: E.ResKey = 'wood', am
 }
 
 describe('Trade routes v2', () => {
-  it('uses a tariff-free land route when land is faster', () => {
+  it('uses a land route and charges the held gate when land is faster', () => {
     const { s, seller, buyer } = setup();
     giveAlliance(s, seller.owner);
     const g = s.kingdom!.gates.find((x) => x.a === 4 && x.b === 10)!;
@@ -53,7 +53,7 @@ describe('Trade routes v2', () => {
     place(seller, left!); place(buyer, right!);
     // Keep only one remote Dock so shipping requires a long detour.
     s.trade!.docks = s.trade!.docks.filter((d) => d.zoneId === 0);
-    g.owner = seller.owner;
+    g.owner = 'player';
 
     const l = list(s, seller.owner);
     const p = E.previewMarketPurchase(s, 'player', l);
@@ -61,7 +61,8 @@ describe('Trade routes v2', () => {
     expect(p.dock).toBeNull();
     expect(p.dockTariffPct).toBe(0);
     expect(p.dockTariff).toBe(0);
-    expect(p.netReceive).toBe(600 - p.marketTax);
+    expect(p.tariff.total).toBe(12);
+    expect(p.netReceive).toBe(600 - p.marketTax - 12);
     expect(E.buyMarketListing(s, 'player', l.id, NOW)).toBeNull();
     expect(s.trade!.docks.every((d) => d.tariffLog.length === 0)).toBe(true);
     expect(s.trade!.deliveries.every((d) => !d.viaDockId)).toBe(true);
@@ -99,33 +100,32 @@ describe('Trade routes v2', () => {
     expect(s.trade!.docks.filter((x) => x.tariffLog.length > 0)).toHaveLength(1);
   });
 
-  it('uses water when land gates are closed and the no-Dock rule when neither route exists', () => {
+  it('delivers by land through gates closed to armies, whatever their ownership', () => {
     const { s, seller, buyer } = setup();
     place(seller, zoneCenter(4)); place(buyer, zoneCenter(10));
     const l = list(s, seller.owner);
-    expect(E.previewMarketPurchase(s, 'player', l).routeKind).toBe('sea');
-
     s.trade!.docks = [];
-    const fallback = E.previewMarketPurchase(s, 'player', l);
-    expect(fallback.routeKind).toBe('fallback');
-    expect(fallback.dockTariffPct).toBe(3);
-    expect(fallback.dockTariff).toBe(18);
+    const neutral = E.previewMarketPurchase(s, 'player', l);
+    expect(neutral.routeKind).toBe('land');
+    expect(neutral.gates.length).toBeGreaterThan(0);
+    expect(neutral.tariff.totalPct).toBe(0);
+    expect(neutral.netReceive).toBe(600 - neutral.marketTax);
 
-    // An open land route needs no Dock and pays no fallback fee.
-    buyer.buildings.embassy = 2;
-    buyer.buildings.castle = 6;
-    expect(E.createAlliance(s, 'Trade Alliance', 'TRD', s.lastTick)).toBeNull();
     for (const g of s.kingdom!.gates) g.owner = 'player';
-    const land = E.previewMarketPurchase(s, 'player', l);
-    expect(land.routeKind).toBe('land');
-    expect(land.dockTariffPct).toBe(0);
+    const owned = E.previewMarketPurchase(s, 'player', l);
+    expect(owned.routeKind).toBe('land');
+    expect(owned.dockTariffPct).toBe(0);
 
-    // Gates held by an unrelated lord do not open the route.
     const other = s.towns.find((t) => t.owner !== 'player' && t.owner !== seller.owner && !E.heldBySameAlliance(s, t.owner, 'player') && !E.heldBySameAlliance(s, t.owner, seller.owner))!;
     for (const g of s.kingdom!.gates) g.owner = other.owner;
-    expect(E.previewMarketPurchase(s, 'player', l).routeKind).toBe('fallback');
+    const closed = E.previewMarketPurchase(s, 'player', l);
+    expect(closed.routeKind).toBe('land');
+    expect(closed.gates.map((g) => g.id)).toEqual(neutral.gates.map((g) => g.id));
+    expect(closed.travelMs).toBe(neutral.travelMs);
     expect(E.buyMarketListing(s, 'player', l.id, NOW)).toBeNull();
-    expect(s.trade!.deliveries[0].dockTariffPaid).toBe(18);
+    const before = buyer.resources.wood;
+    E.processTrade(s, NOW + closed.travelMs);
+    expect(buyer.resources.wood).toBe(before + closed.netReceive);
   });
 
   it('travels at three times march speed on land and 50% faster on water', () => {
@@ -142,7 +142,7 @@ describe('Trade routes v2', () => {
     const html = renderToStaticMarkup(React.createElement(MarketplaceBoard, { s, now: NOW, act: () => {}, convertPanel: null }));
     expect(html).toContain(dur(p.travelMs));
     expect(html).toContain('Sea via ' + p.dock!.name);
-    expect(html).toContain('Tariff 3%');
+    expect(html.replace(/<[^>]*>/g, '')).toContain('Total tariff 3%');
     expect(html.replace(/<[^>]*>/g, ' ')).not.toMatch(/\d+\s*(px|pixels)/);
 
     const post = renderToStaticMarkup(React.createElement(MarketplaceBoard, { s, now: NOW, act: () => {}, convertPanel: null, initialTab: 'post' }));

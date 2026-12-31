@@ -24,6 +24,7 @@ import { asset, STRONGHOLD_ART, gateArt } from './assets';
 import { fmt, dur } from './format';
 import { RallyLauncher, type Act } from './Alliance';
 import { playHorn } from './sfx';
+import { GateTariffControl } from './GateTariffControl';
 
 export interface CullRect { x0: number; y0: number; x1: number; y1: number }
 export const inCull = (c: CullRect | null, x: number, y: number, pad = 160) => !c || (x >= c.x0 - pad && x <= c.x1 + pad && y >= c.y0 - pad && y <= c.y1 + pad);
@@ -238,13 +239,14 @@ export function StrongholdPanel({ s, now, id, close, act, onShowGate, nav }: { s
       <div className="panel target-sheet stronghold-sheet" onClick={(e) => e.stopPropagation()}>
         <div className="panel-head">{kind !== 'dock' && <img className="stronghold-thumb" src={asset(kind === 'tower' ? STRONGHOLD_ART.watch_tower : gate ? gateArt(gate) : STRONGHOLD_ART.gate_outer)} alt="" />}<h2>{kind === 'gate' ? '⛩ ' : kind === 'dock' ? '⚓ ' : '🗼 '}{sh.name}</h2><button className="close" onClick={close}>✕</button></div>
         <div className="panel-body">
+          {gate && <GateTariffControl key={gate.id} s={s} gateId={gate.id} act={act} />}
           <div className="mon-meta row">
             <span className="pill lm-tier">{gate ? BARRIER_GATE_LABEL[barrierTypeOf(gate)] : dock ? 'Trade Dock · ' + zoneById(dock.zoneId).name : 'Palace Watch-Tower'}</span>
             {dock && <span className="pill">{effectiveDockTariffPct(dock)}% {dock.owner ? 'tariff' : 'unheld fee'}</span>}
             <span className={'pill holder-' + own}>Holder: {sh.owner !== null && nav ? <HolderLinks s={s} owner={sh.owner} nav={nav} /> : holderLabelOf(s, sh.owner)}</span>
             {gate && <span className="pill">{zoneById(gate.a).name} ↔ {zoneById(gate.b).name}</span>}
           </div>
-          <div className="card lm-buff">{gate ? <><b>Passage:</b> only members of the alliance holding this gate may march troops between {zoneById(gate.a).name} and {zoneById(gate.b).name}. Capturing this gate claims the territory ring around it, which links the holder's territory like a Watchpost. To attack it, your connected territory must touch that ring.</> : dock ? <><b>Cross-zone trade only (no armies):</b> Marketplace trades and allied aid that travel by sea through this Dock pay its tariff into the holding alliance&apos;s treasury. Land routes pay no tariff.</> : <><b>Siege bonus:</b> each Watch-Tower held by an alliance grants +6% Palace Attack & Defense during the Sunday Siege Day.</>}</div>
+          <div className="card lm-buff">{gate ? <><b>Passage:</b> only members of the alliance holding this gate may march troops between {zoneById(gate.a).name} and {zoneById(gate.b).name}. Capturing this gate claims the territory ring around it, which links the holder's territory like a Watchpost. To attack it, your connected territory must touch that ring.</> : dock ? <><b>Cross-zone trade only (no armies):</b> Marketplace trades and allied aid that travel by sea through this Dock pay its tariff into the holding alliance&apos;s treasury. Land deliveries pay the tariff of each held gate they pass.</> : <><b>Siege bonus:</b> each Watch-Tower held by an alliance grants +6% Palace Attack & Defense during the Sunday Siege Day.</>}</div>
           {dock && (
             <div className="card">
               <div className="row between" style={{ fontSize: 12, marginBottom: 4 }}>

@@ -114,7 +114,7 @@ describe('Outer Dock routing and shoreline migration', () => {
       town.resources = { food: 3000, wood: 3000, stone: 3000, gold: 2000 };
     }
     Object.assign(p, { x: zoneCenter(8).x, y: zoneCenter(8).y });
-    Object.assign(bot, { x: zoneCenter(12).x, y: zoneCenter(12).y });
+    Object.assign(bot, { x: zoneCenter(2).x, y: zoneCenter(2).y });
     expect(postMarketListing(s, 'player', 'wood', 400, 'stone', 330, NOW)).toBeNull();
     const listing = s.trade!.listings[0];
     const preview = previewMarketPurchase(s, bot.owner, listing);
@@ -124,10 +124,12 @@ describe('Outer Dock routing and shoreline migration', () => {
 
     expect(postMarketListing(s, 'player', 'wood', 400, 'stone', 330, NOW)).toBeNull();
     s.trade!.docks = [];
-    const fallback = previewMarketPurchase(s, bot.owner, s.trade!.listings[0]);
-    expect(fallback.dock).toBeNull();
-    expect(fallback.dockTariffPct).toBe(3);
-    expect(fallback.dockTariff).toBe(12);
+    for (const g of s.kingdom!.gates) g.owner = null;
+    const land = previewMarketPurchase(s, bot.owner, s.trade!.listings[0]);
+    expect(land.routeKind).toBe('land');
+    expect(land.dock).toBeNull();
+    expect(land.tariff.total).toBe(0);
+    expect(land.netReceive).toBe(400 - land.marketTax);
   });
 
   it('moves saved outer Docks to the shore and removes saved inner Docks without losing troops', () => {
