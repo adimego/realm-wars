@@ -37,9 +37,15 @@ describe('simulation tick and economy', () => {
     tick(s, T0 + 60 * MIN);
     expect(playerTown(s).resources.wood).toBe(1e9); // already above cap: not reduced, not grown
     const s2 = fresh();
-    playerTown(s2).resources = { food: 0, wood: 0, stone: 0, gold: 0 };
-    tick(s2, T0 + 30 * 24 * 60 * MIN > T0 + 3 * 24 * 60 * MIN ? T0 + 3 * 24 * 60 * MIN : T0);
+    // Start just below capacity so a short simulation still crosses the cap.
+    const cap = storageCap(playerTown(s2));
+    playerTown(s2).resources = { food: 0, wood: cap - 10, stone: cap - 10, gold: 0 };
+    tick(s2, T0 + 30 * MIN);
     expect(playerTown(s2).resources.wood).toBeLessThanOrEqual(storageCap(playerTown(s2)));
+    expect(playerTown(s2).resources.wood).toBe(cap);
+    expect(playerTown(s2).resources.stone).toBe(cap);
+    tick(s2, T0 + 60 * MIN);
+    expect(playerTown(s2).resources.wood).toBe(storageCap(playerTown(s2)));
   }, 60000);
 
   it('is deterministic for a given seed', () => {

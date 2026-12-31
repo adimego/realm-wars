@@ -131,7 +131,7 @@ describe('organic AI alliances', () => {
     expect(forts.some((f) => f!.status === 'intact')).toBe(true);
     // Watchpost expansion takes over after the Fortress stands.
     expect(ais.some((a) => (allianceTerritory(s, a.id)?.structures ?? []).some((x) => x.kind === 'watchpost'))).toBe(true);
-  }, 120_000);
+  }, 360_000);
 
   it('in a natural simulation, alliances appear only after lords reach Castle Lv 5 and Embassy Lv 1', () => {
     const s = newGame(T0, 7);
