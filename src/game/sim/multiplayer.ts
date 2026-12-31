@@ -704,7 +704,7 @@ export type PlayerCommand =
   | { type: 'push_test' }
   | { type: 'push_unsubscribe_all' }
   | ExpeditionCommand
-  | { type: 'send_scout'; targetId: string }
+  | { type: 'send_scout'; targetId: string; count?: number }
   | { type: 'share_scout_report'; reportId: string }
   | { type: 'recall_march'; marchId: string }
   | { type: 'heal_wounded' }
@@ -786,7 +786,9 @@ function applyPlayerCommandInner(world: MultiplayerWorld, userId: string, comman
         const targetId = command.targetId;
         if (typeof targetId !== 'string' || !targetId || targetId.length > 80) return fail('Invalid target.');
         if (world.players[userId] && targetId === rec.townId) return fail('You cannot scout your own holding.');
-        return withPlayer(world, userId, (s) => fromErr(sendScout(s, targetId, now)));
+        const count = command.count;
+        if (count !== undefined && (typeof count !== 'number' || !Number.isSafeInteger(count) || count <= 0 || count > 10_000)) return fail('Invalid scout count.');
+        return withPlayer(world, userId, (s) => fromErr(sendScout(s, targetId, now, undefined, count)));
       }
       case 'share_scout_report': {
         const al = rec.allianceId ? world.alliances.find((x) => x.id === rec.allianceId) : undefined;
@@ -950,6 +952,8 @@ function hideTownPrivate(t: Town): void {
   t.buildQueue = []; t.trainQueue = []; t.healQueue = []; t.researchQueue = [];
   t.buildNext = null; t.trainNext = null; t.researchNext = null;
   t.research = {};
+  // Scout counts are private: only the owner sees them, others learn them only through scout reports.
+  delete t.scouts; delete t.scoutQueue; delete t.scoutsSeeded;
   delete t.grandfatheredUnits;
 }
 
@@ -1012,6 +1016,15 @@ export function projectStateForPlayer(world: MultiplayerWorld, userId: string): 
           if (key && !a.members.includes(key)) a.members.push(key);
         }
       }
+    }
+    // Other lords' scout parties and stationed scouts stay hidden; your alliance sees its own stationed scouts.
+    for (const m of view.marches) {
+      if (m.owner === 'player') continue;
+      delete m.scouts; delete m.scoutsSent; delete m.scoutsLost; delete m.scoutFailed;
+    }
+    for (const al of view.territory?.alliances ?? []) {
+      if (al.allianceKey === 'player') continue;
+      for (const st of al.structures) { const x = st as typeof st & { scouts?: number; scoutsBy?: unknown }; delete x.scouts; delete x.scoutsBy; }
     }
     view.towns = view.towns.filter((t) => t.owner !== HOST_KEY);
     return view;

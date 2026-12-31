@@ -15,7 +15,8 @@ import {
   requestReinforcements, dismissAllianceAlert, cancelRally, renameAlliance, sendAlliesHome, recallAllyReinforcement,
   dismissAlly, sendGift, inviteToAlliance, launchRally,
 } from './alliances';
-import { sendAllyResources } from './scout';
+import { sendAllyResources, stationScouts, recallStationedScouts } from './scout';
+import { trainScouts, cancelScoutTraining } from './trainedScouts';
 import { joinAlliedRally, respondNapProposal, proposeNap, breakNap, withdrawNapProposal } from './diplomacy';
 import {
   placeFortress, placeWatchpost, sendBuilders, extinguishStructure, rebuildFortress, recallStructureGarrison, demolishStructure,
@@ -91,6 +92,11 @@ export const GAME_ACTIONS: Record<string, Spec[]> = {
   tutorial_restart: [],
   tutorial_finish: [],
   tutorial_sync: ['screen'],
+  // Trained scouts
+  train_scouts: ['int'],
+  cancel_scout_training: [],
+  station_scouts: ['id', 'int'],
+  recall_stationed_scouts: ['id'],
 };
 
 export interface GameActionCommand { type: 'game_action'; action: string; args: unknown[] }
@@ -238,6 +244,12 @@ export function runGameAction(s: GameState, cmd: GameActionCommand, now: number,
     case 'tutorial_restart': restartTutorial(s); return null;
     case 'tutorial_finish': finishTutorial(s); return null;
     case 'tutorial_sync': syncTutorialProgress(s, (a[0] ?? undefined) as TutorialScreen | undefined); return null;
+  }
+  switch (cmd.action) {
+    case 'train_scouts': return trainScouts(s, 'player', a[0] as unknown as number, now);
+    case 'cancel_scout_training': return cancelScoutTraining(s, 'player');
+    case 'station_scouts': return stationScouts(s, S(0), a[1] as unknown as number, now);
+    case 'recall_stationed_scouts': return recallStationedScouts(s, S(0), now);
   }
   return 'That action is not available in multiplayer.';
 }

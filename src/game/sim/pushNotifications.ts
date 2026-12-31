@@ -185,6 +185,8 @@ export class PushDetector {
         add(e.userId, 'scouting:' + e.id, 'scouting', 'scouting', () => {
           const from = intel(w, p, e.scouter, null);
           const name = from.length ? from[0].slice('From '.length, -1) : null;
+          if (e.failed) return { title: '🛡️ Enemy scouts caught', body: name ? 'Scouts from ' + name + ' tried to scout you, and your defenders caught them all.' : 'Enemy scouts tried to scout you, and your defenders caught them all.' };
+          if (e.vague) return { title: '🔭 Unusual movement', body: 'Your watchers noticed unusual movement near your castle.' };
           return {
             title: '🔭 Your castle was scouted',
             body: name ? 'Your castle was scouted by ' + name + '.' : 'Your castle was scouted by an unknown scout.',

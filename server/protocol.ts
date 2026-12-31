@@ -79,7 +79,9 @@ export function validatePlayerCommand(raw: unknown): { ok: true; command: Player
 
     case 'send_scout':
       if (typeof c.targetId !== 'string' || !c.targetId.trim() || c.targetId.length > 80) return { ok: false, error: 'Invalid targetId.' };
-      return { ok: true, command: { type: 'send_scout', targetId: c.targetId } };
+      if (c.count !== undefined && (typeof c.count !== 'number' || !Number.isSafeInteger(c.count) || c.count <= 0 || c.count > 10_000)) return { ok: false, error: 'Invalid scout count.' };
+      if (Object.keys(c).some((k) => k !== 'type' && k !== 'targetId' && k !== 'count')) return { ok: false, error: 'Unexpected scout fields.' };
+      return { ok: true, command: c.count === undefined ? { type: 'send_scout', targetId: c.targetId } : { type: 'send_scout', targetId: c.targetId, count: c.count } };
 
     case 'share_scout_report':
       if (typeof c.reportId !== 'string' || !c.reportId.trim() || c.reportId.length > 80) return { ok: false, error: 'Invalid report id.' };
