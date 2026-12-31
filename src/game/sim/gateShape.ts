@@ -265,10 +265,9 @@ export function insideGateShape(src: Gate | ShapeSource, x: number, y: number, z
   const s = gateShape(src);
   const dx = x - s.x, dy = y - s.y;
   if (dx * dx + dy * dy > s.extent * s.extent) return false;
-  for (let i = 0; i < 2; i++) {
-    const side = s.sides[i];
-    if (side.zone === zone && gateSideDistance(side, x, y) <= 0) return true;
-  }
+  // Both parts form one continuous corridor across the two zones joined by the gate.
+  if (zone !== s.a && zone !== s.b) return false;
+  for (let i = 0; i < 2; i++) if (gateSideDistance(s.sides[i], x, y) <= 0) return true;
   return false;
 }
 
@@ -276,11 +275,8 @@ export function insideGateShape(src: Gate | ShapeSource, x: number, y: number, z
 export function circleToGateShape(src: Gate | ShapeSource, x: number, y: number, radius: number, zone?: number): number {
   const s = gateShape(src);
   let best = Infinity;
-  for (let i = 0; i < 2; i++) {
-    const side = s.sides[i];
-    if (zone !== undefined && zone !== side.zone) continue;
-    best = Math.min(best, gateSideDistance(side, x, y) - radius);
-  }
+  if (zone !== undefined && zone !== s.a && zone !== s.b) return Infinity;
+  for (let i = 0; i < 2; i++) best = Math.min(best, gateSideDistance(s.sides[i], x, y) - radius);
   return best;
 }
 
