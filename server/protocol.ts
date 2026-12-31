@@ -1,4 +1,5 @@
 import type { GameState } from '../src/game/sim/types';
+import type { RankingView } from '../src/game/sim/rankings';
 import { allowedPushEndpoint, parsePushSubscription, PUSH_CATEGORIES, type PushCategory, type PushSummary } from '../src/game/sim/pushShared';
 import { validReportIds } from '../src/game/sim/reports';
 import { parseExpeditionCommand } from '../src/game/sim/expeditionCommand';
@@ -15,7 +16,7 @@ export type ClientMessage =
 
 export type ServerMessage =
   | { type: 'welcome'; userId: string; lordName: string; serverTime: number; onlineCount: number }
-  | { type: 'state'; state: GameState; allianceChat: AllianceChatMessage[]; alliances: PublicAllianceSummary[]; onlineCount: number; serverTime: number; push?: PushSummary }
+  | { type: 'state'; state: GameState; allianceChat: AllianceChatMessage[]; alliances: PublicAllianceSummary[]; onlineCount: number; serverTime: number; push?: PushSummary; rankings?: RankingView }
   | { type: 'ack'; id?: string; ok: boolean; error?: string }
   | { type: 'error'; error: string; code?: string }
   | { type: 'pong'; t?: number; serverTime: number };

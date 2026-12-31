@@ -2,6 +2,7 @@
 // Only public information is copied here: never read or expose the secret bot mind
 // (personality, sleep schedule, login times, alarm habits) or internal AI cadence timers.
 import type { GameState, Town } from './types';
+import { lordPower } from './power';
 import { allianceOf, isAlly, standingOf, embassyLevel } from './alliances';
 import { allianceKeyOf, zoneAt, zoneLabel } from './kingdom';
 import { humanAllianceByKey } from './humanAlliances';
@@ -124,16 +125,14 @@ function scoutedTown(s: GameState, townId: string): boolean {
 }
 
 /**
- * Lord power, matching the Alliance roster (Castle Lv x 120 + 2 per garrison troop).
- * Rival garrisons are hidden until scouted, so for unscouted rivals only the public Castle level counts.
+ * Lord power, matching the Alliance roster (Castle Lv x 120 + 2 per owned healthy troop, wherever it is).
+ * Rival strength is hidden until scouted, so for unscouted rivals only the public Castle level counts.
  */
 export function profileLordPower(s: GameState, owner: string): { power: number; includesTroops: boolean } {
   const t = townOfOwner(s, owner);
   if (!t) return { power: 0, includesTroops: false };
   const own = owner === 'player' || isAlly(s, owner) || scoutedTown(s, t.id);
-  let p = t.buildings.castle * 120;
-  if (own) for (const n of Object.values(t.troops)) p += (n ?? 0) * 2;
-  return { power: Math.round(p), includesTroops: own };
+  return { power: own ? lordPower(s, owner) : Math.round(t.buildings.castle * 120), includesTroops: own };
 }
 
 /** The alliance a lord belongs to, or null when the lord is independent. */

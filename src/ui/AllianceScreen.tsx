@@ -1,3 +1,4 @@
+import { lordPower } from '../game/sim/power';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { GameState, Troops } from '../game/sim/types';
 import { playerTown, travelMs, troopCount, zoneAt, zoneLabel } from '../game/sim/engine';
@@ -114,13 +115,6 @@ export function AllianceScreen(props: AllianceScreenProps) {
   );
 }
 
-function lordPower(s: GameState, owner: string): number {
-  const t = s.towns.find((x) => x.owner === owner);
-  if (!t) return 0;
-  let p = t.buildings.castle * 120;
-  for (const n of Object.values(t.troops)) p += (n ?? 0) * 2;
-  return Math.round(p);
-}
 
 function MembersTab({ s, now, act, focusMap, reinforce, nav }: AllianceScreenProps) {
   const a = allianceOf(s);

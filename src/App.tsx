@@ -2,6 +2,9 @@ import { holdingBenefitStatus, holdingBenefitsActive } from './game/sim/territor
 import { marketTaxRate, marketMaxPerTrade, dailyTradeLimit, maxOpenListings } from './game/config/marketplace';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { SettingsTabs } from './ui/BuildingHelp';
+import { Rankings } from './ui/Rankings';
+import { soloRankings } from './game/sim/rankings';
+import { lordPower } from './game/sim/power';
 import './index.css';
 import { loadGame, saveGame, clearSave } from './game/save/save';
 import { CloudSaveManager } from './game/save/cloudSave';
@@ -78,6 +81,7 @@ type Panel =
   | { kind: 'building'; id: BuildingId }
   | { kind: 'credits' }
   | { kind: 'settings' }
+  | { kind: 'rankings' }
   | { kind: 'march'; targetId: string; targetType: 'node' | 'monster' | 'town' }
   | { kind: 'landmark'; id: string }
   | { kind: 'stronghold'; id: string }
@@ -455,9 +459,13 @@ export default function App() {
             <span>{fmt(p.resources[k])}<small>+{fmt(productionPerHour(p, k) * state.speed * (1 + cityHeroBonus(state, 'player').production) * (1 + landmarkBuffs(state, 'player').production + royalBuffsFor(state, 'player').production))}/h</small></span>
           </button>
         ))}
-        <button type="button" className="res" onClick={() => setDetail('energy')} aria-label="Energy details" title="Hero energy (used for hunts)">
-          <span style={{ fontSize: 18 }}>⚡</span>
+        <button type="button" className="res hud-energy" onClick={() => setDetail('energy')} aria-label="Energy details" title="Hero energy (used for hunts)">
+          <span className="hud-glyph" style={{ fontSize: 18 }}>⚡</span>
           <span>{Math.floor(state.energy)}/{energyMax(state)}<small>energy</small></span>
+        </button>
+        <button type="button" className="res hud-power" onClick={() => setPanel({ kind: 'rankings' })} aria-label="Power and rankings" title="Power: your Castle and every healthy troop you own">
+          <span className="hud-glyph" style={{ fontSize: 18 }}>⚔️</span>
+          <span>{fmt(lordPower(state, 'player'))}<small>power</small></span>
         </button>
         <div className="spacer" />
         {threats.length > 0 && (
@@ -549,8 +557,13 @@ export default function App() {
         {panel?.kind === 'march' && <TargetPanel s={state} now={now} targetId={panel.targetId} targetType={panel.targetType} close={() => setPanel(null)} act={act} dispatchAction={dispatchAction} showGate={showGate} onRelocate={() => { setPanel(null); setScreen('map'); setReloc({ active: true, pick: null }); }} nav={profileNav} />}
         {panel?.kind === 'credits' && <CreditsModal close={() => setPanel(null)} />}
         {panel?.kind === 'speedups' && <SpeedupsModal s={state} now={now} close={() => setPanel(null)} dispatchAction={dispatchAction} />}
+        {panel?.kind === 'rankings' && (
+          <Rankings view={isMp ? mpSnap?.rankings : soloRankings(state)} serverTime={isMp ? mpSnap?.serverTime : undefined}
+            close={() => setPanel(null)} back={() => setPanel({ kind: 'settings' })} />
+        )}
         {panel?.kind === 'settings' && (
           <Modal title="Settings" close={() => setPanel(null)}>
+            <button type="button" className="btn gold" style={{ width: '100%', marginBottom: 10, minHeight: 40 }} onClick={() => setPanel({ kind: 'rankings' })}>🏆 Rankings</button>
             <SettingsTabs s={state}>
             {isMp ? (
               <>
@@ -979,6 +992,7 @@ function BuildingPanel({ s, now, id, close, act, dispatchAction, focusMap, openA
           </div>
         )}
         <div className="panel-body">
+          {id === 'castle' && lvl > 0 && <p>Power: <b>{fmt(lordPower(s, 'player'))}</b> <span className="muted">· includes all your healthy troops at home and away</span></p>}
           {id === 'watchtower' && tab === 'action' && lvl > 0 && <p>{def.desc}</p>}
           {tab === 'upgrade' || !hasAction || lvl === 0 ? (
             <>

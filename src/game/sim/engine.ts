@@ -1,3 +1,4 @@
+import { beginKillTrace, endKillTrace, refreshRankings } from './rankings';
 import { isAllianceKey } from './humanAlliances';
 import { invalidateHoldingIntel } from './intelInvalidation';
 import { recordPushEvent } from './pushShared';
@@ -1520,8 +1521,14 @@ function arriveGather(s: GameState, m: March, now: number) {
       const at = townById(s, m.fromTownId)!; const ot = townById(s, other.fromTownId)!;
       const res = fight(s, m.troops, other.troops, heroBonus(hero, s).attack + (landmarkBuffs(s, m.owner).armyAttack + royalBuffsFor(s, m.owner).armyAttack), heroBonus(oh, s).defense + (landmarkBuffs(s, other.owner).armyDefense + royalBuffsFor(s, other.owner).armyDefense), 0, at.research, ot.research, { atk: heroBonus(hero, s), def: heroBonus(oh, s) }, t5CombatBonus(at), t5CombatBonus(ot));
       const sentA: Troops = { ...m.troops }, sentD: Troops = { ...other.troops };
-      const la = applyLosses(s, at, m.troops, res.atkLoss, WOUNDED_SHARE);
-      const lo = applyLosses(s, ot, other.troops, res.defLoss, DEFENDER_WOUNDED_SHARE);
+      const fieldKills = beginKillTrace(s, n.id, [{ owner: m.owner, troops: { ...sentA } }], [{ owner: other.owner, troops: { ...sentD } }], true, other.owner);
+      let la: ReturnType<typeof applyLosses>, lo: ReturnType<typeof applyLosses>;
+      let fieldOk = false;
+      try {
+        la = applyLosses(s, at, m.troops, res.atkLoss, WOUNDED_SHARE);
+        lo = applyLosses(s, ot, other.troops, res.defLoss, DEFENDER_WOUNDED_SHARE);
+        fieldOk = true;
+      } finally { endKillTrace(fieldKills, fieldOk); }
       if (isPlayer(m.owner) || isPlayer(other.owner)) {
         const won = isPlayer(m.owner) ? res.win : !res.win;
         report(s, 'battle', `Node contested at ${NODE_NAMES[n.kind]} Lv ${n.tier}`, [
@@ -2832,6 +2839,7 @@ export function tick(s: GameState, now: number): void {
   }
   processEvents(s, now);
   s.lastTick = now;
+  if (!s.multiplayer) refreshRankings(s, now);
 }
 
 // ---------- capturable landmarks ----------

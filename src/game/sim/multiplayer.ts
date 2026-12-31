@@ -1,5 +1,7 @@
 import { crossZoneBlock } from './kingdom';
 import { isAllianceKey } from './humanAlliances';
+import { attachRankingsWorld, migrateWorldRankings, refreshRankings } from './rankings';
+import { attachPowerWorld, ownedTroopCounts, powerFromTroops } from './power';
 // Multi-human simulation foundation for the persistent Multiplayer Realm (Step 1).
 //
 // The shared world is an ordinary GameState run by the same pure engine as Solo mode. The engine is written around one
@@ -247,6 +249,8 @@ function bind(w: MultiplayerWorld, userId: string | null): void {
   const s = w.state;
   attachScoutWorld(w, { switchTo: (id) => { unbind(w); bind(w, id); } });
   attachHumanAlliances(w);
+  attachPowerWorld(w);
+  attachRankingsWorld(w);
   attachFortressMoveWorld(s, {
     alliances: () => {
       const out = [];
@@ -699,6 +703,8 @@ export function tickMultiplayerWorld(world: MultiplayerWorld, dtSeconds: number)
   for (const id of ids) {
     if (world.players[id].tutorial?.active) withPlayer(world, id, (s) => { syncTutorialProgress(s); });
   }
+  attachRankingsWorld(world);
+  refreshRankings(world.state, world.state.lastTick);
 }
 
 const MP_DIPLOMACY_FEED_CAP = 30;
@@ -1043,6 +1049,20 @@ export function projectStateForPlayer(world: MultiplayerWorld, userId: string): 
   unbind(world);
   return withPlayer(world, userId, (s) => {
     const view = clone(s);
+  delete view.rankings;
+    {
+      const owned = ownedTroopCounts(s);
+      const scouted = new Set<string>();
+      for (const r of s.reports) {
+        const sc = (r as { scout?: { targetId?: string } }).scout;
+        if (r.kind === 'scout' && sc?.targetId) scouted.add(sc.targetId);
+      }
+      const powers: Record<string, number> = {};
+      for (const t of s.towns) {
+        if (t.owner === 'player' || isAlly(s, t.owner) || scouted.has(t.id)) powers[t.owner] = powerFromTroops(t, owned.get(t.owner) ?? 0);
+      }
+      view.mpPower = powers;
+    }
     const humanKeys = new Set(Object.values(world.players).map((p) => p.ownerKey));
     for (const t of view.towns) {
       if (t.owner === 'player') continue;
@@ -1135,6 +1155,7 @@ export function serializeMultiplayerWorld(world: MultiplayerWorld): string {
     ...(world.push ? { push: world.push } : {}),
     ...(world.mpTutorialReady ? { mpTutorialReady: true } : {}),
     ...(world.mpTerritoryCleanupV1 ? { mpTerritoryCleanupV1: true } : {}),
+    ...(world.rankings ? { rankings: world.rankings } : {}),
   });
 }
 
@@ -1268,6 +1289,9 @@ export function migrateMultiplayerWorld(world: MultiplayerWorld, now = Date.now(
     for (const rec of Object.values(world.players)) if (!rec.tutorial) rec.tutorial = completedTutorial();
   }
   stabilizeTerritoryKeys(world);
+  attachPowerWorld(world);
+  migrateWorldRankings(world);
+  if (!world.rankings?.snapshot) refreshRankings(world.state, world.state.lastTick);
 
   return topped;
 }
@@ -1283,7 +1307,10 @@ export function deserializeMultiplayerWorld(json: string): MultiplayerWorld {
   if (raw.mpTerritoryCleanupV1) w.mpTerritoryCleanupV1 = true;
   if (raw.push && typeof raw.push === 'object') w.push = raw.push;
   w.state.multiplayer = true;
+  if (raw.rankings !== undefined) w.rankings = raw.rankings;
   attachHumanAlliances(w);
+  attachRankingsWorld(w);
+  attachPowerWorld(w);
   for (const rec of Object.values(w.players)) {
     if (!rec.chapters || rec.chapters.version !== 1) rec.chapters = freshChapters();
   }
