@@ -6,9 +6,9 @@ import { dur, fmt } from './format';
 export function ArmyScreen({ s, now }: { s: GameState; now: number }) {
   const army = armyOverview(s, now);
   return (
-    <div className="screen army-screen" style={{ padding: 10, overflow: 'auto' }}>
-      <h2 style={{ margin: '4px 0 8px' }}>🛡️ Army</h2>
-      <p className="muted" style={{ fontSize: 12 }}>Every troop you own: at home, marching, stationed or reinforcing, wounded in the Hospital, and on expeditions.</p>
+    <div className="list-screen army-screen">
+      <h2>🛡️ Army</h2>
+      <p className="muted">Every troop you own: at home, marching, stationed or reinforcing, wounded in the Hospital, and on expeditions.</p>
       {army.rows.length === 0 ? <div className="card">You have no troops yet.</div> : (
         <div className="card" style={{ overflowX: 'auto' }}>
           <table style={{ width: '100%', fontSize: 12, borderCollapse: 'collapse' }}>
