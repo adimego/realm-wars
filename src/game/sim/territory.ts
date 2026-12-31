@@ -11,7 +11,7 @@ import {
   zoneAt, zoneLabel, zoneCenter, allianceKeyOf, allianceNameOf, gatesOf, reachableZones, openSpotNear,
   type Gate,
 } from './kingdom';
-import { landmarksOf } from './landmarks';
+import { landmarksOf, landmarkTreasuryIncomePerHour } from './landmarks';
 import {
   ALLIANCE_RESEARCH_BY_ID, isAllianceResearchId, allianceResearchCost, allianceResearchDurationMs,
   allianceWatchpostCapBonus, allianceBuildSpeedMult, allianceTreasuryIncomeMult,
@@ -396,6 +396,7 @@ interface Snap {
 }
 
 interface Field {
+  dockSig?: string;
   snaps: Snap[];
   allianceCount: number;
   claims: Claim[];
@@ -421,12 +422,20 @@ function claimOrder(a: Claim, b: Claim): number {
   return ((x.placedAt || 0) - (y.placedAt || 0)) || cmp(x.id ?? '', y.id ?? '') || x.x - y.x || x.y - y.y || cmp(x.kind, y.kind);
 }
 
+function dockSigOf(s: GameState): string {
+  const ds = s.trade?.docks;
+  if (!ds || !ds.length) return '';
+  let sig = '';
+  for (const d of ds) sig += d.x + ',' + d.y + ';';
+  return sig;
+}
+
 function fieldOf(s: GameState): Field {
   if (s.territory && s.territory.version < 2) migrateTerritoryV2(s);
   const old = fields.get(s);
   const alliances = s.territory?.alliances;
   if (old) {
-    let i = 0, same = old.allianceCount === (alliances?.length ?? 0);
+    let i = 0, same = old.allianceCount === (alliances?.length ?? 0) && old.dockSig === dockSigOf(s);
     if (same && alliances) {
       outer: for (const a of alliances) {
         for (const st of a.structures) {
@@ -442,7 +451,8 @@ function fieldOf(s: GameState): Field {
   const objectives: { x: number; y: number }[] = [];
   for (const g of gatesOf(s)) objectives.push({ x: g.x, y: g.y });
   for (const l of landmarksOf(s)) objectives.push({ x: l.x, y: l.y });
-  const f: Field = { snaps: [], allianceCount: alliances?.length ?? 0, claims: [], buckets: [], objectives, multi: false, links: new Map(), conn: new Map(), present: new Set() };
+  for (const d of s.trade?.docks ?? []) objectives.push({ x: d.x, y: d.y });
+  const f: Field = { dockSig: dockSigOf(s), snaps: [], allianceCount: alliances?.length ?? 0, claims: [], buckets: [], objectives, multi: false, links: new Map(), conn: new Map(), present: new Set() };
   let first: string | null = null;
   for (const a of alliances ?? []) {
     for (const st of a.structures) {
@@ -801,11 +811,12 @@ export function isTerritoryTouchingTarget(s: GameState, key: string | null, x: n
 export function territoryAssaultBlock(s: GameState, owner: string, targetId: string): string | null {
   const g = gatesOf(s).find((x) => x.id === targetId);
   const lm = g ? undefined : landmarksOf(s).find((x) => x.id === targetId);
-  const t = g ?? lm;
+  const dk = g || lm ? undefined : s.trade?.docks?.find((x) => x.id === targetId);
+  const t = g ?? lm ?? dk;
   if (!t) return null;
   const key = allianceKeyOf(s, owner);
   const a = allianceTerritory(s, key);
-  const noun = g ? 'gate' : 'landmark';
+  const noun = g ? 'gate' : lm ? 'landmark' : 'dock';
   // Solo players (before founding an alliance) cannot assault gates or landmarks: they are alliance objectives.
   // Unallied bot lords keep the original rules so the wider realm still contests gates and landmarks.
   if (owner === 'player' && (!key || !s.alliance?.founded)) return 'Join or found an alliance and raise an Alliance Fortress before assaulting a ' + noun + '. Gates and landmarks are alliance objectives.';
@@ -847,6 +858,7 @@ function clearOfCastles(s: GameState, x: number, y: number): boolean {
 function clearOfTargets(s: GameState, x: number, y: number): string | null {
   for (const g of gatesOf(s)) if (dist(g.x, g.y, x, y) < GATE_STRUCTURE_CLEARANCE) return 'Too close to a gate — step slightly back from the gate\'s neutral zone.';
   for (const l of landmarksOf(s)) if (dist(l.x, l.y, x, y) < STRUCTURE_CLEARANCE) return 'Too close to a landmark — step slightly back from the landmark\'s neutral zone.';
+  for (const d of s.trade?.docks ?? []) if (dist(d.x, d.y, x, y) < STRUCTURE_CLEARANCE) return 'Too close to a dock — step slightly back from the dock\'s neutral zone.';
   return null;
 }
 
@@ -906,10 +918,11 @@ export function nearestConnected(s: GameState, key: string, x: number, y: number
 }
 
 /** Gates / landmarks a prospective Watchpost at (x, y) would bring within assault range. */
-export function previewReaches(s: GameState, x: number, y: number): { id: string; name: string; kind: 'gate' | 'landmark' }[] {
-  const out: { id: string; name: string; kind: 'gate' | 'landmark' }[] = [];
+export function previewReaches(s: GameState, x: number, y: number): { id: string; name: string; kind: 'gate' | 'landmark' | 'dock' }[] {
+  const out: { id: string; name: string; kind: 'gate' | 'landmark' | 'dock' }[] = [];
   for (const g of gatesOf(s)) if (dist(g.x, g.y, x, y) - WATCHPOST_RADIUS <= TARGET_ATTACH_RANGE) out.push({ id: g.id, name: g.name, kind: 'gate' });
   for (const l of landmarksOf(s)) if (dist(l.x, l.y, x, y) - WATCHPOST_RADIUS <= TARGET_ATTACH_RANGE) out.push({ id: l.id, name: l.id, kind: 'landmark' });
+  for (const d of s.trade?.docks ?? []) if (dist(d.x, d.y, x, y) - WATCHPOST_RADIUS <= TARGET_ATTACH_RANGE) out.push({ id: d.id, name: d.name, kind: 'dock' });
   return out;
 }
 
@@ -1024,6 +1037,7 @@ export function treasuryIncomePerHour(s: GameState, key: string): Treasury {
   const conn = connectedStructures(s, key);
   for (const st of conn) addTres(out, st.kind === 'fortress' ? INCOME_FORTRESS : INCOME_WATCHPOST);
   if (conn.length) addTres(out, INCOME_GATE, gatesHeldByKey(s, key).length);
+  addTres(out, landmarkTreasuryIncomePerHour(s, key, allianceKeyOf));
   const mult = allianceTreasuryIncomeMult(allianceResearchLevels(s, key));
   if (mult !== 1) {
     out.wood = Math.round(out.wood * mult);
@@ -1869,7 +1883,7 @@ function aiExpand(s: GameState, key: string, now: number): boolean {
       if (d < bd) { bd = d; target = { x: g.x, y: g.y }; }
     }
     if (!target) {
-      for (const l of landmarksOf(s)) {
+      for (const l of [...landmarksOf(s), ...(s.trade?.docks ?? [])]) {
         if (l.owner !== null && allianceKeyOf(s, l.owner) === key) continue;
         if (!zones.has(zoneAt(l.x, l.y)) || isTerritoryTouchingTarget(s, key, l.x, l.y)) continue;
         const d = territoryGapTo(s, key, l.x, l.y);

@@ -145,7 +145,7 @@ export function invalidateHoldingIntel(s: GameState, ids: string | string[]): vo
     if (!isBound(w, p) && p.scouted?.some((id) => drop.has(id))) p.scouted = p.scouted.filter((id) => !drop.has(id));
   }
   if (w.host.scouted?.some((id) => drop.has(id))) w.host.scouted = w.host.scouted.filter((id) => !drop.has(id));
-  for (const x of [...(s.landmarks ?? []), ...(s.kingdom?.gates ?? []), ...(s.kingdom?.towers ?? [])]) {
+  for (const x of [...(s.landmarks ?? []), ...(s.kingdom?.gates ?? []), ...(s.kingdom?.towers ?? []), ...(s.trade?.docks ?? [])]) {
     if (drop.has(x.id)) x.scouted = false;
   }
 }

@@ -20,8 +20,9 @@ import { TerritorySection } from './Territory';
 import { AllianceResearchSection } from './AllianceResearch';
 import { activeAllianceResearch } from '../game/sim/territory';
 
-// TRADE_TAB_SLOT: add 'trade' here when merging bu-trade
-export type AllianceSubTab = 'members' | 'territory' | 'research' | 'rallies' | 'diplomacy';
+import { AllianceTradeTab } from './AllianceTrade';
+
+export type AllianceSubTab = 'members' | 'territory' | 'research' | 'trade' | 'rallies' | 'diplomacy';
 
 /** Alliance features open at Castle Lv 5 (when the Embassy can be built), or earlier if already built/founded. */
 export function allianceUnlocked(s: GameState): boolean {
@@ -95,8 +96,7 @@ export function AllianceScreen(props: AllianceScreenProps) {
   return (
     <div className="list-screen alliance-screen">
       <div className="alliance-subtabs" role="tablist" aria-label="Alliance sections">
-        {/* TRADE_TAB_SLOT: add ['trade', '⚖️ Trade'] here at merge with bu-trade */}
-        {([['members', '👥 Members'], ['territory', '🗺️ Territory'], ['research', '🔬 Research'], ['rallies', '⚔️ Rallies'], ['diplomacy', '🕊️ Diplomacy']] as [AllianceSubTab, string][]).map(([id, label]) => (
+        {([['members', '👥 Members'], ['territory', '🗺️ Territory'], ['research', '🔬 Research'], ['trade', '⚖️ Trade'], ['rallies', '⚔️ Rallies'], ['diplomacy', '🕊️ Diplomacy']] as [AllianceSubTab, string][]).map(([id, label]) => (
           <button key={id} role="tab" aria-selected={sub === id} className={'alliance-subtab' + (sub === id ? ' active' : '')} onClick={() => setSub(id)}>
             {label}{id === 'research' && activeRes && <span className="badge report-badge subtab-badge" aria-label="active research">1</span>}
             {id === 'rallies' && rallyBadge > 0 && <span className="badge report-badge subtab-badge" aria-label={rallyBadge + ' rallies'}>{rallyBadge}</span>}
@@ -107,7 +107,7 @@ export function AllianceScreen(props: AllianceScreenProps) {
       {sub === 'members' && <MembersTab {...props} />}
       {sub === 'territory' && <TerritoryTab {...props} />}
       {sub === 'research' && <ResearchTab {...props} />}
-      {/* TRADE_TAB_SLOT: render Trade tab content here at merge with bu-trade */}
+      {sub === 'trade' && <AllianceTradeTab s={s} now={props.now} act={props.act} isLeader={!s.multiplayer || (s.mpIsAllianceLeader ?? true)} focusMap={(x, y, id) => props.focusMap(x, y, id ?? null)} />}
       {sub === 'rallies' && <RalliesTab {...props} />}
       {sub === 'diplomacy' && <DiplomacyTab {...props} />}
     </div>

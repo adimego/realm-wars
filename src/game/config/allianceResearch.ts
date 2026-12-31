@@ -219,7 +219,7 @@ export function allianceResearchDescription(id: AllianceResearchId): string {
     case 'build_speed':
       return `+${pct(allianceBuildSpeedMult(lv1) - 1)} alliance construction speed per level (up to +${pct(allianceBuildSpeedMult(lvMax) - 1)}).`;
     case 'treasury_income':
-      return `+${pct(allianceTreasuryIncomeMult(lv1) - 1)} hourly Alliance Treasury income per level (up to +${pct(allianceTreasuryIncomeMult(lvMax) - 1)}).`;
+      return `+${pct(allianceTreasuryIncomeMult(lv1) - 1)} hourly Alliance Treasury income per level, including Shrine and landmark income (up to +${pct(allianceTreasuryIncomeMult(lvMax) - 1)}). Dock tariffs are unchanged.`;
     case 'repair_mastery':
       return `-${pct(1 - allianceRepairCostMult(lv1))} Emergency Repair cost, -${pct(1 - allianceRebuildTimeMult(lv1))} Fortress rebuild time, and +${pct(allianceFireResponseMult(lv1) - 1)} march speed to burning structures per level (up to -${pct(1 - allianceRepairCostMult(lvMax))} / +${pct(allianceFireResponseMult(lvMax) - 1)}).`;
     case 'garrison_defense':

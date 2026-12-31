@@ -8,6 +8,7 @@ import type { GearSlot } from '../config/heroes';
 import type { GameState, Troops } from './types';
 import { cancelQueueJob, recallLandmarkGarrison, recallStronghold, type QueueKind } from './engine';
 import { tradeResources, embassyAid, type AidTarget } from './city';
+import { postMarketListing, buyMarketListing, cancelMarketListing, setDockTariff, type ResKey } from './trade';
 import { upgradeHeroSkill, forgeGearToBag, upgradeBagGear, equipGear, unequipGear, swapGearBetweenHeroes } from './heroesGear';
 import { relocateTown } from './relocation';
 import { tooCloseToGate } from './kingdom';
@@ -40,6 +41,10 @@ export const GAME_ACTIONS: Record<string, Spec[]> = {
   // Stage 1: city
   cancel_queue: ['queue', 'slot01'],
   trade: ['res', 'res', 'int', 'bool'],
+  market_post: ['res', 'int', 'res', 'int'],
+  market_buy: ['id'],
+  market_cancel: ['id'],
+  dock_set_tariff: ['id', 'int'],
   embassy_aid: ['aid'],
   // Stage 2: heroes and smithy
   upgrade_hero_skill: ['hero', 'id'],
@@ -166,7 +171,7 @@ export interface GameActionContext {
   inSharedAlliance: boolean;
 }
 
-const LEADER_ONLY = new Set(['rename_alliance', 'dismiss_ally', 'alliance_decree', 'demolish_structure', 'start_alliance_research']);
+const LEADER_ONLY = new Set(['rename_alliance', 'dismiss_ally', 'alliance_decree', 'demolish_structure', 'start_alliance_research', 'dock_set_tariff']);
 
 /** Runs a validated action on `s` with the acting lord bound as 'player'. Returns an error string or null. */
 export function runGameAction(s: GameState, cmd: GameActionCommand, now: number, ctx: GameActionContext): string | null {
@@ -176,6 +181,10 @@ export function runGameAction(s: GameState, cmd: GameActionCommand, now: number,
   switch (cmd.action) {
     case 'cancel_queue': return cancelQueueJob(s, S(0) as QueueKind, a[1] as unknown as 0 | 1, now);
     case 'trade': if (S(0) === S(1)) return 'Choose two different resources.'; return tradeResources(s, S(0) as keyof GameState['towns'][0]['resources'], S(1) as 'food', a[2] as unknown as number, now, a[3] as unknown as boolean);
+    case 'market_post': return postMarketListing(s, 'player', S(0) as ResKey, a[1] as unknown as number, S(2) as ResKey, a[3] as unknown as number, now);
+    case 'market_buy': return buyMarketListing(s, 'player', S(0), now);
+    case 'market_cancel': return cancelMarketListing(s, 'player', S(0), now);
+    case 'dock_set_tariff': return setDockTariff(s, 'player', S(0), a[1] as unknown as number, now);
     case 'embassy_aid': return embassyAid(s, S(0) as AidTarget, now);
     case 'upgrade_hero_skill': return upgradeHeroSkill(s, S(0) as HeroId, S(1));
     case 'forge_gear': return forgeGearToBag(s, S(0) as GearSlot);

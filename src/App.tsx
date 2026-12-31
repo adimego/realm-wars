@@ -15,12 +15,17 @@ import {
   marchSlots, energyMax, productionPerHour, travelMs, royalBuffsFor, heroBusy, MIN,
   computeGatherCarryCapacity, gatherYield, unitCarry, selectTroopsForCarry, gatherDurationMs, troopCount, estimateHuntOutcome, type SpeedupTarget, type MarchRequest,
   constructLockReason, constructCastleReq, researchLockReason, cancelQueueJob, researchTimeMs,
-  landmarkBuffs, landmarkDef, landmarkDefenders, estimateLandmarkCapture, recallLandmarkGarrison,
+  landmarkBuffs, landmarkDef, landmarkDefenders, landmarkTreasuryIncome, estimateLandmarkCapture, recallLandmarkGarrison,
   troopCountOf, LANDMARK_TIER_NAMES,
 } from './game/sim/engine';
 import { unreadReports, markReportsSeen } from './game/sim/reports';
 import { ExpeditionPanel } from './ui/Expeditions';
 import { ArmyScreen } from './ui/ArmyScreen';
+import { MarketplaceBoard } from './ui/MarketplaceBoard';
+import { AllianceTradeTab } from './ui/AllianceTrade';
+import { allianceResearchLevels } from './game/sim/territory';
+import { allianceKeyOf as allianceKeyOfViewer } from './game/sim/kingdom';
+import { allianceTreasuryIncomeMult } from './game/config/allianceResearch';
 import { expeditionReady } from './game/sim/expeditions';
 import { chapterViews, claimChapterObjective, claimChapterChest, claimableChapterCount, type ChapterReward } from './game/sim/chapters';
 import { grantChapterXp } from './game/sim/engine';
@@ -133,7 +138,7 @@ export default function App() {
   const openMapTarget = (id: string) => {
     const st = stateRef.current;
     if ((st.landmarks ?? []).some((l) => l.id === id)) setPanel({ kind: 'landmark', id });
-    else if (st.kingdom && (st.kingdom.gates.some((g) => g.id === id) || st.kingdom.towers.some((g) => g.id === id))) setPanel({ kind: 'stronghold', id });
+    else if ((st.kingdom && (st.kingdom.gates.some((g) => g.id === id) || st.kingdom.towers.some((g) => g.id === id))) || (st.trade?.docks ?? []).some((d) => d.id === id)) setPanel({ kind: 'stronghold', id });
     else if (st.towns.some((t) => t.id === id)) setPanel({ kind: 'march', targetId: id, targetType: 'town' });
   };
   const focusAllianceTarget: FocusMap = (x, y, id) => {
@@ -463,7 +468,7 @@ export default function App() {
       </div>
       <div className="stage">
         {screen === 'city' && <CityView s={state} now={now} open={(id) => setPanel({ kind: 'building', id })} highlight={cityHighlight} threat={threats.length > 0} />}
-        {screen === 'map' && <MapView s={state} now={now} openTarget={(targetId, targetType) => setPanel(targetType === 'landmark' ? { kind: 'landmark', id: targetId } : targetType === 'gate' || targetType === 'tower' ? { kind: 'stronghold', id: targetId } : targetType === 'territory' ? { kind: 'territory', id: targetId } : { kind: 'march', targetId, targetType: targetType as 'node' | 'monster' | 'town' })} act={act} dispatchAction={dispatchAction} highlightId={mapHighlight?.id ?? mapHighlightId} focusReq={focusReq} reloc={reloc} setReloc={setReloc} relocFocus={relocReq} placeMode={placeMode} setPlaceMode={setPlaceMode} requestRelocZone={setRelocReq} />}
+        {screen === 'map' && <MapView s={state} now={now} openTarget={(targetId, targetType) => setPanel(targetType === 'landmark' ? { kind: 'landmark', id: targetId } : targetType === 'gate' || targetType === 'tower' || targetType === 'dock' ? { kind: 'stronghold', id: targetId } : targetType === 'territory' ? { kind: 'territory', id: targetId } : { kind: 'march', targetId, targetType: targetType as 'node' | 'monster' | 'town' })} act={act} dispatchAction={dispatchAction} highlightId={mapHighlight?.id ?? mapHighlightId} focusReq={focusReq} reloc={reloc} setReloc={setReloc} relocFocus={relocReq} placeMode={placeMode} setPlaceMode={setPlaceMode} requestRelocZone={setRelocReq} />}
         {screen === 'army' && <ArmyScreen s={state} now={now} />}
         {screen === 'heroes' && <HeroesScreen s={state} act={act} dispatchAction={dispatchAction} />}
         {screen === 'quests' && <QuestsScreen s={state} dispatchAction={dispatchAction} />}
@@ -477,7 +482,8 @@ export default function App() {
               const resolved = known ? id : mine && id && id === state.mpTownId ? mine.id : null;
               focusAllianceTarget(x, y, resolved); if (open && resolved) openMapTarget(resolved);
             }}
-            renderReport={(intel, jump) => <ScoutReportCard intel={intel} now={now} act={act} jump={jump} shared s={state} />} />
+            renderReport={(intel, jump) => <ScoutReportCard intel={intel} now={now} act={act} jump={jump} shared s={state} />}
+            renderTradeTab={() => <AllianceTradeTab s={state} now={now} act={act} isLeader={state.mpIsAllianceLeader ?? true} focusMap={(x, y, id) => focusAllianceTarget(x, y, id ?? null)} />} />
           : <AllianceScreen s={state} now={now} act={act} focusMap={focusAllianceTarget} sub={allianceSub} setSub={setAllianceSub} focusRallyId={focusRallyId} nav={profileNav} onPlaceTerritory={startPlace}
             goCity={() => { setScreen('city'); screenRef.current = 'city'; setPanel(null); }}
             browseTargets={() => { setScreen('map'); screenRef.current = 'map'; setPanel(null); }}
@@ -1102,7 +1108,7 @@ function MarketplacePanel({ s, now, act }: { s: GameState; now: number; act: Act
   const receive = marketReceive(lvl, amount);
   const freeReady = freeTradeReady(s, now);
   const freeWait = Math.max(0, (s.city?.freeTradeAt ?? 0) + FREE_TRADE_COOLDOWN_MS - now);
-  return (
+  const convertPanel = (
     <>
       <p>Exchange rate: <b>{Math.round(marketRate(lvl) * 1000) / 10}%</b> · {fmt(base)} → <b>{fmt(marketReceive(lvl))}</b>{lvl >= 23 && <span className="muted"> · trade size +50% (Lv 23 perk)</span>}</p>
       <div className="card">
@@ -1125,6 +1131,7 @@ function MarketplacePanel({ s, now, act }: { s: GameState; now: number; act: Act
       </div>
     </>
   );
+  return <MarketplaceBoard s={s} now={now} act={act} convertPanel={convertPanel} />;
 }
 
 function GearForge({ s, act }: { s: GameState; act: Act }) {
@@ -1456,7 +1463,7 @@ function RelocateBanner({ s, now, pick, onCancel, onConfirm, onTerritory, onFoot
   );
 }
 
-type MapTargetType = 'node' | 'monster' | 'town' | 'landmark' | 'gate' | 'tower' | 'territory';
+type MapTargetType = 'node' | 'monster' | 'town' | 'landmark' | 'gate' | 'tower' | 'dock' | 'territory';
 type OpenTarget = (id: string, type: MapTargetType) => void;
 
 export interface RelocateMode { active: boolean; pick: { x: number; y: number } | null }
@@ -1755,6 +1762,17 @@ function LandmarkPanel({ s, now, id, close, act, dispatchAction, showGate, nav }
       {lm.id === 'lm_citadel' && <button type="button" className="btn gold royal-court-open" style={{ marginBottom: 6 }} onClick={() => setCourtOpen(true)}>👑 Royal Court — Monarch Powers & Royal Titles</button>}
       {courtOpen && <RoyalCourtPanel s={s} now={now} close={() => setCourtOpen(false)} act={act} />}
       <div className="card lm-buff"><b>Realm-wide buff while held:</b> {def.buffText}{mine ? <span className="lm-active"> · Active for your realm</span> : null}</div>
+      {(() => {
+        const baseInc = landmarkTreasuryIncome(lm);
+        const tithe = (mine || allyHeld) ? allianceTreasuryIncomeMult(allianceResearchLevels(s, allianceKeyOfViewer(s, 'player'))) : 1;
+        const inc = { wood: Math.round(baseInc.wood * tithe), stone: Math.round(baseInc.stone * tithe), gold: Math.round(baseInc.gold * tithe) };
+        return (
+          <div className="card lm-income">
+            <b>Alliance Treasury income while held:</b> +{fmt(inc.wood)} wood · +{fmt(inc.stone)} stone · +{fmt(inc.gold)} gold / hr
+            {(mine || allyHeld) ? <span className="lm-active"> · Paying into your alliance treasury</span> : null}
+          </div>
+        );
+      })()}
       <div className="card">
         {hidden ? (
           <div className="row between"><span>Garrison: <b>unknown</b> <span className="muted">(held by a rival lord)</span></span>

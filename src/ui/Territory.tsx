@@ -116,7 +116,7 @@ export function TerritoryPlaceBanner({ s, now, mode, onCancel, onConfirm }: { s:
     <div className="reloc-banner territory-banner" role="region" aria-label="Place alliance structure" onPointerDown={(e) => e.stopPropagation()}>
       <div className="reloc-title"><b>{mode.kind === 'fortress' ? '🏰 Place Alliance Fortress' : '🗼 Place Frontier Watchpost'}</b>{!pick ? <span> — Tap an open spot</span> : null}</div>
       {pick && chk && <div className={'reloc-status' + (ok ? ' good' : ' bad')} aria-live="polite">{ok ? '✓ Valid spot' + (mode.kind === 'watchpost' ? (linked ? ' · connected to ' + (near ? nameOf(near) : 'your network') : '') : '') : chk.ok ? '' : chk.reason}</div>}
-      {pick && reach.length > 0 && <div className="reloc-note">Reaches {reach.filter((r) => r.kind === 'gate').length} gate(s) and {reach.filter((r) => r.kind === 'landmark').length} landmark(s) within assault range.</div>}
+      {pick && reach.length > 0 && <div className="reloc-note">Reaches {reach.filter((r) => r.kind === 'gate').length} gate(s) and {reach.filter((r) => r.kind === 'landmark').length} landmark(s){reach.some((r) => r.kind === 'dock') ? ' and ' + reach.filter((r) => r.kind === 'dock').length + ' dock(s)' : ''} within assault range.</div>}
       <div className="reloc-actions">
         <button type="button" className="btn gold small" disabled={!ok} onClick={onConfirm}>Confirm</button>
         <button type="button" className="btn small" onClick={onCancel}>Cancel</button>

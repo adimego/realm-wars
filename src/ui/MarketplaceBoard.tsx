@@ -1,0 +1,343 @@
+import { useState } from 'react';
+import type { GameState } from '../game/sim/types';
+import {
+  playerTown, storageCap, zoneAt, zoneById,
+  TRADE_RES_KEYS, MARKET_MIN_CASTLE, MARKET_MIN_AMOUNT,
+  marketTaxRate, dailyTradeLimit, dailyVolumeUsed, maxOpenListings,
+  marketPriceBand, previewMarketPurchase, pendingDeliveryAmount,
+  postMarketListing, buyMarketListing, cancelMarketListing,
+  type ResKey,
+} from '../game/sim/engine';
+import { asset, RES_ICON } from './assets';
+import { fmt, dur } from './format';
+import { playCoin } from './sfx';
+
+type Act = (
+  fn: (s: GameState, now: number) => string | null,
+  ok?: string,
+  mp?: { type: 'game_action'; action: string; args: unknown[] },
+) => void;
+
+type MarketTab = 'browse' | 'post' | 'mine' | 'history' | 'convert';
+
+export function MarketplaceBoard({
+  s, now, act, convertPanel, initialTab = 'browse',
+}: {
+  s: GameState;
+  now: number;
+  act: Act;
+  convertPanel: React.ReactNode;
+  initialTab?: MarketTab;
+}) {
+  const p = playerTown(s);
+  const lvl = p.buildings.marketplace ?? 0;
+  const castleLvl = p.buildings.castle;
+  const unlocked = castleLvl >= MARKET_MIN_CASTLE && lvl >= 1;
+  const [tab, setTab] = useState<MarketTab>(initialTab);
+  const [filterOffer, setFilterOffer] = useState<ResKey | 'all'>('all');
+  const [filterAsk, setFilterAsk] = useState<ResKey | 'all'>('all');
+
+  // Post form state
+  const [offerRes, setOfferRes] = useState<ResKey>('wood');
+  const [offerAmt, setOfferAmt] = useState<number>(200);
+  const [askRes, setAskRes] = useState<ResKey>('stone');
+  const band = marketPriceBand(offerRes, Math.max(MARKET_MIN_AMOUNT, offerAmt), askRes);
+  const [askAmt, setAskAmt] = useState<number>(band.fair);
+
+  const taxPct = Math.round(marketTaxRate(lvl) * 1000) / 10;
+  const used = dailyVolumeUsed(s, 'player', now);
+  const limit = dailyTradeLimit(lvl);
+  const myZone = zoneAt(p.x, p.y);
+  const cap = storageCap(p);
+
+  const listings = s.trade?.listings ?? [];
+  const openOthers = listings.filter((l) => {
+    if (l.seller === 'player') return false;
+    if (filterOffer !== 'all' && l.offerRes !== filterOffer) return false;
+    if (filterAsk !== 'all' && l.askRes !== filterAsk) return false;
+    return true;
+  });
+  const myListings = listings.filter((l) => l.seller === 'player');
+  const myDeliveries = (s.trade?.deliveries ?? []).filter((d) => d.recipient === 'player');
+  const myHistory = (s.trade?.history ?? []).filter((h) => h.seller === 'player' || h.buyer === 'player');
+
+  const syncAsk = (oRes: ResKey, oAmt: number, aRes: ResKey) => {
+    const b = marketPriceBand(oRes, Math.max(MARKET_MIN_AMOUNT, oAmt), aRes);
+    setAskAmt(b.fair);
+  };
+
+  return (
+    <div className="market-board">
+      <div className="row" style={{ gap: 4, flexWrap: 'wrap', marginBottom: 8 }}>
+        {([
+          ['browse', `Browse (${openOthers.length})`],
+          ['post', 'Post'],
+          ['mine', `My Listings (${myListings.length})`],
+          ['history', `History (${myHistory.length})`],
+          ['convert', 'Convert'],
+        ] as [MarketTab, string][]).map(([k, label]) => (
+          <button
+            key={k}
+            type="button"
+            className={'btn small' + (tab === k ? ' gold' : '')}
+            onClick={() => setTab(k)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {tab === 'convert' ? (
+        convertPanel
+      ) : !unlocked ? (
+        <div className="card">
+          <b>Player Marketplace Locked</b>
+          <p className="muted" style={{ marginTop: 4 }}>
+            Requires Castle Lv {MARKET_MIN_CASTLE} and a built Marketplace to trade with other lords.
+          </p>
+        </div>
+      ) : (
+        <>
+          <div className="card" style={{ padding: '6px 10px', marginBottom: 8, fontSize: 12 }}>
+            <div className="row between" style={{ flexWrap: 'wrap', gap: 4 }}>
+              <span>Market tax: <b>{taxPct}%</b></span>
+              <span>Daily volume: <b>{fmt(used)}</b> / {fmt(limit)}</span>
+              <span>Zone: <b>{zoneById(myZone).name}</b></span>
+            </div>
+            {myDeliveries.length > 0 && (
+              <div style={{ marginTop: 4, borderTop: '1px solid rgba(255,255,255,0.08)', paddingTop: 4 }}>
+                <b>In transit ({myDeliveries.length}):</b>{' '}
+                {myDeliveries.map((d) => (
+                  <span key={d.id} className="pill" style={{ marginRight: 4, fontSize: 11 }}>
+                    +{fmt(d.amount)} {d.res} ({dur(Math.max(0, d.arriveAt - now))})
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {tab === 'browse' && (
+            <>
+              <div className="card" style={{ padding: '6px 10px', marginBottom: 8 }}>
+                <div className="row" style={{ gap: 4, flexWrap: 'wrap', marginBottom: 4 }}>
+                  <span className="muted" style={{ fontSize: 12 }}>Offering:</span>
+                  {(['all', ...TRADE_RES_KEYS] as const).map((k) => (
+                    <button key={k} type="button" className={'btn small' + (filterOffer === k ? ' gold' : '')} onClick={() => setFilterOffer(k)}>
+                      {k === 'all' ? 'All' : k}
+                    </button>
+                  ))}
+                </div>
+                <div className="row" style={{ gap: 4, flexWrap: 'wrap' }}>
+                  <span className="muted" style={{ fontSize: 12 }}>For:</span>
+                  {(['all', ...TRADE_RES_KEYS] as const).map((k) => (
+                    <button key={k} type="button" className={'btn small' + (filterAsk === k ? ' gold' : '')} onClick={() => setFilterAsk(k)}>
+                      {k === 'all' ? 'All' : k}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {openOthers.length === 0 ? (
+                <div className="card muted">No open listings match your filter right now.</div>
+              ) : (
+                openOthers.map((l) => {
+                  const prev = previewMarketPurchase(s, 'player', l);
+                  const room = Math.max(0, Math.floor(cap - p.resources[l.offerRes] - pendingDeliveryAmount(s, 'player', l.offerRes)));
+                  const canAfford = p.resources[l.askRes] >= l.askAmount;
+                  const fitsStorage = prev.netReceive <= room;
+                  return (
+                    <div className="card" key={l.id} style={{ marginBottom: 6 }}>
+                      <div className="row between" style={{ gap: 6, flexWrap: 'wrap' }}>
+                        <span>
+                          <b>{l.sellerTag ? '[' + l.sellerTag + '] ' : ''}{l.sellerName}</b>{' '}
+                          <span className="muted" style={{ fontSize: 11 }}>· {zoneById(l.sellerZone).name}</span>
+                        </span>
+                        <span className="pill" style={{ fontSize: 11 }}>
+                          {prev.crossZone ? `⚓ Cross-zone (${prev.dockTariffPct}% tariff)` : 'Same zone'}
+                        </span>
+                      </div>
+                      <div className="row between" style={{ margin: '6px 0', alignItems: 'center' }}>
+                        <span>
+                          <img src={asset(RES_ICON[l.offerRes])} alt={l.offerRes} style={{ width: 16, verticalAlign: 'middle' }} />{' '}
+                          <b>{fmt(prev.netReceive)}</b> {l.offerRes} <span className="muted" style={{ fontSize: 11 }}>(of {fmt(l.offerAmount)})</span>
+                        </span>
+                        <span className="muted">for</span>
+                        <span>
+                          <img src={asset(RES_ICON[l.askRes])} alt={l.askRes} style={{ width: 16, verticalAlign: 'middle' }} />{' '}
+                          <b>{fmt(l.askAmount)}</b> {l.askRes}
+                        </span>
+                      </div>
+                      <div className="row between" style={{ fontSize: 11, alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                        <span className="muted">
+                          Tax -{fmt(prev.marketTax)}{prev.dockTariff > 0 ? ` · Dock -${fmt(prev.dockTariff)}` : ''} · ETA {dur(prev.travelMs)}
+                          {!fitsStorage ? ` · Need ${fmt(prev.netReceive - room)} more storage` : ''}
+                        </span>
+                        <button
+                          type="button"
+                          className="btn small gold"
+                          disabled={!canAfford || !fitsStorage}
+                          onClick={() => act(
+                            (st, t) => { const err = buyMarketListing(st, 'player', l.id, t); if (!err) playCoin(); return err; },
+                            `Bought ${fmt(prev.netReceive)} ${l.offerRes} (arriving in ${dur(prev.travelMs)})`,
+                            { type: 'game_action', action: 'market_buy', args: [l.id] },
+                          )}
+                        >
+                          Buy
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </>
+          )}
+
+          {tab === 'post' && (
+            <div className="card">
+              <div className="row" style={{ gap: 4, flexWrap: 'wrap', marginBottom: 6 }}>
+                <span style={{ width: 44 }}>Offer</span>
+                {TRADE_RES_KEYS.map((k) => (
+                  <button
+                    key={k}
+                    type="button"
+                    className={'btn small' + (offerRes === k ? ' gold' : '')}
+                    onClick={() => {
+                      const nextAsk = askRes === k ? TRADE_RES_KEYS.find((r) => r !== k)! : askRes;
+                      setOfferRes(k);
+                      setAskRes(nextAsk);
+                      syncAsk(k, offerAmt, nextAsk);
+                    }}
+                  >
+                    <img src={asset(RES_ICON[k])} alt="" style={{ width: 14, verticalAlign: 'middle' }} /> {k}
+                  </button>
+                ))}
+              </div>
+              <div className="row" style={{ gap: 6, marginBottom: 8 }}>
+                <span style={{ width: 44 }}>Qty</span>
+                <input
+                  type="number"
+                  min={MARKET_MIN_AMOUNT}
+                  max={Math.max(MARKET_MIN_AMOUNT, Math.floor(p.resources[offerRes]))}
+                  value={offerAmt}
+                  onChange={(e) => {
+                    const v = Math.max(0, Math.floor(+e.target.value || 0));
+                    setOfferAmt(v);
+                    if (v >= MARKET_MIN_AMOUNT) syncAsk(offerRes, v, askRes);
+                  }}
+                  style={{ width: 100 }}
+                />
+                {[100, 250, 500].map((q) => (
+                  <button key={q} type="button" className="btn small" onClick={() => { setOfferAmt(q); syncAsk(offerRes, q, askRes); }}>
+                    {q}
+                  </button>
+                ))}
+              </div>
+
+              <div className="row" style={{ gap: 4, flexWrap: 'wrap', marginBottom: 6 }}>
+                <span style={{ width: 44 }}>Ask</span>
+                {TRADE_RES_KEYS.filter((k) => k !== offerRes).map((k) => (
+                  <button
+                    key={k}
+                    type="button"
+                    className={'btn small' + (askRes === k ? ' gold' : '')}
+                    onClick={() => { setAskRes(k); syncAsk(offerRes, offerAmt, k); }}
+                  >
+                    <img src={asset(RES_ICON[k])} alt="" style={{ width: 14, verticalAlign: 'middle' }} /> {k}
+                  </button>
+                ))}
+              </div>
+              <div className="row" style={{ gap: 6, marginBottom: 6 }}>
+                <span style={{ width: 44 }}>Price</span>
+                <input
+                  type="number"
+                  min={band.min}
+                  max={band.max}
+                  value={askAmt}
+                  onChange={(e) => setAskAmt(Math.max(1, Math.floor(+e.target.value || 0)))}
+                  style={{ width: 100 }}
+                />
+                <button type="button" className="btn small" onClick={() => setAskAmt(band.min)}>−30%</button>
+                <button type="button" className="btn small" onClick={() => setAskAmt(band.fair)}>Fair</button>
+                <button type="button" className="btn small" onClick={() => setAskAmt(band.max)}>+30%</button>
+              </div>
+              <div className="muted" style={{ fontSize: 11, marginBottom: 8 }}>
+                Allowed ±30% band: <b>{fmt(band.min)}–{fmt(band.max)}</b> {askRes} (fair {fmt(band.fair)}). Goods are escrowed for 12h; cancel anytime for a refund. Open listings: {myListings.length}/{maxOpenListings(lvl)}.
+              </div>
+              <button
+                type="button"
+                className="btn gold"
+                disabled={offerAmt < MARKET_MIN_AMOUNT || p.resources[offerRes] < offerAmt || askAmt < band.min || askAmt > band.max || myListings.length >= maxOpenListings(lvl)}
+                onClick={() => act(
+                  (st, t) => { const err = postMarketListing(st, 'player', offerRes, offerAmt, askRes, askAmt, t); if (!err) { playCoin(); setTab('mine'); } return err; },
+                  `Posted ${fmt(offerAmt)} ${offerRes} for ${fmt(askAmt)} ${askRes}`,
+                  { type: 'game_action', action: 'market_post', args: [offerRes, offerAmt, askRes, askAmt] },
+                )}
+              >
+                Post Listing (Escrow {fmt(offerAmt)} {offerRes})
+              </button>
+            </div>
+          )}
+
+          {tab === 'mine' && (
+            <>
+              {myListings.length === 0 ? (
+                <div className="card muted">You have no active listings.</div>
+              ) : (
+                myListings.map((l) => (
+                  <div className="card" key={l.id} style={{ marginBottom: 6 }}>
+                    <div className="row between" style={{ alignItems: 'center', gap: 6 }}>
+                      <span>
+                        <img src={asset(RES_ICON[l.offerRes])} alt="" style={{ width: 15, verticalAlign: 'middle' }} />{' '}
+                        <b>{fmt(l.offerAmount)}</b> {l.offerRes} →{' '}
+                        <img src={asset(RES_ICON[l.askRes])} alt="" style={{ width: 15, verticalAlign: 'middle' }} />{' '}
+                        <b>{fmt(l.askAmount)}</b> {l.askRes}
+                      </span>
+                      <button
+                        type="button"
+                        className="btn small red"
+                        onClick={() => act(
+                          (st, t) => cancelMarketListing(st, 'player', l.id, t),
+                          'Listing cancelled — escrowed resources refunded',
+                          { type: 'game_action', action: 'market_cancel', args: [l.id] },
+                        )}
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                    <div className="muted" style={{ fontSize: 11, marginTop: 4 }}>
+                      Expires in {dur(Math.max(0, l.expiresAt - now))} · Escrowed until sold or cancelled
+                    </div>
+                  </div>
+                ))
+              )}
+            </>
+          )}
+
+          {tab === 'history' && (
+            <>
+              {myHistory.length === 0 ? (
+                <div className="card muted">No completed trades yet.</div>
+              ) : (
+                myHistory.map((h) => {
+                  const sold = h.seller === 'player';
+                  return (
+                    <div className="card" key={h.id} style={{ marginBottom: 6, fontSize: 12 }}>
+                      <div className="row between">
+                        <b>{sold ? 'Sold to ' + h.buyerName : 'Bought from ' + h.sellerName}</b>
+                        <span className="muted">{new Date(h.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
+                      </div>
+                      <div style={{ marginTop: 2 }}>
+                        {fmt(h.offerAmount)} {h.offerRes} ↔ {fmt(h.askAmount)} {h.askRes}
+                        {' '}· <span className="muted">Tax {fmt(h.marketTax)}{h.dockTariff > 0 ? ` · ${h.dockName ?? 'Dock'} tariff ${fmt(h.dockTariff)}` : ''}</span>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </>
+          )}
+        </>
+      )}
+    </div>
+  );
+}

@@ -3,6 +3,7 @@ import type { GameState } from '../../game/sim/types';
 import {
   playerTown, gatesOf, towersOf, allianceKeyOf, holderLabelOf, heldBySameAlliance,
   palaceStatus, landmarkDef, barrierTypeOf, BARRIER_GATE_LABEL,
+  docksOf, effectiveDockTariffPct,
 } from '../../game/sim/engine';
 import { isAlly, landmarkHeldByAlly, allianceTag } from '../../game/sim/alliances';
 import { castleVisualTier } from '../../game/sim/castleTier';
@@ -17,7 +18,7 @@ import { territoryOutlines, territoryFillShapes, territoryColorOf, territorySpri
 import { allStructures, connectivityOf, radiusOf, gateTerritoryStatus, structureById } from '../../game/sim/territory';
 import { allianceNameOf, paintedGateCenter } from '../../game/sim/kingdom';
 
-export type MapTargetType = 'node' | 'monster' | 'town' | 'landmark' | 'gate' | 'tower' | 'territory';
+export type MapTargetType = 'node' | 'monster' | 'town' | 'landmark' | 'gate' | 'tower' | 'dock' | 'territory';
 
 const FONT = "'Trebuchet MS', 'Segoe UI', system-ui, sans-serif";
 const DPR = () => Math.min(2, (typeof window !== 'undefined' && window.devicePixelRatio) || 1);
@@ -151,7 +152,7 @@ interface Obj {
   pad: number;
   hit: Hit | null;
   ringR: number;
-  objKind?: 'node' | 'monster' | 'boss' | 'castle' | 'landmark' | 'gate' | 'tower' | 'territory';
+  objKind?: 'node' | 'monster' | 'boss' | 'castle' | 'landmark' | 'gate' | 'tower' | 'dock' | 'territory';
   anim?: ObjAnim;
 }
 
@@ -551,6 +552,36 @@ export class WorldScene {
       this.hits.push(hit);
       this.add({ id: t.id, root, label: lb, x: t.x, y: t.y, pad: 200, hit, ringR: Math.max(w, h) * 0.7, objKind: 'tower', anim: tAnim }, t.y);
     }
+    // Trade Docks (placeholder harbour sprite in landmark style)
+    for (const dk of docksOf(s)) {
+      const tone = ownerTone(s, dk.owner);
+      const tariff = effectiveDockTariffPct(dk);
+      const sub = (dk.owner ? holderLabelOf(s, dk.owner) : 'Neutral') + ' · ' + tariff + '% tariff';
+      const lb = pill('⚓ ' + dk.name, strongholdPill(tone), sub, 9);
+      const ps = pillSize(lb);
+      const root = new Container(); root.position.set(dk.x, dk.y);
+      const haloCol = tone === 'mine' ? 0x468ce6 : tone === 'ally' ? 0x3cc8b4 : tone === 'rival' ? 0xeb5a46 : 0xfad670;
+      const halo = this.shadow(96, 38, haloCol, 0.85); halo.y = 14;
+      const sh = this.shadow(78, 30, 0x162432, 0.55); sh.y = 12;
+      const g = new Graphics();
+      // Water basin
+      g.ellipse(0, 10, 36, 15).fill({ color: 0x2a6f97, alpha: 0.92 }).stroke({ color: 0x89c2d9, width: 1.5, alpha: 0.8 });
+      // Wooden pier planks
+      g.roundRect(-24, -6, 48, 16, 4).fill({ color: 0x8c5a32 }).stroke({ color: 0x4a2c12, width: 1.5 });
+      for (const px of [-14, -4, 6, 16]) g.moveTo(px, -6).lineTo(px, 10).stroke({ color: 0x5c381b, width: 1 });
+      // Harbor post & crane/warehouse roof
+      g.roundRect(-16, -26, 22, 20, 3).fill({ color: 0xb88b5a }).stroke({ color: 0x4a2c12, width: 1.5 });
+      g.poly([-20, -26, -5, -38, 10, -26]).fill({ color: 0x7c3428 }).stroke({ color: 0x3d1912, width: 1.5 });
+      // Mooring bollard & golden harbour lantern
+      g.roundRect(14, -18, 5, 16, 2).fill({ color: 0x4a2c12 });
+      g.circle(16.5, -20, 4).fill({ color: 0xffd166 }).stroke({ color: 0x8c5a32, width: 1 });
+      root.addChild(halo, sh, g);
+      lb.position.set(dk.x, dk.y + 18 + ps.h / 2);
+      const hit: Hit = { id: dk.id, type: 'dock', x0: dk.x - Math.max(48, ps.w * 0.55), x1: dk.x + Math.max(48, ps.w * 0.55), y0: dk.y - 44, y1: lb.y + ps.h / 2 + 4, depth: dk.y };
+      this.hits.push(hit);
+      this.add({ id: dk.id, root, label: lb, x: dk.x, y: dk.y, pad: 190, hit, ringR: 60, objKind: 'dock' }, dk.y);
+    }
+
     // Alliance Fortresses & Frontier Watchposts
     this.territoryDyn = [];
     for (const st of allStructures(s)) {
@@ -1344,6 +1375,7 @@ function staticSig(inp: SceneInput) {
   for (const lm of s.landmarks ?? []) out += '+l' + lm.id + ',' + lm.x + ',' + lm.y + ',' + (lm.owner ?? 'n') + (landmarkHeldByAlly(s, lm) ? 'A' : '');
   for (const g of gatesOf(s)) out += '+g' + g.id + ',' + g.x + ',' + g.y + ',' + (g.owner ?? 'n') + ',' + (g.barrierType ?? '');
   for (const t of towersOf(s)) out += '+w' + t.id + ',' + t.x + ',' + t.y + ',' + (t.owner ?? 'n');
+  for (const dk of docksOf(s)) out += '+d' + dk.id + ',' + dk.x + ',' + dk.y + ',' + (dk.owner ?? 'n') + ',' + dk.tariffPct;
   for (const st of allStructures(s)) out += '+T' + st.id + ',' + st.x + ',' + st.y + ',' + st.status + ',' + (st.disconnectedAt ?? '') + ',' + st.allianceKey;
   for (const g of gatesOf(s)) { const q = gateTerritoryStatus(s, g.id); out += q.touching && q.label ? 'R' : ''; }
   void allianceKeyOf; void playerTown;

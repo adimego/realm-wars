@@ -16,7 +16,6 @@ import { activeAllianceResearch } from '../game/sim/territory';
 
 type ScoutJump = (x: number, y: number, id: string | null, open: boolean) => void;
 
-// TRADE_TAB_SLOT: add 'trade' tab content via renderTradeTab when merging bu-trade
 export type MpAllianceSubTab = 'members' | 'territory' | 'research' | 'diplomacy' | 'rallies' | 'chat' | 'trade';
 
 function SharedScoutMessage({ c, now, jump, renderReport }: {
@@ -65,7 +64,7 @@ export function MultiplayerAlliancePanel({
   renderReport?: (intel: ScoutIntel, jump: ScoutJump) => ReactNode;
   act?: Act;
   onPlaceTerritory?: (kind: 'fortress' | 'watchpost') => void;
-  /** TRADE_TAB_SLOT: wired by bu-trade at merge to render Marketplace & Docks inside the Trade tab. */
+  /** Renders alliance shrine income and Dock tariffs inside the Trade tab. */
   renderTradeTab?: () => ReactNode;
 }) {
   const [sub, setSub] = useState<MpAllianceSubTab>('members');
@@ -161,7 +160,6 @@ export function MultiplayerAlliancePanel({
               <button type="button" role="tab" aria-selected={sub === 'chat'} className={'alliance-subtab' + (sub === 'chat' ? ' active' : '')} onClick={() => setSub('chat')}>
                 💬 Chat{chat.length > 0 ? <span className="badge report-badge subtab-badge" aria-label={chat.length + ' messages'}>{chat.length}</span> : null}
               </button>
-              {/* TRADE_TAB_SLOT: wire Trade tab button here at merge with bu-trade */}
               {renderTradeTab && (
                 <button type="button" role="tab" aria-selected={sub === 'trade'} className={'alliance-subtab' + (sub === 'trade' ? ' active' : '')} onClick={() => setSub('trade')}>
                   ⚖️ Trade
@@ -256,7 +254,6 @@ export function MultiplayerAlliancePanel({
               </div>
             )}
 
-            {/* TRADE_TAB_SLOT: rendered when wired with bu-trade */}
             {sub === 'trade' && renderTradeTab && renderTradeTab()}
           </>
         ) : (

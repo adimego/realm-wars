@@ -1,7 +1,7 @@
 import type { GameState } from '../sim/types';
 // Load through the engine so alliance hooks are initialised in the correct order.
-import { ensureBotOffers, newGame, tick, sanitizeMapPlacement, migrateMonsterRoster, migrateResearchTree, migrateHuntProgress, ensureProgressiveApexBosses, migrateMonsterRoam, migrateHeroesGear, migrateLandmarks, migrateAlliances, migrateKingdom, topUpMapResources, migrateRoyal, migrateOverhaul, bootstrapTerritory, migrateCastleSieges } from '../sim/engine';
-import { seedAllianceTerritory } from '../sim/territory';
+import { ensureBotOffers, newGame, tick, sanitizeMapPlacement, migrateMonsterRoster, migrateResearchTree, migrateHuntProgress, ensureProgressiveApexBosses, migrateMonsterRoam, migrateHeroesGear, migrateLandmarks, migrateAlliances, migrateKingdom, topUpMapResources, migrateRoyal, migrateTrade, migrateOverhaul, bootstrapTerritory, migrateCastleSieges } from '../sim/engine';
+import { seedAllianceTerritory, migrateTerritoryV2 } from '../sim/territory';
 import { migrateTutorial } from '../sim/tutorial';
 import { migrateCityBuildings } from '../sim/city';
 import { migrateReportsSeen } from '../sim/reports';
@@ -77,6 +77,9 @@ export function loadGame(storage: StorageLike, now: number): { state: GameState;
   migrateKingdom(s, now);
   // Saves made before Monarch Powers: set up Royal Titles, Decrees and the Hall of Monarchs.
   migrateRoyal(s, now);
+  // Grandfather existing territory before placing waterfront Docks, which avoid existing alliance structures.
+  migrateTerritoryV2(s);
+  migrateTrade(s, now);
   // Saves made before alliance territory: preserve the one-time starting territory of an existing alliance.
   bootstrapTerritory(s, now);
   if (legacyTerritory && !seededLegacy && s.kingdom && s.alliance?.founded) seedAllianceTerritory(s, 'player', now);

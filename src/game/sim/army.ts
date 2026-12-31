@@ -91,7 +91,7 @@ export function armyOverview(s: GameState, now = s.lastTick): ArmyOverview {
     if (lm.owner !== 'player' || count(lm.garrison) === 0) continue;
     stationed.push({ where: landmarkDef(lm).name, troops: copy(lm.garrison) });
   }
-  for (const sh of [...gatesOf(s), ...towersOf(s)]) {
+  for (const sh of [...gatesOf(s), ...towersOf(s), ...(s.trade?.docks ?? [])]) {
     if (sh.owner !== 'player' || count(sh.garrison) === 0) continue;
     stationed.push({ where: sh.name, troops: copy(sh.garrison) });
   }

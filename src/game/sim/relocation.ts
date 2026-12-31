@@ -101,6 +101,7 @@ function occupantsExcept(s: GameState, townId: string): Occ[] {
   for (const l of landmarksOf(s)) out.push({ x: l.x, y: l.y, kind: 'other', what: 'a landmark' });
   for (const g of gatesOf(s)) out.push({ x: g.x, y: g.y, kind: 'other', what: 'a gate' });
   for (const t of towersOf(s)) out.push({ x: t.x, y: t.y, kind: 'other', what: 'a Watch-Tower' });
+  for (const d of s.trade?.docks ?? []) out.push({ x: d.x, y: d.y, kind: 'other', what: 'a dock' });
   return out;
 }
 

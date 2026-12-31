@@ -553,7 +553,7 @@ export function rallyTargetInfo(s: GameState, targetId: string): { type: RallyTa
   const shf = strongholdById(s, targetId);
   if (shf) {
     const { sh, kind } = shf;
-    const noun = kind === 'gate' ? 'Gate' : 'Watch-Tower';
+    const noun = kind === 'gate' ? 'Gate' : kind === 'dock' ? 'Dock' : 'Watch-Tower';
     if (heldBySameAlliance(s, sh.owner, 'player')) return { type: kind, name: sh.name, x: sh.x, y: sh.y, ok: false, why: 'Your alliance already holds this ' + noun + '.' };
     const lock = palaceLockReason(s, sh.id, s.lastTick);
     if (lock) return { type: kind, name: sh.name, x: sh.x, y: sh.y, ok: false, why: lock };
@@ -762,10 +762,10 @@ function departRally(s: GameState, r: Rally, now: number) {
   }
   const combined = rallyCombinedTroops(r);
   const hero = marchHero(s, 'player', r.heroId);
-  const kind = info.type === 'monster' ? 'hunt' : info.type === 'landmark' || info.type === 'gate' || info.type === 'tower' ? 'capture' : 'attack';
+  const kind = info.type === 'monster' ? 'hunt' : info.type === 'landmark' || info.type === 'gate' || info.type === 'tower' || info.type === 'dock' ? 'capture' : 'attack';
   const m: March = {
     id: uid(s, 'x'), owner: 'player', kind, phase: 'outbound', fromTownId: p.id, targetId: r.targetId,
-    targetType: info.type === 'monster' ? 'monster' : info.type === 'landmark' ? 'landmark' : info.type === 'gate' || info.type === 'tower' || info.type === 'territory' ? info.type : 'town',
+    targetType: info.type === 'monster' ? 'monster' : info.type === 'landmark' ? 'landmark' : info.type === 'gate' || info.type === 'tower' || info.type === 'dock' || info.type === 'territory' ? info.type : 'town',
     sx: p.x, sy: p.y, tx: info.x, ty: info.y, path: computeMarchPathForState(s, 'player', p.x, p.y, info.x, info.y, r.targetId, false), departAt: now,
     arriveAt: now + travelMs(s, 'player', pathLength(computeMarchPathForState(s, 'player', p.x, p.y, info.x, info.y, r.targetId, false)), combined, hero, kind),
     troops: copyT(r.troops), heroId: r.heroId, cargo: zeroRes(), gatherStartAt: null, gatherDoneAt: null,
@@ -938,11 +938,11 @@ function resolveRally(s: GameState, m: March, now: number) {
         onPlayerAggression(s, victim, now);
         if (win) { onCommonEnemy(s, victim); noteChapterEvent(s, 'castleWins'); }
       }
-    } else if (info.type === 'gate' || info.type === 'tower') {
+    } else if (info.type === 'gate' || info.type === 'tower' || info.type === 'dock') {
       const f = strongholdById(s, m.targetId)!;
       const sh = f.sh;
       const prevOwner = sh.owner;
-      const noun = f.kind === 'gate' ? 'Gate' : 'Watch-Tower';
+      const noun = f.kind === 'gate' ? 'Gate' : f.kind === 'dock' ? 'Dock' : 'Watch-Tower';
       const lock = palaceLockReason(s, sh.id, now);
       if (heldBySameAlliance(s, prevOwner, 'player') || lock) {
         title = 'Rally called off'; lines.push(lock ?? ('The ' + noun + ' is now held by your alliance. Everyone marched home.'));
@@ -979,7 +979,8 @@ function resolveRally(s: GameState, m: March, now: number) {
           leaderStationed = true;
           lines.push('Victory! Your rally captured ' + sh.name + '. Your surviving troops hold it as the garrison.');
           if (f.kind === 'tower') lines.push('Each Palace Watch-Tower held grants your alliance +6% Palace Attack & Defense during the Siege Day.');
-          else lines.push('Your alliance can now march troops through this gate.');
+          else if (f.kind === 'dock') lines.push('Cross-zone trades routed through this Dock now pay tariff into your Alliance Treasury.');
+            else lines.push('Your alliance can now march troops through this gate.');
         } else {
           const defLoss = splitLosses(d.troops, clamp(0.3 * ratio, 0.05, 0.5));
           if (troopCount(sh.garrison) > 0) addT(sh.garrison, defLoss, -1);

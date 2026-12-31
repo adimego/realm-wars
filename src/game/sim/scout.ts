@@ -8,6 +8,7 @@ import { playerTown, townById, beginReturn, armyPower, troopCount, startMarch } 
 import { warehouseProtection, watchtowerDefenseBonus, wallsDefenseAt, WATCH_INTEL_LEVELS } from './city';
 import { landmarkDef, landmarkDefenders, landmarksOf } from './landmarks';
 import { strongholdById, strongholdDefenders, holderLabelOf, palaceLockReason, zoneAt, zoneLabel, allianceNameOf } from './kingdom';
+import { routeCrossZoneDock, effectiveDockTariffPct, collectDockTariff } from './trade';
 import { botHeroOf, homeGarrisonBonus } from './heroesGear';
 import { isAlly } from './alliances';
 import { recordPushEvent } from './pushShared';
@@ -19,7 +20,7 @@ import { structureById } from './territory';
 import { allianceKeyOf } from './kingdom';
 import { scoutWorld, humanByOwner, mpReinforcements, humanHeroIntel, mpRallyCount, mpScoutBlock, addHumanReport, switchScoutPerspective, tierLimitedIntel } from './multiplayerScout';
 
-export type ScoutTargetType = 'town' | 'landmark' | 'gate' | 'tower' | 'fortress' | 'watchpost';
+export type ScoutTargetType = 'town' | 'landmark' | 'gate' | 'tower' | 'dock' | 'fortress' | 'watchpost';
 export type ScoutOdds = 'Favorable' | 'Even' | 'Risky' | 'Overwhelming';
 
 export interface ScoutUnitLine { unit: UnitId; name: string; count: number; approx: boolean }
@@ -504,7 +505,7 @@ function resolveMultiplayerScout(s: GameState, m: March, now: number): boolean {
     beginReturn(s, m, m.tx, m.ty, now);
     return true;
   }
-  if (f.type === 'landmark' || f.type === 'gate' || f.type === 'tower') {
+  if (f.type === 'landmark' || f.type === 'gate' || f.type === 'tower' || f.type === 'dock') {
     const lm = landmarksOf(s).find((l) => l.id === m.targetId);
     if (lm) lm.scouted = true;
     const sh = strongholdById(s, m.targetId);
@@ -561,7 +562,7 @@ export function resolveScoutArrival(s: GameState, m: March, now: number): boolea
   if (m.owner !== 'player' && resolveBotScout(s, m, now)) return true;
   if (scoutWorld(s) && resolveMultiplayerScout(s, m, now)) return true;
   const f = scoutTargetFacts(s, m.targetId);
-  if (f && (f.type === 'landmark' || f.type === 'gate' || f.type === 'tower')) {
+  if (f && (f.type === 'landmark' || f.type === 'gate' || f.type === 'tower' || f.type === 'dock')) {
     const lm = landmarksOf(s).find((l) => l.id === m.targetId);
     if (lm) lm.scouted = true;
     const sh = strongholdById(s, m.targetId);
@@ -599,7 +600,15 @@ export function sendAllyResources(s: GameState, botId: string, now: number): str
   const t = s.towns.find((x) => x.owner === botId);
   if (!t) return 'Ally not found.';
   for (const k of RES_KEYS) if (p.resources[k] < ALLY_RESOURCE_GIFT) return 'You need ' + ALLY_RESOURCE_GIFT + ' of each resource to send aid.';
-  for (const k of RES_KEYS) { p.resources[k] -= ALLY_RESOURCE_GIFT; t.resources[k] += ALLY_RESOURCE_GIFT; }
-  void now;
+  const myZone = zoneAt(p.x, p.y);
+  const allyZone = zoneAt(t.x, t.y);
+  const dock = myZone !== allyZone ? routeCrossZoneDock(s, myZone, allyZone) : null;
+  const tariffPct = dock ? effectiveDockTariffPct(dock) : 0;
+  for (const k of RES_KEYS) {
+    p.resources[k] -= ALLY_RESOURCE_GIFT;
+    const fee = dock && tariffPct > 0 ? Math.max(1, Math.floor(ALLY_RESOURCE_GIFT * (tariffPct / 100))) : 0;
+    if (dock) collectDockTariff(s, dock, k, fee, ALLY_RESOURCE_GIFT, myZone, allyZone, now);
+    t.resources[k] += Math.max(1, ALLY_RESOURCE_GIFT - fee);
+  }
   return null;
 }
