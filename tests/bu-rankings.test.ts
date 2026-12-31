@@ -6,7 +6,8 @@ import { territoryState, previewStructure, type TerritoryStructure } from '../sr
 import { withDefenseReports } from '../src/game/sim/defenseReports';
 import { hospitalize, casualtyRecorder } from '../src/game/sim/wounds';
 import { attachRankingsWorld as attachWorld, refreshRankings, rankingsForPlayer, splitCredit, migrateSoloRankings } from '../src/game/sim/rankings';
-import { lordPower } from '../src/game/sim/power';
+import { lordPower, ownedTroopCount, powerBreakdowns, unitPower } from '../src/game/sim/power';
+import { UNITS, UNIT_IDS } from '../src/game/config/units';
 import { profileLordPower } from '../src/game/sim/profiles';
 import { startExpedition } from '../src/game/sim/expeditions';
 import { loadGame, saveGame, serialize, type StorageLike } from '../src/game/save/save';
@@ -429,8 +430,9 @@ describe('power counts every owned healthy troop', () => {
     const s = fresh();
     const p = playerTown(s);
     p.troops = { militia: 1000 };
+    p.buildings.tavern = Math.max(1, p.buildings.tavern ?? 0);
     const base = lordPower(s, 'player');
-    expect(base).toBe(p.buildings.castle * 120 + 2000);
+    expect(base).toBe(powerBreakdowns(s).get('player')!.city + 1300);
 
     const enemy = townOf(s, 'bot6')!;
     enemy.x = p.x + 5; enemy.y = p.y;
@@ -468,7 +470,6 @@ describe('power counts every owned healthy troop', () => {
     expect(lordPower(s, 'player')).toBe(base);
     move(50, (t) => {
       p.troops.militia! += 50;
-      p.buildings.tavern = 1;
       const hero = s.heroes.find((h) => h.unlocked)!;
       expect(startExpedition(s, 1, hero.id, t, s.lastTick)).toBeNull();
     });
@@ -494,29 +495,30 @@ describe('power counts every owned healthy troop', () => {
     const res = hospitalize(s, 'player', { militia: 100 }, 'defender');
     expect(res.wounded).toBe(80);
     expect(res.dead).toBe(20);
-    expect(lordPower(s, 'player')).toBe(base - 200);
+    expect(lordPower(s, 'player')).toBe(base - 130);
     expect(healWounded(s, 'player', s.lastTick)).toBeNull();
-    expect(lordPower(s, 'player')).toBe(base - 200);
+    expect(lordPower(s, 'player')).toBe(base - 130);
     p.healQueue[0].endsAt = s.lastTick + 1000;
     tick(s, s.lastTick + 1000);
-    expect(lordPower(s, 'player')).toBe(base - 40);
+    expect(lordPower(s, 'player')).toBe(base - 26);
 
     // A troop that dies outright removes its power permanently.
+    const deathBase = lordPower(s, 'player');
     p.troops.militia! -= 10;
     const fullHospital = p.buildings.hospital;
     p.buildings.hospital = 0;
-    const deathBase = lordPower(s, 'player') + 20;
     const deaths = hospitalize(s, 'player', { militia: 10 }, 'defender');
     p.buildings.hospital = fullHospital;
     expect(deaths.dead).toBeGreaterThan(0);
-    expect(lordPower(s, 'player')).toBe(deathBase - 20);
+    expect(lordPower(s, 'player')).toBe(deathBase - 13);
 
     // Actual battle: power falls by exactly the wounded and dead, never by troops merely away.
     const before = lordPower(s, 'player');
     p.troops.militia! -= 100;
     const sum = observe(() => attack(s, 'player', enemy, 'attack', 'town', { militia: 100 }));
     expect(total(sum(['player']))).toBeGreaterThan(0);
-    expect(lordPower(s, 'player')).toBe(before - 2 * total(sum(['player'])));
+    expect(powerBreakdowns(s).get('player')!.troops).toBe(Math.round(ownedTroopCount(s, 'player') * 1.3));
+    expect(ownedTroopCount(s, 'player')).toBe(470 - total(sum(['player'])));
   });
 
   it('projects Multiplayer power without revealing other lords’ private troops', () => {
@@ -528,7 +530,17 @@ describe('power counts every owned healthy troop', () => {
     const d = w.state.trade!.docks![0];
     d.owner = guard.ownerKey; d.capturedAt = w.state.lastTick; d.garrison = { militia: 25 };
     d.pooledContributors = { holder: guard.ownerKey, capturedAt: d.capturedAt, shares: [{ owner: owner.ownerKey, troops: { militia: 25 } }] };
-    const expected = t.buildings.castle * 120 + 2 * 185;
+    const beforeHero = lordPower(projectStateForPlayer(w, 'owner'), 'player');
+    // Projecting clones private data, so take the current hero afterwards.
+    const ownerHero = w.players.owner.heroes.find((h) => h.unlocked)!;
+    ownerHero.level += 2;
+    ownerHero.gear.weapon = (ownerHero.gear.weapon ?? 0) + 2;
+    expect(lordPower(projectStateForPlayer(w, 'owner'), 'player')).toBe(beforeHero + 6 + 3);
+    const sumLevels = (o: Record<string, unknown>) => Object.values(o).reduce<number>((n, v) => n + (typeof v === 'number' ? v : 0), 0);
+    const expected = Math.round(185 * 1.3) + Math.round(
+      t.buildings.castle * 6 + (sumLevels(t.buildings) - t.buildings.castle) * 1.2
+      + sumLevels(t.research) * 2.5
+      + w.players.owner.heroes.filter((h) => h.unlocked).reduce((n, h) => n + h.level * 3 + sumLevels(h.gear) * 1.5, 0));
     const view = projectStateForPlayer(w, 'owner');
     expect(lordPower(view, 'player')).toBe(expected);
     const allyView = projectStateForPlayer(w, 'guard');
@@ -537,5 +549,49 @@ describe('power counts every owned healthy troop', () => {
     const rivalView = projectStateForPlayer(w, 'enemy');
     expect(rivalView.mpPower?.[owner.ownerKey]).toBeUndefined();
     expect(profileLordPower(rivalView, owner.ownerKey).includesTroops).toBe(false);
+  });
+
+  it('weights troops by strength and adds buildings, research, unlocked heroes and equipped gear', () => {
+    const s = fresh();
+    const p = playerTown(s);
+    for (const u of UNIT_IDS) {
+      const v = unitPower(u);
+      if (UNITS[u].tier === 1) { expect(v).toBeGreaterThanOrEqual(1); expect(v).toBeLessThanOrEqual(2.5); }
+      if (UNITS[u].tier === 5) { expect(v).toBeGreaterThanOrEqual(10); expect(v).toBeLessThanOrEqual(15); }
+    }
+    p.buildings = { ...Object.fromEntries(Object.keys(p.buildings).map((k) => [k, 0])), castle: 5, farm: 5 } as typeof p.buildings;
+    p.research = {};
+    p.troops = { militia: 100 };
+    for (const h of s.heroes) { h.unlocked = false; }
+    s.heroes[0].unlocked = true;
+    s.heroes[0].level = 4;
+    for (const k of Object.keys(s.heroes[0].gear)) (s.heroes[0].gear as Record<string, number>)[k] = 0;
+    s.heroes[0].gear.weapon = 2;
+
+    // 100 militia = 130; buildings = 5×6 + 5×1.2; hero = 4×3 + 2×1.5.
+    expect(powerBreakdowns(s).get('player')).toEqual({ total: 181, troops: 130, buildings: 36, research: 0, heroes: 15, city: 51 });
+
+    p.troops = { royalLancer: 100 };
+    expect(lordPower(s, 'player')).toBe(1485 + 51);
+    p.buildings.castle += 1;
+    expect(lordPower(s, 'player')).toBe(1485 + 51 + 6);
+    p.buildings.farm += 5;
+    expect(lordPower(s, 'player')).toBe(1485 + 51 + 12);
+    p.research = { farming: 4 };
+    expect(lordPower(s, 'player')).toBe(1485 + 51 + 22);
+    s.heroes[0].level += 1;
+    s.heroes[0].gear.weapon = 4;
+    expect(lordPower(s, 'player')).toBe(1485 + 51 + 28);
+
+    const bot = townOf(s, 'bot6')!;
+    const bh = s.botHeroes!.find((h) => h.owner === bot.owner)!;
+    const botBefore = lordPower(s, bot.owner);
+    bh.level += 2;
+    expect(lordPower(s, bot.owner)).toBe(botBefore + 6);
+
+    s.rankings = undefined;
+    refreshRankings(s, s.lastTick);
+    expect(s.rankings!.snapshot!.lords.find((l) => l.id === 'player')!.power).toBe(lordPower(s, 'player'));
+    expect(profileLordPower(s, 'player').power).toBe(lordPower(s, 'player'));
   });
 });

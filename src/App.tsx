@@ -466,7 +466,7 @@ export default function App() {
           <span className="hud-glyph" style={{ fontSize: 18 }}>⚡</span>
           <span>{Math.floor(state.energy)}/{energyMax(state)}<small>energy</small></span>
         </button>
-        <button type="button" className="res hud-power" onClick={() => setPanel({ kind: 'rankings' })} aria-label="Power and rankings" title="Power: your Castle and every healthy troop you own">
+        <button type="button" className="res hud-power" onClick={() => setPanel({ kind: 'rankings' })} aria-label="Power and rankings" title="Power: all your healthy troops, buildings, research and heroes">
           <span className="hud-glyph" style={{ fontSize: 18 }}>⚔️</span>
           <span>{fmt(lordPower(state, 'player'))}<small>power</small></span>
         </button>
@@ -995,7 +995,7 @@ function BuildingPanel({ s, now, id, close, act, dispatchAction, focusMap, openA
           </div>
         )}
         <div className="panel-body">
-          {id === 'castle' && lvl > 0 && <p>Power: <b>{fmt(lordPower(s, 'player'))}</b> <span className="muted">· includes all your healthy troops at home and away</span></p>}
+          {id === 'castle' && lvl > 0 && <p>Power: <b>{fmt(lordPower(s, 'player'))}</b> <span className="muted">· counts all your healthy troops, buildings, research and heroes</span></p>}
           {id === 'watchtower' && tab === 'action' && lvl > 0 && <p>{def.desc}</p>}
           {tab === 'upgrade' || !hasAction || lvl === 0 ? (
             <>

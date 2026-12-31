@@ -2,7 +2,7 @@
 import type { GameState, Town, Troops } from './types';
 import type { MultiplayerWorld } from './multiplayer';
 import { publicHumanAlliances } from './humanAlliances';
-import { ownedTroopCounts, powerFromTroops } from './power';
+import { powerTotals } from './power';
 import type { WoundResult } from './wounds';
 import { WOUNDED_SHARE, DEFENDER_WOUNDED_SHARE } from '../config/world';
 
@@ -161,7 +161,7 @@ export function refreshRankings(s: GameState, now = s.lastTick): boolean {
   if (existing?.snapshot && now < existing.snapshot.nextAt) return false;
   const r = dataOf(s)!;
   const mem = membership(s);
-  const owned = ownedTroopCounts(s);
+  const owned = powerTotals(s);
   const humans = new Map(w ? Object.values(w.players).map((p) => [p.ownerKey, p.lordName]) : []);
   const lords: RankingEntry[] = [];
   const seen = new Set<string>();
@@ -170,7 +170,7 @@ export function refreshRankings(s: GameState, now = s.lastTick): boolean {
     const id = stable(s, t.owner);
     if (id === HOST || seen.has(id)) continue;
     seen.add(id);
-    const power = powerFromTroops(t, owned.get(t.owner) ?? 0);
+    const power = owned.get(t.owner) ?? 0;
     const al = mem.byLord.get(id);
     if (al) alliancePower.set(al, (alliancePower.get(al) ?? 0) + power);
     const k = r.lords[id] ?? { wounded: 0, killed: 0 };

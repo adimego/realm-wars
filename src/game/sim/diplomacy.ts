@@ -1,6 +1,6 @@
 import { territoryAssaultBlock } from './territory';
 import { hospitalize, troopsDiff, sumTroops } from './wounds';
-import { ownedTroopCounts } from './power';
+import { powerTotals } from './power';
 // Deeper AI Alliance Diplomacy: Non-Aggression Pacts, allied joint rallies, rival Defense Coalitions
 // and counter-rallies, plus the Embassy Diplomacy feed.
 // Pure TypeScript. Bot sleep schedules and personalities are consulted only to decide WHEN a lord acts;
@@ -128,8 +128,8 @@ function avgTrust(s: GameState, key: string): number {
 }
 function powerOf(s: GameState, ids: string[]): number {
   let p = 0;
-  const owned = ownedTroopCounts(s);
-  for (const id of ids) { const t = townOf(s, id); if (t) p += (owned.get(id) ?? 0) + t.buildings.castle * 40; }
+  const powers = powerTotals(s);
+  for (const id of ids) p += powers.get(id) ?? 0;
   return p;
 }
 // ---------- NAP queries ----------

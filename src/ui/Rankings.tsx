@@ -134,7 +134,7 @@ export function Rankings({ view, close, back, serverTime }: { view: RankingView 
               <div className="rankings-note">
                 {isKills
                   ? 'Enemy lords’ troops wounded or killed in battles between lords. Monster hunts do not count.'
-                  : 'Power counts your Castle and every healthy troop you own, at home or away.'}
+                  : 'Power counts all your healthy troops at home and away, plus buildings, research and heroes.'}
                 {' '}Top {RANKING_TOP} shown.
               </div>
             </>

@@ -1,7 +1,7 @@
 import { crossZoneBlock } from './kingdom';
 import { isAllianceKey } from './humanAlliances';
 import { attachRankingsWorld, migrateWorldRankings, refreshRankings } from './rankings';
-import { attachPowerWorld, ownedTroopCounts, powerFromTroops } from './power';
+import { attachPowerWorld, powerTotals } from './power';
 // Multi-human simulation foundation for the persistent Multiplayer Realm (Step 1).
 //
 // The shared world is an ordinary GameState run by the same pure engine as Solo mode. The engine is written around one
@@ -1052,7 +1052,7 @@ export function projectStateForPlayer(world: MultiplayerWorld, userId: string): 
     const view = clone(s);
   delete view.rankings;
     {
-      const owned = ownedTroopCounts(s);
+      const owned = powerTotals(s);
       const scouted = new Set<string>();
       for (const r of s.reports) {
         const sc = (r as { scout?: { targetId?: string } }).scout;
@@ -1060,7 +1060,7 @@ export function projectStateForPlayer(world: MultiplayerWorld, userId: string): 
       }
       const powers: Record<string, number> = {};
       for (const t of s.towns) {
-        if (t.owner === 'player' || isAlly(s, t.owner) || scouted.has(t.id)) powers[t.owner] = powerFromTroops(t, owned.get(t.owner) ?? 0);
+        if (t.owner === 'player' || isAlly(s, t.owner) || scouted.has(t.id)) powers[t.owner] = owned.get(t.owner) ?? 0;
       }
       view.mpPower = powers;
     }
