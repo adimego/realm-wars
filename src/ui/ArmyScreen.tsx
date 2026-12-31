@@ -10,42 +10,45 @@ export function ArmyScreen({ s, now }: { s: GameState; now: number }) {
       <h2>🛡️ Army</h2>
       <p className="muted">Every troop you own: at home, marching, stationed or reinforcing, wounded in the Hospital, and on expeditions.</p>
       {army.rows.length === 0 ? <div className="card">You have no troops yet.</div> : (
-        <div className="card" style={{ overflowX: 'auto' }}>
-          <table style={{ width: '100%', fontSize: 12, borderCollapse: 'collapse' }}>
+        <div className="card army-table-card">
+          <div className="muted army-scroll-hint">Swipe sideways to see all columns →</div>
+          <div className="army-table-scroll" role="region" aria-label="Army troops" tabIndex={0}>
+          <table className="army-table">
             <thead>
               <tr>
-                <th style={{ textAlign: 'left' }}>Troop</th>
-                <th>Home</th>
-                <th>Marching</th>
-                <th>Stationed</th>
-                <th>Wounded</th>
-                <th>Expedition</th>
-                <th>Total</th>
+                <th scope="col" className="army-troop">Troop</th>
+                <th scope="col">Home</th>
+                <th scope="col">Marching</th>
+                <th scope="col">Stationed</th>
+                <th scope="col">Wounded</th>
+                <th scope="col">Expedition</th>
+                <th scope="col">Total</th>
               </tr>
             </thead>
             <tbody>
               {army.rows.map((r) => (
                 <tr key={r.unit}>
                   <td>{UNITS[r.unit].name}</td>
-                  <td style={{ textAlign: 'center' }}>{fmt(r.home)}</td>
-                  <td style={{ textAlign: 'center' }}>{fmt(r.marching)}</td>
-                  <td style={{ textAlign: 'center' }}>{fmt(r.stationed)}</td>
-                  <td style={{ textAlign: 'center' }}>{fmt(r.wounded)}</td>
-                  <td style={{ textAlign: 'center' }}>{fmt(r.expedition)}</td>
-                  <td style={{ textAlign: 'center' }}><b>{fmt(r.total)}</b></td>
+                  <td>{fmt(r.home)}</td>
+                  <td>{fmt(r.marching)}</td>
+                  <td>{fmt(r.stationed)}</td>
+                  <td>{fmt(r.wounded)}</td>
+                  <td>{fmt(r.expedition)}</td>
+                  <td><b>{fmt(r.total)}</b></td>
                 </tr>
               ))}
               <tr>
                 <td><b>All troops</b></td>
-                <td style={{ textAlign: 'center' }}><b>{fmt(army.totals.home)}</b></td>
-                <td style={{ textAlign: 'center' }}><b>{fmt(army.totals.marching)}</b></td>
-                <td style={{ textAlign: 'center' }}><b>{fmt(army.totals.stationed)}</b></td>
-                <td style={{ textAlign: 'center' }}><b>{fmt(army.totals.wounded)}</b></td>
-                <td style={{ textAlign: 'center' }}><b>{fmt(army.totals.expedition)}</b></td>
-                <td style={{ textAlign: 'center' }}><b>{fmt(army.totals.total)}</b></td>
+                <td><b>{fmt(army.totals.home)}</b></td>
+                <td><b>{fmt(army.totals.marching)}</b></td>
+                <td><b>{fmt(army.totals.stationed)}</b></td>
+                <td><b>{fmt(army.totals.wounded)}</b></td>
+                <td><b>{fmt(army.totals.expedition)}</b></td>
+                <td><b>{fmt(army.totals.total)}</b></td>
               </tr>
             </tbody>
           </table>
+          </div>
         </div>
       )}
       {army.marching.length > 0 && (

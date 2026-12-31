@@ -31,11 +31,10 @@ export function ScoutTrainingCard({ s, now, act }: { s: GameState; now: number; 
   const maxTier = scoutIntelTier(wt, rlvl(p.research, 'signalScouts'));
   return (
     <div className="card scout-training">
-      <div className="row between"><b>{SCOUT_ICON} Scouts</b><span className="pill">{fmt(have)} at home / {cap}</span></div>
-      <div className="muted" style={{ fontSize: 12 }}>
-        Scouts are trained here and sent to scout rival castles and alliance structures. They fight the target's scouts; the share that survives decides how much you learn, up to intel tier {maxTier}/5 from your Watchtower and Signal Scouts.
-        {' '}Home scouts defend against enemy scouts: defense ×{SCOUT_DEFENDER_EDGE} plus {Math.round(SCOUT_WATCHTOWER_DEFENSE_PER_LEVEL * 100)}% per Watchtower level. Dead scouts are lost for good.
-        {away > 0 && <> · {away} away on missions</>} · Upkeep {SCOUT_FOOD_UPKEEP_PER_HOUR} food/hour each.
+      <div className="row between"><b>{SCOUT_ICON} Scouts</b><span className="pill">{fmt(have)} at home · Capacity {cap}</span></div>
+      <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>
+        <div>Scout enemy castles and alliance structures, or keep scouts home to defend your city.</div>
+        <div>Upkeep: {SCOUT_FOOD_UPKEEP_PER_HOUR} food/hour each.{away > 0 && <> {fmt(away)} away on missions.</>}</div>
       </div>
       {wt < 1 ? <div className="muted">Build the Watchtower to train scouts.</div> : p.scoutQueue ? (
         <div className="row between" style={{ marginTop: 6 }}>
@@ -54,7 +53,18 @@ export function ScoutTrainingCard({ s, now, act }: { s: GameState; now: number; 
           </button>
         </>
       )}
-      <div className="muted" style={{ fontSize: 11, marginTop: 4 }}>Report tiers by survivors: {SCOUT_TIER_THRESHOLDS.map((t) => 'tier ' + t.tier + ' at ' + t.label).join(' · ')}. No survivors: no report.</div>
+      <details className="muted scout-details">
+        <summary>How scouting works</summary>
+        <p>Your scouts fight the target's scouts. More survivors reveal more intel, up to tier {maxTier}/5 with your Watchtower and Signal Scouts. Dead scouts are lost for good.</p>
+        <p>Home scouts defend against enemy scouts: defense ×{SCOUT_DEFENDER_EDGE} plus {Math.round(SCOUT_WATCHTOWER_DEFENSE_PER_LEVEL * 100)}% per Watchtower level.</p>
+        <table className="scout-tier-table">
+          <thead><tr><th scope="col">Intel tier</th><th scope="col">Survivors needed</th></tr></thead>
+          <tbody>
+            <tr><td>No report</td><td>No survivors</td></tr>
+            {SCOUT_TIER_THRESHOLDS.map((t) => <tr key={t.tier}><td>Tier {t.tier}</td><td>{t.label}</td></tr>)}
+          </tbody>
+        </table>
+      </details>
     </div>
   );
 }

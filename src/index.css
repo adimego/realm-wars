@@ -1908,3 +1908,25 @@ button.res:active { transform: translateY(1px); }
 .mp-alliance-screen .card { overflow-wrap: anywhere; }
 .mp-alliance-screen input { min-width: 0; max-width: 100%; }
 .mp-alliance-screen .diplo-feed { max-height: none; overflow: visible; }
+
+/* Army overview: keep every column readable on narrow screens. */
+.army-table-scroll { max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; border-radius: 6px; }
+.army-table { width: 100%; font-size: 12px; border-collapse: separate; border-spacing: 0; color: #4a2f12; font-variant-numeric: tabular-nums; }
+.army-table th, .army-table td { padding: 7px 8px; text-align: center; border-bottom: 1px solid #e2c990; }
+.army-table th { background: #ecd9a8; font-size: 11px; line-height: 1.2; vertical-align: middle; white-space: normal; }
+.army-table td { background: #fdf8ec; white-space: nowrap; }
+.army-table th.army-troop, .army-table td:first-child { text-align: left; position: sticky; left: 0; z-index: 1; }
+.army-table td:first-child { white-space: normal; min-width: 76px; }
+.army-table tbody tr:last-child td { background: #f3e4bd; border-bottom: 0; }
+.army-scroll-hint { display: none; font-size: 11px; margin-bottom: 6px; }
+@media (max-width: 600px) {
+  .army-table { min-width: 480px; }
+  .army-scroll-hint { display: block; }
+  .list-screen .card.army-table-card { padding-left: 6px; padding-right: 6px; }
+}
+
+.scout-details { font-size: 12px; margin-top: 6px; }
+.scout-details summary { cursor: pointer; font-weight: 700; padding: 3px 0; }
+.scout-details p { margin: 6px 0; }
+.scout-tier-table { width: 100%; border-collapse: collapse; }
+.scout-tier-table th, .scout-tier-table td { text-align: left; padding: 3px 5px; border-bottom: 1px solid #e2c990; }
