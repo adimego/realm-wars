@@ -1,5 +1,4 @@
 import { beginKillTrace, endKillTrace, refreshRankings } from './rankings';
-import { isAllianceKey } from './humanAlliances';
 import { invalidateHoldingIntel } from './intelInvalidation';
 import { recordPushEvent } from './pushShared';
 import { pathLength, pointAlongPath } from './pathing';

@@ -3,7 +3,6 @@ import { UNITS } from '../config/units';
 import { unitUnlocked, unitLockText } from './city';
 import { migrateWallDurability } from './wallDurability';
 import { crossZoneBlock } from './kingdom';
-import { isAllianceKey } from './humanAlliances';
 import { attachRankingsWorld, migrateWorldRankings, refreshRankings } from './rankings';
 import { attachPowerWorld, powerTotals } from './power';
 // Multi-human simulation foundation for the persistent Multiplayer Realm (Step 1).
