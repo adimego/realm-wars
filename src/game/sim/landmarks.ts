@@ -63,6 +63,19 @@ export const LANDMARK_DEFS: LandmarkDef[] = [
 export const LANDMARK_BY_ID: Record<string, LandmarkDef> = Object.fromEntries(LANDMARK_DEFS.map((d) => [d.id, d]));
 export const LANDMARK_TIER_NAMES: Record<LandmarkTier, string> = { shrine: 'Shrine', sanctum: 'Sanctum', citadel: 'Citadel' };
 
+export interface LandmarkTreasuryIncome { wood: number; stone: number; gold: number }
+
+/** Hourly Alliance Treasury income paid by held landmarks (Fortress is 300w/200s/100g). */
+export const LANDMARK_TREASURY_INCOME: Record<LandmarkTier, LandmarkTreasuryIncome> = {
+  shrine: { wood: 240, stone: 160, gold: 80 },
+  sanctum: { wood: 420, stone: 280, gold: 150 },
+  citadel: { wood: 700, stone: 500, gold: 300 },
+};
+
+export function landmarkTreasuryIncome(lm: Pick<Landmark, 'id'>): LandmarkTreasuryIncome {
+  return LANDMARK_TREASURY_INCOME[landmarkDef(lm).tier];
+}
+
 /** Neutral garrisons, scaled Shrine < Sanctum < Citadel. */
 export const NEUTRAL_GARRISON: Record<LandmarkTier, Troops> = {
   shrine: { militia: 70, archer: 30 },
@@ -128,6 +141,33 @@ export function landmarkBuffs(s: GameState, owner: string): LandmarkBuffs {
 
 export function heldLandmarks(s: GameState, owner: string): Landmark[] {
   return landmarksOf(s).filter((lm) => lm.owner === owner);
+}
+
+/** Landmarks held by any member of the given alliance key. */
+export function heldLandmarksByAlliance(
+  s: GameState,
+  allianceKey: string,
+  keyOf?: (st: GameState, owner: string) => string | null,
+): Landmark[] {
+  const resolve = keyOf ?? palaceAlliance;
+  if (!resolve) return [];
+  return landmarksOf(s).filter((lm) => lm.owner !== null && resolve(s, lm.owner) === allianceKey);
+}
+
+/** Hourly Alliance Treasury income contributed by landmarks held by the given alliance key. */
+export function landmarkTreasuryIncomePerHour(
+  s: GameState,
+  allianceKey: string,
+  keyOf?: (st: GameState, owner: string) => string | null,
+): LandmarkTreasuryIncome {
+  const out: LandmarkTreasuryIncome = { wood: 0, stone: 0, gold: 0 };
+  for (const lm of heldLandmarksByAlliance(s, allianceKey, keyOf)) {
+    const inc = landmarkTreasuryIncome(lm);
+    out.wood += inc.wood;
+    out.stone += inc.stone;
+    out.gold += inc.gold;
+  }
+  return out;
 }
 
 // ---------- placement ----------

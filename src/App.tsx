@@ -15,7 +15,7 @@ import {
   marchSlots, energyMax, productionPerHour, travelMs, royalBuffsFor, heroBusy, MIN,
   computeGatherCarryCapacity, gatherYield, unitCarry, selectTroopsForCarry, gatherDurationMs, troopCount, estimateHuntOutcome, type SpeedupTarget, type MarchRequest,
   constructLockReason, constructCastleReq, researchLockReason, cancelQueueJob, researchTimeMs,
-  landmarkBuffs, landmarkDef, landmarkDefenders, estimateLandmarkCapture, recallLandmarkGarrison,
+  landmarkBuffs, landmarkDef, landmarkDefenders, landmarkTreasuryIncome, estimateLandmarkCapture, recallLandmarkGarrison,
   troopCountOf, LANDMARK_TIER_NAMES,
 } from './game/sim/engine';
 import { unreadReports, markReportsSeen } from './game/sim/reports';
@@ -1755,6 +1755,15 @@ function LandmarkPanel({ s, now, id, close, act, dispatchAction, showGate, nav }
       {lm.id === 'lm_citadel' && <button type="button" className="btn gold royal-court-open" style={{ marginBottom: 6 }} onClick={() => setCourtOpen(true)}>👑 Royal Court — Monarch Powers & Royal Titles</button>}
       {courtOpen && <RoyalCourtPanel s={s} now={now} close={() => setCourtOpen(false)} act={act} />}
       <div className="card lm-buff"><b>Realm-wide buff while held:</b> {def.buffText}{mine ? <span className="lm-active"> · Active for your realm</span> : null}</div>
+      {(() => {
+        const inc = landmarkTreasuryIncome(lm);
+        return (
+          <div className="card lm-income">
+            <b>Alliance Treasury income while held:</b> +{fmt(inc.wood)} wood · +{fmt(inc.stone)} stone · +{fmt(inc.gold)} gold / hr
+            {(mine || allyHeld) ? <span className="lm-active"> · Paying into your alliance treasury</span> : null}
+          </div>
+        );
+      })()}
       <div className="card">
         {hidden ? (
           <div className="row between"><span>Garrison: <b>unknown</b> <span className="muted">(held by a rival lord)</span></span>

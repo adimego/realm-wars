@@ -11,7 +11,7 @@ import {
   zoneAt, zoneLabel, zoneCenter, allianceKeyOf, allianceNameOf, gatesOf, reachableZones, openSpotNear,
   type Gate, tooCloseToGate, GATE_CLEARANCE,
 } from './kingdom';
-import { landmarksOf } from './landmarks';
+import { landmarksOf, landmarkTreasuryIncomePerHour } from './landmarks';
 
 const MIN = 60_000;
 /** Bot marches to alliance structures use a fixed pace (map units per game minute); raised 15% with the global march speed. */
@@ -888,6 +888,7 @@ export function treasuryIncomePerHour(s: GameState, key: string): Treasury {
   const conn = connectedStructures(s, key);
   for (const st of conn) addTres(out, st.kind === 'fortress' ? INCOME_FORTRESS : INCOME_WATCHPOST);
   if (conn.length) addTres(out, INCOME_GATE, gatesHeldByKey(s, key).length);
+  addTres(out, landmarkTreasuryIncomePerHour(s, key, allianceKeyOf));
   return out;
 }
 
