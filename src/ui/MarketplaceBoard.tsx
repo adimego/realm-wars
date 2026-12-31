@@ -3,7 +3,7 @@ import type { GameState } from '../game/sim/types';
 import {
   playerTown, storageCap, zoneAt, zoneById,
   TRADE_RES_KEYS, MARKET_MIN_CASTLE, MARKET_MIN_AMOUNT,
-  marketTaxRate, dailyTradeLimit, dailyVolumeUsed, maxOpenListings,
+  marketTaxRate, marketMaxPerTrade, dailyTradeLimit, dailyVolumeUsed, maxOpenListings,
   marketPriceBand, previewMarketPurchase, pendingDeliveryAmount,
   postMarketListing, buyMarketListing, cancelMarketListing, marketQuoteKey, tradeRouteLabel, dockById,
   type ResKey,
@@ -52,6 +52,7 @@ export function MarketplaceBoard({
   const [askAmt, setAskAmt] = useState<number>(band.fair);
 
   const taxPct = Math.round(marketTaxRate(lvl) * 1000) / 10;
+  const maxPerTrade = marketMaxPerTrade(lvl);
   const used = dailyVolumeUsed(s, 'player', now);
   const limit = dailyTradeLimit(lvl);
   const myZone = zoneAt(p.x, p.y);
@@ -106,9 +107,11 @@ export function MarketplaceBoard({
       ) : (
         <>
           <div className="card" style={{ padding: '6px 10px', marginBottom: 8, fontSize: 12 }}>
-            <div className="row between" style={{ flexWrap: 'wrap', gap: 4 }}>
-              <span>Market tax: <b>{taxPct}%</b></span>
-              <span>Daily volume: <b>{fmt(used)}</b> / {fmt(limit)}</span>
+            <div className="trade-header-stats" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '3px 10px' }}>
+              <span title="Deducted from goods you buy and burned, based on your Marketplace level. Each level lowers it by 0.5 percentage points: 15% at level 1, down to 3% at level 25.">Market tax: <b>{taxPct}%</b></span>
+              <span title="The most units you can offer in one listing. Upgrade your Marketplace to post larger trades.">Max per trade: <b>{fmt(maxPerTrade)}</b></span>
+              <span title="Daily limit in resource value: food and wood count as 1, stone as 1.2, and gold as 2.">Daily volume: <b>{fmt(used)}</b> / {fmt(limit)}</span>
+              <span title="How many listings you can have open at once. Every 5 Marketplace levels adds one.">Open listings: <b>{myListings.length}</b> / {maxOpenListings(lvl)}</span>
               <span>Zone: <b>{zoneById(myZone).name}</b></span>
             </div>
             <div className="muted" style={{ marginTop: 4 }}>
@@ -260,7 +263,8 @@ export function MarketplaceBoard({
                 <input
                   type="number"
                   min={MARKET_MIN_AMOUNT}
-                  max={Math.max(MARKET_MIN_AMOUNT, Math.floor(p.resources[offerRes]))}
+                  max={Math.max(MARKET_MIN_AMOUNT, Math.min(maxPerTrade, Math.floor(p.resources[offerRes])))}
+                  title={'Marketplace Lv ' + lvl + ': up to ' + fmt(maxPerTrade) + ' per trade'}
                   value={offerAmt}
                   onChange={(e) => {
                     const v = Math.max(0, Math.floor(+e.target.value || 0));
@@ -269,11 +273,17 @@ export function MarketplaceBoard({
                   }}
                   style={{ width: 100 }}
                 />
-                {[100, 250, 500].map((q) => (
+                {[100, 250].filter((q) => q < maxPerTrade).map((q) => (
                   <button key={q} type="button" className="btn small" onClick={() => { setOfferAmt(q); syncAsk(offerRes, q, askRes); }}>
                     {q}
                   </button>
                 ))}
+                <button type="button" className="btn small" title="Fill in the largest amount you can offer within your Marketplace limit and current resources." onClick={() => { const q = Math.max(0, Math.min(maxPerTrade, Math.floor(p.resources[offerRes]))); setOfferAmt(q); if (q >= MARKET_MIN_AMOUNT) syncAsk(offerRes, q, askRes); }}>
+                  Max
+                </button>
+              </div>
+              <div className={offerAmt > maxPerTrade ? 'err' : 'muted'} style={{ fontSize: 11, marginBottom: 6 }}>
+                {offerAmt > maxPerTrade ? 'Over your limit. ' : ''}Marketplace Lv {lvl}: up to <b>{fmt(maxPerTrade)}</b> per trade.
               </div>
 
               <div className="row" style={{ gap: 4, flexWrap: 'wrap', marginBottom: 6 }}>
@@ -310,7 +320,7 @@ export function MarketplaceBoard({
               <button
                 type="button"
                 className="btn gold"
-                disabled={offerAmt < MARKET_MIN_AMOUNT || p.resources[offerRes] < offerAmt || askAmt < band.min || askAmt > band.max || myListings.length >= maxOpenListings(lvl)}
+                disabled={offerAmt < MARKET_MIN_AMOUNT || offerAmt > maxPerTrade || p.resources[offerRes] < offerAmt || askAmt < band.min || askAmt > band.max || myListings.length >= maxOpenListings(lvl)}
                 onClick={() => act(
                   (st, t) => { const err = postMarketListing(st, 'player', offerRes, offerAmt, askRes, askAmt, t); if (!err) { playCoin(); setTab('mine'); } return err; },
                   `Posted ${fmt(offerAmt)} ${offerRes} for ${fmt(askAmt)} ${askRes}`,

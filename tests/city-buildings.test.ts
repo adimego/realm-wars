@@ -102,7 +102,11 @@ describe('upgrade effect previews', () => {
     expect(c).toContain('Embassy');
     expect(c).toContain('Max building level: 5 → 6');
     expect(getBuildingUpgradeEffects(s, p, 'warehouse', 0, 1).map(formatUpgradeEffect)).toContain('Protected per resource: 0 → 80 (+80)');
-    expect(getBuildingUpgradeEffects(s, p, 'marketplace', 1, 2).map(formatUpgradeEffect)).toContain('System exchange rate: 50% → 50%');
+    const market = getBuildingUpgradeEffects(s, p, 'marketplace', 1, 2).map(formatUpgradeEffect);
+    expect(market).toContain('Market tax (burned): 15% → 14.5%');
+    expect(market).toContain('Max per trade: 500 → 650 (+150)');
+    expect(market).toContain('Daily trade volume: 3,200 → 4,400 (+1,200)');
+    expect(market.some((x) => x.startsWith('Open listings: 3 → 3'))).toBe(true);
     expect(getBuildingUpgradeEffects(s, p, 'smithy', 0, 1).map(formatUpgradeEffect)).toContain('Gear forge discount: +0% → +5% (+5%)');
   });
 });

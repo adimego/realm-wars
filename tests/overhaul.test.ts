@@ -3,7 +3,7 @@ import {
   newGame, tick, playerTown, upgradeBuilding, trainTroops, startResearch, cancelQueueJob, migrateOverhaul,
   buildingCost, buildingTimeMs, researchCost, researchTimeMs, storageCap, productionPerHour, marchSlots, researchLockReason, MIN,
 } from '../src/game/sim/engine';
-import { unitUnlocked, marketRate, tradeResources, marketTradeAmount, freeTradeReady, smithyTierReq, gearTierLockReason, embassyAllySlots } from '../src/game/sim/city';
+import { unitUnlocked, marketRate, tradeResources, marketTradeAmount, smithyTierReq, gearTierLockReason, embassyAllySlots } from '../src/game/sim/city';
 import { UNITS } from '../src/game/config/units';
 import { curveBonus, PRODUCTION_PER_HOUR, STORAGE_CAPS, UNLOCK_CASTLE } from '../src/game/config/progression';
 import { RESEARCH_IDS } from '../src/game/config/research';
@@ -136,19 +136,17 @@ describe('rescaled economy and Endgame tier', () => {
     expect(p.trainQueue[0].endsAt - T0).toBeLessThan(t20);
   });
 
-  it('Marketplace daily improved system trade works once per day at Lv 25', () => {
+  it('Marketplace system trade always returns 50%, with no improved daily conversion', () => {
     const s = fresh(); const p = rich(s);
     p.buildings.marketplace = 25;
     expect(marketRate(25)).toBeCloseTo(0.5);
-    expect(marketTradeAmount(25)).toBe(90);
-    expect(freeTradeReady(s, T0)).toBe(true);
+    expect(marketTradeAmount(25)).toBe(60);
     const wood = p.resources.wood, food = p.resources.food;
-    expect(tradeResources(s, 'food', 'wood', undefined, T0, true)).toBeNull();
-    expect(food - p.resources.food).toBe(90);
-    expect(p.resources.wood - wood).toBe(49);
-    expect(freeTradeReady(s, T0 + HOUR)).toBe(false);
-    expect(tradeResources(s, 'food', 'wood', undefined, T0 + HOUR, true)).toMatch(/day|tomorrow|already/i);
-    expect(freeTradeReady(s, T0 + 24 * HOUR + 1)).toBe(true);
+    expect(tradeResources(s, 'food', 'wood', undefined, T0, true)).toMatch(/no longer available/);
+    expect(p.resources.food).toBe(food);
+    expect(tradeResources(s, 'food', 'wood', undefined, T0, false)).toBeNull();
+    expect(food - p.resources.food).toBe(60);
+    expect(p.resources.wood - wood).toBe(30);
   });
 
   it('Smithy gates gear tiers at 5/10/15/20', () => {

@@ -5,7 +5,6 @@ import * as E from '../src/game/sim/engine';
 import type { GameState, Res } from '../src/game/sim/types';
 import { ZONES, zoneAt, zoneCenter, reachableZones } from '../src/game/sim/kingdom';
 import { sendAllyResources, ALLY_RESOURCE_GIFT } from '../src/game/sim/scout';
-import { capSystemTradeRate } from '../src/game/sim/city';
 import { MarketplaceBoard } from '../src/ui/MarketplaceBoard';
 import { TradeRouteInfo } from '../src/ui/TradeRouteInfo';
 import { GateTariffControl } from '../src/ui/GateTariffControl';
@@ -40,6 +39,8 @@ function setup() {
   Object.assign(buyer, { x: zoneCenter(best.b).x, y: zoneCenter(best.b).y });
   const route = E.computeTradeRoute(s, seller.owner, 'player', best.a, best.b);
   const gates = route.gates.map((g) => E.gateById(s, g.id)!);
+  // The seller can post these larger trade fixtures; the buyer keeps the lowest Marketplace level.
+  seller.buildings.marketplace = 5;
   return { s, seller, buyer, gates };
 }
 
@@ -152,7 +153,7 @@ describe('Trade through gates and gate tariffs', () => {
         expect(treasury(s, k1).gold - t1.gold).toBe(15);
         expect(treasury(s, k2).gold - t2.gold).toBe(10);
       }
-      expect(p.netReceive).toBe(1000 - 80 - 50);
+      expect(p.netReceive).toBe(1000 - 150 - 50);
       E.processTrade(s, NOW + 10 * 60_000);
       expect(buyer.resources[res]).toBeGreaterThanOrEqual(until);
 
@@ -195,7 +196,7 @@ describe('Trade through gates and gate tariffs', () => {
           const band = E.marketPriceBand(offer, amount, ask);
           for (const price of [band.min, band.fair, band.max]) {
             const p = E.previewMarketPurchase(s, 'player', listing(s, seller.owner, offer, amount, ask, price));
-            expect(p.marketTaxPct).toBe(0.08);
+            expect(p.marketTaxPct).toBe(0.15);
             expect(p.tariff.totalPct).toBeLessThanOrEqual(15);
             expect(p.tariff.charges.reduce((n, c) => n + c.amount, 0)).toBe(p.tariff.total);
             if (mode === 'sea') expect(p.dockTariffPct).toBe(10);
@@ -218,8 +219,8 @@ describe('Trade through gates and gate tariffs', () => {
     expect(full.totalPct).toBe(15);
     expect(full.total).toBe(150);
     expect(full.capped).toBe(true);
-    expect(worstBuyer).toBeGreaterThan(capSystemTradeRate(1));
-    expect(worstSeller).toBeGreaterThan(capSystemTradeRate(1));
+    expect(worstBuyer).toBeGreaterThan(0.5);
+    expect(worstSeller).toBeGreaterThan(0.5);
   });
 
   it('lets bots set moderate tariffs silently and preserves saved choices', () => {

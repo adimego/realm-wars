@@ -7,7 +7,7 @@ import { ZONES, zoneAt, zoneCenter } from '../src/game/sim/kingdom';
 import { MarketplaceBoard } from '../src/ui/MarketplaceBoard';
 import { dur } from '../src/ui/format';
 import { createMultiplayerWorld, joinMultiplayerWorld, applyPlayerCommand, projectStateForPlayer, tickMultiplayerWorld, humanTown } from '../src/game/sim/multiplayer';
-import { marketRate, marketReceive, tradeResources, capSystemTradeRate } from '../src/game/sim/city';
+import { marketRate, marketReceive, tradeResources } from '../src/game/sim/city';
 
 const NOW = 1_700_000_000_000;
 
@@ -27,6 +27,12 @@ function setup() {
 function place(t: { x: number; y: number }, p: { x: number; y: number }) { t.x = p.x; t.y = p.y; }
 
 function list(s: E.GameState | any, seller: string, offer: E.ResKey = 'wood', amount = 600, ask: E.ResKey = 'food', askAmount?: number) {
+  const sellerTown = s.towns.find((t: any) => t.owner === seller);
+  if (sellerTown && amount > E.marketMaxPerTrade(sellerTown.buildings.marketplace ?? 0)) {
+    let level = 1;
+    while (E.marketMaxPerTrade(level) < amount && level < 25) level++;
+    sellerTown.buildings.marketplace = level;
+  }
   const price = askAmount ?? E.marketPriceBand(offer, amount, ask).fair;
   expect(E.postMarketListing(s, seller, offer, amount, ask, price, NOW)).toBeNull();
   return s.trade!.listings[s.trade!.listings.length - 1] as E.MarketListing;
@@ -178,9 +184,9 @@ describe('Trade routes v2', () => {
       expect(buyer.resources.wood).toBe(400);
     }
     buyer.resources.wood = 1000; buyer.resources.food = 0;
-    expect(capSystemTradeRate(1)).toBe(0.55);
-    expect(tradeResources(s, 'wood', 'food', 600, NOW, true)).toBeNull();
-    expect(buyer.resources.food).toBe(330);
+    expect(tradeResources(s, 'wood', 'food', 600, NOW, true)).toMatch(/no longer available/);
+    expect(buyer.resources.food).toBe(0);
+    expect(buyer.resources.wood).toBe(1000);
   });
 
   it('makes every allowed player trade beat the system rate at worst-case tax and tariff', () => {
@@ -199,7 +205,7 @@ describe('Trade routes v2', () => {
             createdAt: NOW, expiresAt: NOW + 1000,
           };
           const p = E.previewMarketPurchase(s, 'player', listing);
-          expect(p.marketTaxPct).toBe(0.08);
+          expect(p.marketTaxPct).toBe(0.15);
           expect(p.dockTariffPct).toBe(10);
           const buyerRate = p.netReceive * E.MARKET_REF_VALUE[offer] / (price * E.MARKET_REF_VALUE[ask]);
           const sellerRate = price * E.MARKET_REF_VALUE[ask] / (amount * E.MARKET_REF_VALUE[offer]);
@@ -207,8 +213,8 @@ describe('Trade routes v2', () => {
         }
       }
     }
-    expect(worst).toBeGreaterThan(0.61);
-    expect(worst).toBeGreaterThan(capSystemTradeRate(1));
+    expect(worst).toBeGreaterThan(0.57);
+    expect(worst).toBeGreaterThan(0.5);
 
     const l = list(s, seller.owner, 'wood', 600, 'food', E.marketPriceBand('wood', 600, 'food').max);
     s.trade!.listings[0].askAmount = 2000;

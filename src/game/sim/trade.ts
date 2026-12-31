@@ -2,6 +2,8 @@
 // and alliance-owned Docks for cross-zone trade tariffs.
 // Pure TypeScript, no React. Must not import engine.ts (engine imports this module).
 import { cityStorageAt } from '../config/progression';
+import { marketTaxRate, dailyTradeLimit, maxOpenListings, marketMaxPerTrade } from '../config/marketplace';
+export { marketTaxRate, dailyTradeLimit, maxOpenListings, marketMaxPerTrade } from '../config/marketplace';
 import { UNIT_IDS } from '../config/units';
 import { minSpacing } from '../config/world';
 import { maskBlockedAt } from '../config/zoneMask';
@@ -32,7 +34,6 @@ export const MARKET_REF_VALUE: Record<ResKey, number> = {
 export const MARKET_MIN_CASTLE = 5;
 export const MARKET_MIN_AMOUNT = 50;
 const SYSTEM_TRADE_RATE = 0.5;
-const SYSTEM_TRADE_RATE_CAP = 0.55;
 export const MARKET_PRICE_BAND = 0.30; // ±30% around reference exchange rate
 export const MARKET_LISTING_TTL_MS = 12 * HOUR;
 export const MARKET_TRAVEL_SAME_ZONE_MS = 2 * MIN;
@@ -167,26 +168,6 @@ function tradeRand(s: GameState): number {
 function nextTradeId(s: GameState, prefix: string): string {
   s.nextId = (s.nextId ?? 1) + 1;
   return prefix + '_' + s.nextId;
-}
-
-/** Market tax burned on each trade: 8% at Marketplace Lv 1 down to 5% at Lv 25. */
-export function marketTaxRate(marketLevel: number): number {
-  const lvl = Math.max(1, Math.min(25, Math.floor(marketLevel || 1)));
-  return Math.max(0.05, Number((0.08 - (lvl - 1) * 0.00125).toFixed(5)));
-}
-
-/** Daily trade volume cap (in reference-value units), scaling with Marketplace level. */
-export function dailyTradeLimit(marketLevel: number): number {
-  const lvl = Math.max(0, Math.min(25, Math.floor(marketLevel || 0)));
-  if (lvl <= 0) return 0;
-  return 2000 + lvl * 1200;
-}
-
-/** Maximum simultaneous open listings per player. */
-export function maxOpenListings(marketLevel: number): number {
-  const lvl = Math.max(0, Math.min(25, Math.floor(marketLevel || 0)));
-  if (lvl <= 0) return 0;
-  return 3 + Math.floor(lvl / 5);
 }
 
 /** Resource-equivalent volume units for daily limit tracking. */
@@ -534,6 +515,8 @@ export function ensureTrade(s: GameState, _now = s.lastTick): TradeState {
 export function migrateTrade(s: GameState, now = s.lastTick): boolean {
   const had = !!s.trade && Array.isArray(s.trade.docks) && s.trade.docks.length === DOCK_ZONES.length;
   ensureTrade(s, now);
+  // Remove the retired daily conversion timer. Existing listings and deliveries keep their terms.
+  if (s.city && 'freeTradeAt' in s.city) delete s.city.freeTradeAt;
   return !had;
 }
 
@@ -559,6 +542,7 @@ export function postMarketListing(
   const offer = Math.floor(offerAmount);
   const ask = Math.floor(askAmount);
   if (!Number.isFinite(offer) || offer < MARKET_MIN_AMOUNT) return 'Minimum offer is ' + MARKET_MIN_AMOUNT + ' ' + offerRes + '.';
+  if (offer > marketMaxPerTrade(mLvl)) return 'Marketplace Lv ' + mLvl + ' allows at most ' + marketMaxPerTrade(mLvl).toLocaleString('en-US') + ' per trade (upgrade Marketplace for more).';
   if (!Number.isFinite(ask) || ask < 1) return 'Enter a valid asking amount.';
 
   const band = marketPriceBand(offerRes, offer, askRes);
@@ -845,7 +829,7 @@ export function botConsiderTrade(s: GameState, botId: string, now: number) {
       const paidValue = l.askAmount * MARKET_REF_VALUE[l.askRes];
       const ratio = q.netReceive * MARKET_REF_VALUE[l.offerRes] / paidValue;
       // Only take marketplace deals that beat converting the same payment with the system.
-      if (ratio <= SYSTEM_TRADE_RATE_CAP) return [];
+      if (ratio <= SYSTEM_TRADE_RATE) return [];
       return [{ l, ratio, human: isHuman(l.seller) }];
     });
     ranked.sort((a, b) => Number(b.human) - Number(a.human) || b.ratio - a.ratio);
@@ -858,7 +842,10 @@ export function botConsiderTrade(s: GameState, botId: string, now: number) {
   if (ts.listings.length < 18 && t.resources[richest] > cap * 0.50 && richest !== poorest) {
     const openMine = ts.listings.filter((l) => l.seller === botId).length;
     if (openMine < 2 && tradeRand(s) < 0.35) {
-      const rawOffer = Math.min(Math.floor(t.resources[richest] * 0.18), 600);
+      const levelLimit = marketMaxPerTrade(t.buildings.marketplace ?? 0);
+      const dailyLeft = dailyTradeLimit(t.buildings.marketplace ?? 0) - dailyVolumeUsed(s, botId, now);
+      const valueLeft = Math.floor(Math.max(0, dailyLeft) / MARKET_REF_VALUE[richest]);
+      const rawOffer = Math.min(Math.floor(t.resources[richest] * 0.18), levelLimit, valueLeft);
       const offer = Math.max(MARKET_MIN_AMOUNT, Math.floor(rawOffer / 25) * 25);
       if (offer >= MARKET_MIN_AMOUNT && t.resources[richest] >= offer + 100) {
         const band = marketPriceBand(richest, offer, poorest);

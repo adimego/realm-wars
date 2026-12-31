@@ -312,7 +312,7 @@ export interface HuntProgress {
 export interface CityFeatures {
   /** When each of the 3 Tavern bounties becomes available again (real ms). */
   bountyReadyAt: number[];
-  /** Marketplace Lv 25: when the daily no-loss trade was last used (real ms). */
+  /** Retired Marketplace daily conversion timer; removed during save migration. */
   freeTradeAt?: number;
   /** Key of the construction / research job that already received Embassy Kingdom Aid. */
   embassyAid: { build?: string; research?: string; train?: string };
