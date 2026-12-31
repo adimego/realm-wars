@@ -99,7 +99,8 @@ describe('strategic bot offers', () => {
 
     const s2 = setup();
     const t = near(s2, 'bot2', 45);
-    t.troops = { militia: 60 };
+    // Still well below the player's army, but strong enough under the full power score to seek its protection.
+    t.troops = { militia: 200 };
     recordDiplomaticConflict(s2, 'bot9', 'bot2', T0);
     act(s2, 'bot2', T0);
     expect(incoming(s2)[0]?.reason).toBe('protection');
