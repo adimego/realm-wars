@@ -1,9 +1,9 @@
 import { TerritorySection } from './Territory';
 import { AllianceResearchSection } from './AllianceResearch';
-import { RallyCards, AllianceAlertsList, type Act } from './Alliance';
+import { AllianceAlertsList, type Act } from './Alliance';
 import { DiplomacyPanel } from './Diplomacy';
-import { allianceRalliesBadge, allianceDiplomacyBadge } from './AllianceScreen';
-import { useState, type FormEvent, type ReactNode } from 'react';
+import { allianceRalliesBadge, allianceDiplomacyBadge, RalliesTab } from './AllianceScreen';
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { scoutLines, type ScoutIntel } from '../game/sim/scout';
 import { dur } from './format';
 import type { GameState } from '../game/sim/types';
@@ -54,6 +54,7 @@ export function MultiplayerAlliancePanel({
   act,
   onPlaceTerritory,
   renderTradeTab,
+  navigation,
 }: {
   s: GameState;
   alliances: PublicAllianceSummary[];
@@ -66,8 +67,12 @@ export function MultiplayerAlliancePanel({
   onPlaceTerritory?: (kind: import('./Territory').PlaceChoice) => void;
   /** Renders alliance shrine income and Dock tariffs inside the Trade tab. */
   renderTradeTab?: () => ReactNode;
+  navigation?: { sub: MpAllianceSubTab; rallyId: string | null; token: number };
 }) {
-  const [sub, setSub] = useState<MpAllianceSubTab>('members');
+  const [sub, setSub] = useState<MpAllianceSubTab>(navigation?.sub ?? 'members');
+  const navToken = navigation?.token;
+  const navSub = navigation?.sub;
+  useEffect(() => { if (navSub) setSub(navSub); }, [navToken, navSub]);
   const [name, setName] = useState('');
   const [tag, setTag] = useState('');
   const [msg, setMsg] = useState('');
@@ -215,15 +220,10 @@ export function MultiplayerAlliancePanel({
             )}
 
             {sub === 'rallies' && (
-              <>
-                {act && <RallyCards s={s} now={now} act={act} />}
-                {act && <AllianceAlertsList s={s} now={now} act={act} focusMap={focusMap} />}
-                {rBadge === 0 && (
-                  <div className="card">
-                    <p className="muted" style={{ margin: 0 }}>⚔️ No active rallies right now. Tap a rival castle, gate, landmark, or structure on the map to launch a rally.</p>
-                  </div>
-                )}
-              </>
+              act ? <RalliesTab s={s} now={now} act={act} focusMap={(x, y, id) => focusMap?.(x, y, id)}
+                sub="rallies" setSub={(t) => setSub(t)} focusRallyId={navigation?.rallyId ?? null}
+                goCity={() => {}} browseTargets={() => { const p = playerTown(s); jump?.(p.x, p.y, p.id, false); }} reinforce={() => {}} />
+              : null
             )}
 
             {sub === 'chat' && (

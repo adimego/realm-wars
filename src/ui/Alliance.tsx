@@ -15,6 +15,8 @@ import {
   playerAidAt, recallAllyReinforcement, GIFT_COST, DEFAULT_ALLIANCE_NAME, DEFAULT_ALLIANCE_TAG, isAlly,
 } from '../game/sim/alliances';
 import { dur, fmt } from './format';
+import { WarAlertCards } from './AllianceWarAlerts';
+import { warAlerts, isSupersededRallyAlert } from '../game/sim/allianceWarAlerts';
 import { DiplomacyPanel, CastlePactActions } from './Diplomacy';
 import { RallyTroopPicker, cleanTroops, shareOfGarrison } from './RallyTroops';
 
@@ -44,11 +46,13 @@ export function RequestReinforcementsButton({ s, now, act, small }: { s: GameSta
 }
 
 export function AllianceAlertsList({ s, now, act, focusMap, openRally }: { s: GameState; now: number; act: Act; focusMap?: FocusMap; openRally?: (rallyId: string | null) => void }) {
-  const alerts = allianceAlerts(s);
-  if (!alerts.length) return null;
+  const alerts = allianceAlerts(s).filter((al) => !isSupersededRallyAlert(al));
+  const live = warAlerts(s);
+  if (!alerts.length && !live.length) return null;
   return (
     <div className="ally-alerts">
       <h3 className="ally-h">🔔 Alliance Alerts</h3>
+      <WarAlertCards alerts={live} now={now} focusMap={focusMap} openRally={openRally} />
       {alerts.slice(0, 5).map((al) => (
         <div className="card ally-alert" key={al.id}>
           <div className="row between"><b>{al.title}</b><span className="muted">{dur(Math.max(0, now - al.at))} ago</span></div>

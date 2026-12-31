@@ -42,7 +42,7 @@ export function allianceRallyList(s: GameState, now: number): RallyListEntry[] {
   const out: RallyListEntry[] = [];
   for (const r of activeAlliedRallies(s)) {
     const joined = r.joined.some((j) => j.owner === 'player')
-      || s.marches.some((m) => m.owner === 'player' && m.allianceRole === 'alliedRallyJoin' && m.rallyId === r.id);
+      || s.marches.some((m) => m.owner === 'player' && (m.allianceRole === 'alliedRallyJoin' || m.allianceRole === 'rallyJoin') && m.rallyId === r.id);
     out.push({ id: r.id, kind: 'allied', status: r.phase === 'prep' ? 'Gathering' : 'Marching', joinable: r.phase === 'prep' && r.departsAt > now && !joined });
   }
   for (const r of activeRallies(s)) out.push({ id: r.id, kind: 'mine', status: r.phase === 'prep' ? 'Gathering' : 'Marching', joinable: false });
@@ -232,7 +232,7 @@ function FoundCard({ act, lvl, name, tag, setName, setTag }: { s: GameState; act
   );
 }
 
-function RalliesTab({ s, now, act, focusMap, focusRallyId, browseTargets, nav }: AllianceScreenProps) {
+export function RalliesTab({ s, now, act, focusMap, focusRallyId, browseTargets, nav }: AllianceScreenProps) {
   const allied = activeAlliedRallies(s);
   const mine = activeRallies(s);
   const counters = activeCounterRallies(s);
@@ -258,7 +258,7 @@ function RalliesTab({ s, now, act, focusMap, focusRallyId, browseTargets, nav }:
         const info = rallyTargetInfo(s, r.targetId);
         const leader = s.towns.find((t) => t.owner === r.leaderId);
         const youJoined = r.joined.some((j) => j.owner === 'player');
-        const inbound = s.marches.find((m) => m.owner === 'player' && m.allianceRole === 'alliedRallyJoin' && m.rallyId === r.id);
+        const inbound = s.marches.find((m) => m.owner === 'player' && (m.allianceRole === 'alliedRallyJoin' || m.allianceRole === 'rallyJoin') && m.rallyId === r.id);
         const send = cleanTroops(s, picks[r.id] ?? shareOfGarrison(s, 0.5));
         const sendTotal = troopCount(send);
         const combined = troopCount(alliedRallyCombined(r));

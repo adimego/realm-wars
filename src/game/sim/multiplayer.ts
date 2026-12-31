@@ -46,6 +46,7 @@ import { attachHumanAlliances, publicHumanAlliances } from './humanAlliances';
 import { heldBySameAlliance } from './kingdom';
 import type { PlayerPush, PushCategory, PushDevice } from './pushShared';
 import { humanAllyRalliesFor } from './mpAlliance';
+import { deriveWarAlerts, type ExtraAllianceRallies } from './allianceWarAlerts';
 import { parseGameAction, runGameAction, type GameActionCommand } from './gameAction';
 import { foreignGarrisonRows, returnAidForLeaver, sharedAllianceSize } from './mpReinforce';
 
@@ -1144,6 +1145,20 @@ export function projectStateForPlayer(world: MultiplayerWorld, userId: string): 
       }
     }
         view.towns = view.towns.filter((t) => t.owner !== HOST_KEY);
+    delete view.mpWarAlerts;
+    {
+      const viewer = world.players[userId];
+      const shared = sharedAllianceOf(world, userId);
+      const extra: ExtraAllianceRallies[] = [];
+      const toViewer = (v: string) => v === viewer.ownerKey ? 'player' : v === viewer.townId ? 'town_player' : v;
+      if (shared) for (const uid of shared.members) {
+        if (uid === userId) continue;
+        const p = world.players[uid];
+        if (!p || p.allianceId !== shared.id || !p.alliance) continue;
+        extra.push({ leader: p.ownerKey, rallies: p.alliance.rallies, alliedRallies: p.alliance.alliedRallies, id: toViewer });
+      }
+      view.mpWarAlerts = deriveWarAlerts(view, extra);
+    }
     return view;
   });
 }

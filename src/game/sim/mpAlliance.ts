@@ -108,7 +108,7 @@ export function humanAllyRalliesFor(w: MultiplayerWorld, userId: string): Allied
     for (const r of rallies) {
       out.push({
         id: r.id, leaderId: p.ownerKey, targetId: r.targetId, targetType: r.targetType, startedAt: r.startedAt, departsAt: r.departsAt,
-        troops: copyT(r.troops), heroId: r.heroId, joined: r.joined.map((j) => ({ ...j, troops: copyT(j.troops) })),
+        troops: copyT(r.troops), heroId: r.heroId, joined: r.joined.map((j) => ({ ...j, owner: j.owner === me.ownerKey ? 'player' : j.owner, troops: copyT(j.troops) })),
         handled: [], phase: r.phase, marchId: null,
       });
     }

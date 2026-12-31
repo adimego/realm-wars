@@ -1,0 +1,21 @@
+.war-banner {
+  position: absolute; top: 10px; left: 50%; transform: translateX(-50%);
+  width: min(380px, calc(100% - 16px)); box-sizing: border-box;
+  padding: 10px 12px; border-radius: 12px; border: 2px solid #d9a441;
+  background: linear-gradient(180deg, #fff6df, #f6e1b0); color: #4a2c12;
+  box-shadow: 0 4px 14px rgba(50, 28, 5, .4); z-index: 6100; font-size: 14px;
+}
+.war-banner-close {
+  position: absolute; top: 5px; right: 5px; width: 28px; height: 28px;
+  border: 0; background: transparent; color: #4a2c12; font-size: 16px; font-weight: 800; cursor: pointer;
+}
+.war-banner .war-alert-head { padding-right: 22px; }
+.war-alert-head { gap: 8px; flex-wrap: wrap; overflow-wrap: anywhere; }
+.war-alert-time { font-weight: 800; font-variant-numeric: tabular-nums; font-size: 12px; }
+.war-alert-text { margin-top: 4px; overflow-wrap: anywhere; color: #4a2c12; }
+.war-alert-actions { margin-top: 6px; gap: 6px; flex-wrap: wrap; }
+.war-banner.war-danger, .card.war-alert.war-danger { border-color: #c6402b; background: linear-gradient(180deg, #fff0e6, #fbd8c8); }
+.war-banner.war-rally, .card.war-alert.war-rally { border-color: #4f79a8; background: linear-gradient(180deg, #fff8e7, #e8eef0); }
+.reports-war-alerts { margin-bottom: 14px; }
+.reports-war-alerts > h2 { margin-bottom: 6px; }
+.war-banner-time { margin-top: 4px; }
