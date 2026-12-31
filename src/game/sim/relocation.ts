@@ -3,7 +3,7 @@
 // your alliance has opened by holding the connecting gates. A 4 game-hour cooldown applies.
 import type { GameState, Town } from './types';
 import {
-  MAP_W, MAP_H, MAP_EDGE_MARGIN, MAP_SPACING, RELOCATION_CASTLE_SPACING, footprintOnBlocked, footprintInWater, inStreamWater, isWaterAt, inBarrierCorridor,
+  MAP_W, MAP_H, MAP_EDGE_MARGIN, MAP_SPACING, castleSpritesOverlap, footprintOnBlocked, footprintInWater, inStreamWater, isWaterAt, inBarrierCorridor,
   type MapPlaceKind,
 } from '../config/world';
 import { STANDARD_SPEED } from '../config/world';
@@ -13,7 +13,7 @@ import {
 import { landmarksOf } from './landmarks';
 import {
   activeBreaches, allianceTerritory, inConnectedTerritory, freeBreachAt, connectedStructures, radiusOf,
-  TERRITORY_RELOCATE_COOLDOWN_GAME_MIN,
+  TERRITORY_RELOCATE_COOLDOWN_GAME_MIN, rivalTerritoryReason,
 } from './territory';
 import { allianceKeyOf } from './kingdom';
 import { nearOwnVassal, vassalsOfOwner } from './vassals';
@@ -143,13 +143,21 @@ export function canRelocateTo(s: GameState, owner: string, x: number, y: number,
   }
   if (Math.hypot(t.x - x, t.y - y) < 40) return { ok: false, reason: 'Your castle already stands here.' };
   for (const o of occupantsExcept(s, t.id)) {
-    const need = o.kind === 'castle' ? RELOCATION_CASTLE_SPACING : MAP_SPACING.castleOther;
-    // Check the rounded destination too: that is where the castle will actually stand after saving.
-    if (Math.hypot(o.x - x, o.y - y) < need ||
-        (o.kind === 'castle' && Math.hypot(o.x - Math.round(x), o.y - Math.round(y)) < need)) {
+    if (o.kind === 'castle') {
+      // Castles may stand close, but their sprites (plus a small margin) must not overlap.
+      // Check the rounded destination too: that is where the castle will actually stand after saving.
+      if (castleSpritesOverlap(o.x, o.y, x, y) || castleSpritesOverlap(o.x, o.y, Math.round(x), Math.round(y))) {
+        return { ok: false, reason: 'Too close to ' + o.what + ' — the castles would overlap. Pick a spot beside it.' };
+      }
+      continue;
+    }
+    const need = MAP_SPACING.castleOther;
+    if (Math.hypot(o.x - x, o.y - y) < need) {
       return { ok: false, reason: 'Too close to ' + o.what + ' — pick a more open spot.' };
     }
   }
+  const rival = rivalTerritoryReason(s, key ?? '', x, y);
+  if (rival) return { ok: false, reason: 'You cannot relocate into rival alliance territory.' };
   return { ok: true, zone };
 }
 
