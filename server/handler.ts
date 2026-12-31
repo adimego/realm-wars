@@ -41,8 +41,8 @@ interface ConnState {
   deltas?: boolean;
   /** Sequence number of the last state (full or delta) sent on this connection. */
   seq?: number;
-  /** The payload of the last state sent, as JSON, for computing the next delta. */
-  lastPayload?: string;
+  /** A JSON-normalized snapshot of the last state sent, for computing the next delta. */
+  lastPayload?: Record<string, unknown>;
   rankingsSent?: RankingSnapshot;
   rankingsViewerAlliance?: string | null;
 }
@@ -350,10 +350,10 @@ export class MultiplayerRealmServer {
     }));
   }
 
-  private pushStateTo(conn: ConnState, force = false): void {
+  private pushStateTo(conn: ConnState): void {
     if (!conn.userId || conn.socket.readyState !== WS_OPEN) return;
     // Hidden tabs get no state updates; the newest state is sent when the tab is visible again.
-    if (conn.hidden && !force) { conn.dirty = true; return; }
+    if (conn.hidden) { conn.dirty = true; return; }
     const projected = projectStateForPlayer(this.world, conn.userId);
     const chat = allianceChatFor(this.world, conn.userId);
     conn.dirty = false;
@@ -381,22 +381,22 @@ export class MultiplayerRealmServer {
     }
     const payload = deltaPayloadOf(full as unknown as Record<string, unknown>);
     const json = JSON.stringify(payload);
+    // Keep a normalized snapshot so the next tick compares against exactly what was sent.
+    const current = JSON.parse(json) as Record<string, unknown>;
     const seq = (conn.seq ?? 0) + 1;
-    if (conn.lastPayload !== undefined && conn.seq) {
-      const prev = JSON.parse(conn.lastPayload) as Record<string, unknown>;
+    const prev = conn.lastPayload;
+    conn.seq = seq;
+    conn.lastPayload = current;
+    if (prev !== undefined && seq > 1) {
       // Rankings are only included when they changed; keep the previous ones otherwise.
-      if (payload.rankings === undefined && prev.rankings !== undefined) payload.rankings = prev.rankings;
-      const d = diffValue(prev, payload);
-      const deltaJson = JSON.stringify({ type: 'delta', seq, base: conn.seq, d: d ?? { t: 'o' }, serverTime: full.serverTime });
+      if (current.rankings === undefined && prev.rankings !== undefined) current.rankings = prev.rankings;
+      const d = diffValue(prev, current);
+      const deltaJson = JSON.stringify({ type: 'delta', seq, base: seq - 1, d: d ?? { t: 'o' }, serverTime: full.serverTime });
       if (deltaJson.length < json.length) {
-        conn.seq = seq;
-        conn.lastPayload = JSON.stringify(payload);
         this.sendRaw(conn.socket, deltaJson);
         return;
       }
     }
-    conn.seq = seq;
-    conn.lastPayload = json;
     this.sendRaw(conn.socket, '{"type":"state","seq":' + seq + ',' + json.slice(1));
   }
 

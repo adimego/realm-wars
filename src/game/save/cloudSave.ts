@@ -334,13 +334,17 @@ export class CloudSaveManager {
     if (!state && rawCloud && this.o.isSoloLoaded && !this.o.isSoloLoaded()) {
       // The Solo game is not loaded yet: keep the cloud save as stored; entering Solo Kingdom loads,
       // migrates and catches it up exactly as loading this cloud save would.
-      try { this.o.storage.setItem(SAVE_KEY, rawCloud); } catch { /* storage unavailable */ }
-      const user0 = this.snap.user;
-      if (user0) this.writeLink({ userId: user0.id, lastSyncedAt: this.now(), cloudUpdatedAt: row?.updated_at ?? null });
-      this.dirty = false;
-      this.clearTimer();
-      this.set({ status: 'saved', lastSyncedAt: this.now(), conflict: null, message: 'Cloud save loaded.' });
-      return;
+      // If local storage is unavailable, fall through and load the cloud save into memory.
+      let stored = true;
+      try { this.o.storage.setItem(SAVE_KEY, rawCloud); } catch { stored = false; }
+      if (stored) {
+        const user0 = this.snap.user;
+        if (user0) this.writeLink({ userId: user0.id, lastSyncedAt: this.now(), cloudUpdatedAt: row?.updated_at ?? null });
+        this.dirty = false;
+        this.clearTimer();
+        this.set({ status: 'saved', lastSyncedAt: this.now(), conflict: null, message: 'Cloud save loaded.' });
+        return;
+      }
     }
     if (!state) state = rawCloud ? parseCloudSave(rawCloud, this.now()) : null;
     if (!state) {
