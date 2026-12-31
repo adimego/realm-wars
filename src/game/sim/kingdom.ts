@@ -1529,27 +1529,31 @@ export interface StrongholdLike {
   id: string; name: string; x: number; y: number; owner: string | null; garrison: Troops; neutralMax: Troops; regenAt: number | null; capturedAt: number | null; scouted?: boolean;
 }
 
-export function strongholdById(s: GameState, id: string): { sh: StrongholdLike; kind: 'gate' | 'tower' } | null {
+export function strongholdById(s: GameState, id: string): { sh: StrongholdLike; kind: 'gate' | 'tower' | 'dock' } | null {
   const g = gateById(s, id); if (g) return { sh: g, kind: 'gate' };
   const t = towerById(s, id); if (t) return { sh: t, kind: 'tower' };
+  const dk = s.trade?.docks?.find((d) => d.id === id); if (dk) return { sh: dk, kind: 'dock' };
   return null;
 }
 
-export function strongholdDefenders(s: GameState, sh: StrongholdLike, kind: 'gate' | 'tower'): { troops: Troops; watch: boolean } {
+const DOCK_WATCH_LOCAL: Troops = { militia: 30, archer: 15 };
+
+export function strongholdDefenders(s: GameState, sh: StrongholdLike, kind: 'gate' | 'tower' | 'dock'): { troops: Troops; watch: boolean } {
   if (countT(sh.garrison) > 0) return { troops: sh.garrison, watch: false };
   if (sh.owner === null) return { troops: sh.garrison, watch: false };
+  if (kind === 'dock') return { troops: cloneT(DOCK_WATCH_LOCAL), watch: true };
   const g = gateById(s, sh.id);
   return { troops: cloneT(kind === 'tower' ? TOWER_WATCH : GATE_WATCH[g?.kind ?? 'border']), watch: true };
 }
 
-export function strongholdDefensePower(s: GameState, sh: StrongholdLike, kind: 'gate' | 'tower'): number {
+export function strongholdDefensePower(s: GameState, sh: StrongholdLike, kind: 'gate' | 'tower' | 'dock'): number {
   const d = strongholdDefenders(s, sh, kind);
   return Math.max(1, defPower(d.troops) * (sh.owner === null ? 1.05 : 1));
 }
 
 /** Neutral gate / tower garrisons slowly recover. */
 export function processStrongholdRegen(s: GameState, now: number) {
-  for (const sh of [...gatesOf(s), ...towersOf(s)]) {
+  for (const sh of [...gatesOf(s), ...towersOf(s), ...(s.trade?.docks ?? [])]) {
     if (sh.owner !== null || sh.regenAt === null || sh.regenAt > now) continue;
     let missing = 0;
     for (const u of UNIT_IDS) {

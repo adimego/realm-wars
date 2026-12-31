@@ -8,6 +8,7 @@ import {
   allianceKeyOf, holderLabelOf, heldBySameAlliance, crossZoneBlock,
   palaceStatus, crownLeaderboard, claimMonarchChest, startPalacePreview, advancePalacePreview,
   strongholdById, strongholdDefenders, estimateStrongholdCapture, recallStronghold,
+  dockById, effectiveDockTariffPct, setDockTariff, DOCK_MIN_TARIFF_PCT, DOCK_MAX_TARIFF_PCT,
   palaceLockReason, towersHeldByAlliance, relocationZones, relocationBlockReason, PHASE_NAMES, PALACE_BUFF_TEXT, GRAND_PALACE_ID,
   landmarkDef, barrierTypeOf, BARRIER_GATE_LABEL, ZONE_RING_LABEL,
   reigningMonarch, royalTitleOf, ROYAL_TITLE_BY_ID, ROYAL_TITLES, ROYAL_DECREES, ROYAL_DECREE_BY_ID, activeRoyalDecree, decreeCooldownLeft,
@@ -211,6 +212,8 @@ export function StrongholdPanel({ s, now, id, close, act, onShowGate, nav }: { s
   if (!f) return null;
   const { sh, kind } = f;
   const gate = kind === 'gate' ? gatesOf(s).find((g) => g.id === id) : undefined;
+  const dock = kind === 'dock' ? dockById(s, id) : undefined;
+  const [tariffDraft, setTariffDraft] = useState<number>(() => dock?.tariffPct ?? 5);
   const mine = sh.owner === 'player';
   const allied = !mine && heldBySameAlliance(s, sh.owner, 'player');
   const own = sh.owner === null ? 'neutral' : mine ? 'mine' : allied ? 'ally' : 'rival';
@@ -232,14 +235,56 @@ export function StrongholdPanel({ s, now, id, close, act, onShowGate, nav }: { s
   return (
     <div className="panel-back target-sheet-back" onClick={close}>
       <div className="panel target-sheet stronghold-sheet" onClick={(e) => e.stopPropagation()}>
-        <div className="panel-head"><img className="stronghold-thumb" src={asset(kind === 'tower' ? STRONGHOLD_ART.watch_tower : gate ? gateArt(gate) : STRONGHOLD_ART.gate_outer)} alt="" /><h2>{kind === 'gate' ? '⛩ ' : '🗼 '}{sh.name}</h2><button className="close" onClick={close}>✕</button></div>
+        <div className="panel-head">{kind !== 'dock' && <img className="stronghold-thumb" src={asset(kind === 'tower' ? STRONGHOLD_ART.watch_tower : gate ? gateArt(gate) : STRONGHOLD_ART.gate_outer)} alt="" />}<h2>{kind === 'gate' ? '⛩ ' : kind === 'dock' ? '⚓ ' : '🗼 '}{sh.name}</h2><button className="close" onClick={close}>✕</button></div>
         <div className="panel-body">
           <div className="mon-meta row">
-            <span className="pill lm-tier">{gate ? BARRIER_GATE_LABEL[barrierTypeOf(gate)] : 'Palace Watch-Tower'}</span>
+            <span className="pill lm-tier">{gate ? BARRIER_GATE_LABEL[barrierTypeOf(gate)] : dock ? 'Trade Dock · ' + zoneById(dock.zoneId).name : 'Palace Watch-Tower'}</span>
+            {dock && <span className="pill">{effectiveDockTariffPct(dock)}% {dock.owner ? 'tariff' : 'unheld fee'}</span>}
             <span className={'pill holder-' + own}>Holder: {sh.owner !== null && nav ? <HolderLinks s={s} owner={sh.owner} nav={nav} /> : holderLabelOf(s, sh.owner)}</span>
             {gate && <span className="pill">{zoneById(gate.a).name} ↔ {zoneById(gate.b).name}</span>}
           </div>
-          <div className="card lm-buff">{gate ? <><b>Passage:</b> only members of the alliance holding this gate may march troops between {zoneById(gate.a).name} and {zoneById(gate.b).name}.</> : <><b>Siege bonus:</b> each Watch-Tower held by an alliance grants +6% Palace Attack & Defense during the Sunday Siege Day.</>}</div>
+          <div className="card lm-buff">{gate ? <><b>Passage:</b> only members of the alliance holding this gate may march troops between {zoneById(gate.a).name} and {zoneById(gate.b).name}.</> : dock ? <><b>Cross-zone trade only (no armies):</b> Marketplace trades and allied aid crossing into {zoneById(dock.zoneId).name} route through this Dock and pay its tariff into the holding alliance&apos;s treasury.</> : <><b>Siege bonus:</b> each Watch-Tower held by an alliance grants +6% Palace Attack & Defense during the Sunday Siege Day.</>}</div>
+          {dock && (
+            <div className="card">
+              <div className="row between" style={{ fontSize: 12, marginBottom: 4 }}>
+                <span>24h routed volume: <b>{fmt(dock.recentVolume)}</b></span>
+                <span>Tariff rate: <b>{effectiveDockTariffPct(dock)}%</b>{dock.owner === null ? ' (unheld)' : ''}</span>
+              </div>
+              <div className="muted" style={{ fontSize: 12 }}>
+                Treasury collected: <b>{fmt(dock.tariffTotal.wood)}</b> wood · <b>{fmt(dock.tariffTotal.stone)}</b> stone · <b>{fmt(dock.tariffTotal.gold)}</b> gold
+              </div>
+              {(mine || allied) && (
+                <div className="row" style={{ gap: 6, marginTop: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                  <span style={{ fontSize: 12 }}>Set tariff ({DOCK_MIN_TARIFF_PCT}–{DOCK_MAX_TARIFF_PCT}%):</span>
+                  <input type="range" min={DOCK_MIN_TARIFF_PCT} max={DOCK_MAX_TARIFF_PCT} value={tariffDraft} onChange={(e) => setTariffDraft(+e.target.value)} style={{ width: 90 }} />
+                  <b>{tariffDraft}%</b>
+                  <button
+                    type="button"
+                    className="btn small gold"
+                    disabled={tariffDraft === dock.tariffPct}
+                    onClick={() => act(
+                      (st, t) => setDockTariff(st, 'player', dock.id, tariffDraft, t),
+                      `Dock tariff set to ${tariffDraft}%`,
+                      { type: 'game_action', action: 'dock_set_tariff', args: [dock.id, tariffDraft] },
+                    )}
+                  >
+                    Save
+                  </button>
+                </div>
+              )}
+              {dock.tariffLog.length > 0 && (
+                <div style={{ marginTop: 6, borderTop: '1px solid rgba(255,255,255,0.08)', paddingTop: 4, fontSize: 11 }}>
+                  <div className="muted" style={{ marginBottom: 2 }}>Recent tariff revenue:</div>
+                  {dock.tariffLog.slice(0, 3).map((e, i) => (
+                    <div key={i} className="row between">
+                      <span>+{fmt(e.amount)} {e.treasuryRes} ({zoneById(e.fromZone).name} → {zoneById(e.toZone).name})</span>
+                      <span className="muted">vol {fmt(e.tradeVolume)}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
           {lock && <div className="card gate-block">🛡️ {lock}</div>}
           {gate && (() => { const ts = gateTerritoryStatus(s, gate.id); return ts.label ? <div className={'card ' + (ts.touching ? 'lm-buff' : 'gate-block')}>{ts.touching ? '⚑ ' : '🗺️ '}{ts.label}</div> : null; })()}
           {block && <GateBlockNotice s={s} x={sh.x} y={sh.y} targetId={sh.id} onShowGate={onShowGate} />}

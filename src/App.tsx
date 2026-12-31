@@ -134,7 +134,7 @@ export default function App() {
   const openMapTarget = (id: string) => {
     const st = stateRef.current;
     if ((st.landmarks ?? []).some((l) => l.id === id)) setPanel({ kind: 'landmark', id });
-    else if (st.kingdom && (st.kingdom.gates.some((g) => g.id === id) || st.kingdom.towers.some((g) => g.id === id))) setPanel({ kind: 'stronghold', id });
+    else if ((st.kingdom && (st.kingdom.gates.some((g) => g.id === id) || st.kingdom.towers.some((g) => g.id === id))) || (st.trade?.docks ?? []).some((d) => d.id === id)) setPanel({ kind: 'stronghold', id });
     else if (st.towns.some((t) => t.id === id)) setPanel({ kind: 'march', targetId: id, targetType: 'town' });
   };
   const focusAllianceTarget: FocusMap = (x, y, id) => {
@@ -464,7 +464,7 @@ export default function App() {
       </div>
       <div className="stage">
         {screen === 'city' && <CityView s={state} now={now} open={(id) => setPanel({ kind: 'building', id })} highlight={cityHighlight} threat={threats.length > 0} />}
-        {screen === 'map' && <MapView s={state} now={now} openTarget={(targetId, targetType) => setPanel(targetType === 'landmark' ? { kind: 'landmark', id: targetId } : targetType === 'gate' || targetType === 'tower' ? { kind: 'stronghold', id: targetId } : targetType === 'territory' ? { kind: 'territory', id: targetId } : { kind: 'march', targetId, targetType: targetType as 'node' | 'monster' | 'town' })} act={act} dispatchAction={dispatchAction} highlightId={mapHighlight?.id ?? mapHighlightId} focusReq={focusReq} reloc={reloc} setReloc={setReloc} relocFocus={relocReq} placeMode={placeMode} setPlaceMode={setPlaceMode} requestRelocZone={setRelocReq} />}
+        {screen === 'map' && <MapView s={state} now={now} openTarget={(targetId, targetType) => setPanel(targetType === 'landmark' ? { kind: 'landmark', id: targetId } : targetType === 'gate' || targetType === 'tower' || targetType === 'dock' ? { kind: 'stronghold', id: targetId } : targetType === 'territory' ? { kind: 'territory', id: targetId } : { kind: 'march', targetId, targetType: targetType as 'node' | 'monster' | 'town' })} act={act} dispatchAction={dispatchAction} highlightId={mapHighlight?.id ?? mapHighlightId} focusReq={focusReq} reloc={reloc} setReloc={setReloc} relocFocus={relocReq} placeMode={placeMode} setPlaceMode={setPlaceMode} requestRelocZone={setRelocReq} />}
         {screen === 'army' && <ArmyScreen s={state} now={now} />}
         {screen === 'heroes' && <HeroesScreen s={state} act={act} dispatchAction={dispatchAction} />}
         {screen === 'quests' && <QuestsScreen s={state} dispatchAction={dispatchAction} />}
@@ -1458,7 +1458,7 @@ function RelocateBanner({ s, now, pick, onCancel, onConfirm, onTerritory, onFoot
   );
 }
 
-type MapTargetType = 'node' | 'monster' | 'town' | 'landmark' | 'gate' | 'tower' | 'territory';
+type MapTargetType = 'node' | 'monster' | 'town' | 'landmark' | 'gate' | 'tower' | 'dock' | 'territory';
 type OpenTarget = (id: string, type: MapTargetType) => void;
 
 export interface RelocateMode { active: boolean; pick: { x: number; y: number } | null }

@@ -161,7 +161,7 @@ export interface March {
   phase: MarchPhase;
   fromTownId: string;
   targetId: string;
-  targetType: 'node' | 'monster' | 'town' | 'landmark' | 'gate' | 'tower' | 'territory';
+  targetType: 'node' | 'monster' | 'town' | 'landmark' | 'gate' | 'tower' | 'dock' | 'territory';
   sx: number; sy: number; // start
   tx: number; ty: number; // end
   /** Terrain-valid, gate-routed polyline waypoints from (sx,sy) to (tx,ty). */

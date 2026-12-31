@@ -325,46 +325,52 @@ export function defaultDockSpots(): Record<number, { x: number; y: number }> {
   if (cachedDockSpots) return cachedDockSpots;
   const d = maskBytes();
   const at = (cx: number, cy: number) => d[cy * MASK_W + cx];
+  const sumX = new Float64Array(ZONES.length);
+  const sumY = new Float64Array(ZONES.length);
+  const cnt = new Int32Array(ZONES.length);
+  const edgePts: { x: number; y: number; bn: number }[][] = ZONES.map(() => []);
+
+  // Single pass over the zone mask (step 4 cells = ~40px)
+  const pad = MAP_EDGE_MARGIN.other + 30;
+  for (let cy = 3; cy < MASK_H - 3; cy += 4) {
+    for (let cx = 3; cx < MASK_W - 3; cx += 4) {
+      const v = at(cx, cy);
+      if ((v & 0x80) !== 0) continue;
+      const z = v & 0x0f;
+      if (z >= ZONES.length) continue;
+      const x = cx * MASK_CELL + MASK_CELL / 2;
+      const y = cy * MASK_CELL + MASK_CELL / 2;
+      sumX[z] += x; sumY[z] += y; cnt[z]++;
+      if (x < pad || y < pad || x > MAP_W - pad || y > MAP_H - pad) continue;
+      // Count blocked cells in an 8-point ring ~75px away (coast/river bank)
+      let bn = 0;
+      for (let a = 0; a < 8; a++) {
+        const ang = (a / 8) * Math.PI * 2;
+        const bx = Math.floor((x + Math.cos(ang) * 75) / MASK_CELL);
+        const by = Math.floor((y + Math.sin(ang) * 75) / MASK_CELL);
+        if (bx < 0 || by < 0 || bx >= MASK_W || by >= MASK_H || (at(bx, by) & 0x80) !== 0) bn++;
+      }
+      if (bn >= 2 && bn <= 5) edgePts[z].push({ x: Math.round(x), y: Math.round(y), bn });
+    }
+  }
+
   const spots: Record<number, { x: number; y: number }> = {};
-
   for (const z of ZONES) {
-    let sumX = 0, sumY = 0, cnt = 0;
-    for (let cy = 2; cy < MASK_H - 2; cy++) {
-      for (let cx = 2; cx < MASK_W - 2; cx++) {
-        const v = at(cx, cy);
-        if ((v & 0x0f) !== z.id || (v & 0x80) !== 0) continue;
-        sumX += cx * MASK_CELL + MASK_CELL / 2;
-        sumY += cy * MASK_CELL + MASK_CELL / 2;
-        cnt++;
+    const zcx = sumX[z.id] / Math.max(1, cnt[z.id]);
+    const zcy = sumY[z.id] / Math.max(1, cnt[z.id]);
+    const list = edgePts[z.id];
+    list.sort((a, b) => Math.hypot(b.x - zcx, b.y - zcy) - Math.hypot(a.x - zcx, a.y - zcy));
+    let pick: { x: number; y: number } | null = null;
+    const startIdx = Math.floor(list.length * 0.12);
+    for (let i = startIdx; i < list.length; i++) {
+      if (!footprintOnBlocked(list[i].x, list[i].y, 'other')) { pick = list[i]; break; }
+    }
+    if (!pick) {
+      for (let i = 0; i < startIdx; i++) {
+        if (!footprintOnBlocked(list[i].x, list[i].y, 'other')) { pick = list[i]; break; }
       }
     }
-    const zcx = sumX / Math.max(1, cnt);
-    const zcy = sumY / Math.max(1, cnt);
-    const cands: { x: number; y: number; dist: number; bn: number }[] = [];
-
-    for (let cy = 3; cy < MASK_H - 3; cy += 2) {
-      for (let cx = 3; cx < MASK_W - 3; cx += 2) {
-        const v = at(cx, cy);
-        if ((v & 0x0f) !== z.id || (v & 0x80) !== 0) continue;
-        const x = cx * MASK_CELL + MASK_CELL / 2;
-        const y = cy * MASK_CELL + MASK_CELL / 2;
-        if (x < MAP_EDGE_MARGIN.other + 30 || y < MAP_EDGE_MARGIN.other + 30 || x > MAP_W - MAP_EDGE_MARGIN.other - 30 || y > MAP_H - MAP_EDGE_MARGIN.other - 30) continue;
-        if (footprintOnBlocked(x, y, 'other')) continue;
-        let bn = 0;
-        for (let a = 0; a < 12; a++) {
-          const ang = (a / 12) * Math.PI * 2;
-          const bx = Math.floor((x + Math.cos(ang) * 75) / MASK_CELL);
-          const by = Math.floor((y + Math.sin(ang) * 75) / MASK_CELL);
-          if (bx < 0 || by < 0 || bx >= MASK_W || by >= MASK_H || (at(bx, by) & 0x80) !== 0) bn++;
-        }
-        if (bn >= 3 && bn <= 8) {
-          cands.push({ x: Math.round(x), y: Math.round(y), dist: Math.hypot(x - zcx, y - zcy), bn });
-        }
-      }
-    }
-    cands.sort((a, b) => b.dist - a.dist);
-    const pick = cands[Math.floor(cands.length * 0.15)] ?? cands[0] ?? { x: Math.round(zcx), y: Math.round(zcy) };
-    spots[z.id] = { x: pick.x, y: pick.y };
+    spots[z.id] = pick ? { x: pick.x, y: pick.y } : { x: Math.round(zcx), y: Math.round(zcy) };
   }
   cachedDockSpots = spots;
   return spots;

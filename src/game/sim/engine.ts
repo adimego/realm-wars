@@ -1061,7 +1061,7 @@ export function validateMarch(s: GameState, owner: string, req: MarchRequest): s
     const t = townById(s, req.targetId)!;
     if (t.owner === owner) return 'You cannot attack your own castle.';
   }
-  if (tp.type === 'gate' || tp.type === 'tower') {
+  if (tp.type === 'gate' || tp.type === 'tower' || tp.type === 'dock') {
     const sh = strongholdById(s, req.targetId)!.sh;
     const held = heldBySameAlliance(s, sh.owner, owner);
     if (req.kind === 'capture' && sh.owner === owner) return 'You already hold this ' + tp.type + '. Reinforce its garrison instead.';
@@ -1462,7 +1462,7 @@ function onArrive(s: GameState, m: March, now: number) {
   if (m.kind === 'siege') return arriveAttack(s, m, now);
   if (m.kind === 'reinforce') return arriveReinforce(s, m, now);
   if (m.targetType === 'territory') return arriveTerritory(s, m, now);
-  if (m.targetType === 'gate' || m.targetType === 'tower') return arriveStronghold(s, m, now);
+  if (m.targetType === 'gate' || m.targetType === 'tower' || m.targetType === 'dock') return arriveStronghold(s, m, now);
   if (m.kind === 'capture') return arriveCapture(s, m, now);
 }
 
@@ -3169,7 +3169,7 @@ function arriveStronghold(s: GameState, m: March, now: number) {
   const share = strongholdVsLord ? WOUNDED_SHARE : clamp(NEUTRAL_CAPTURE_WOUNDED_SHARE + hb.woundReduce, 0.2, 0.9);
   const shDefWounded = strongholdVsLord ? hospitalize(s, prevOwner, capTroops(defLoss, sh.garrison), 'defender') : null;
   const al = applyLosses(s, home, m.troops, atkLoss, share);
-  const noun = kind === 'gate' ? 'Gate' : 'Watch-Tower';
+  const noun = kind === 'gate' ? 'Gate' : kind === 'dock' ? 'Dock' : 'Watch-Tower';
   const lines: string[] = [
     `${townName(s, m.owner)} attacked ${holderLabelOf(s, prevOwner)} at ${sh.name}.`,
     `Attack power ${Math.round(ap)} vs defense ${Math.round(dp)}${def.watch ? ' (local watch)' : ''}.`,
@@ -3196,7 +3196,7 @@ function arriveStronghold(s: GameState, m: March, now: number) {
     if (kind === 'gate') {
       const g = gateByIdSafe(s, sh.id);
       if (g) lines.push(`Members of ${holderLabelOf(s, m.owner) === 'You' ? 'your alliance' : 'the holding alliance'} can now march between ${zoneLabelSafe(g.a)} and ${zoneLabelSafe(g.b)}.`);
-    } else lines.push('Each Palace Watch-Tower held grants the alliance +6% Palace Attack & Defense during the Siege Day.');
+    } else if (kind === 'dock') lines.push('Cross-zone trades routed through this Dock now pay tariff into the holding alliance\'s treasury.'); else lines.push('Each Palace Watch-Tower held grants the alliance +6% Palace Attack & Defense during the Siege Day.');
     if (isPlayer(m.owner)) lines.push(`Your losses: ${troopList(atkLoss)} (${al.wounded} wounded).`);
     if (isPlayer(m.owner) || isPlayer(prevOwner ?? '')) report(s, 'battle', `Captured: ${sh.name}`, lines, now, isPlayer(m.owner));
     if (!isPlayer(m.owner)) progressBotHero(s, m.owner);
@@ -3314,6 +3314,11 @@ function botConsiderKingdom(s: GameState, b: BotMind, now: number): boolean {
     if (opens === 0) continue;
     const towardCenter = g.b === 8 || g.a === 8 ? 0.8 : 0;
     cands.push({ id: g.id, x: g.x, y: g.y, score: 2 + opens + towardCenter + (g.owner === null ? 0.5 : 0), troops: strongholdDefenders(s, g, 'gate').troops });
+  }
+  for (const dk of s.trade?.docks ?? []) {
+    if (heldBySameAlliance(s, dk.owner, b.id)) continue;
+    if (!reach.has(dk.zoneId)) continue;
+    cands.push({ id: dk.id, x: dk.x, y: dk.y, score: dk.owner === null ? 2.2 : 1.6, troops: strongholdDefenders(s, dk, 'dock').troops });
   }
   const phase = palaceStatus(s, now).phase;
   if (phase !== 'locked') {

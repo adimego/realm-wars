@@ -20,7 +20,7 @@ describe('Shrine income', () => {
     expect(LANDMARK_TREASURY_INCOME.sanctum.gold).toBeLessThan(LANDMARK_TREASURY_INCOME.citadel.gold);
 
     const t0 = 1_700_000_000_000;
-    const s = newGame(42, t0);
+    const s = newGame(t0, 42);
     s.towns[0].buildings.embassy = 1;
     expect(createAlliance(s, 'Dawnblade', 'DWN', t0)).toBeNull();
     bootstrapTerritory(s, t0);
@@ -90,7 +90,7 @@ import {
 
 describe('Player Marketplace', () => {
   function setupMarketSolo(t0 = 1_700_000_000_000) {
-    const s = newGame(101, t0);
+    const s = newGame(t0, 101);
     const p = s.towns[0];
     p.buildings.castle = 6;
     p.buildings.marketplace = 5;
@@ -234,5 +234,121 @@ describe('Player Marketplace', () => {
     const band = marketPriceBand(l.offerRes, l.offerAmount, l.askRes);
     // Bot never dumps cheaply (< 90% of fair value)
     expect(l.askAmount).toBeGreaterThanOrEqual(Math.floor(band.fair * 0.90));
+  });
+});
+
+
+import {
+  setDockTariff, dockInZone, DOCK_UNHELD_FEE_PCT, DOCK_DEFAULT_TARIFF_PCT,
+  startMarch, recallStronghold, strongholdById, zoneAt, tick,
+} from '../src/game/sim/engine';
+import { sendAllyResources, ALLY_RESOURCE_GIFT } from '../src/game/sim/scout';
+
+describe('Docks: cross-zone routing, tariffs, capture, allied aid and MP leader validation', () => {
+  it('places 13 fixed Docks (1 per zone), routes cross-zone trades through Docks, and pays held tariff to alliance treasury', () => {
+    const t0 = 1_700_000_000_000;
+    const s = newGame(t0, 202);
+    expect(docksOf(s).length).toBe(13);
+    for (let z = 0; z < 13; z++) {
+      const dk = dockInZone(s, z);
+      expect(dk).toBeTruthy();
+      expect(zoneAt(dk!.x, dk!.y)).toBe(z);
+    }
+
+    const p = s.towns[0];
+    p.buildings.castle = 6; p.buildings.marketplace = 5; p.buildings.warehouse = 5; p.buildings.embassy = 1;
+    p.resources = { food: 3000, wood: 3000, stone: 3000, gold: 2000 };
+    expect(createAlliance(s, 'Sea Guild', 'SEA', t0)).toBeNull();
+    bootstrapTerritory(s, t0);
+
+    // Pick a bot in a DIFFERENT zone from the player
+    const myZone = zoneAt(p.x, p.y);
+    const bot = s.towns.find((t) => t.owner !== 'player' && zoneAt(t.x, t.y) !== myZone)!;
+    expect(bot).toBeTruthy();
+    const botZone = zoneAt(bot.x, bot.y);
+    bot.buildings.castle = 6; bot.buildings.marketplace = 5; bot.buildings.warehouse = 5;
+    bot.resources = { food: 3000, wood: 3000, stone: 3000, gold: 2000 };
+
+    // 1. Unheld Dock charges default unheld fee (3%) that goes nowhere
+    const botDock = dockInZone(s, botZone)!;
+    expect(botDock.owner).toBeNull();
+    expect(postMarketListing(s, 'player', 'wood', 400, 'stone', 330, t0)).toBeNull();
+    const l1 = s.trade!.listings[0];
+    const prev1 = previewMarketPurchase(s, bot.owner, l1);
+    expect(prev1.crossZone).toBe(true);
+    expect(prev1.dock?.id).toBe(botDock.id);
+    expect(prev1.dockTariffPct).toBe(DOCK_UNHELD_FEE_PCT);
+    expect(buyMarketListing(s, bot.owner, l1.id, t0)).toBeNull();
+    expect(botDock.tariffTotal.wood).toBe(0); // unheld goes nowhere
+    expect(botDock.recentVolume).toBe(400);
+
+    // 2. Player alliance captures botDock and sets tariff to 8% -> tariff goes into alliance treasury
+    botDock.owner = 'player';
+    expect(setDockTariff(s, 'player', botDock.id, 11, t0)).toMatch(/between 0% and 10%/);
+    expect(setDockTariff(s, 'player', botDock.id, 8, t0)).toBeNull();
+    expect(botDock.tariffPct).toBe(8);
+
+    const tresBefore = allianceTerritory(s, 'player')!.treasury.wood;
+    expect(postMarketListing(s, 'player', 'wood', 500, 'stone', 415, t0)).toBeNull();
+    const l2 = s.trade!.listings[0];
+    const prev2 = previewMarketPurchase(s, bot.owner, l2);
+    expect(prev2.dockTariffPct).toBe(8);
+    expect(prev2.dockTariff).toBe(Math.floor(500 * 0.08));
+    expect(buyMarketListing(s, bot.owner, l2.id, t0)).toBeNull();
+    const tresAfter = allianceTerritory(s, 'player')!.treasury.wood;
+    expect(tresAfter - tresBefore).toBe(prev2.dockTariff);
+    expect(botDock.tariffTotal.wood).toBe(prev2.dockTariff);
+
+    // 3. Cross-zone allied resource sending routes through Dock and pays tariff
+    s.alliance!.members.push(bot.owner);
+    const allyWoodBefore = bot.resources.wood;
+    const tresBeforeAid = allianceTerritory(s, 'player')!.treasury.wood;
+    expect(sendAllyResources(s, bot.owner, t0)).toBeNull();
+    const expectedFee = Math.floor(ALLY_RESOURCE_GIFT * 0.08);
+    expect(bot.resources.wood - allyWoodBefore).toBe(ALLY_RESOURCE_GIFT - expectedFee);
+    expect(allianceTerritory(s, 'player')!.treasury.wood - tresBeforeAid).toBe(expectedFee);
+  });
+
+  it('allows capturing a Dock and recalling its garrison using the stronghold flow', () => {
+    const t0 = 1_700_000_000_000;
+    const s = newGame(t0, 303);
+    const p = s.towns[0];
+    p.troops = { militia: 400, spearman: 200, archer: 200, cavalry: 100 };
+    const dk = dockInZone(s, zoneAt(p.x, p.y))!;
+    expect(strongholdById(s, dk.id)?.kind).toBe('dock');
+
+    expect(startMarch(s, 'player', { kind: 'capture', targetId: dk.id, troops: { militia: 300, spearman: 150, archer: 150 }, heroId: null }, t0)).toBeNull();
+    const march = s.marches.find((m) => m.targetId === dk.id)!;
+    march.departAt = t0;
+    march.arriveAt = t0 + 1_000;
+    tick(s, t0 + 1_500);
+    expect(dk.owner).toBe('player');
+    expect(dk.tariffPct).toBe(DOCK_DEFAULT_TARIFF_PCT);
+    expect(recallStronghold(s, 'player', dk.id, t0 + 7_000)).toBeNull();
+  });
+
+  it('enforces leader-only Dock tariff editing in Multiplayer', () => {
+    const t0 = 1_700_000_000_000;
+    const w = createMultiplayerWorld(99, t0);
+    joinMultiplayerWorld(w, { userId: 'u1', lordName: 'Leader', now: t0 });
+    joinMultiplayerWorld(w, { userId: 'u2', lordName: 'Member', now: t0 });
+    humanTown(w, 'u1')!.buildings.embassy = 1;
+    humanTown(w, 'u2')!.buildings.embassy = 1;
+    expect(applyPlayerCommand(w, 'u1', { type: 'create_alliance', name: 'Harbor Lords', tag: 'HBL' }).ok).toBe(true);
+    const aid = w.players['u1'].allianceId!;
+    // Add u2 as non-leader member
+    w.alliances.find((a) => a.id === aid)!.members.push('u2');
+    w.players['u2'].allianceId = aid;
+
+    const dk = docksOf(w.state)[0];
+    dk.owner = w.players['u1'].ownerKey;
+
+    const memAttempt = applyPlayerCommand(w, 'u2', { type: 'game_action', action: 'dock_set_tariff', args: [dk.id, 9] });
+    expect(memAttempt.ok).toBe(false);
+    expect(memAttempt.error).toMatch(/leader/i);
+
+    const leadAttempt = applyPlayerCommand(w, 'u1', { type: 'game_action', action: 'dock_set_tariff', args: [dk.id, 9] });
+    expect(leadAttempt.ok).toBe(true);
+    expect(dk.tariffPct).toBe(9);
   });
 });

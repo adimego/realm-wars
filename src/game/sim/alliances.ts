@@ -762,10 +762,10 @@ function departRally(s: GameState, r: Rally, now: number) {
   }
   const combined = rallyCombinedTroops(r);
   const hero = marchHero(s, 'player', r.heroId);
-  const kind = info.type === 'monster' ? 'hunt' : info.type === 'landmark' || info.type === 'gate' || info.type === 'tower' ? 'capture' : 'attack';
+  const kind = info.type === 'monster' ? 'hunt' : info.type === 'landmark' || info.type === 'gate' || info.type === 'tower' || info.type === 'dock' ? 'capture' : 'attack';
   const m: March = {
     id: uid(s, 'x'), owner: 'player', kind, phase: 'outbound', fromTownId: p.id, targetId: r.targetId,
-    targetType: info.type === 'monster' ? 'monster' : info.type === 'landmark' ? 'landmark' : info.type === 'gate' || info.type === 'tower' || info.type === 'territory' ? info.type : 'town',
+    targetType: info.type === 'monster' ? 'monster' : info.type === 'landmark' ? 'landmark' : info.type === 'gate' || info.type === 'tower' || info.type === 'dock' || info.type === 'territory' ? info.type : 'town',
     sx: p.x, sy: p.y, tx: info.x, ty: info.y, path: computeMarchPathForState(s, 'player', p.x, p.y, info.x, info.y, r.targetId, false), departAt: now,
     arriveAt: now + travelMs(s, 'player', pathLength(computeMarchPathForState(s, 'player', p.x, p.y, info.x, info.y, r.targetId, false)), combined, hero, kind),
     troops: copyT(r.troops), heroId: r.heroId, cargo: zeroRes(), gatherStartAt: null, gatherDoneAt: null,

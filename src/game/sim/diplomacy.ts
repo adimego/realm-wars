@@ -1064,7 +1064,7 @@ function departBotRally(s: GameState, r: AlliedRally | CounterRally, now: number
   const isTown = !!townById(s, r.targetId);
   const m: March = {
     id: uid(s, 'x'), owner: r.leaderId, kind: isTown ? 'attack' : 'capture', phase: 'outbound', fromTownId: lt.id, targetId: r.targetId,
-    targetType: info?.type === 'landmark' ? 'landmark' : info?.type === 'gate' || info?.type === 'tower' ? info.type : 'town',
+    targetType: info?.type === 'landmark' ? 'landmark' : info?.type === 'gate' || info?.type === 'tower' || info?.type === 'dock' ? info.type : 'town',
     sx: lt.x, sy: lt.y, tx: info?.x ?? lt.x, ty: info?.y ?? lt.y, path: computeMarchPathForState(s, r.leaderId, lt.x, lt.y, info?.x ?? lt.x, info?.y ?? lt.y, r.targetId, false), departAt: now,
     arriveAt: now + travelMs(s, r.leaderId, pathLength(computeMarchPathForState(s, r.leaderId, lt.x, lt.y, info?.x ?? lt.x, info?.y ?? lt.y, r.targetId, false)), combined, marchHero(s, r.leaderId, r.heroId), 'capture'),
     troops: copyT(r.troops), heroId: r.heroId, cargo: zeroRes(), gatherStartAt: null, gatherDoneAt: null,
