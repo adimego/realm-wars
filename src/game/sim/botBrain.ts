@@ -7,8 +7,12 @@ import { RESEARCH } from '../config/heroes';
 import { UNITS, UNIT_IDS } from '../config/units';
 import type { Personality } from '../config/ai';
 import { hospitalBedsAt } from '../config/progression';
-import { zoneAt, reachableZones } from './kingdom';
-import { structureDefenders, type TerritoryStructure } from './territory';
+import { zoneAt, reachableZones, allianceKeyOf, gatesOf } from './kingdom';
+import {
+  structureDefenders, isHumanAllianceKey, allianceTerritory, fortressMoveBlock, watchpostCost, FORTRESS_MOVE_COST,
+  isTerritoryTouchingTarget, connectedStructures, projects, canMoveFortressTo, watchpostsAfterFortressMove, moveFortress,
+  type TerritoryStructure,
+} from './territory';
 
 export const RES_LIST: (keyof Res)[] = ['food', 'wood', 'stone', 'gold'];
 
@@ -178,3 +182,69 @@ export function structureOdds(send: Troops, st: TerritoryStructure): number {
 }
 
 export const troopTotal = count;
+
+/** SECRET: rare, sensible Fortress move by an awake bot of a bot-led alliance, toward a gate it is pressing. */
+export function botConsiderFortressMove(s: GameState, botId: string, now: number, random: () => number): boolean {
+  const key = allianceKeyOf(s, botId);
+  if (!key || isHumanAllianceKey(s, key)) return false;
+  const ai = s.kingdom?.aiAlliances.find((a) => a.id === key);
+  if (!ai || !ai.members.includes(botId)) return false;
+  const a = allianceTerritory(s, key);
+  if (!a || fortressMoveBlock(s, botId, now)) return false;
+  if (a.structures.some((st) => st.status !== 'intact')) return false;
+  const fort = a.structures.find((st) => st.kind === 'fortress');
+  if (!fort) return false;
+  if (a.structures.some((st) => st.kind === 'watchpost' && st.disconnectedAt !== null)) return false;
+  const reserve = watchpostCost(s, key);
+  if (a.treasury.wood < FORTRESS_MOVE_COST.wood + reserve.wood || a.treasury.stone < FORTRESS_MOVE_COST.stone + reserve.stone ||
+      a.treasury.gold < FORTRESS_MOVE_COST.gold + reserve.gold) return false;
+
+  const members = new Set(ai.members);
+  const pressing = new Set(s.marches.filter((m) => members.has(m.owner) && m.phase !== 'returning' && m.targetType === 'gate').map((m) => m.targetId));
+  for (const r of [...(s.alliance?.counterRallies ?? []), ...(s.alliance?.alliedRallies ?? [])]) if (members.has(r.leaderId)) pressing.add(r.targetId);
+  const reach = reachableZones(s, botId, fort.zone);
+  const gates = gatesOf(s)
+    .filter((g) => !(g.owner !== null && allianceKeyOf(s, g.owner) === key))
+    .filter((g) => reach.has(g.a) || reach.has(g.b))
+    .filter((g) => pressing.has(g.id) || isTerritoryTouchingTarget(s, key, g.x, g.y))
+    .filter((g) => Math.hypot(g.x - fort.x, g.y - fort.y) > 950);
+  // A captured gate with a foothold on the far side also draws the Fortress into the new zone.
+  const footholds = connectedStructures(s, key).filter((st) => st.kind === 'watchpost' && st.linkedGateId && st.zone !== fort.zone && st.placedAt > fort.buildEndsAt);
+  const targets: { x: number; y: number; zone: number | null; score: number }[] = [];
+  for (const g of gates) targets.push({ x: g.x, y: g.y, zone: null, score: Math.hypot(g.x - fort.x, g.y - fort.y) - (pressing.has(g.id) ? 2000 : 0) });
+  for (const f of footholds) targets.push({ x: f.x, y: f.y, zone: f.zone, score: -1000 });
+  if (!targets.length) return false;
+  if (random() >= 0.03) return false;
+  targets.sort((p, q) => p.score - q.score);
+
+  const posts = a.structures.filter((st) => st.kind === 'watchpost' && projects(st));
+  for (const target of targets.slice(0, 2)) {
+    const current = Math.hypot(target.x - fort.x, target.y - fort.y);
+    const candidates: { x: number; y: number; d: number }[] = [];
+    for (const c of connectedStructures(s, key)) {
+      for (const d of [150, 200, 250, 290]) for (let i = 0; i < 12; i++) {
+        const ang = (i / 12) * Math.PI * 2;
+        const x = Math.round(c.x + Math.cos(ang) * d), y = Math.round(c.y + Math.sin(ang) * d);
+        if (target.zone !== null && zoneAt(x, y) !== target.zone) continue;
+        const td = Math.hypot(target.x - x, target.y - y);
+        if (target.zone === null && td > current - 450) continue;
+        candidates.push({ x, y, d: td });
+      }
+    }
+    candidates.sort((p, q) => p.d - q.d);
+    let best: { x: number; y: number } | null = null, bestScore = Infinity, checked = 0;
+    for (const c of candidates) {
+      if (!canMoveFortressTo(s, botId, c.x, c.y).ok) continue;
+      const conn = watchpostsAfterFortressMove(s, key, c.x, c.y);
+      if (!conn) break;
+      const lost = posts.filter((p) => !conn.has(p.id)).length;
+      if (lost <= 1) {
+        const score = c.d + lost * 600;
+        if (score < bestScore) { bestScore = score; best = c; }
+      }
+      if (++checked >= 12) break;
+    }
+    if (best) return moveFortress(s, botId, best.x, best.y, now) === null;
+  }
+  return false;
+}

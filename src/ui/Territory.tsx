@@ -7,7 +7,10 @@ import {
   placeWatchpost, placeFortress, previewReaches, nearestConnected, wouldConnect,
   type TerritoryStructure, allianceTerritory, emergencyRepair, emergencyRepairCost, proclaimAllianceDecree,
   ALLIANCE_DECREE_COST, ALLIANCE_WAR_BANNER_BONUS, ALLIANCE_HARVEST_BONUS,
+  FORTRESS_MOVE_COST, fortressMoveBlock, canMoveFortressTo, moveFortress, cancelFortressMove, fortressMoveBuildMs,
+  watchpostsAfterFortressMove, watchpostDismantleRefund, DISCONNECT_CRUMBLE_GAME_MIN, gameMinMs,
 } from '../game/sim/territory';
+import type { PlaceCheck } from '../game/sim/territory';
 import { UNIT_IDS, UNITS } from '../game/config/units';
 import type { Act } from './Alliance';
 import { RallyLauncher } from './Alliance';
@@ -87,7 +90,7 @@ export function TerritoryPanel({ s, now, id, close, act, onRelocateHere }: { s: 
                 {st.status === 'burning' && <button type="button" className="btn small" onClick={() => act((stt, t) => extinguishStructure(stt, 'player', st.id, t), 'Fire extinguished', { type: 'game_action', action: 'extinguish_structure', args: [st.id] })}>🧯 Extinguish</button>}
                 {st.status === 'ruined' && <button type="button" className="btn gold small" onClick={() => act((stt, t) => rebuildFortress(stt, 'player', t), 'Fortress rebuild started', { type: 'game_action', action: 'rebuild_fortress', args: [] })}>🔧 Repair Fortress ({tres(fortressRebuildCost())})</button>}
                 {myStationed && <button type="button" className="btn small" onClick={() => act((stt, t) => recallStructureGarrison(stt, 'player', st.id, t), 'Garrison recalled', { type: 'game_action', action: 'recall_structure_garrison', args: [st.id] })}>Recall my troops</button>}
-                {st.kind === 'watchpost' && <button type="button" className="btn small red" onClick={() => { if (confirm('Demolish this Frontier Watchpost?')) { act((stt, t) => demolishStructure(stt, 'player', st.id, t), 'Watchpost demolished', { type: 'game_action', action: 'demolish_structure', args: [st.id] }); close(); } }}>Demolish</button>}
+                {st.kind === 'watchpost' && (!s.multiplayer || (s.mpIsAllianceLeader ?? true)) && <button type="button" className="btn small red" onClick={() => { if (confirm('Dismantle this Frontier Watchpost? ' + (watchpostDismantleRefund(st).wood + watchpostDismantleRefund(st).stone + watchpostDismantleRefund(st).gold > 0 ? tres(watchpostDismantleRefund(st)) + ' (50%) will return to the Alliance Treasury.' : 'This free Watchpost gives no refund.'))) { act((stt, t) => demolishStructure(stt, 'player', st.id, t), 'Watchpost dismantled', { type: 'game_action', action: 'demolish_structure', args: [st.id] }); close(); } }}>Dismantle (50% refund)</button>}
                 {onRelocateHere && conn && st.status !== 'building' && <button type="button" className="btn small blue" onClick={() => { close(); onRelocateHere(st.x, st.y); }}>🏰 Relocate Here</button>}
               </div>
             </div>
@@ -101,12 +104,23 @@ export function TerritoryPanel({ s, now, id, close, act, onRelocateHere }: { s: 
   );
 }
 
-export interface PlaceMode { active: boolean; kind: 'fortress' | 'watchpost'; pick: { x: number; y: number } | null }
+export type PlaceChoice = 'fortress' | 'watchpost' | 'move';
+export interface PlaceMode { active: boolean; kind: 'fortress' | 'watchpost'; pick: { x: number; y: number } | null; moving?: boolean }
+
+export function territoryPickCheck(s: GameState, mode: PlaceMode, x: number, y: number, now: number): PlaceCheck {
+  if (!mode.moving) return mode.kind === 'fortress' ? canPlaceFortress(s, 'player', x, y) : canPlaceWatchpost(s, 'player', x, y, now);
+  const spot = canMoveFortressTo(s, 'player', x, y);
+  if (!spot.ok) return spot;
+  const block = fortressMoveBlock(s, 'player', now);
+  return block ? { ok: false, reason: block } : { ok: true };
+}
 
 /** Placement banner with live validity, connection and gate/landmark reach. */
 export function TerritoryPlaceBanner({ s, now, mode, onCancel, onConfirm }: { s: GameState; now: number; mode: PlaceMode; onCancel: () => void; onConfirm: () => void }) {
   const pick = mode.pick;
-  const chk = pick ? (mode.kind === 'fortress' ? canPlaceFortress(s, 'player', pick.x, pick.y) : canPlaceWatchpost(s, 'player', pick.x, pick.y, now)) : null;
+  const chk = pick ? territoryPickCheck(s, mode, pick.x, pick.y, now) : null;
+  const afterMove = pick && mode.moving && chk?.ok ? watchpostsAfterFortressMove(s, 'player', pick.x, pick.y) : null;
+  const cut = afterMove ? (allianceTerritory(s, 'player')?.structures ?? []).filter((st) => st.kind === 'watchpost' && (st.status === 'intact' || st.status === 'burning') && isConnected(s, st) && !afterMove.has(st.id)).length : 0;
   const ok = !!chk && chk.ok;
   const reach = pick && mode.kind === 'watchpost' ? previewReaches(s, pick.x, pick.y) : [];
   const near = pick && mode.kind === 'watchpost' ? nearestConnected(s, 'player', pick.x, pick.y) : null;
@@ -114,29 +128,63 @@ export function TerritoryPlaceBanner({ s, now, mode, onCancel, onConfirm }: { s:
   const cost = watchpostCost(s, 'player');
   return (
     <div className="reloc-banner territory-banner" role="region" aria-label="Place alliance structure" onPointerDown={(e) => e.stopPropagation()}>
-      <div className="reloc-title"><b>{mode.kind === 'fortress' ? '🏰 Place Alliance Fortress' : '🗼 Place Frontier Watchpost'}</b>{!pick ? <span> — Tap an open spot</span> : null}</div>
+      <div className="reloc-title"><b>{mode.moving ? '🏰 Move Alliance Fortress' : mode.kind === 'fortress' ? '🏰 Place Alliance Fortress' : '🗼 Place Frontier Watchpost'}</b>{!pick ? <span>{mode.moving ? ' — Tap an open spot inside your territory' : ' — Tap an open spot'}</span> : null}</div>
       {pick && chk && <div className={'reloc-status' + (ok ? ' good' : ' bad')} aria-live="polite">{ok ? '✓ Valid spot' + (mode.kind === 'watchpost' ? (linked ? ' · connected to ' + (near ? nameOf(near) : 'your network') : '') : '') : chk.ok ? '' : chk.reason}</div>}
       {pick && reach.length > 0 && <div className="reloc-note">Reaches {reach.filter((r) => r.kind === 'gate').length} gate(s) and {reach.filter((r) => r.kind === 'landmark').length} landmark(s){reach.some((r) => r.kind === 'dock') ? ' and ' + reach.filter((r) => r.kind === 'dock').length + ' dock(s)' : ''} within assault range.</div>}
+      {mode.moving && cut > 0 && <div className="reloc-note">⚠ {cut} Watchpost{cut === 1 ? '' : 's'} would become disconnected and stop giving territory and income.</div>}
       <div className="reloc-actions">
-        <button type="button" className="btn gold small" disabled={!ok} onClick={onConfirm}>Confirm</button>
+        <button type="button" className="btn gold small" disabled={!ok} onClick={onConfirm}>{mode.moving ? 'Move Fortress' : 'Confirm'}</button>
         <button type="button" className="btn small" onClick={onCancel}>Cancel</button>
       </div>
-      <div className="reloc-note muted">{mode.kind === 'fortress' ? 'Free · 60 real min build' : 'Cost ' + tres(cost) + ' from the Alliance Treasury'} · green ring = valid</div>
+      <div className="reloc-note muted">{mode.moving ? 'Cost ' + tres(FORTRESS_MOVE_COST) + ' from the Alliance Treasury · ' + dur(fortressMoveBuildMs(s, 'player')) + ' build' : mode.kind === 'fortress' ? 'Free · 60 real min build' : 'Cost ' + tres(cost) + ' from the Alliance Treasury'} · green ring = valid</div>
     </div>
   );
 }
 
 export function placeHere(s: GameState, mode: PlaceMode, now: number): string | null {
   if (!mode.pick) return 'Pick a spot first.';
+  if (mode.moving) return moveFortress(s, 'player', mode.pick.x, mode.pick.y, now);
   return mode.kind === 'fortress' ? placeFortress(s, 'player', mode.pick.x, mode.pick.y, now) : placeWatchpost(s, 'player', mode.pick.x, mode.pick.y, now);
 }
 
+function FortressMoveInfo({ s, now, act, focusMap }: { s: GameState; now: number; act: Act; focusMap: (x: number, y: number, id?: string) => void }) {
+  const a = allianceTerritory(s, 'player');
+  if (!a) return null;
+  const leader = !s.multiplayer || (s.mpIsAllianceLeader ?? true);
+  const mv = a.fortressMove;
+  const cut = a.structures.some((st) => st.kind === 'watchpost' && st.disconnectedAt !== null);
+  if (mv) {
+    return (
+      <div className="card" style={{ marginTop: 6 }} data-testid="fortress-move-progress">
+        <b>🏰 Moving Alliance Fortress — {mv.endsAt > now ? dur(mv.endsAt - now) : 'waiting for the current Fortress to be out of danger'}</b>
+        <div className="muted" style={{ fontSize: 12 }}>New site in {zoneLabel(mv.zone)}. Your current Fortress keeps working until the new one is complete.</div>
+        <div className="row" style={{ gap: 6, marginTop: 4, flexWrap: 'wrap' }}>
+          <button type="button" className="btn small" onClick={() => focusMap(mv.x, mv.y)}>View new site</button>
+          {leader && <button type="button" className="btn small red" onClick={() => act((x, t) => cancelFortressMove(x, 'player', t), 'Fortress move cancelled — full refund', { type: 'game_action', action: 'cancel_fortress_move', args: [] })}>Cancel move (full refund)</button>}
+        </div>
+      </div>
+    );
+  }
+  const block = leader ? fortressMoveBlock(s, 'player', now) : 'Only the alliance leader can move the Alliance Fortress.';
+  return (
+    <div style={{ marginTop: 4, fontSize: 12 }} data-testid="fortress-move-info">
+      <div className="muted">Move Fortress: {tres(FORTRESS_MOVE_COST)} from the Alliance Treasury · {dur(fortressMoveBuildMs(s, 'player'))} build. The new site must be inside your territory. Once every 24 hours.</div>
+      {block && <div className="muted">{block}</div>}
+      {cut && <div>Disconnected Watchposts give no territory or income and crumble {Math.round(gameMinMs(s, DISCONNECT_CRUMBLE_GAME_MIN) / 60000)} minutes after losing their link. Dismantle them here for a 50% refund.</div>}
+      {!cut && leader && <div className="muted">Dismantling a Watchpost refunds 50% of its cost to the Alliance Treasury.</div>}
+    </div>
+  );
+}
+
 /** Alliance tab: Territory & Treasury section. */
-export function TerritorySection({ s, now, act, focusMap, onPlace }: { s: GameState; now: number; act: Act; focusMap: (x: number, y: number, id?: string) => void; onPlace: (kind: 'fortress' | 'watchpost') => void }) {
+export function TerritorySection({ s, now, act, focusMap, onPlace }: { s: GameState; now: number; act: Act; focusMap: (x: number, y: number, id?: string) => void; onPlace: (kind: PlaceChoice) => void }) {
+
   const [don, setDon] = useState({ wood: 1000, stone: 1000, gold: 500 });
   if (!s.alliance?.founded) return null;
   const sum = territorySummaryFor(s, 'player', now);
   const hasFort = sum.structures.some((x) => x.kind === 'fortress');
+  const leader = !s.multiplayer || (s.mpIsAllianceLeader ?? true);
+  const moveBlock = hasFort && leader ? fortressMoveBlock(s, 'player', now) : null;
   return (
     <div className="card territory-section">
       <h3>🗺️ Territory & Treasury</h3>
@@ -153,12 +201,25 @@ export function TerritorySection({ s, now, act, focusMap, onPlace }: { s: GameSt
       <div className="row" style={{ gap: 6, marginTop: 4, flexWrap: 'wrap' }}>
         {!hasFort && <button type="button" className="btn small gold" onClick={() => onPlace('fortress')}>🏰 Place Fortress</button>}
         <button type="button" className="btn small gold" disabled={!hasFort} onClick={() => onPlace('watchpost')}>🗼 Place Watchpost</button>
+        {hasFort && leader && <button type="button" className="btn small gold" disabled={!!moveBlock} title={moveBlock ?? undefined} onClick={() => onPlace('move')}>🏰 Move Fortress</button>}
       </div>
+      {hasFort && <FortressMoveInfo s={s} now={now} act={act} focusMap={focusMap} />}
       <div style={{ marginTop: 6 }}>
         {sum.structures.map((st) => (
-          <button type="button" key={st.id} className="btn small" style={{ display: 'block', marginTop: 3, textAlign: 'left', width: '100%' }} onClick={() => focusMap(st.x, st.y, st.id)}>
+          <div key={st.id} style={{ display: 'flex', gap: 4, alignItems: 'stretch' }}>
+          <button type="button" className="btn small" style={{ display: 'block', marginTop: 3, textAlign: 'left', flex: 1, minWidth: 0 }} onClick={() => focusMap(st.x, st.y, st.id)}>
             {st.kind === 'fortress' ? '🏰 Alliance Fortress' : '🗼 Frontier Watchpost'} · {zoneLabel(zoneAt(st.x, st.y))} · {st.status === 'intact' ? (st.connected ? 'Connected' : 'Disconnected') : st.status}{st.foothold ? ' · Foothold' : ''}{st.status === 'building' ? ' · ' + dur(Math.max(0, st.buildEndsAt - now)) : ''}{st.status === 'burning' && st.burnEndsAt ? ' · ' + dur(Math.max(0, st.burnEndsAt - now)) : ''}
-          </button>
+            </button>
+            {leader && st.kind === 'watchpost' && (() => {
+              const full = structureById(s, st.id);
+              if (!full) return null;
+              const refund = watchpostDismantleRefund(full);
+              const any = refund.wood + refund.stone + refund.gold > 0;
+              return <button type="button" className="btn small red" style={{ marginTop: 3, flexShrink: 0 }} title={any ? 'Refund: ' + tres(refund) : 'Free Watchpost — no refund'} onClick={() => {
+                if (confirm('Dismantle this Frontier Watchpost? ' + (any ? tres(refund) + ' (50%) will return to the Alliance Treasury.' : 'This free Watchpost gives no refund.'))) act((x, t) => demolishStructure(x, 'player', st.id, t), 'Watchpost dismantled', { type: 'game_action', action: 'demolish_structure', args: [st.id] });
+              }}>Dismantle</button>;
+            })()}
+          </div>
         ))}
       </div>
       {(() => {

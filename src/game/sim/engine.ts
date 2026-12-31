@@ -41,7 +41,7 @@ import { setPalaceAlliance } from './landmarks';
 setPalaceAlliance(allianceKeyOf);
 export * from './landmarks';
 import { ensureTrade, processTrade, tradeNextEvent, botConsiderTrade } from './trade';
-import { weightedPick, botBuildingWeight, botResearchWeight, botPickGatherNode, botPickMonster } from './botBrain';
+import { botConsiderFortressMove, weightedPick, botBuildingWeight, botResearchWeight, botPickGatherNode, botPickMonster } from './botBrain';
 export * from './trade';
 export * from './heroesGear';
 export * from './alliances';
@@ -3365,7 +3365,7 @@ import { botConsiderAlliance, botConsiderOrganicFortress } from './aiAlliances';
 import { royalBuffsFor, syncRoyal, botConsiderRoyal } from './royal';
 import {
   territoryAssaultBlock, territoryGatherMult, territoryMarchMult, territoryDefenseBonus, processTerritory, territoryNextEvent,
-  structureById, resolveStructureAttack, reinforceStructure, botConsiderTerritory, structureCombatHook, membersOfKey, allianceDecreeBuffs, TERRITORY_DEFENSE_BONUS,
+  structureById, resolveStructureAttack, reinforceStructure, botConsiderTerritory, structureCombatHook, fortressMoveHooks, membersOfKey, allianceDecreeBuffs, TERRITORY_DEFENSE_BONUS,
   allianceStructureGarrisonDefense, allianceFireResponseSpeed,
 } from './territory';
 
@@ -3432,6 +3432,13 @@ export function migrateOverhaul(s: GameState): boolean {
 }
 
 // ---------- full combat for alliance territory structures ----------
+fortressMoveHooks.bot = botConsiderFortressMove;
+fortressMoveHooks.removed = (s, m, now) => {
+  if (!s.towns.some((t) => t.id === m.fromTownId)) return;
+  const f = Math.max(0, Math.min(1, (now - m.departAt) / Math.max(1, m.arriveAt - m.departAt)));
+  const p = m.path && m.path.length >= 2 ? pointAlongPath(m.path, f) : { x: m.sx + (m.tx - m.sx) * f, y: m.sy + (m.ty - m.sy) * f };
+  beginReturn(s, m, p.x, p.y, now);
+};
 structureCombatHook.current = {
   startMarch: (s, owner, req, now) => startMarch(s, owner, req, now),
   validate: (s, owner, req) => validateMarch(s, owner, req),

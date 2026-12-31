@@ -15,7 +15,7 @@ import { asset, NODE_ART, LANDMARK_ART, monsterArt, castleTierArt, marchArt, STR
 import { dur } from '../format';
 import { ParticlePool, makeMotionTextures, mulberry, type MotionTextures } from './motion';
 import { territoryOutlines, territoryFillShapes, territoryColorOf, territorySprite, TERRITORY_HEX } from './territoryBorders';
-import { allStructures, connectivityOf, radiusOf, gateTerritoryStatus, structureById } from '../../game/sim/territory';
+import { allStructures, connectivityOf, radiusOf, gateTerritoryStatus, structureById, pendingFortressMoves } from '../../game/sim/territory';
 import { allianceNameOf, paintedGateCenter } from '../../game/sim/kingdom';
 
 export type MapTargetType = 'node' | 'monster' | 'town' | 'landmark' | 'gate' | 'tower' | 'dock' | 'territory';
@@ -188,7 +188,7 @@ export class WorldScene {
   readonly world = new Container();
   private ground = new Container();
   private territoryLayer = new Container();
-  private territoryDyn: { st: string; ring: Graphics; flame: Container; bar: Graphics; startedAt: number; endsAt: number }[] = [];
+  private territoryDyn: { st: string; ring: Graphics; flame: Container; bar: Graphics; startedAt: number; endsAt: number; move?: { root: Container; tag: Container; text: string; top: number } }[] = [];
   private routes = new Graphics();
   private routeGlow = new Graphics();
   private objects = new Container();
@@ -631,6 +631,29 @@ export class WorldScene {
       this.hits.push(hit);
       this.add({ id: st.id, root, label: lb, x: st.x, y: st.y, pad: 260, hit, ringR: w * 0.6, objKind: 'territory' }, st.y);
     }
+    // Fortress relocation: the old Fortress remains until the new site finishes.
+    for (const st of pendingFortressMoves(s)) {
+      const w = 190;
+      const sp = this.sprite(territorySprite('fortress', territoryColorOf(s, st.allianceKey)), w);
+      const h = sp.height || w;
+      const root = new Container(); root.position.set(st.x, st.y);
+      sp.anchor.set(0.5, 1);
+      sp.y = h * 0.28;
+      sp.alpha = 0.65;
+      const ring = new Graphics();
+      root.addChild(sp, ring);
+      const tone: PillStyle = st.allianceKey === 'player' ? PILL.lmMine : PILL.lmRival;
+      const lb = pill('🏰 New Alliance Fortress', tone, allianceNameOf(s, st.allianceKey) + ' · Moving', 9);
+      const ps = pillSize(lb);
+      lb.position.set(st.x, st.y + h * 0.28 + 4 + ps.h / 2);
+      const text = '🔨 Fortress moving · ' + dur(st.buildEndsAt - s.lastTick);
+      const tag = pill(text, PILL.gold);
+      const top = -h * 0.72 - 18;
+      tag.position.set(0, top);
+      root.addChild(tag);
+      this.territoryDyn.push({ st: st.id, ring, flame: new Container(), bar: new Graphics(), startedAt: st.buildStartedAt, endsAt: st.buildEndsAt, move: { root, tag, text, top } });
+      this.add({ id: st.id, root, label: lb, x: st.x, y: st.y, pad: 260, hit: null, ringR: w * 0.6, objKind: 'territory' }, st.y);
+    }
     this.drawTerritoryBorders(s);
     this.highlightKey = '';
     this.collectSieges(s);
@@ -664,6 +687,22 @@ export class WorldScene {
   /** Animate build progress rings and burning countdown bars. */
   private animateTerritory(s: GameState, now: number) {
     for (const d of this.territoryDyn) {
+      if (d.move) {
+        const f = Math.max(0, Math.min(1, (now - d.startedAt) / Math.max(1, d.endsAt - d.startedAt)));
+        const r = radiusOf({ kind: 'fortress' }) * 0.22;
+        d.ring.clear();
+        d.ring.circle(0, 0, r).stroke({ color: 0x1b1b1b, width: 8, alpha: 0.35 });
+        d.ring.moveTo(0, -r).arc(0, 0, r, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.max(0.001, f)).stroke({ color: 0xffd24a, width: 8, alpha: 0.95 });
+        const text = d.endsAt > now ? '🔨 Fortress moving · ' + dur(d.endsAt - now) : '⏳ Waiting for current Fortress to be safe';
+        if (text !== d.move.text) {
+          d.move.tag.destroy({ children: true });
+          d.move.tag = pill(text, PILL.gold);
+          d.move.tag.position.set(0, d.move.top);
+          d.move.root.addChild(d.move.tag);
+          d.move.text = text;
+        }
+        continue;
+      }
       const st = structureById(s, d.st);
       if (!st) continue;
       const f = Math.max(0, Math.min(1, (now - d.startedAt) / Math.max(1, d.endsAt - d.startedAt)));
@@ -1377,6 +1416,7 @@ function staticSig(inp: SceneInput) {
   for (const t of towersOf(s)) out += '+w' + t.id + ',' + t.x + ',' + t.y + ',' + (t.owner ?? 'n');
   for (const dk of docksOf(s)) out += '+d' + dk.id + ',' + dk.x + ',' + dk.y + ',' + (dk.owner ?? 'n') + ',' + dk.tariffPct;
   for (const st of allStructures(s)) out += '+T' + st.id + ',' + st.x + ',' + st.y + ',' + st.status + ',' + (st.disconnectedAt ?? '') + ',' + st.allianceKey;
+  for (const a of s.territory?.alliances ?? []) if (a.fortressMove) out += '+FM' + a.fortressMove.id + ',' + a.fortressMove.x + ',' + a.fortressMove.y + ',' + a.allianceKey;
   for (const g of gatesOf(s)) { const q = gateTerritoryStatus(s, g.id); out += q.touching && q.label ? 'R' : ''; }
   void allianceKeyOf; void playerTown;
   return out;
