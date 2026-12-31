@@ -19,3 +19,12 @@
 .reports-war-alerts { margin-bottom: 14px; }
 .reports-war-alerts > h2 { margin-bottom: 6px; }
 .war-banner-time { margin-top: 4px; }
+.card.ally-alert.war-alert.war-read, .card.ally-alert.ally-alert-read {
+  border-color: #d8ccb4;
+  background: #f3eee3;
+  box-shadow: none;
+}
+.war-read .war-alert-head b, .ally-alert-read b { font-weight: 600; color: #6b5a45; }
+.war-read .war-alert-text, .war-read .war-alert-time { color: #6b5a45; }
+.war-alert-read-label { margin-top: 3px; font-size: 11px; color: #6b5a45; }
+.war-banner { cursor: pointer; }

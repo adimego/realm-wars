@@ -1,8 +1,9 @@
 import { holdingBenefitStatus, holdingBenefitsActive } from './game/sim/territory';
 import { marketTaxRate, marketMaxPerTrade, dailyTradeLimit, maxOpenListings } from './game/config/marketplace';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { WarAlertBanner, WarAlertCards, WarAlertContext } from './ui/AllianceWarAlerts';
-import { warAlerts, isSupersededRallyAlert } from './game/sim/allianceWarAlerts';
+import { warAlerts, unreadAllianceAlertCount, isSupersededRallyAlert } from './game/sim/allianceWarAlerts';
+import { useWarAlertReads } from './ui/useWarAlertReads';
 import { SettingsTabs } from './ui/BuildingHelp';
 import { UpdatesDot } from './ui/Updates';
 import { DurabilityBar } from './ui/DurabilityBar';
@@ -369,6 +370,12 @@ export default function App() {
     });
   });
 
+  const alertReads = useWarAlertReads({
+    mode, state, soloState: soloStateRef, client: mpClientRef,
+    saveSolo: () => { saveGame(localStorage, soloStateRef.current); cloud.markDirty(); },
+    rerender: () => force((x) => x + 1),
+  });
+
   const tut = state.tutorial;
   const tutOn = !!tut?.active;
   const cityHighlight: BuildingId | null = tutOn && (tut.step === 1 || tut.step === 2) ? 'barracks' : null;
@@ -443,6 +450,8 @@ export default function App() {
       focusAllianceTarget(x, y, mine && id === state.mpTownId ? mine.id : id);
     },
     openReports: () => { setPanel(null); setProfileStack([]); setScreen('reports'); screenRef.current = 'reports'; },
+    state: alertReads.view,
+    markRead: alertReads.markRead,
   };
   return (
     <ScoutContext.Provider value={{ dispatch: isMp ? dispatchAction : null, share: isMp ? (reportId) => sendMpCommand({ type: 'share_scout_report', reportId }, '🔭 Scout report shared with your alliance') : null, openPicker: (targetId, message) => setScoutPick({ targetId, message }) }}>
@@ -563,7 +572,8 @@ export default function App() {
         )}
         {detail && <ResourceDetail s={state} now={now} which={detail} close={() => setDetail(null)} />}
         {toast && <div className="toast">{toast}</div>}
-        <WarAlertBanner key={isMp ? 'mp:' + (state.mpTownId ?? '') : 'solo:' + state.createdAt} s={state} now={now}
+        <WarAlertBanner key={isMp ? 'mp:' + (state.mpTownId ?? '') : 'solo:' + state.createdAt} s={alertReads.view} now={now}
+          viewingReports={screen === 'reports' && typeof document !== 'undefined' && document.visibilityState !== 'hidden'}
           scope={isMp ? 'mp:' + state.createdAt + ':' + (state.mpTownId ?? '') : 'solo:' + state.createdAt + ':' + state.seed} />
         {accountOpen && (
           <AccountModal manager={cloud} close={() => setAccountOpen(false)} localSummary={() => {
@@ -2156,9 +2166,12 @@ function ActivityHud({ s, now, open, setOpen, openBuilding, speedup, focusMarch,
   const marches = s.marches.filter((m) => m.owner === 'player');
   const allyRallies = (s.alliance?.rallies ?? []).length;
   const alliedCalls = activeAlliedRallies(s).filter((r) => r.phase === 'prep');
-  const liveWarAlerts = warAlerts(s).length;
-  const allyAlerts = (s.alliance?.alerts ?? []).filter((al) => !isSupersededRallyAlert(al)).length + liveWarAlerts;
-  const active = p.buildQueue.length + p.researchQueue.length + p.trainQueue.length + p.healQueue.length + marches.length + allyRallies + allyAlerts + alliedCalls.length;
+  const alertNav = useContext(WarAlertContext);
+  const alertState = alertNav?.state ?? s;
+  const allyAlerts = warAlerts(s).length + (s.alliance?.alerts ?? []).filter((al) => !isSupersededRallyAlert(al)).length;
+  // Read alerts remain listed while active, but no longer count as notifications.
+  const unreadAllyAlerts = unreadAllianceAlertCount(alertState);
+  const active = p.buildQueue.length + p.researchQueue.length + p.trainQueue.length + p.healQueue.length + marches.length + allyRallies + unreadAllyAlerts + alliedCalls.length;
   const canSpeed = s.speedups >= 1;
   const idle: { id: BuildingId; label: string }[] = [];
   if (p.buildQueue.length === 0) idle.push({ id: 'castle', label: 'Builder idle' });

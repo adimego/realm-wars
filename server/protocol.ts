@@ -1,3 +1,4 @@
+import { validWarAlertIds } from '../src/game/sim/allianceWarAlerts';
 import type { GameState } from '../src/game/sim/types';
 import type { RankingView } from '../src/game/sim/rankings';
 import { allowedPushEndpoint, parsePushSubscription, PUSH_CATEGORIES, type PushCategory, type PushSummary } from '../src/game/sim/pushShared';
@@ -111,6 +112,9 @@ export function validatePlayerCommand(raw: unknown): { ok: true; command: Player
       if (typeof c.marchId !== 'string' || !c.marchId || c.marchId.length > 80) return { ok: false, error: 'Invalid marchId.' };
       return { ok: true, command: { type: 'recall_march', marchId: c.marchId } };
 
+    case 'mark_war_alerts_read':
+      if (!validWarAlertIds(c.alertIds)) return { ok: false, error: 'Invalid alliance alert ids.' };
+      return { ok: true, command: { type: 'mark_war_alerts_read', alertIds: [...c.alertIds] } };
     case 'mark_reports_seen':
       if (!validReportIds(c.reportIds)) return { ok: false, error: 'Invalid report ids.' };
       return { ok: true, command: { type: 'mark_reports_seen', reportIds: [...c.reportIds] } };

@@ -1,3 +1,4 @@
+import { pruneSoloWarAlertsRead } from '../sim/allianceWarAlerts';
 import { migrateWallDurability } from '../sim/wallDurability';
 import type { GameState } from '../sim/types';
 // Load through the engine so alliance hooks are initialised in the correct order.
@@ -97,10 +98,12 @@ export function loadGame(storage: StorageLike, now: number): { state: GameState;
   // Trim offers left over from before diplomatic limits, after every other migration.
   if (s.alliance) ensureBotOffers(s, s.lastTick);
   refreshRankings(s, s.lastTick);
+  pruneSoloWarAlertsRead(s);
   return { state: s, offlineMs, fresh: false };
 }
 
 export function saveGame(storage: StorageLike, s: GameState): void {
+  pruneSoloWarAlertsRead(s);
   storage.setItem(SAVE_KEY, serialize(s));
 }
 

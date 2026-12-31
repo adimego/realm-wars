@@ -1,3 +1,5 @@
+import { activeAllianceAlertIds, retainedWarAlertReads, sameAlertIds, validWarAlertIds } from './allianceWarAlerts';
+import { multiplayerWarAlerts } from './pushAllianceView';
 import { hideBotGrowth } from './botGrowth';
 import { UNITS } from '../config/units';
 import { unitUnlocked, unitLockText } from './city';
@@ -117,6 +119,8 @@ interface LordPrivate {
 }
 
 export interface HumanPlayerRecord extends LordPrivate {
+  /** This player's read alliance alerts. Kept only on the player record and never shared with other lords. */
+  warAlertsRead?: string[];
   userId: string;
   lordName: string;
   /** Stable owner key of this lord's castle in the shared world. */
@@ -712,6 +716,7 @@ export function tickMultiplayerWorld(world: MultiplayerWorld, dtSeconds: number)
   }
   attachRankingsWorld(world);
   refreshRankings(world.state, world.state.lastTick);
+  pruneMultiplayerWarAlertsRead(world);
 }
 
 const MP_DIPLOMACY_FEED_CAP = 30;
@@ -784,6 +789,7 @@ export type PlayerCommand =
   | { type: 'use_speedup'; target: SpeedupTarget; minutes: number }
   | { type: 'unlock_hero'; heroId: HeroId }
   | { type: 'mark_reports_seen'; reportIds: string[] }
+  | { type: 'mark_war_alerts_read'; alertIds: string[] }
   | GameActionCommand;
 
 export type CommandResult = { ok: true } | { ok: false; error: string };
@@ -818,6 +824,23 @@ export function isPalacePreviewCommand(type: string): boolean {
   ].includes(t);
 }
 
+function playerPushRecord(world: MultiplayerWorld, userId: string) {
+  return world.push && Object.prototype.hasOwnProperty.call(world.push, userId) ? world.push[userId] : undefined;
+}
+
+/** Remove read state for alerts whose march or rally ended, or that the player can no longer see. */
+export function pruneMultiplayerWarAlertsRead(world: MultiplayerWorld): void {
+  for (const rec of Object.values(world.players)) {
+    if (!rec.warAlertsRead) continue;
+    const stored = world.bound === rec.userId ? world.state.alliance : rec.alliance;
+    const active = activeAllianceAlertIds(multiplayerWarAlerts(world, rec.userId), stored?.alerts);
+    const next = retainedWarAlertReads(rec.warAlertsRead, active);
+    if (!sameAlertIds(rec.warAlertsRead, next)) {
+      if (next.length) rec.warAlertsRead = next; else delete rec.warAlertsRead;
+    }
+  }
+}
+
 export function applyPlayerCommand(world: MultiplayerWorld, userId: string, command: PlayerCommand): CommandResult {
   if (!userId || !world.players[userId]) return fail('Unknown player.');
   if (!command || typeof command !== 'object' || typeof (command as { type?: unknown }).type !== 'string') return fail('Invalid command.');
@@ -828,6 +851,7 @@ export function applyPlayerCommand(world: MultiplayerWorld, userId: string, comm
   try {
     const result = applyPlayerCommandInner(world, userId, command, rec, now);
     if (rec.tutorial?.active) withPlayer(world, userId, (s) => { syncTutorialProgress(s); });
+    if (command.type !== 'mark_war_alerts_read') pruneMultiplayerWarAlertsRead(world);
     return result;
   } catch (e) {
     unbind(world);
@@ -937,6 +961,20 @@ function applyPlayerCommandInner(world: MultiplayerWorld, userId: string, comman
         const previous = new Set(Array.isArray(rec.reportsSeenIds) ? rec.reportsSeenIds : rec.reports.map((r) => r.id));
         // Only this authenticated player's own reports can be marked; unknown or trimmed ids are ignored.
         rec.reportsSeenIds = rec.reports.filter((r) => previous.has(r.id) || requested.has(r.id)).map((r) => r.id);
+        return ok;
+      }
+      case 'mark_war_alerts_read': {
+        if (!validWarAlertIds(command.alertIds)) return fail('Invalid alliance alert ids.');
+        const active = activeAllianceAlertIds(multiplayerWarAlerts(world, userId), rec.alliance?.alerts);
+        const next = retainedWarAlertReads(rec.warAlertsRead, active, command.alertIds);
+        if (next.length) rec.warAlertsRead = next; else delete rec.warAlertsRead;
+        // Drop pushes that have not been delivered yet. Already delivered pushes are left alone.
+        const pending = playerPushRecord(world, userId)?.alliance;
+        if (pending) {
+          const read = new Set(next);
+          pending.pending = pending.pending.filter((id) => !read.has(id));
+          if (pending.delayed) pending.delayed = pending.delayed.filter((id) => !read.has(id));
+        }
         return ok;
       }
       case 'rename_lord': {
@@ -1169,6 +1207,8 @@ export function projectStateForPlayer(world: MultiplayerWorld, userId: string): 
         extra.push({ leader: p.ownerKey, rallies: p.alliance.rallies, alliedRallies: p.alliance.alliedRallies, id: toViewer });
       }
       view.mpWarAlerts = deriveWarAlerts(view, extra);
+      const read = retainedWarAlertReads(viewer.warAlertsRead, activeAllianceAlertIds(view.mpWarAlerts, view.alliance?.alerts));
+      if (read.length) view.warAlertsRead = read; else delete view.warAlertsRead;
     }
     return view;
   });
@@ -1177,6 +1217,7 @@ export function projectStateForPlayer(world: MultiplayerWorld, userId: string): 
 // ---------- persistence ----------
 export function serializeMultiplayerWorld(world: MultiplayerWorld): string {
   unbind(world);
+  pruneMultiplayerWarAlertsRead(world);
   return JSON.stringify({
     version: MULTIPLAYER_VERSION, seed: world.seed, createdAt: world.createdAt, state: world.state, players: world.players,
     alliances: world.alliances, nextSeq: world.nextSeq, host: world.host, hostTown: world.hostTown, bound: null,
