@@ -102,7 +102,7 @@ export function AllianceTradeTab({ s, now, act, isLeader = true, focusMap }: All
           <span className="pill">{heldDocks.length} held</span>
         </div>
         <div className="muted" style={{ fontSize: 12, marginBottom: 6 }}>
-          Lifetime Dock tariffs collected: <b>{fmt(dockTotals.wood)}</b> wood · <b>{fmt(dockTotals.stone)}</b> stone · <b>{fmt(dockTotals.gold)}</b> gold
+          Only sea trades pay Dock tariffs; land routes are tariff-free.<br />Lifetime Dock tariffs collected: <b>{fmt(dockTotals.wood)}</b> wood · <b>{fmt(dockTotals.stone)}</b> stone · <b>{fmt(dockTotals.gold)}</b> gold
         </div>
         {heldDocks.length === 0 ? (
           <p className="muted" style={{ fontSize: 12 }}>

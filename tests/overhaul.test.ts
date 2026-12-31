@@ -136,16 +136,16 @@ describe('rescaled economy and Endgame tier', () => {
     expect(p.trainQueue[0].endsAt - T0).toBeLessThan(t20);
   });
 
-  it('Marketplace daily no-loss trade works once per day at Lv 25', () => {
+  it('Marketplace daily improved system trade works once per day at Lv 25', () => {
     const s = fresh(); const p = rich(s);
     p.buildings.marketplace = 25;
-    expect(marketRate(25)).toBeCloseTo(0.985);
+    expect(marketRate(25)).toBeCloseTo(0.5);
     expect(marketTradeAmount(25)).toBe(90);
     expect(freeTradeReady(s, T0)).toBe(true);
     const wood = p.resources.wood, food = p.resources.food;
     expect(tradeResources(s, 'food', 'wood', undefined, T0, true)).toBeNull();
     expect(food - p.resources.food).toBe(90);
-    expect(p.resources.wood - wood).toBe(90);
+    expect(p.resources.wood - wood).toBe(49);
     expect(freeTradeReady(s, T0 + HOUR)).toBe(false);
     expect(tradeResources(s, 'food', 'wood', undefined, T0 + HOUR, true)).toMatch(/day|tomorrow|already/i);
     expect(freeTradeReady(s, T0 + 24 * HOUR + 1)).toBe(true);

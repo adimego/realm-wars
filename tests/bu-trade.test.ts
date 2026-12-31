@@ -146,10 +146,10 @@ describe('Player Marketplace', () => {
     expect(buyMarketListing(s, bot.owner, listing.id, t0)).toBeNull();
     expect(bot.resources.food).toBe(botFoodBefore - band.fair);
     // Not delivered yet before travel time
-    processTrade(s, t0 + MARKET_TRAVEL_SAME_ZONE_MS - 1000);
+    processTrade(s, t0 + prev.travelMs - 1);
     expect(bot.resources.wood).toBe(botWoodBefore);
     // Delivered after travel time
-    processTrade(s, t0 + MARKET_TRAVEL_SAME_ZONE_MS + 100);
+    processTrade(s, t0 + Math.max(prev.travelMs, prev.paymentRoute.travelMs));
     expect(bot.resources.wood).toBe(botWoodBefore + prev.netReceive);
     expect(p.resources.food).toBe(3000 + band.fair);
 

@@ -206,28 +206,20 @@ export function incomingThreats(s: GameState): IncomingThreat[] {
 
 // ======================= Marketplace =======================
 export const MARKET_TRADE_AMOUNT = 60;
-/**
- * Marketplace rate: 65% at Lv 1, 77% at 5, 86% at 10, 92% at 15, 96% at 20 (linear between milestones),
- * then Endgame perks: +0.5% at 21, 22 and 24, +1% at 25 (98.5%).
- */
+/** System conversion loses half of the offered resources at every Marketplace level. */
+export const SYSTEM_TRADE_RATE = 0.5;
+/** Any daily or future improvement remains well below player-to-player trade rates. */
+export const SYSTEM_TRADE_RATE_CAP = 0.55;
+export function capSystemTradeRate(rate: number): number {
+  return Math.min(SYSTEM_TRADE_RATE_CAP, Math.max(0, rate));
+}
 export function marketRate(level: number): number {
-  if (level <= 0) return 0;
-  const pts: [number, number][] = [[1, 0.65], [5, 0.77], [10, 0.86], [15, 0.92], [20, 0.96]];
-  let base = 0.96;
-  if (level <= 20) {
-    base = 0.65;
-    for (let i = 0; i < pts.length - 1; i++) {
-      const [l0, r0] = pts[i], [l1, r1] = pts[i + 1];
-      if (level >= l0 && level <= l1) { base = r0 + (r1 - r0) * (level - l0) / (l1 - l0); break; }
-    }
-  }
-  base += (level >= 21 ? 0.005 : 0) + (level >= 22 ? 0.005 : 0) + (level >= 24 ? 0.005 : 0) + (level >= 25 ? 0.01 : 0);
-  return Math.round(base * 10000) / 10000;
+  return level <= 0 ? 0 : SYSTEM_TRADE_RATE;
 }
 /** Marketplace Lv 23 Endgame perk: trade size +50%. */
 export function marketTradeAmount(level: number): number { return Math.round(MARKET_TRADE_AMOUNT * (level >= 23 ? 1.5 : 1)); }
 export const FREE_TRADE_COOLDOWN_MS = 24 * 60 * MIN;
-/** Marketplace Lv 25: one no-loss trade (100% rate) per day. */
+/** Marketplace Lv 25: one improved system conversion (55% rate) per day. */
 export function freeTradeReady(s: GameState, now: number): boolean {
   const p = playerTown(s);
   if (lvlOf(p, 'marketplace') < 25) return false;
@@ -248,8 +240,8 @@ export function tradeResources(s: GameState, give: keyof Res, get: keyof Res, am
   amount = Math.floor(amount ?? marketTradeAmount(lvl));
   if (amount <= 0) return 'Choose an amount.';
   if (p.resources[give] < amount) return 'Not enough ' + RES_NAME[give].toLowerCase() + '.';
-  if (useFreeTrade && !freeTradeReady(s, now)) return lvl < 25 ? 'No-loss trades unlock at Marketplace Lv 25.' : 'The daily no-loss trade was already used.';
-  const receive = useFreeTrade ? amount : marketReceive(lvl, amount);
+  if (useFreeTrade && !freeTradeReady(s, now)) return lvl < 25 ? 'Daily improved trades unlock at Marketplace Lv 25.' : 'The daily improved trade was already used.';
+  const receive = useFreeTrade ? Math.floor(amount * capSystemTradeRate(SYSTEM_TRADE_RATE_CAP) + 1e-9) : marketReceive(lvl, amount);
   if (receive <= 0) return 'Trade too small.';
   p.resources[give] -= amount;
   p.resources[get] += receive;
@@ -626,8 +618,7 @@ export function getBuildingUpgradeEffects(s: GameState, town: Town, buildingId: 
     case 'marketplace': {
       const ra = marketRate(a), rb = marketRate(b);
       const p1 = (n: number) => `${Math.round(n * 1000) / 10}%`;
-      const dd = Math.round((rb - ra) * 1000) / 10;
-      out.push({ label: 'Trade exchange rate', from: p1(ra), to: p1(rb), delta: dd > 0 ? '+' + dd + '%' : undefined });
+      out.push({ label: 'System exchange rate', from: p1(ra), to: p1(rb) });
       out.push(text(`Trade ${MARKET_TRADE_AMOUNT} gives`, a > 0 ? fmtN(marketReceive(a)) : '—', fmtN(marketReceive(b))));
       break;
     }
@@ -844,7 +835,7 @@ export const ENDGAME_PERKS: Partial<Record<BuildingId, Record<number, string>>> 
   academy: { 21: 'Research speed +4%', 22: 'Research cost −3%', 23: 'Research speed +5%', 24: 'Research cost −3%', 25: 'Research speed +6%; research cost −4%' },
   smithy: { 21: 'Gear discount +3%', 22: 'Gear upgrade cost −3% extra', 23: 'Gear discount +3%', 24: 'Gear materials cost −5%', 25: 'Gear discount +5%; hero gear bonus +5%' },
   hospital: { 21: '+150 beds', 22: 'Healing speed +10%', 23: '+200 beds', 24: 'Healing cost −10%', 25: '+300 beds; healing speed +15%' },
-  marketplace: { 21: 'Trade rate +0.5%', 22: 'Trade rate +0.5%', 23: 'Trade size +50%', 24: 'Trade rate +0.5%', 25: 'Trade rate +1%; no-loss trades once per day' },
+  marketplace: { 21: 'Lower player-trade tax', 22: 'Lower player-trade tax', 23: 'Trade size +50%', 24: 'Lower player-trade tax', 25: 'Lowest player-trade tax; one 55% system conversion per day' },
   herohall: { 21: '+10 max energy', 22: 'Hero XP gain +5%', 23: '+10 max energy', 24: 'Energy regen 10% faster', 25: '+15 max energy; hero XP gain +5%' },
 };
 export function endgamePerksBetween(b: BuildingId, from: number, to: number): string[] {
