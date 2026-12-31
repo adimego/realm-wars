@@ -1,6 +1,8 @@
 import { holdingBenefitStatus, holdingBenefitsActive } from './game/sim/territory';
 import { marketTaxRate, marketMaxPerTrade, dailyTradeLimit, maxOpenListings } from './game/config/marketplace';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { WarAlertBanner, WarAlertCards, WarAlertContext } from './ui/AllianceWarAlerts';
+import { warAlerts, isSupersededRallyAlert } from './game/sim/allianceWarAlerts';
 import { SettingsTabs } from './ui/BuildingHelp';
 import { UpdatesDot } from './ui/Updates';
 import { Rankings } from './ui/Rankings';
@@ -18,7 +20,7 @@ import { ModeSelectScreen } from './ui/ModeSelectScreen';
 import { MultiplayerClient, type MpSnapshot } from './game/net/mpClient';
 import type { PlayerCommand } from './game/sim/multiplayer';
 import { MultiplayerAlliancePanel } from './ui/MultiplayerAlliance';
-import { PushNotificationSettings } from './ui/PushNotificationSettings';
+import { PushNotificationSettings, SoloNotificationSettings } from './ui/PushNotificationSettings';
 import {
   tick, playerTown, upgradeBuilding, trainTroops, healWounded, startResearch, startMarch, recallMarch,
   unlockHero, useSpeedup, buildingCost, buildingTimeMs, researchCost, healCost, storageCap, hospitalCap,
@@ -115,6 +117,7 @@ export default function App() {
   const [screen, setScreen] = useState<Screen>('city');
   const [allianceSub, setAllianceSub] = useState<AllianceSubTab>('members');
   const [focusRallyId, setFocusRallyId] = useState<string | null>(null);
+  const [allianceNavToken, setAllianceNavToken] = useState(0);
   const [panel, setPanel] = useState<Panel>(null);
   const [scoutPick, setScoutPick] = useState<{ targetId: string; message?: string } | null>(null);
   const [reloc, setReloc] = useState<RelocateMode>({ active: false, pick: null });
@@ -145,6 +148,7 @@ export default function App() {
     setPanel(null);
     setAllianceSub(sub);
     setFocusRallyId(rallyId);
+    setAllianceNavToken((n) => n + 1);
     setScreen('alliance'); screenRef.current = 'alliance';
   };
   const openMapTarget = (id: string) => {
@@ -430,9 +434,19 @@ export default function App() {
     );
   }
 
+  const warAlertNav = {
+    openRally: (id: string | null) => { setProfileStack([]); openAlliance('rallies', id); },
+    focusMap: (x: number, y: number, id: string | null) => {
+      setProfileStack([]);
+      const mine = isMp ? state.towns.find((t) => t.owner === 'player') : undefined;
+      focusAllianceTarget(x, y, mine && id === state.mpTownId ? mine.id : id);
+    },
+    openReports: () => { setPanel(null); setProfileStack([]); setScreen('reports'); screenRef.current = 'reports'; },
+  };
   return (
     <ScoutContext.Provider value={{ dispatch: isMp ? dispatchAction : null, share: isMp ? (reportId) => sendMpCommand({ type: 'share_scout_report', reportId }, '🔭 Scout report shared with your alliance') : null, openPicker: (targetId, message) => setScoutPick({ targetId, message }) }}>
     {scoutPick && state && <ScoutPicker s={state} targetId={scoutPick.targetId} message={scoutPick.message} close={() => setScoutPick(null)} act={act} />}
+    <WarAlertContext.Provider value={warAlertNav}>
     <div className="app">
       <div className="topbar">
         <span className="brand">Realm Wars</span>
@@ -499,7 +513,8 @@ export default function App() {
               focusAllianceTarget(x, y, resolved); if (open && resolved) openMapTarget(resolved);
             }}
             renderReport={(intel, jump) => <ScoutReportCard intel={intel} now={now} act={act} jump={jump} shared s={state} />}
-            renderTradeTab={() => <AllianceTradeTab s={state} now={now} act={act} isLeader={state.mpIsAllianceLeader ?? true} focusMap={(x, y, id) => focusAllianceTarget(x, y, id ?? null)} />} />
+            renderTradeTab={() => <AllianceTradeTab s={state} now={now} act={act} isLeader={state.mpIsAllianceLeader ?? true} focusMap={(x, y, id) => focusAllianceTarget(x, y, id ?? null)} />}
+          navigation={allianceNavToken === 0 ? undefined : { sub: allianceSub, rallyId: focusRallyId, token: allianceNavToken }} />
           : <AllianceScreen s={state} now={now} act={act} focusMap={focusAllianceTarget} sub={allianceSub} setSub={setAllianceSub} focusRallyId={focusRallyId} nav={profileNav} onPlaceTerritory={startPlace}
             goCity={() => { setScreen('city'); screenRef.current = 'city'; setPanel(null); }}
             browseTargets={() => { setScreen('map'); screenRef.current = 'map'; setPanel(null); }}
@@ -547,6 +562,8 @@ export default function App() {
         )}
         {detail && <ResourceDetail s={state} now={now} which={detail} close={() => setDetail(null)} />}
         {toast && <div className="toast">{toast}</div>}
+        <WarAlertBanner key={isMp ? 'mp:' + (state.mpTownId ?? '') : 'solo:' + state.createdAt} s={state} now={now}
+          scope={isMp ? 'mp:' + state.createdAt + ':' + (state.mpTownId ?? '') : 'solo:' + state.createdAt + ':' + state.seed} />
         {accountOpen && (
           <AccountModal manager={cloud} close={() => setAccountOpen(false)} localSummary={() => {
             const st = stateRef.current; const pt = playerTown(st);
@@ -594,7 +611,7 @@ export default function App() {
                 {mpClientRef.current && <PushNotificationSettings key={mpSnap?.userId ?? ''} snap={mpSnap} send={(command) => mpClientRef.current?.sendCommand(command) ?? Promise.resolve({ ok: false, error: 'Not connected to the server.' })} />}
               </>
             ) : (
-              <p>Realm Wars is a strategy game. In Solo mode, rival castles are run by computer players. There are no purchases: every speedup and boost is earned by hunting monsters, completing quests and winning battles.</p>
+              <><p>Realm Wars is a strategy game. In Solo mode, rival castles are run by computer players. There are no purchases: every speedup and boost is earned by hunting monsters, completing quests and winning battles.</p><SoloNotificationSettings /></>
             )}
             <p className="muted">World speed: Standard (1 real minute = {state.speed} game minutes). Progress continues while you are away.</p>
             <div className="row">
@@ -643,6 +660,7 @@ export default function App() {
         ))}
       </div>
     </div>
+    </WarAlertContext.Provider>
     </ScoutContext.Provider>
   );
 }
@@ -2049,6 +2067,12 @@ function ReportsScreen({ s, now, act, jump }: { s: GameState; now: number; act: 
   const toggle = (id: string) => setCollapsed((c) => { const n = new Set(c); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   return (
     <div className="list-screen">
+      {warAlerts(s).length > 0 && (
+        <div className="ally-alerts reports-war-alerts">
+          <h2>🔔 Alliance Alerts</h2>
+          <WarAlertCards alerts={warAlerts(s)} now={now} />
+        </div>
+      )}
       <h2>Battle & Hunt Reports</h2>
       {s.reports.map((r) => {
         const detailed = reportHasDetail(r);
@@ -2129,7 +2153,8 @@ function ActivityHud({ s, now, open, setOpen, openBuilding, speedup, focusMarch,
   const marches = s.marches.filter((m) => m.owner === 'player');
   const allyRallies = (s.alliance?.rallies ?? []).length;
   const alliedCalls = activeAlliedRallies(s).filter((r) => r.phase === 'prep');
-  const allyAlerts = (s.alliance?.alerts ?? []).length;
+  const liveWarAlerts = warAlerts(s).length;
+  const allyAlerts = (s.alliance?.alerts ?? []).filter((al) => !isSupersededRallyAlert(al)).length + liveWarAlerts;
   const active = p.buildQueue.length + p.researchQueue.length + p.trainQueue.length + p.healQueue.length + marches.length + allyRallies + allyAlerts + alliedCalls.length;
   const canSpeed = s.speedups >= 1;
   const idle: { id: BuildingId; label: string }[] = [];

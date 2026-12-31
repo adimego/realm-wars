@@ -1,8 +1,9 @@
 // Push notification data and validation shared by the server and the game client.
 import type { GameState } from './types';
+import type { AlliancePushState } from './pushAlliance';
 
-export type PushCategory = 'attacks' | 'scouting' | 'buildings';
-export const PUSH_CATEGORIES: PushCategory[] = ['attacks', 'scouting', 'buildings'];
+export type PushCategory = 'alliedRallies' | 'allyAttacks' | 'structures' | 'attacks' | 'scouting' | 'buildings';
+export const PUSH_CATEGORIES: PushCategory[] = ['alliedRallies', 'allyAttacks', 'structures', 'attacks', 'scouting', 'buildings'];
 export const PUSH_MAX_DEVICES = 5;
 
 export interface PushDevice {
@@ -15,6 +16,8 @@ export interface PlayerPush {
   devices: PushDevice[];
   seen: string[];
   lastSent: Record<string, number>;
+  /** Deduplication, rate limiting and delayed delivery for alliance alerts. */
+  alliance?: AlliancePushState;
 }
 /** Only this non-secret summary is sent to the player. */
 export interface PushSummary {
@@ -23,7 +26,7 @@ export interface PushSummary {
   preferences: Record<PushCategory, boolean>;
   devices: number;
 }
-export const defaultPushPreferences = (): Record<PushCategory, boolean> => ({ attacks: true, scouting: true, buildings: true });
+export const defaultPushPreferences = (): Record<PushCategory, boolean> => ({ alliedRallies: true, allyAttacks: true, structures: true, attacks: true, scouting: true, buildings: true });
 
 export function allowedPushEndpoint(endpoint: unknown): endpoint is string {
   if (typeof endpoint !== 'string' || endpoint.length < 10 || endpoint.length > 2048) return false;

@@ -2,9 +2,13 @@ import { useEffect, useState } from 'react';
 import type { CommandResult, PlayerCommand } from '../game/sim/multiplayer';
 import { PUSH_MAX_DEVICES, type PushCategory } from '../game/sim/pushShared';
 import type { MpSnapshot } from '../game/net/mpClient';
+import { VAPID_PUBLIC_KEY } from '../game/config/push';
 
 const STORAGE_KEY = 'realm-wars-push-device';
 const CATEGORIES: { id: PushCategory; label: string }[] = [
+  { id: 'alliedRallies', label: 'Allied rallies' },
+  { id: 'allyAttacks', label: 'Attacks on allies' },
+  { id: 'structures', label: 'Attacks on alliance structures' },
   { id: 'attacks', label: 'Attacks on my castle and their results' },
   { id: 'scouting', label: 'When my castle is scouted' },
   { id: 'buildings', label: 'Finished building upgrades' },
@@ -93,7 +97,7 @@ export function PushNotificationSettings({ snap, send }: {
 
   const enable = () => {
     if (!info?.publicKey || busy) return;
-    const publicKey = info.publicKey;
+    const publicKey = info.publicKey ?? VAPID_PUBLIC_KEY;
     setBusy(true);
     setMessage('');
     // Request permission directly inside the tap handler (required by Safari).
@@ -191,35 +195,35 @@ export function PushNotificationSettings({ snap, send }: {
   };
 
   const connected = snap?.status === 'connected';
-  let body;
+  let notice = null;
   if (iosInstall) {
-    body = <p>To get notifications on iPhone or iPad, tap the <b>Share</b> button in Safari, choose <b>Add to Home Screen</b>, then open Realm Wars from your Home Screen and enable notifications here.</p>;
-  } else if (!info?.enabled || !info.publicKey) {
-    body = <p className="muted">Notifications are currently unavailable on this server.</p>;
+    notice = <p>Notifications on iPhone or iPad require iOS 16.4 or later and the game installed on your Home Screen. Tap <b>Share</b> in Safari, choose <b>Add to Home Screen</b>, then open Realm Wars from your Home Screen and enable notifications here.</p>;
   } else if (!supported) {
-    body = <p className="muted">This browser does not support push notifications.</p>;
+    notice = <p className="muted">This browser does not support push notifications. On iPhone or iPad, use iOS 16.4 or later: tap <b>Share</b>, choose <b>Add to Home Screen</b>, and open Realm Wars from your Home Screen.</p>;
+  } else if (!info?.enabled || !info.publicKey) {
+    notice = <p className="muted">Notifications are currently unavailable on this server.</p>;
   } else if (permission === 'denied') {
-    body = <p>Notifications are blocked. Allow notifications for Realm Wars in your browser or device settings, then reopen Settings.</p>;
-  } else {
-    body = (
-      <button type="button" className={'btn' + (enabled ? ' gold' : '')} role="switch" aria-checked={enabled}
-        disabled={busy || !connected} onClick={() => { if (enabled) void disable(); else enable(); }}>
-        {enabled ? '🔔 Notifications on this device: On' : '🔕 Notifications on this device: Off'}
-      </button>
-    );
+    notice = <p>Notifications are blocked. Allow notifications for Realm Wars in your browser or device settings, then reopen Settings.</p>;
   }
+  const usable = supported && !iosInstall && Boolean(info?.enabled && info.publicKey) && permission !== 'denied';
+  const checked = usable && enabled;
 
   return (
     <section className="card" style={{ margin: '12px 0', padding: 10 }}>
       <h3 style={{ margin: '0 0 8px' }}>Notifications</h3>
-      {body}
-      {info?.enabled && !iosInstall && supported && (
+      <button type="button" className={'btn' + (checked ? ' gold' : '')} role="switch" aria-checked={checked}
+        style={{ width: '100%' }}
+        disabled={!usable || busy || !connected} onClick={() => { if (enabled) void disable(); else enable(); }}>
+        {checked ? '🔔 Notifications on this device: On' : '🔕 Notifications on this device: Off'}
+      </button>
+      {notice}
+      {info?.enabled && (
         <>
           <p className="muted">Alerts are sent when you are away from the game. Up to {PUSH_MAX_DEVICES} devices per player ({devices} enabled).</p>
           <div style={{ display: 'grid', gap: 6, margin: '8px 0' }}>
             {CATEGORIES.map((c) => (
               <label key={c.id} style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                <input type="checkbox" checked={info.preferences[c.id]} disabled={busy || !connected}
+                <input type="checkbox" checked={info.preferences[c.id] !== false} disabled={busy || !connected}
                   onChange={(e) => { void run({ type: 'push_preferences', category: c.id, enabled: e.target.checked }); }} />
                 {c.label}
               </label>
@@ -236,6 +240,15 @@ export function PushNotificationSettings({ snap, send }: {
         </>
       )}
       {message && <p role="status" style={{ margin: '8px 0 0' }}>{message}</p>}
+    </section>
+  );
+}
+
+export function SoloNotificationSettings() {
+  return (
+    <section className="card" style={{ margin: '12px 0', padding: 10 }}>
+      <h3 style={{ margin: '0 0 8px' }}>Notifications</h3>
+      <p className="muted" style={{ margin: 0 }}>Solo shows alliance alerts inside the game. Push notifications while the game is closed are available in Multiplayer.</p>
     </section>
   );
 }
