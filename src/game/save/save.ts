@@ -113,3 +113,19 @@ export function saveGame(storage: StorageLike, s: GameState): void {
 export function clearSave(storage: StorageLike): void {
   storage.removeItem(SAVE_KEY);
 }
+
+/**
+ * Stand-in Solo state used while the start menu is showing, before the real Solo game is loaded.
+ * It is never saved, simulated or shown; it only lets the app's shared readers run safely.
+ */
+export function menuPlaceholderState(): GameState {
+  const town = {
+    id: 'menu_placeholder', owner: 'player', name: 'My Castle', x: 0, y: 0,
+    buildings: { castle: 1 }, resources: { food: 0, wood: 0, stone: 0, gold: 0 }, troops: {}, wounded: {},
+    buildQueue: [], trainQueue: [], healQueue: [], researchQueue: [], research: {}, siegeId: null,
+  };
+  return {
+    version: 1, towns: [town], bots: [], marches: [], nodes: [], monsters: [], reports: [], heroes: [], sieges: [],
+    lastTick: Date.now(),
+  } as unknown as GameState;
+}

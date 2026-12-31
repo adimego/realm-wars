@@ -1,3 +1,4 @@
+import type { Delta } from '../src/game/net/stateDelta';
 import { validWarAlertIds } from '../src/game/sim/allianceWarAlerts';
 import type { GameState } from '../src/game/sim/types';
 import type { RankingView } from '../src/game/sim/rankings';
@@ -10,13 +11,14 @@ import { isPalacePreviewCommand, PALACE_PREVIEW_DISABLED, type AllianceChatMessa
 export const MAX_WS_PAYLOAD_BYTES = 16 * 1024;
 
 export type ClientMessage =
-  | { type: 'auth'; token: string; lordName?: string }
+  | { type: 'auth'; token: string; lordName?: string; deltas?: boolean }
   | { type: 'command'; id?: string; command: PlayerCommand }
   | { type: 'ping'; t?: number }
   | { type: 'presence'; visible: boolean };
 
 export type ServerMessage =
   | { type: 'welcome'; userId: string; lordName: string; serverTime: number; onlineCount: number }
+  | { type: 'delta'; seq: number; base: number; d: Delta; serverTime: number }
   | { type: 'state'; state: GameState; allianceChat: AllianceChatMessage[]; alliances: PublicAllianceSummary[]; onlineCount: number; serverTime: number; push?: PushSummary; rankings?: RankingView }
   | { type: 'ack'; id?: string; ok: boolean; error?: string }
   | { type: 'error'; error: string; code?: string }
@@ -204,6 +206,7 @@ export function parseClientMessage(rawText: string): { ok: true; message: Client
       return { ok: false, error: 'Missing or invalid auth token.' };
     }
     const lordName = typeof m.lordName === 'string' ? m.lordName.slice(0, 40) : undefined;
+    if (m.deltas === true) return { ok: true, message: { type: 'auth', token: m.token.trim(), lordName, deltas: true } };
     return { ok: true, message: { type: 'auth', token: m.token.trim(), lordName } };
   }
   if (m.type === 'command') {

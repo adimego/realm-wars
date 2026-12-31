@@ -1,5 +1,5 @@
 import type { Res } from '../sim/types';
-import { maskBlockedAt } from './zoneMask';
+import { maskBlockedAt, maskRectBlocked, maskCellX, maskCellY, MASK_MAP_W, MASK_MAP_H } from './zoneMask';
 
 /** Standard speed: 1 real minute = 20 game minutes. */
 export const STANDARD_SPEED = 20;
@@ -265,13 +265,54 @@ export const MAP_GROUND_FOOTPRINT: Record<MapPlaceKind, { halfW: number; up: num
   other: { halfW: 58, up: 40, down: 30 },
 };
 
-function footprintHitsBarrier(x: number, y: number, f: { halfW: number; up: number; down: number }, onlyRiver = false): boolean {
+/**
+ * Samples visited by the `for (v = a; v <= b + 0.1; v += 8)` loops below, as [first, last, count].
+ */
+function sampleSpan(a: number, b: number): [number, number, number] {
+  const k = Math.floor((b + 0.1 - a) / 8);
+  return [a, a + 8 * k, k + 1];
+}
+
+/**
+ * True if any sample of the footprint scan is blocked. Equivalent to sampling point by point, but
+ * uses a summed-area table: samples are 8 map px apart and mask cells are 8 px, so consecutive
+ * samples fall in consecutive cells and the sampled cells form one solid rectangle (or line).
+ * Returns null when a sample lies outside the map, where the point lookup is always blocked.
+ */
+function spanBlocked(x0: number, x1: number, nx: number, y0: number, y1: number, ny: number): boolean | null {
+  if (nx <= 0 || ny <= 0) return false;
+  if (x0 < 0 || y0 < 0 || x1 >= MASK_MAP_W || y1 >= MASK_MAP_H) return null;
+  return maskRectBlocked(maskCellX(x0), maskCellY(y0), maskCellX(x1), maskCellY(y1));
+}
+
+export function footprintHitsBarrier(x: number, y: number, f: { halfW: number; up: number; down: number }, onlyRiver = false): boolean {
   void onlyRiver;
-  for (let yy = y - f.up; yy <= y + f.down + 0.1; yy += 8) {
-    for (let xx = x - f.halfW; xx <= x + f.halfW + 0.1; xx += 8) if (maskBlockedAt(xx, yy)) return true;
+  const xa = x - f.halfW, xb = x + f.halfW, ya = y - f.up, yb = y + f.down;
+  const [gx0, gx1, nx] = sampleSpan(xa, xb);
+  const [gy0, gy1, ny] = sampleSpan(ya, yb);
+  let fast = true;
+  const grid = spanBlocked(gx0, gx1, nx, gy0, gy1, ny);
+  if (grid === null) fast = false;
+  else if (grid) return true;
+  if (fast) {
+    for (const yy of [ya, yb]) {
+      const r = spanBlocked(gx0, gx1, nx, yy, yy, 1);
+      if (r === null) { fast = false; break; }
+      if (r) return true;
+    }
   }
-  for (const yy of [y - f.up, y + f.down]) for (let xx = x - f.halfW; xx <= x + f.halfW + 0.1; xx += 8) if (maskBlockedAt(xx, yy)) return true;
-  for (const xx of [x - f.halfW, x + f.halfW]) for (let yy = y - f.up; yy <= y + f.down + 0.1; yy += 8) if (maskBlockedAt(xx, yy)) return true;
+  if (fast) {
+    for (const xx of [xa, xb]) {
+      const r = spanBlocked(xx, xx, 1, gy0, gy1, ny);
+      if (r === null) { fast = false; break; }
+      if (r) return true;
+    }
+    if (fast) return false;
+  }
+  // A sample lies outside the map (always blocked there), unless the loops visit nothing at all.
+  if (nx > 0 && ny > 0) return true;
+  for (const yy of [ya, yb]) if (nx > 0 && (yy < 0 || yy >= MASK_MAP_H || gx0 < 0 || gx1 >= MASK_MAP_W)) return true;
+  for (const xx of [xa, xb]) if (ny > 0 && (xx < 0 || xx >= MASK_MAP_W || gy0 < 0 || gy1 >= MASK_MAP_H)) return true;
   return false;
 }
 
