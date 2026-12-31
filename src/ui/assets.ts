@@ -65,6 +65,9 @@ export const STRONGHOLD_ART = {
   watch_tower: 'map/landmarks/watch_tower.webp',
 } as const;
 
+/** Painted isometric trade Dock sprite. */
+export const DOCK_ART = 'map/landmarks/dock.webp';
+
 /** Painted gate sprite matching the barrier the gate is built into. */
 export function gateArt(g: { kind: string; barrierType?: string; id: string }): string {
   const b = g.barrierType ?? (g.kind === 'promised' ? 'wall' : undefined);

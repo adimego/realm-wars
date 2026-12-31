@@ -114,7 +114,7 @@ export const PixiWorldMap = forwardRef<PixiWorldMapHandle, Props>(function PixiW
       for (const k of ['goblin', 'harpy', 'gryphon', 'lion', 'orc', 'golem', 'wyvern', 'dragon']) paths.add('monsters/' + k + '.webp');
       for (const k of ['attack', 'gather', 'reinforce', 'scout']) paths.add('map/marches/' + k + '.webp');
       for (const k of [1, 2, 3, 4]) paths.add('city/castle_t' + k + '.webp');
-      for (const k of ['citadel', 'gate_forest', 'gate_mountain', 'gate_outer', 'gate_promised', 'gate_river', 'sanctum_fury', 'sanctum_iron', 'shrine_forge', 'shrine_harvest', 'shrine_march', 'shrine_plenty', 'shrine_valor', 'shrine_wisdom', 'watch_tower']) paths.add('map/landmarks/' + k + '.webp');
+      for (const k of ['citadel', 'gate_forest', 'gate_mountain', 'gate_outer', 'gate_promised', 'gate_river', 'sanctum_fury', 'sanctum_iron', 'shrine_forge', 'shrine_harvest', 'shrine_march', 'shrine_plenty', 'shrine_valor', 'shrine_wisdom', 'watch_tower', 'dock']) paths.add('map/landmarks/' + k + '.webp');
       for (const k of ['alliance_fortress', 'alliance_fortress_red', 'alliance_fortress_green', 'alliance_fortress_purple', 'alliance_fortress_amber', 'frontier_watchpost', 'frontier_watchpost_red', 'frontier_watchpost_green', 'frontier_watchpost_purple', 'frontier_watchpost_amber']) paths.add('map/territory/' + k + '.webp');
       await scene.load([...paths]);
       if (cancelled) return;
