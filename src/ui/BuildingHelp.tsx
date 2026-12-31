@@ -4,17 +4,19 @@ import { playerTown } from '../game/sim/engine';
 import type { GameState } from '../game/sim/types';
 import { asset, RES_ICON } from './assets';
 import { BUILDING_HOW_IT_WORKS, chartCostEntries, chartTimeText, chartUnlockText, getBuildingChart } from './buildingCharts';
+import { Updates, UpdatesDot } from './Updates';
 import './help.css';
 
 export function SettingsTabs({ s, children }: { s: GameState; children: ReactNode }) {
-  const [tab, setTab] = useState<'general' | 'help'>('general');
+  const [tab, setTab] = useState<'general' | 'help' | 'updates'>('general');
   return (
     <>
       <div className="tabs settings-tabs" role="tablist" aria-label="Settings">
         <button type="button" role="tab" aria-selected={tab === 'general'} className={'tab' + (tab === 'general' ? ' active' : '')} onClick={() => setTab('general')}>General</button>
         <button type="button" role="tab" aria-selected={tab === 'help'} className={'tab' + (tab === 'help' ? ' active' : '')} onClick={() => setTab('help')}>Help</button>
+        <button type="button" role="tab" aria-selected={tab === 'updates'} className={'tab' + (tab === 'updates' ? ' active' : '')} onClick={() => setTab('updates')}>Updates<UpdatesDot /></button>
       </div>
-      <div role="tabpanel">{tab === 'general' ? children : <BuildingHelp s={s} />}</div>
+      <div role="tabpanel">{tab === 'general' ? children : tab === 'help' ? <BuildingHelp s={s} /> : <Updates />}</div>
     </>
   );
 }

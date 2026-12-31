@@ -1,0 +1,64 @@
+export type PatchNoteGroup = 'New' | 'Changes' | 'Fixes';
+
+export interface PatchNotes {
+  /** Unique, stable id for this release. */
+  id: string;
+  name: string;
+  version?: string;
+  /** Release date, YYYY-MM-DD. */
+  date: string;
+  summary?: string;
+  notes: Partial<Record<PatchNoteGroup, readonly string[]>>;
+}
+
+export const PATCH_NOTE_GROUPS: readonly PatchNoteGroup[] = ['New', 'Changes', 'Fixes'];
+
+/** With every update, add its release to the top of this list. Newest first.
+ * Keep these notes about gameplay, without behind-the-scenes details. */
+export const PATCH_NOTES: readonly PatchNotes[] = [
+  {
+    id: '2026-12-31-great-expansion',
+    name: 'The Great Expansion',
+    date: '2026-12-31',
+    summary: 'Expand your alliance, open new trade routes, train your heroes and race to the top of the realm!',
+    notes: {
+      New: [
+        'The Alliance screen now brings everything together in tabs, including the new Research and Trade tabs. Spend treasury resources on Alliance Research to expand faster, build and repair more quickly, earn more treasury income and strengthen your garrisons.',
+        'Eight new Docks, one in each outer zone, now stand along the shores with all-new painted art. Capture a Dock to charge tariffs on sea trade.',
+        'Trade with other lords at the Marketplace! Post resources or buy from other listings once your Castle reaches level 5. Goods take the fastest route by land or sea, and sea travel is 50% faster than land travel.',
+        'Before you buy, see the delivery route, the expected arrival time and every tariff charged for your trade.',
+        'Shrines, Sanctums and the Citadel now pay hourly resources into the holding alliance\'s treasury when they are connected to its territory.',
+        'Train scouts at the Watchtower to spy on enemy castles and alliance structures, or station them to defend your own. Scouts fight defending scouts, and only survivors bring intel home. Research Scout Tactics, Counter-Scouting and Covert Scouts to gain the upper hand.',
+        'The new Army screen shows every troop you own: at home, marching, stationed, reinforcing, wounded or away on an expedition.',
+        "When an alliance structure is attacked or scouted, its garrisoned lords, its owner and the alliance leader now receive a battle report or a scouting notice. Reinforcements and rally contributors receive personal reports too.",
+        'Train idle heroes in the Hero Hall\'s Training Arena. Up to three heroes can train at once, higher Hall levels earn XP faster, and you can recall a hero instantly while keeping the XP earned.',
+        'Compete on the new Rankings boards for lord power, alliance power and kills. Kills count the troops of other lords that you wound or defeat in battle. Find Rankings in the main menu; the boards refresh every hour.',
+        'Settings → Help now has a full level-by-level upgrade chart for every building, and Settings → Updates keeps the notes for each new release.',
+      ],
+      Changes: [
+        'Alliances start with room for 5 lords and can grow to 10 through Alliance Roster research.',
+        'Every Multiplayer alliance now chooses where to place its Fortress and Watchposts. Territory has been redrawn around your structures, and existing connected territory stays connected. New structures can\'t overlap resource nodes or monsters.',
+        'Alliance leaders can move the Fortress to another spot within their territory. Dismantling a Watchpost returns 50% of its cost to the Alliance Treasury.',
+        'Captured gates now project their own territory through the mountain pass and onto open land on both sides, giving your Watchposts room to connect from outside. No one can build or move alliance structures inside gate territory. Watchposts previously created by capturing gates have been replaced, with half their cost refunded.',
+        'Armies can only cross a gate controlled by their own alliance. This applies to every lord, including those without an alliance. Trade caravans always pass through, so every trade delivery arrives.',
+        'Anyone in the same zone can attack a Shrine or Dock without connecting territory first. Shrines and other landmarks share their buffs with the whole holding alliance, even when disconnected, but treasury income and Dock tariffs require a connection.',
+        'Alliance leaders can set a tariff of 0–10% on their Docks and 0–5% on their gates. Tariffs from held routes fund the Alliance Treasury, and total tariffs on one delivery are capped at 15%.',
+        'The system exchange now converts resources at a flat 2-for-1 rate at every Marketplace level. For example, 600 wood becomes 300 food.',
+        'Upgrading the Marketplace lowers the tax on purchases from 15% at level 1 to 3% at level 25. Each level also raises your maximum trade size, from 500 up to 25,000, and your daily trade volume. Higher levels let you post more listings.',
+        'Relocate your castle closer to other castles, as long as they don\'t overlap and you stay out of rival alliance territory.',
+        'The Tavern is now the only place to send heroes on expeditions. Run up to three expeditions at once, finish them in up to 24% less time and unlock Veteran, Elite and Legendary expeditions.',
+        'The Hero Hall now provides the passive hero XP bonus, and your existing bonus won\'t decrease. The Hero Monument strengthens your heroes and hosts Hero Trials, with new stages 6–10 unlocking as you upgrade it.',
+        'Your power now counts troop strength, buildings, research, heroes and equipped gear, and it appears in the top bar. Troops away from home still count. Wounded and lost troops no longer add power, and wounded troops restore their power once healed.',
+        'Building descriptions are now short summaries. Look in Settings → Help whenever you want the details.',
+      ],
+      Fixes: [
+        'Tooltips now match the actual values for research and buildings, including Hospital healing, march slots, production and sieges.',
+        'The Tavern\'s expedition reward bonus now works in Solo and Multiplayer, adding 4% per Tavern level.',
+        'Direct attacks on enemy Fortresses and Watchposts now start correctly.',
+        'Lords and their structures now show the correct alliance, whether those lords are online or offline.',
+        'Research descriptions now show the correct bonuses at each level.',
+        'The Watchtower panel now correctly describes how it helps defend your city.',
+      ],
+    },
+  },
+];

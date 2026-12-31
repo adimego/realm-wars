@@ -2,6 +2,7 @@ import { holdingBenefitStatus, holdingBenefitsActive } from './game/sim/territor
 import { marketTaxRate, marketMaxPerTrade, dailyTradeLimit, maxOpenListings } from './game/config/marketplace';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { SettingsTabs } from './ui/BuildingHelp';
+import { UpdatesDot } from './ui/Updates';
 import { Rankings } from './ui/Rankings';
 import { soloRankings } from './game/sim/rankings';
 import { lordPower } from './game/sim/power';
@@ -479,7 +480,7 @@ export default function App() {
         <button className="iconbtn" onClick={() => setPanel({ kind: 'speedups' })} title="Speedups (earned in play)">⏩ {state.speedups}m</button>
         <button className="iconbtn sfx-toggle" onClick={() => toggleSfx()} title={sfxOn ? 'Sound: On (tap to mute)' : 'Sound: Off (tap to unmute)'} aria-label={sfxOn ? 'Sound: On' : 'Sound: Off'} aria-pressed={sfxOn}>{sfxOn ? '🔊' : '🔇'}</button>
         <AccountButton manager={cloud} open={() => setAccountOpen(true)} />
-        <button className="iconbtn" onClick={() => setPanel({ kind: 'settings' })} title="Settings">☰</button>
+        <button className="iconbtn settings-menu-btn" onClick={() => setPanel({ kind: 'settings' })} title="Settings">☰<UpdatesDot /></button>
       </div>
       <div className="stage">
         {screen === 'city' && <CityView s={state} now={now} open={(id) => setPanel({ kind: 'building', id })} highlight={cityHighlight} threat={threats.length > 0} />}

@@ -18,3 +18,27 @@
 .help-cost { display: grid; grid-template-columns: auto auto; gap: 2px 8px; }
 .help-cost span { display: inline-flex; align-items: center; gap: 2px; white-space: nowrap; }
 .help-cost img { width: 14px; height: 14px; object-fit: contain; }
+.settings-tabs .tab { flex: 1 1 0; min-width: 0; min-height: 40px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 6px 8px; }
+.settings-menu-btn { position: relative; }
+.updates-dot { display: inline-block; width: 9px; height: 9px; flex: none; border-radius: 50%; background: #d9362b; border: 1.5px solid #fff5dc; box-sizing: content-box; }
+.settings-menu-btn .updates-dot { position: absolute; top: -4px; right: -4px; pointer-events: none; }
+.updates-list { display: flex; flex-direction: column; gap: 10px; color: var(--ink); overflow-wrap: anywhere; }
+.updates-release { border: 1px solid #b98c50; border-radius: 12px; background: rgba(255, 250, 232, .8); overflow: hidden; }
+.updates-release > summary { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 44px; padding: 10px 12px; background: #ecd09b; cursor: pointer; list-style: none; }
+.updates-release > summary::-webkit-details-marker { display: none; }
+.updates-release > summary:focus-visible { outline: 2px solid #7a451c; outline-offset: -3px; }
+.updates-heading { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.updates-heading b { font-size: 17px; line-height: 1.2; }
+.updates-meta { display: flex; align-items: center; gap: 8px; color: #765638; font-size: 12px; }
+.updates-latest { padding: 1px 7px; border-radius: 10px; background: #dce9b8; color: #34551c; font-size: 11px; font-weight: 800; }
+.updates-chevron { flex: none; transform: rotate(-90deg); transition: transform .15s ease; }
+.updates-release[open] > summary .updates-chevron { transform: none; }
+.updates-body { padding: 10px 12px 12px; font-size: 14px; line-height: 1.45; }
+.updates-summary { margin: 0 0 10px; }
+.updates-group + .updates-group { margin-top: 12px; }
+.updates-group h4 { display: inline-block; margin: 0 0 5px; padding: 2px 9px; border-radius: 8px; font-size: 13px; background: #dce9b8; color: #34551c; }
+.updates-changes h4 { background: #f1d9a7; color: #6d4316; }
+.updates-fixes h4 { background: #d9e4e8; color: #2e5260; }
+.updates-group ul { margin: 0; padding-left: 20px; }
+.updates-group li + li { margin-top: 6px; }
+@media (prefers-reduced-motion: reduce) { .updates-chevron { transition: none; } }
