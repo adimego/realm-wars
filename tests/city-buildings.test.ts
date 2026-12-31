@@ -102,7 +102,7 @@ describe('upgrade effect previews', () => {
     expect(c).toContain('Embassy');
     expect(c).toContain('Max building level: 5 → 6');
     expect(getBuildingUpgradeEffects(s, p, 'warehouse', 0, 1).map(formatUpgradeEffect)).toContain('Protected per resource: 0 → 80 (+80)');
-    expect(getBuildingUpgradeEffects(s, p, 'marketplace', 1, 2).map(formatUpgradeEffect)).toContain('Trade exchange rate: 65% → 68% (+3%)');
+    expect(getBuildingUpgradeEffects(s, p, 'marketplace', 1, 2).map(formatUpgradeEffect)).toContain('System exchange rate: 50% → 50%');
     expect(getBuildingUpgradeEffects(s, p, 'smithy', 0, 1).map(formatUpgradeEffect)).toContain('Gear forge discount: +0% → +5% (+5%)');
   });
 });
@@ -136,22 +136,22 @@ describe('new building mechanics', () => {
     for (const k of ['food', 'wood', 'stone', 'gold'] as const) expect(prot.p.resources[k]).toBeGreaterThanOrEqual(80 - 1);
   });
 
-  it('Marketplace exchanges resources at level-scaled rates', () => {
+  it('Marketplace exchanges resources at 50% at every level', () => {
     const s = fresh();
     const p = rich(s);
     expect(tradeResources(s, 'food', 'wood')).toMatch(/Marketplace/);
     p.buildings.marketplace = 1;
-    expect(marketRate(1)).toBeCloseTo(0.65);
-    expect(marketRate(10)).toBeCloseTo(0.86);
-    expect(marketRate(15)).toBeCloseTo(0.92);
-    expect(marketRate(20)).toBeCloseTo(0.96);
-    expect(marketRate(25)).toBeCloseTo(0.985);
+    expect(marketRate(1)).toBeCloseTo(0.5);
+    expect(marketRate(10)).toBeCloseTo(0.5);
+    expect(marketRate(15)).toBeCloseTo(0.5);
+    expect(marketRate(20)).toBeCloseTo(0.5);
+    expect(marketRate(25)).toBeCloseTo(0.5);
     const wood = p.resources.wood;
     expect(tradeResources(s, 'food', 'wood')).toBeNull();
     expect(p.resources.wood - wood).toBe(marketReceive(1));
-    expect(marketReceive(1)).toBe(39);
+    expect(marketReceive(1)).toBe(30);
     p.buildings.marketplace = 2;
-    expect(marketReceive(2)).toBe(40);
+    expect(marketReceive(2)).toBe(30);
     expect(tradeResources(s, 'gold', 'gold')).toMatch(/different/);
   });
 

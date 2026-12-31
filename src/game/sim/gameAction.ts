@@ -33,7 +33,7 @@ import { advanceTutorial, skipTutorial, restartTutorial, finishTutorial, syncTut
 
 export const MP_GATE_CLEARANCE_RELOC = 342;
 
-type Spec = 'id' | 'idOrNull' | 'str' | 'int' | 'slot01' | 'num' | 'bool' | 'res' | 'tres' | 'troops' | 'hero' | 'heroOrNull'
+type Spec = 'quote' | 'id' | 'idOrNull' | 'str' | 'int' | 'slot01' | 'num' | 'bool' | 'res' | 'tres' | 'troops' | 'hero' | 'heroOrNull'
   | 'queue' | 'aid' | 'gear' | 'placeKind' | 'decree' | 'title' | 'screen' | 'coord';
 
 /** Allowlisted actions and their argument shapes. Anything not listed is rejected. */
@@ -116,6 +116,7 @@ function checkArg(spec: Spec, v: unknown): boolean {
     case 'id': return typeof v === 'string' && ID_RE.test(v);
     case 'idOrNull': return v === null || (typeof v === 'string' && ID_RE.test(v));
     case 'str': return typeof v === 'string' && v.length <= 40;
+    case 'quote': return typeof v === 'string' && v.length <= 120 && /^(land|sea|fallback)\|[A-Za-z0-9_:.#-]*\|\d+\|\d+\|\d+$/.test(v);
     case 'int': return typeof v === 'number' && Number.isSafeInteger(v) && v > 0 && v <= 10_000_000;
     case 'slot01': return v === 0 || v === 1;
     case 'num': return typeof v === 'number' && Number.isFinite(v);
@@ -157,8 +158,9 @@ export function parseGameAction(raw: unknown): { ok: true; command: GameActionCo
   const c = raw as Record<string, unknown>;
   if (typeof c.action !== 'string' || !Object.prototype.hasOwnProperty.call(GAME_ACTIONS, c.action)) return { ok: false, error: 'That action is not available in multiplayer.' };
   if (Object.keys(c).some((k) => k !== 'type' && k !== 'action' && k !== 'args')) return { ok: false, error: 'Unexpected action fields.' };
-  const spec = GAME_ACTIONS[c.action];
   const args = c.args === undefined ? [] : c.args;
+  // Confirmed purchases include the quote shown to the player; older clients may send only the listing id.
+  const spec: Spec[] = c.action === 'market_buy' && Array.isArray(args) && args.length === 2 ? ['id', 'quote'] : GAME_ACTIONS[c.action];
   if (!Array.isArray(args) || args.length !== spec.length) return { ok: false, error: 'Invalid action arguments.' };
   for (let i = 0; i < spec.length; i++) if (!checkArg(spec[i], args[i])) return { ok: false, error: 'Invalid action arguments.' };
   return { ok: true, command: { type: 'game_action', action: c.action, args: structuredClone(args) } };
@@ -182,7 +184,7 @@ export function runGameAction(s: GameState, cmd: GameActionCommand, now: number,
     case 'cancel_queue': return cancelQueueJob(s, S(0) as QueueKind, a[1] as unknown as 0 | 1, now);
     case 'trade': if (S(0) === S(1)) return 'Choose two different resources.'; return tradeResources(s, S(0) as keyof GameState['towns'][0]['resources'], S(1) as 'food', a[2] as unknown as number, now, a[3] as unknown as boolean);
     case 'market_post': return postMarketListing(s, 'player', S(0) as ResKey, a[1] as unknown as number, S(2) as ResKey, a[3] as unknown as number, now);
-    case 'market_buy': return buyMarketListing(s, 'player', S(0), now);
+    case 'market_buy': return buyMarketListing(s, 'player', S(0), now, a.length > 1 ? S(1) : undefined);
     case 'market_cancel': return cancelMarketListing(s, 'player', S(0), now);
     case 'dock_set_tariff': return setDockTariff(s, 'player', S(0), a[1] as unknown as number, now);
     case 'embassy_aid': return embassyAid(s, S(0) as AidTarget, now);

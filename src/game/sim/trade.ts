@@ -7,6 +7,8 @@ import { minSpacing } from '../config/world';
 import { maskBlockedAt } from '../config/zoneMask';
 import { DOCK_SHORE_SITES, dockShoreSite, migratedDockShore } from '../config/dockShores';
 import type { GameState, Res, Town, Troops } from './types';
+import { computeTradeRoute, type TradeRoute, type TradeRouteKind } from './tradeRoutes';
+export { computeTradeRoute, tradeRouteLabel, TRADE_CARAVAN_SPEED, TRADE_WATER_TIME_FACTOR, type TradeRoute, type TradeRouteKind } from './tradeRoutes';
 import { ZONES, zoneAt, zoneById, zoneCenter, allianceKeyOf, heldBySameAlliance } from './kingdom';
 import { allianceTerritory, bootstrapTerritory, STRUCTURE_CLEARANCE, OBJECTIVE_NEUTRAL_RADIUS } from './territory';
 
@@ -27,10 +29,12 @@ export const MARKET_REF_VALUE: Record<ResKey, number> = {
 
 export const MARKET_MIN_CASTLE = 5;
 export const MARKET_MIN_AMOUNT = 50;
+const SYSTEM_TRADE_RATE = 0.5;
+const SYSTEM_TRADE_RATE_CAP = 0.55;
 export const MARKET_PRICE_BAND = 0.30; // ±30% around reference exchange rate
 export const MARKET_LISTING_TTL_MS = 12 * HOUR;
 export const MARKET_TRAVEL_SAME_ZONE_MS = 2 * MIN;
-export const MARKET_TRAVEL_CROSS_ZONE_MS = 5 * MIN;
+export const MARKET_TRAVEL_CROSS_ZONE_MS = 6 * MIN;
 export const MARKET_HISTORY_CAP = 60;
 
 export const DOCK_DEFAULT_TARIFF_PCT = 5;
@@ -67,6 +71,8 @@ export interface MarketDelivery {
   departedAt: number;
   arriveAt: number;
   viaDockId?: string;
+  routeKind?: TradeRouteKind;
+  dockName?: string;
   dockTariffPaid?: number;
   marketTaxPaid?: number;
   kind: 'buy' | 'sale' | 'refund' | 'ally_aid';
@@ -88,6 +94,7 @@ export interface MarketHistoryEntry {
   dockId?: string;
   dockName?: string;
   crossZone: boolean;
+  routeKind?: TradeRouteKind;
 }
 
 export interface DailyTradeVolume {
@@ -312,19 +319,31 @@ export function previewMarketPurchase(s: GameState, buyer: string, listing: Mark
   dockTariff: number;
   netReceive: number;
   travelMs: number;
+  routeKind: TradeRouteKind;
+  paymentRoute: TradeRoute;
 } {
   const bt = townOf(s, buyer);
+  const st = townOf(s, listing.seller);
   const buyerZone = bt ? zoneAt(bt.x, bt.y) : listing.sellerZone;
+  const sellerZone = st ? zoneAt(st.x, st.y) : listing.sellerZone;
   const mLvl = bt?.buildings.marketplace ?? 1;
-  const crossZone = buyerZone !== listing.sellerZone;
-  const dock = crossZone ? routeCrossZoneDock(s, listing.sellerZone, buyerZone) : null;
+  const crossZone = buyerZone !== sellerZone;
+  const route = computeTradeRoute(s, listing.seller, buyer, sellerZone, buyerZone);
+  const paymentRoute = computeTradeRoute(s, buyer, listing.seller, buyerZone, sellerZone);
+  const dock = crossZone && route.kind === 'sea' ? route.dock : null;
   const marketTaxPct = marketTaxRate(mLvl);
   const marketTax = Math.max(1, Math.floor(listing.offerAmount * marketTaxPct));
-  const dockTariffPct = crossZone ? (dock ? effectiveDockTariffPct(dock) : DOCK_UNHELD_FEE_PCT) : 0;
+  const dockTariffPct = crossZone ? (dock ? effectiveDockTariffPct(dock) : route.kind === 'fallback' ? DOCK_UNHELD_FEE_PCT : 0) : 0;
   const dockTariff = crossZone && dockTariffPct > 0 ? Math.max(1, Math.floor(listing.offerAmount * (dockTariffPct / 100))) : 0;
   const netReceive = Math.max(1, listing.offerAmount - marketTax - dockTariff);
-  const travelMs = crossZone ? MARKET_TRAVEL_CROSS_ZONE_MS : MARKET_TRAVEL_SAME_ZONE_MS;
-  return { crossZone, dock, marketTaxPct, marketTax, dockTariffPct, dockTariff, netReceive, travelMs };
+  return { crossZone, dock, marketTaxPct, marketTax, dockTariffPct, dockTariff, netReceive, travelMs: route.travelMs, routeKind: route.kind, paymentRoute };
+}
+
+/** Quote confirmed by the buyer. The server rejects the purchase if any quoted term changed. */
+export type MarketQuote = Pick<ReturnType<typeof previewMarketPurchase>, 'netReceive' | 'travelMs' | 'routeKind' | 'dockTariff'> & { dockId: string | null };
+
+export function marketQuoteKey(p: ReturnType<typeof previewMarketPurchase>): string {
+  return [p.routeKind, p.dock?.id ?? '', p.travelMs, p.dockTariff, p.netReceive].join('|');
 }
 
 // ---------- Dock placement (1 fixed coast/river site per outer-ring zone) ----------
@@ -584,7 +603,7 @@ export function cancelMarketListing(s: GameState, actor: string, listingId: stri
 }
 
 /** Buy an open listing. Blocks if buyer lacks resources, daily limit, or storage headroom. */
-export function buyMarketListing(s: GameState, buyer: string, listingId: string, now: number): string | null {
+export function buyMarketListing(s: GameState, buyer: string, listingId: string, now: number, expectedQuote?: string): string | null {
   const bt = townOf(s, buyer);
   if (!bt) return 'Castle not found.';
   if (bt.buildings.castle < MARKET_MIN_CASTLE) return 'Upgrade your Castle to Lv ' + MARKET_MIN_CASTLE + ' to use the Player Marketplace.';
@@ -600,6 +619,10 @@ export function buyMarketListing(s: GameState, buyer: string, listingId: string,
     expireListing(s, idx, now);
     return 'That listing has expired.';
   }
+  const allowed = marketPriceBand(l.offerRes, l.offerAmount, l.askRes);
+  if (!Number.isFinite(l.offerAmount) || !Number.isFinite(l.askAmount) || l.offerAmount < MARKET_MIN_AMOUNT || l.askAmount < allowed.min || l.askAmount > allowed.max) {
+    return 'This listing is outside the allowed price band.';
+  }
   if (bt.resources[l.askRes] < l.askAmount) return 'Not enough ' + l.askRes + ' (' + l.askAmount + ' needed).';
 
   const vol = tradeVolumeUnits(l.askRes, l.askAmount);
@@ -610,6 +633,9 @@ export function buyMarketListing(s: GameState, buyer: string, listingId: string,
   }
 
   const prev = previewMarketPurchase(s, buyer, l);
+  if (expectedQuote !== undefined && expectedQuote !== marketQuoteKey(prev)) {
+    return 'The delivery route, time or cost changed. Review the trade again before confirming.';
+  }
   const cap = capOf(bt);
   const incoming = pendingDeliveryAmount(s, buyer, l.offerRes);
   const room = Math.max(0, Math.floor(cap - bt.resources[l.offerRes] - incoming));
@@ -636,6 +662,8 @@ export function buyMarketListing(s: GameState, buyer: string, listingId: string,
     departedAt: now,
     arriveAt: now + prev.travelMs,
     viaDockId: prev.dock?.id,
+    routeKind: prev.routeKind,
+    dockName: prev.dock?.name,
     dockTariffPaid: prev.dockTariff,
     marketTaxPaid: prev.marketTax,
     kind: 'buy',
@@ -648,8 +676,10 @@ export function buyMarketListing(s: GameState, buyer: string, listingId: string,
     res: l.askRes,
     amount: l.askAmount,
     departedAt: now,
-    arriveAt: now + prev.travelMs,
-    viaDockId: prev.dock?.id,
+    arriveAt: now + prev.paymentRoute.travelMs,
+    viaDockId: prev.paymentRoute.dock?.id,
+    routeKind: prev.paymentRoute.kind,
+    dockName: prev.paymentRoute.dock?.name,
     kind: 'sale',
   });
 
@@ -669,6 +699,7 @@ export function buyMarketListing(s: GameState, buyer: string, listingId: string,
     dockId: prev.dock?.id,
     dockName: prev.dock?.name,
     crossZone: prev.crossZone,
+    routeKind: prev.routeKind,
   });
   if (ts.history.length > MARKET_HISTORY_CAP) ts.history.length = MARKET_HISTORY_CAP;
 
@@ -774,20 +805,27 @@ export function botConsiderTrade(s: GameState, botId: string, now: number) {
   const richest = sorted[0];
   const poorest = sorted[sorted.length - 1];
 
-  // 1. Consider buying a fair listing that supplies our poorest resource
+  // 1. Prefer marketplace trades, with other players' listings first.
   if (t.resources[poorest] < cap * 0.45 && t.resources[richest] > cap * 0.30) {
-    const candidates = ts.listings.filter((l) => {
-      if (l.seller === botId || l.offerRes !== poorest) return false;
-      if (t.resources[l.askRes] < l.askAmount + 120) return false;
+    const isHuman = (owner: string) => owner === 'player' || owner.startsWith('mp:');
+    const ranked = ts.listings.flatMap((l) => {
+      if (l.seller === botId || l.offerRes !== poorest || l.expiresAt <= now) return [];
+      if (t.resources[l.askRes] < l.askAmount + 120) return [];
       const band = marketPriceBand(l.offerRes, l.offerAmount, l.askRes);
+      if (l.askAmount < band.min || l.askAmount > band.max) return [];
       // Bots only buy at reasonable prices (<= +15% of fair) — never overpay to feed humans.
       // Human listings get a tighter bar so a bot never pays a premium into a player's hands.
-      const humanSeller = l.seller === 'player' || l.seller.startsWith('mp:');
-      return l.askAmount <= Math.ceil(band.fair * (humanSeller ? 1.05 : 1.15));
+      if (l.askAmount > Math.ceil(band.fair * (isHuman(l.seller) ? 1.05 : 1.15))) return [];
+      const q = previewMarketPurchase(s, botId, l);
+      const paidValue = l.askAmount * MARKET_REF_VALUE[l.askRes];
+      const ratio = q.netReceive * MARKET_REF_VALUE[l.offerRes] / paidValue;
+      // Only take marketplace deals that beat converting the same payment with the system.
+      if (ratio <= SYSTEM_TRADE_RATE_CAP) return [];
+      return [{ l, ratio, human: isHuman(l.seller) }];
     });
-    if (candidates.length > 0 && tradeRand(s) < 0.45) {
-      const pick = candidates[Math.floor(tradeRand(s) * candidates.length)];
-      if (buyMarketListing(s, botId, pick.id, now) === null) return;
+    ranked.sort((a, b) => Number(b.human) - Number(a.human) || b.ratio - a.ratio);
+    for (const candidate of ranked) {
+      if (buyMarketListing(s, botId, candidate.l.id, now) === null) return;
     }
   }
 
@@ -804,6 +842,17 @@ export function botConsiderTrade(s: GameState, botId: string, now: number) {
         const ask = Math.max(band.min, Math.min(band.max, Math.round(band.fair * mult)));
         postMarketListing(s, botId, richest, offer, poorest, ask, now);
       }
+    }
+  }
+
+  // 3. Last resort when no marketplace trade was available: a small private system conversion.
+  if (t.resources[poorest] < cap * 0.10 && pendingDeliveryAmount(s, botId, poorest) === 0
+      && t.resources[richest] > cap * 0.50 && richest !== poorest) {
+    const give = Math.min(200, Math.floor(t.resources[richest] - cap * 0.50));
+    const receive = Math.floor(give * SYSTEM_TRADE_RATE);
+    if (receive > 0) {
+      t.resources[richest] -= give;
+      t.resources[poorest] += receive;
     }
   }
 }

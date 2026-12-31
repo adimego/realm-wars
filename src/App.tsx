@@ -31,7 +31,7 @@ import { chapterViews, claimChapterObjective, claimChapterChest, claimableChapte
 import { grantChapterXp } from './game/sim/engine';
 import { bestHuntSquad, bestAttackSquad, findNearestNode, findNearestMonster, energyTiming } from './game/sim/qol';
 import {
-  getBuildingUpgradeEffects, tradeResources, marketRate, marketReceive, marketTradeAmount, freeTradeReady, FREE_TRADE_COOLDOWN_MS, warehouseProtection,
+  getBuildingUpgradeEffects, tradeResources, marketRate, marketReceive, marketTradeAmount, SYSTEM_TRADE_RATE_CAP, freeTradeReady, FREE_TRADE_COOLDOWN_MS, warehouseProtection,
   incomingThreats, watchtowerIntelLabel, watchtowerThreatIntel, watchtowerNextIntel, WATCH_INTEL_LEVELS, barracksTrainSpeedBonus, academyResearchSpeedBonus, smithyDiscount,
   getResearchUpgradeEffects, embassyAid, embassyAidUsed, embassyAidMinutes, embassyGarrisonCap,
   unitUnlocked, unitLockText, isSiegeUnit, siegeTrainSpeedBonus, tavernRewardBonusAt, watchtowerDefenseAt,
@@ -1110,7 +1110,8 @@ function MarketplacePanel({ s, now, act }: { s: GameState; now: number; act: Act
   const freeWait = Math.max(0, (s.city?.freeTradeAt ?? 0) + FREE_TRADE_COOLDOWN_MS - now);
   const convertPanel = (
     <>
-      <p>Exchange rate: <b>{Math.round(marketRate(lvl) * 1000) / 10}%</b> · {fmt(base)} → <b>{fmt(marketReceive(lvl))}</b>{lvl >= 23 && <span className="muted"> · trade size +50% (Lv 23 perk)</span>}</p>
+      <p title="The system exchange is instant and returns 50% at every Marketplace level.">System exchange: <b>{Math.round(marketRate(lvl) * 1000) / 10}%</b> · 600 → 300 at every level{lvl >= 23 && <span className="muted"> · trade size +50% (Lv 23 perk)</span>}</p>
+      <p style={{ marginTop: -4 }}><b>Trading with players gets much better rates.</b></p>
       <div className="card">
         <div className="row"><span>Give</span>{RES.map((k) => <button key={k} className={'btn small' + (give === k ? ' gold' : '')} onClick={() => { setGive(k); if (get === k) setGet(RES.find((r) => r !== k)!); }}><img src={asset(RES_ICON[k])} alt="" style={{ width: 16, verticalAlign: 'middle' }} /> {k}</button>)}</div>
         <div className="row" style={{ marginTop: 6 }}><span>Get</span>{RES.filter((k) => k !== give).map((k) => <button key={k} className={'btn small' + (get === k ? ' gold' : '')} onClick={() => setGet(k)}><img src={asset(RES_ICON[k])} alt="" style={{ width: 16, verticalAlign: 'middle' }} /> {k}</button>)}</div>
@@ -1123,8 +1124,8 @@ function MarketplacePanel({ s, now, act }: { s: GameState; now: number; act: Act
         <button className="btn" disabled={p.resources[give] < amount} onClick={() => act((st) => { const err = tradeResources(st, give, get, amount); if (!err) { playCoin(); } return err; }, `Traded ${fmt(amount)} ${give} for ${fmt(receive)} ${get}`, { type: 'game_action', action: 'trade', args: [give, get, amount, false] })}>Trade</button>
         {lvl >= 25 && (
           <div style={{ marginTop: 6 }}>
-            <button className="btn gold" disabled={!freeReady || p.resources[give] < amount} onClick={() => act((st, t) => { const err = tradeResources(st, give, get, amount, t, true); if (!err) { playCoin(); } return err; }, `No-loss trade: ${fmt(amount)} ${give} for ${fmt(amount)} ${get}`, { type: 'game_action', action: 'trade', args: [give, get, amount, true] })}>
-              {freeReady ? `Daily no-loss trade (${fmt(amount)} ${give} → ${fmt(amount)} ${get})` : `No-loss trade ready in ${dur(freeWait)}`}
+            <button className="btn gold" disabled={!freeReady || p.resources[give] < amount} onClick={() => act((st, t) => { const err = tradeResources(st, give, get, amount, t, true); if (!err) { playCoin(); } return err; }, `Improved system trade: ${fmt(amount)} ${give} for ${fmt(Math.floor(amount * SYSTEM_TRADE_RATE_CAP + 1e-9))} ${get}`, { type: 'game_action', action: 'trade', args: [give, get, amount, true] })}>
+              {freeReady ? `Daily improved system trade (${fmt(amount)} ${give} → ${fmt(Math.floor(amount * SYSTEM_TRADE_RATE_CAP + 1e-9))} ${get})` : `Improved system trade ready in ${dur(freeWait)}`}
             </button>
           </div>
         )}

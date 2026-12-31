@@ -5,9 +5,10 @@ import {
   TRADE_RES_KEYS, MARKET_MIN_CASTLE, MARKET_MIN_AMOUNT,
   marketTaxRate, dailyTradeLimit, dailyVolumeUsed, maxOpenListings,
   marketPriceBand, previewMarketPurchase, pendingDeliveryAmount,
-  postMarketListing, buyMarketListing, cancelMarketListing,
+  postMarketListing, buyMarketListing, cancelMarketListing, marketQuoteKey, tradeRouteLabel, dockById,
   type ResKey,
 } from '../game/sim/engine';
+import { TradeRouteInfo, ListingEstimate } from './TradeRouteInfo';
 import { asset, RES_ICON } from './assets';
 import { fmt, dur } from './format';
 import { playCoin } from './sfx';
@@ -17,6 +18,11 @@ type Act = (
   ok?: string,
   mp?: { type: 'game_action'; action: string; args: unknown[] },
 ) => void;
+
+function sellerZoneOf(s: GameState, l: { seller: string; sellerZone: number }): number {
+  const t = s.towns.find((x) => x.owner === l.seller);
+  return t ? zoneAt(t.x, t.y) : l.sellerZone;
+}
 
 type MarketTab = 'browse' | 'post' | 'mine' | 'history' | 'convert';
 
@@ -36,6 +42,7 @@ export function MarketplaceBoard({
   const [tab, setTab] = useState<MarketTab>(initialTab);
   const [filterOffer, setFilterOffer] = useState<ResKey | 'all'>('all');
   const [filterAsk, setFilterAsk] = useState<ResKey | 'all'>('all');
+  const [confirmId, setConfirmId] = useState<string | null>(null);
 
   // Post form state
   const [offerRes, setOfferRes] = useState<ResKey>('wood');
@@ -104,12 +111,15 @@ export function MarketplaceBoard({
               <span>Daily volume: <b>{fmt(used)}</b> / {fmt(limit)}</span>
               <span>Zone: <b>{zoneById(myZone).name}</b></span>
             </div>
+            <div className="muted" style={{ marginTop: 4 }}>
+              Each delivery takes the fastest route. Sea travel is 50% faster than land travel. Land routes pay no tariff; sea routes pay the named Dock&apos;s tariff. If neither route is open, an emergency delivery loses 3%.
+            </div>
             {myDeliveries.length > 0 && (
               <div style={{ marginTop: 4, borderTop: '1px solid rgba(255,255,255,0.08)', paddingTop: 4 }}>
                 <b>In transit ({myDeliveries.length}):</b>{' '}
                 {myDeliveries.map((d) => (
                   <span key={d.id} className="pill" style={{ marginRight: 4, fontSize: 11 }}>
-                    +{fmt(d.amount)} {d.res} ({dur(Math.max(0, d.arriveAt - now))})
++{fmt(d.amount)} {d.res} ({d.routeKind ? tradeRouteLabel({ kind: d.routeKind, dock: null, dockName: d.dockName ?? (d.viaDockId ? dockById(s, d.viaDockId)?.name : undefined) }) + ', ' : ''}{dur(Math.max(0, d.arriveAt - now))})
                   </span>
                 ))}
               </div>
@@ -150,10 +160,10 @@ export function MarketplaceBoard({
                       <div className="row between" style={{ gap: 6, flexWrap: 'wrap' }}>
                         <span>
                           <b>{l.sellerTag ? '[' + l.sellerTag + '] ' : ''}{l.sellerName}</b>{' '}
-                          <span className="muted" style={{ fontSize: 11 }}>· {zoneById(l.sellerZone).name}</span>
+                          <span className="muted" style={{ fontSize: 11 }}>· {zoneById(sellerZoneOf(s, l)).name}</span>
                         </span>
                         <span className="pill" style={{ fontSize: 11 }}>
-                          {prev.crossZone ? `⚓ Cross-zone (${prev.dockTariffPct}% tariff)` : 'Same zone'}
+                          {prev.crossZone ? 'Cross-zone' : 'Same zone'}
                         </span>
                       </div>
                       <div className="row between" style={{ margin: '6px 0', alignItems: 'center' }}>
@@ -167,24 +177,57 @@ export function MarketplaceBoard({
                           <b>{fmt(l.askAmount)}</b> {l.askRes}
                         </span>
                       </div>
+                      <TradeRouteInfo p={prev} res={l.offerRes} />
                       <div className="row between" style={{ fontSize: 11, alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                         <span className="muted">
-                          Tax -{fmt(prev.marketTax)}{prev.dockTariff > 0 ? ` · Dock -${fmt(prev.dockTariff)}` : ''} · ETA {dur(prev.travelMs)}
+                          Tax -{fmt(prev.marketTax)}
                           {!fitsStorage ? ` · Need ${fmt(prev.netReceive - room)} more storage` : ''}
                         </span>
-                        <button
-                          type="button"
-                          className="btn small gold"
-                          disabled={!canAfford || !fitsStorage}
-                          onClick={() => act(
-                            (st, t) => { const err = buyMarketListing(st, 'player', l.id, t); if (!err) playCoin(); return err; },
-                            `Bought ${fmt(prev.netReceive)} ${l.offerRes} (arriving in ${dur(prev.travelMs)})`,
-                            { type: 'game_action', action: 'market_buy', args: [l.id] },
-                          )}
-                        >
-                          Buy
-                        </button>
+                        {confirmId !== l.id && (
+                          <button
+                            type="button"
+                            className="btn small gold"
+                            disabled={!canAfford || !fitsStorage}
+                            onClick={() => setConfirmId(l.id)}
+                          >
+                            Buy
+                          </button>
+                        )}
                       </div>
+                      {confirmId === l.id && (
+                        <div className="trade-confirm" role="group" aria-label="Accept trade confirmation" style={{ marginTop: 8, paddingTop: 8, borderTop: '1px solid rgba(255,255,255,0.15)', fontSize: 13 }}>
+                          <b>Accept this trade?</b>
+                          <div style={{ marginTop: 4 }}>
+                            You pay <b>{fmt(l.askAmount)} {l.askRes}</b> and receive <b>{fmt(prev.netReceive)} {l.offerRes}</b>.
+                          </div>
+                          <div className="muted" style={{ fontSize: 12 }}>
+                            Offered {fmt(l.offerAmount)} {l.offerRes} · Market tax {Math.round(prev.marketTaxPct * 1000) / 10}% (-{fmt(prev.marketTax)})
+                          </div>
+                          <TradeRouteInfo p={prev} res={l.offerRes} />
+                          <div className="muted" style={{ fontSize: 12, marginBottom: 8 }}>
+                            Your payment to {l.sellerName}: {tradeRouteLabel({ kind: prev.paymentRoute.kind, dock: prev.paymentRoute.dock })} · ETA {dur(prev.paymentRoute.travelMs)}
+                          </div>
+                          <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+                            <button
+                              type="button"
+                              className="btn small gold"
+                              disabled={!canAfford || !fitsStorage}
+                              onClick={() => {
+                                const quote = marketQuoteKey(prev);
+                                act(
+                                  (st, t) => { const err = buyMarketListing(st, 'player', l.id, t, quote); if (!err) playCoin(); return err; },
+                                  `Bought ${fmt(prev.netReceive)} ${l.offerRes} (arriving in ${dur(prev.travelMs)})`,
+                                  { type: 'game_action', action: 'market_buy', args: [l.id, quote] },
+                                );
+                                setConfirmId(null);
+                              }}
+                            >
+                              Accept &amp; Buy
+                            </button>
+                            <button type="button" className="btn small" onClick={() => setConfirmId(null)}>Back</button>
+                          </div>
+                        </div>
+                      )}
                     </div>
                   );
                 })
@@ -260,6 +303,7 @@ export function MarketplaceBoard({
                 <button type="button" className="btn small" onClick={() => setAskAmt(band.fair)}>Fair</button>
                 <button type="button" className="btn small" onClick={() => setAskAmt(band.max)}>+30%</button>
               </div>
+              <ListingEstimate s={s} />
               <div className="muted" style={{ fontSize: 11, marginBottom: 8 }}>
                 Allowed ±30% band: <b>{fmt(band.min)}–{fmt(band.max)}</b> {askRes} (fair {fmt(band.fair)}). Goods are escrowed for 12h; cancel anytime for a refund. Open listings: {myListings.length}/{maxOpenListings(lvl)}.
               </div>
@@ -307,6 +351,7 @@ export function MarketplaceBoard({
                     <div className="muted" style={{ fontSize: 11, marginTop: 4 }}>
                       Expires in {dur(Math.max(0, l.expiresAt - now))} · Escrowed until sold or cancelled
                     </div>
+                    <ListingEstimate s={s} />
                   </div>
                 ))
               )}

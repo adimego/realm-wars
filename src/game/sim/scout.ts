@@ -8,7 +8,7 @@ import { playerTown, townById, beginReturn, armyPower, troopCount, startMarch } 
 import { warehouseProtection, watchtowerDefenseBonus, wallsDefenseAt, WATCH_INTEL_LEVELS } from './city';
 import { landmarkDef, landmarkDefenders, landmarksOf } from './landmarks';
 import { strongholdById, strongholdDefenders, holderLabelOf, palaceLockReason, zoneAt, zoneLabel, allianceNameOf } from './kingdom';
-import { routeCrossZoneDock, effectiveDockTariffPct, collectDockTariff, DOCK_UNHELD_FEE_PCT } from './trade';
+import { computeTradeRoute, effectiveDockTariffPct, collectDockTariff, DOCK_UNHELD_FEE_PCT } from './trade';
 import { botHeroOf, homeGarrisonBonus } from './heroesGear';
 import { isAlly } from './alliances';
 import { recordPushEvent } from './pushShared';
@@ -602,8 +602,9 @@ export function sendAllyResources(s: GameState, botId: string, now: number): str
   for (const k of RES_KEYS) if (p.resources[k] < ALLY_RESOURCE_GIFT) return 'You need ' + ALLY_RESOURCE_GIFT + ' of each resource to send aid.';
   const myZone = zoneAt(p.x, p.y);
   const allyZone = zoneAt(t.x, t.y);
-  const dock = myZone !== allyZone ? routeCrossZoneDock(s, myZone, allyZone) : null;
-  const tariffPct = dock ? effectiveDockTariffPct(dock) : myZone !== allyZone ? DOCK_UNHELD_FEE_PCT : 0;
+  const route = computeTradeRoute(s, 'player', t.owner, myZone, allyZone);
+  const dock = route.kind === 'sea' ? route.dock : null;
+  const tariffPct = dock ? effectiveDockTariffPct(dock) : route.kind === 'fallback' ? DOCK_UNHELD_FEE_PCT : 0;
   for (const k of RES_KEYS) {
     p.resources[k] -= ALLY_RESOURCE_GIFT;
     const fee = tariffPct > 0 ? Math.max(1, Math.floor(ALLY_RESOURCE_GIFT * (tariffPct / 100))) : 0;

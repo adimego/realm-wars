@@ -129,13 +129,13 @@ describe('other buildings keep improving past their old caps', () => {
     expect(smithyDiscountAt(25)).toBeCloseTo(0.68);
   });
 
-  it('Marketplace rate keeps improving after Lv 11', () => {
-    expect(marketRate(1)).toBeCloseTo(0.65);
-    expect(marketRate(10)).toBeCloseTo(0.86);
-    expect(marketRate(15)).toBeCloseTo(0.92);
-    expect(marketRate(20)).toBeCloseTo(0.96);
+  it('Marketplace system rate stays at 50% after Lv 11', () => {
+    expect(marketRate(1)).toBeCloseTo(0.5);
+    expect(marketRate(10)).toBeCloseTo(0.5);
+    expect(marketRate(15)).toBeCloseTo(0.5);
+    expect(marketRate(20)).toBeCloseTo(0.5);
     for (let l = 2; l <= 25; l++) expect(marketRate(l)).toBeGreaterThanOrEqual(marketRate(l - 1));
-    expect(marketRate(25)).toBeCloseTo(0.985);
+    expect(marketRate(25)).toBeCloseTo(0.5);
   });
 
   it('Embassy ally slots are 4 from level 1', () => {
