@@ -1116,7 +1116,7 @@ export function startMarch(s: GameState, owner: string, req: MarchRequest, now: 
   const err = validateMarch(s, owner, req);
   if (botDiag.enabled && owner !== 'player' && !owner.startsWith('mp:')) {
     botDiag.attempts++;
-    if (err) { botDiag.blocked++; const k = req.kind + ': ' + err.replace(/\d+/g, 'N').slice(0, 70); (botDiag.reasons ??= {})[k] = ((botDiag.reasons ?? {})[k] ?? 0) + 1; }
+    if (err) { botDiag.blocked++; const k = req.kind + '@' + (targetPos(s, req.kind, req.targetId)?.type ?? '?') + ': ' + err.replace(/\d+/g, 'N').slice(0, 70); (botDiag.reasons ??= {})[k] = ((botDiag.reasons ?? {})[k] ?? 0) + 1; }
   }
   if (err) return err;
   const town = townOf(s, owner)!;

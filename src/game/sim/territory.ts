@@ -1854,6 +1854,17 @@ function aiDonate(s: GameState, key: string, now: number) {
     const give: Treasury = { wood: 0, stone: 0, gold: 0 };
     // Bot members of a human alliance donate only modestly from their own surplus.
     for (const k of TK) { const spare = t.resources[k] - 4000; if (spare > 1500) give[k] = Math.floor(spare * (modest ? 0.06 : 0.15)); }
+    // Bot alliances short of the next Watchpost's cost collect that resource from members' spare stock,
+    // so planned posts toward gates and Docks are not stuck waiting on one resource.
+    if (!modest && watchpostCount(s, key, now) < watchpostCap(s, key)) {
+      const cost = watchpostCost(s, key);
+      for (const k of TK) {
+        const gap = cost[k] - a.treasury[k] - give[k];
+        if (gap <= 0) continue;
+        const spare = t.resources[k] - 1500 - give[k];
+        if (spare > 300) give[k] += Math.floor(Math.min(spare * 0.5, gap));
+      }
+    }
     if (TK.some((k) => give[k] > 0)) donateToTreasury(s, id, give, now);
   }
 }
@@ -1875,6 +1886,9 @@ function aiDefend(s: GameState, key: string, now: number): boolean {
       const send: Troops = {};
       for (const u of UNIT_IDS) { const n = Math.floor((t.troops[u] ?? 0) * 0.3); if (n > 0) send[u] = n; }
       if (countT(send) < 10) continue;
+      // Skip members whose route is closed or who cannot march right now, instead of trying and failing.
+      const probe = structureCombatHook.current?.validate;
+      if (probe && probe(s, id, { kind: 'reinforce', targetId: st.id, troops: send, heroId: null }) !== null) continue;
       if (!startBotStructureMarch(s, id, 'reinforce', st.id, send, now)) continue;
       acted = true;
       break;

@@ -22,7 +22,7 @@ import { pathLength } from './pathing';
 import { landmarksOf, landmarkDef, landmarkDefenders } from './landmarks';
 import { gameHoursMs } from './royal';
 import {
-  rand, playerTown, townOf, townById, troopCount, startMarch, travelMs, marchHero, heroBonus, heroBusy, botIsAsleep,
+  rand, playerTown, townOf, townById, troopCount, startMarch, validateMarch, travelMs, marchHero, heroBonus, heroBusy, botIsAsleep,
   armyAttackPower, armyDefensePower, zeroRes, landmarkBuffs, allianceHooks,
 } from './engine';
 import { holdForJoiners } from './alliances';
@@ -800,6 +800,7 @@ function joinBotAfterScout(s: GameState, botId: string, rallyId: string, now: nu
       const bt = townOf(s, botId), lt = townOf(s, counter.leaderId);
       const send = bt ? spare(bt, 0.4) : {};
       if (bt && lt && troopCount(send) >= 3 && botJoinCastleRally(s, botId, counter.id, counter.targetId, counter.leaderId, mergeBotTroops(counter.troops, ...counter.joined.map((j) => j.troops)), send, now)
+        && validateMarch(s, botId, { kind: 'attack', targetId: lt.id, troops: send, heroId: null }) === null
         && startMarch(s, botId, { kind: 'attack', targetId: lt.id, troops: send, heroId: null }, now) === null) {
         const m = [...s.marches].reverse().find((x) => x.owner === botId && x.targetId === lt.id && x.phase === 'outbound' && !x.allianceRole);
         if (m) { m.allianceRole = 'counterJoin'; m.rallyId = counter.id; m.kind = 'reinforce'; }
@@ -1262,7 +1263,8 @@ function coalitionBotTurn(s: GameState, botId: string, now: number) {
       const bt = townOf(s, botId), lt = townOf(s, open.leaderId);
       const send = bt ? spare(bt, 0.4) : {};
       if (bt && lt && troopCount(send) >= 3 && !botJoinCastleRally(s, botId, open.id, open.targetId, open.leaderId, mergeBotTroops(open.troops, ...open.joined.map((j) => j.troops)), send, now)) continue;
-      if (bt && lt && troopCount(send) >= 3 && startMarch(s, botId, { kind: 'attack', targetId: lt.id, troops: send, heroId: null }, now) === null) {
+      if (bt && lt && troopCount(send) >= 3 && validateMarch(s, botId, { kind: 'attack', targetId: lt.id, troops: send, heroId: null }) === null
+        && startMarch(s, botId, { kind: 'attack', targetId: lt.id, troops: send, heroId: null }, now) === null) {
         const m = [...s.marches].reverse().find((x) => x.owner === botId && x.targetId === lt.id && x.phase === 'outbound' && !x.allianceRole);
         if (m) { m.allianceRole = 'counterJoin'; m.rallyId = open.id; m.kind = 'reinforce'; }
       }

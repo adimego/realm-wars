@@ -6,7 +6,7 @@ import { UNITS, UNIT_IDS } from '../config/units';
 import { rlvl, researchCityDefenseBonus } from '../config/research';
 import {
   allianceHooks, armyAttackPower, armyDefensePower, armyPower, beginReturn, botIsAsleep, castleDefenders, heroBonus,
-  marchHero, marchSlots, rand, t5CombatBonus, townById, townOf, troopCount, startMarch,
+  marchHero, marchSlots, rand, t5CombatBonus, townById, townOf, troopCount, startMarch, validateMarch,
 } from './engine';
 import { heroStatBonuses, homeGarrisonBonus } from './heroesGear';
 import { landmarkBuffs } from './landmarks';
@@ -508,6 +508,8 @@ export function botCastleRaid(s: GameState, b: BotMind, now: number, followUp = 
       continue;
     }
     const req = { kind: 'attack' as const, targetId: plan.target.id, troops: plan.troops, heroId: plan.heroId };
+    // Routes can close after scouting (a gate changes hands); skip unreachable castles instead of failing.
+    if (validateMarch(s, b.id, req) !== null) continue;
     if (startMarch(s, b.id, req, now) === null) {
       setLimit(s, plan.target.id, 'attackAt', now);
       if (memory.revenge?.targetId === plan.target.id) delete memory.revenge;
