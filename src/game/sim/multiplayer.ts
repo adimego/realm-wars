@@ -1,4 +1,6 @@
 import { hideBotGrowth } from './botGrowth';
+import { UNITS } from '../config/units';
+import { unitUnlocked, unitLockText } from './city';
 import { crossZoneBlock } from './kingdom';
 import { isAllianceKey } from './humanAlliances';
 import { attachRankingsWorld, migrateWorldRankings, refreshRankings } from './rankings';
@@ -839,8 +841,13 @@ function applyPlayerCommandInner(world: MultiplayerWorld, userId: string, comman
         if (typeof command.building !== 'string') return fail('Choose a building.');
         return withPlayer(world, userId, (s) => fromErr(upgradeBuilding(s, 'player', command.building, now)));
       case 'train_troops':
-        if (typeof command.unit !== 'string' || !Number.isFinite(command.count)) return fail('Choose troops to train.');
-        return withPlayer(world, userId, (s) => fromErr(trainTroops(s, 'player', command.unit, command.count, now)));
+        if (typeof command.unit !== 'string' || !Object.prototype.hasOwnProperty.call(UNITS, command.unit) || !Number.isFinite(command.count)) return fail('Choose troops to train.');
+        return withPlayer(world, userId, (s) => {
+          const t = s.towns.find((x) => x.owner === 'player');
+          if (!t) return fail('No town.');
+          if (!unitUnlocked(t, command.unit)) return fail(unitLockText(command.unit, t) + '.');
+          return fromErr(trainTroops(s, 'player', command.unit, command.count, now));
+        });
       case 'start_research':
         if (typeof command.research !== 'string') return fail('Choose a research.');
         return withPlayer(world, userId, (s) => fromErr(startResearch(s, 'player', command.research, now)));

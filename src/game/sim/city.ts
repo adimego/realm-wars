@@ -409,13 +409,18 @@ export function unitBuildingMet(t: Town, u: UnitId): boolean {
   return legacy > 0 && lvlOf(t, 'barracks') >= legacy;
 }
 export function unitResearchMet(t: Town, u: UnitId): boolean {
-  const p = UNITS[u].prereqResearch;
-  return !p || (t.research?.[p.id] ?? 0) >= p.level;
+  const d = UNITS[u];
+  const p = d.prereqResearch;
+  // Only completed research counts; research in progress never unlocks a troop tier.
+  if (!p) return d.tier < 3;
+  const completed = t.research?.[p.id] ?? 0;
+  return Number.isFinite(completed) && completed >= p.level;
 }
 /** A unit can be trained if its training building meets its level and its Academy prerequisite (if any) is researched. */
 export function unitUnlocked(t: Town, u: UnitId): boolean {
-  if (t.grandfatheredUnits?.includes(u)) return true;
-  return unitBuildingMet(t, u) && unitResearchMet(t, u);
+  // Legacy saves may keep an older building-level unlock, but never skip required research.
+  const building = unitBuildingMet(t, u) || !!t.grandfatheredUnits?.includes(u);
+  return building && unitResearchMet(t, u);
 }
 function buildingReqText(u: UnitId): string {
   const d = UNITS[u];
@@ -433,9 +438,10 @@ export function unitResearchText(u: UnitId): string | null {
  */
 export function unitLockText(u: UnitId, t?: Town): string {
   const parts: string[] = [];
-  if (!t || !unitBuildingMet(t, u)) parts.push(buildingReqText(u));
+  if (!t || (!unitBuildingMet(t, u) && !t.grandfatheredUnits?.includes(u))) parts.push(buildingReqText(u));
   const rt = unitResearchText(u);
   if (rt && (!t || !unitResearchMet(t, u))) parts.push(rt);
+  else if (!rt && UNITS[u].tier >= 3) parts.push('Academy research');
   return parts.length ? 'Requires ' + parts.join(' · ') : '';
 }
 /** Troops whose building requirement is met at `level` of `hall` (research prerequisites ignored). */
@@ -595,7 +601,7 @@ export function getBuildingUpgradeEffects(s: GameState, town: Town, buildingId: 
       const label = (u: UnitId) => { const rt = unitResearchText(u); return UNITS[u].name + (rt && !unitResearchMet(town, u) ? ` (needs ${rt})` : ''); };
       const unitsAt = (l: number) => unitsUnlockedByHall('barracks', l);
       const before = unitsAt(a), after = unitsAt(b);
-      out.push(text('Trainable troops', before.length ? before.map((u) => UNITS[u].name).join(', ') : 'None', after.map((u) => UNITS[u].name).join(', ') || 'None'));
+      if (before.join(',') !== after.join(',')) out.push(text('Trainable troops', before.length ? before.map((u) => UNITS[u].name).join(', ') : 'None', after.map((u) => UNITS[u].name).join(', ') || 'None'));
       const fresh = after.filter((u) => !before.includes(u));
       if (fresh.length) out.push(text('New troops unlocked', '—', fresh.map(label).join(', ')));
       break;

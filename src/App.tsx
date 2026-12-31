@@ -24,7 +24,7 @@ import {
   unlockHero, useSpeedup, buildingCost, buildingTimeMs, researchCost, healCost, storageCap, hospitalCap,
   marchSlots, energyMax, productionPerHour, travelMs, royalBuffsFor, heroBusy, MIN,
   computeGatherCarryCapacity, gatherYield, unitCarry, selectTroopsForCarry, gatherDurationMs, troopCount, estimateHuntOutcome, type SpeedupTarget, type MarchRequest,
-  constructLockReason, constructCastleReq, researchLockReason, cancelQueueJob, researchTimeMs,
+  constructLockReason, constructCastleReq, researchLockReason, researchQueueLockReason, projectedBuilding, projectedResearch, buildQueueLockReason, cancelQueueJob, researchTimeMs,
   landmarkBuffs, landmarkDef, landmarkDefenders, landmarkTreasuryIncome, estimateLandmarkCapture, recallLandmarkGarrison,
   troopCountOf, LANDMARK_TIER_NAMES,
 } from './game/sim/engine';
@@ -977,10 +977,12 @@ function BuildingPanel({ s, now, id, close, act, dispatchAction, focusMap, openA
   const lvl = p.buildings[id] ?? 0;
   const hasAction = !!ACTION_LABEL[id];
   const [tab, setTab] = useState<'upgrade' | 'action'>(hasAction && id !== 'castle' && id !== 'walls' && lvl > 0 ? 'action' : 'upgrade');
-  const to = lvl + 1;
+  const job = p.buildQueue[0];
+  const effective = projectedBuilding(p, id);
+  const to = effective + 1;
   const cost = buildingCost(id, to);
   const time = buildingTimeMs(s, p, id, to);
-  const job = p.buildQueue[0];
+  const upgradeLock = buildQueueLockReason(p, id, !!job);
   return (
     <div className="panel-back" onClick={close}>
       <div className="panel" onClick={(e) => e.stopPropagation()}>
@@ -1026,20 +1028,27 @@ function BuildingPanel({ s, now, id, close, act, dispatchAction, focusMap, openA
                   <div className="effect-row"><span className="effect-label">Open listings</span><b>{maxOpenListings(lvl)}</b></div>
                 </div>
               )}
-              {lvl >= def.maxLevel ? <p>Maximum level reached.</p> : (
+              {effective >= def.maxLevel ? (
+                <>
+                  <p>{lvl >= def.maxLevel ? 'Maximum level reached.' : `Maximum level (Lv ${def.maxLevel}) is already in progress or queued.`}</p>
+                  <QueueSlots s={s} now={now} kind="build" act={act} />
+                </>
+              ) : (
                 <div className="card">
-                  <div className="row between"><b>{lvl === 0 ? `Construct ${def.name}` : `Upgrade to level ${to}`}</b><span>⏱ {dur(time)}</span></div>
-                  <UpgradeEffects s={s} id={id} from={lvl} to={to} />
+                  <div className="row between"><b>{effective === 0 ? `Construct ${def.name}` : `Upgrade to Lv ${to}`}</b><span>⏱ {dur(time)}</span></div>
+                  {effective > lvl && <div className="muted">This upgrade will start after the current {def.name} work finishes.</div>}
+                  <UpgradeEffects s={s} id={id} from={effective} to={to} />
                   <div style={{ margin: '6px 0' }}><Cost s={s} cost={cost} /></div>
-                  {lvl === 0 && constructLockReason(p, id) && <div className="err">🔒 {constructLockReason(p, id)} to construct the {def.name}.</div>}
+                  {upgradeLock && !(job && p.buildNext) && <div className="err">🔒 {upgradeLock}{effective === 0 && upgradeLock.startsWith('Unlocks at') ? ` to construct the ${def.name}` : ''}.</div>}
                   <QueueSlots s={s} now={now} kind="build" act={act} />
                   {job && p.buildNext ? (
                     <div className="muted">Both builder slots are busy.</div>
                   ) : (
-                    <button className="btn" disabled={lvl === 0 && !!constructLockReason(p, id)} onClick={() => { if (!dispatchAction({ type: 'upgrade_building', building: id }, (st, t) => upgradeBuilding(st, 'player', id, t), job ? 'Queued as next up' : 'Construction started')) playBuild(); }}>{lvl === 0 ? (constructLockReason(p, id) ?? 'Construct') : job ? 'Queue next' : 'Upgrade'}</button>
+                    <button className="btn" disabled={!!upgradeLock} onClick={() => { if (!dispatchAction({ type: 'upgrade_building', building: id }, (st, t) => upgradeBuilding(st, 'player', id, t), job ? 'Queued as next up' : 'Construction started')) playBuild(); }}>{effective === 0 ? (upgradeLock ?? 'Construct') : job ? `Queue upgrade to Lv ${to}` : `Upgrade to Lv ${to}`}</button>
                   )}
                 </div>
               )}
+
             </>
           ) : id === 'barracks' ? <TrainPanel s={s} now={now} act={act} dispatchAction={dispatchAction} />
             : id === 'hospital' ? <HealPanel s={s} now={now} dispatchAction={dispatchAction} />
@@ -1295,7 +1304,14 @@ function TrainPanel({ s, now, act, dispatchAction, siegeOnly }: { s: GameState; 
                     <span><i>ATK</i>{d.attack}</span><span><i>DEF</i>{d.defense}</span><span><i>SPD</i>{d.speed}</span><span><i>Carry</i>{d.carry}</span>
                     {d.siege > 0 && <span className="siege-weight"><i>Siege Wt</i>{d.siege}</span>}
                   </div>
-                  {locked ? <div className="lock-reason">🔒 {unitLockText(u, p)}</div> : (
+                  {locked ? (
+                    <div>
+                      <div className="lock-reason">🔒 {unitLockText(u, p)}</div>
+                      <div className="row train-controls">
+                        <button className="btn small train-btn" disabled title={unitLockText(u, p)}>Locked</button>
+                      </div>
+                    </div>
+                  ) : (
                     <>
                       <div className="unit-cost"><Cost s={s} cost={{ food: d.cost.food * q, wood: d.cost.wood * q, stone: d.cost.stone * q, gold: d.cost.gold * q }} /></div>
                       <div className="row train-controls">
@@ -1386,16 +1402,17 @@ function ResearchPanel({ s, now, act, dispatchAction }: { s: GameState; now: num
         {ids.map((r: ResearchId) => {
           const d = RESEARCH[r];
           const lvl = p.research[r] ?? 0;
-          const to = lvl + 1;
-          const maxed = lvl >= d.maxLevel;
-          const lock = researchLockReason(p, r);
-          const effects = maxed ? [] : getResearchUpgradeEffects(s, p, r, lvl, to);
+          const effective = projectedResearch(p, r);
+          const to = effective + 1;
+          const maxed = effective >= d.maxLevel;
+          const lock = job ? researchQueueLockReason(p, r) : researchLockReason(p, r);
+          const effects = maxed ? [] : getResearchUpgradeEffects(s, p, r, effective, to);
           const time = researchTimeMs(s, p, r, to);
           return (
             <div className={'card research-card' + (lock && !maxed ? ' locked' : '')} key={r} data-research={r}>
               <div className="row between">
                 <b>{d.icon} {d.name}</b>
-                <span className="row" style={{ gap: 6 }}><span className="muted">Lv {lvl}/{d.maxLevel}</span><ResearchTip d={d} effects={effects} next={lvl} /></span>
+                <span className="row" style={{ gap: 6 }}><span className="muted">Lv {lvl}/{d.maxLevel}</span><ResearchTip d={d} effects={effects} next={effective} /></span>
               </div>
               <div className="muted research-desc">{d.desc}</div>
               {effects.length > 0 && (
@@ -1408,11 +1425,11 @@ function ResearchPanel({ s, now, act, dispatchAction }: { s: GameState; now: num
                   ))}
                 </div>
               )}
-              {maxed ? <div className="muted">Maximum level reached.</div> : lock ? <div className="research-lock">🔒 {lock}</div> : (
+              {maxed ? <div className="muted">{lvl >= d.maxLevel ? 'Maximum level reached.' : `Maximum level (Lv ${d.maxLevel}) is already in progress or queued.`}</div> : lock ? <div className="research-lock">🔒 {lock}</div> : (
                 <div className="row between" style={{ marginTop: 4 }}>
                   <Cost s={s} cost={researchCost(r, to, p)} />
                   <span className="row"><span className="muted">⏱ {dur(time)}</span>
-                    <button className="btn small" disabled={!!job && !!p.researchNext} onClick={() => { if (!dispatchAction({ type: 'start_research', research: r }, (st, t) => startResearch(st, 'player', r, t), job ? 'Research queued as next up' : 'Research started')) playBuild(); }}>{job ? 'Queue next' : 'Research'}</button></span>
+                    <button className="btn small" disabled={!!job && !!p.researchNext} onClick={() => { if (!dispatchAction({ type: 'start_research', research: r }, (st, t) => startResearch(st, 'player', r, t), job ? 'Research queued as next up' : 'Research started')) playBuild(); }}>{job ? `Queue research Lv ${to}` : `Research Lv ${to}`}</button></span>
                 </div>
               )}
             </div>

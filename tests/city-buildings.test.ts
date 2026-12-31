@@ -229,6 +229,7 @@ describe('new building mechanics', () => {
     const fast = p.trainQueue[0].endsAt - T0;
     p.trainQueue = [];
     p.buildings.siegeWorkshop = 10;
+    p.research.siegeEngineering = 5;
     expect(trainTroops(s, 'player', 'catapult', 1, T0)).toBeNull();
     p.trainQueue = [];
     p.buildings.siegeWorkshop = 0;

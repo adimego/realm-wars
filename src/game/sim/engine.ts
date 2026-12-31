@@ -1873,17 +1873,18 @@ function totalCost(c: Res | Partial<Res>, mult = 1): Res {
   return { food: (c.food ?? 0) * mult, wood: (c.wood ?? 0) * mult, stone: (c.stone ?? 0) * mult, gold: (c.gold ?? 0) * mult };
 }
 
-/** Projected level of a building once active + queued construction finish. */
-function projectedBuilding(t: Town, b: BuildingId): number {
+/** Current level plus every active or queued upgrade of the same building. */
+export function projectedBuilding(t: Town, b: BuildingId): number {
   let l = t.buildings[b] ?? 0;
-  for (const j of t.buildQueue) if (j.building === b) l = Math.max(l, j.toLevel);
-  if (t.buildNext && t.buildNext.building === b) l = Math.max(l, t.buildNext.toLevel);
+  for (let i = 0; i < t.buildQueue.length; i++) if (t.buildQueue[i].building === b) l++;
+  if (t.buildNext?.building === b) l++;
   return l;
 }
-function projectedResearch(t: Town, r: ResearchId): number {
+/** Current level plus every active or queued upgrade of the same research. */
+export function projectedResearch(t: Town, r: ResearchId): number {
   let l = t.research[r] ?? 0;
-  for (const j of t.researchQueue) if (j.research === r) l = Math.max(l, j.toLevel);
-  if (t.researchNext && t.researchNext.research === r) l = Math.max(l, t.researchNext.toLevel);
+  for (let i = 0; i < t.researchQueue.length; i++) if (t.researchQueue[i].research === r) l++;
+  if (t.researchNext?.research === r) l++;
   return l;
 }
 
@@ -1907,6 +1908,7 @@ export function buildQueueLockReason(t: Town, b: BuildingId, projected: boolean)
 export function upgradeBuilding(s: GameState, owner: string, b: BuildingId, now: number): string | null {
   now = Math.max(now, s.lastTick);
   const t = townOf(s, owner); if (!t) return 'No town.';
+  if (!Object.prototype.hasOwnProperty.call(BUILDINGS, b)) return 'Choose a building.';
   const active = t.buildQueue.length > 0;
   if (active && t.buildNext) return 'The builders are busy and one project is already queued.';
   const lock = buildQueueLockReason(t, b, active);
@@ -1957,29 +1959,21 @@ function trainHallMissing(t: Town, u: UnitId): string | null {
 export function trainTroops(s: GameState, owner: string, u: UnitId, count: number, now: number): string | null {
   now = Math.max(now, s.lastTick);
   const t = townOf(s, owner); if (!t) return 'No town.';
+  if (!Object.prototype.hasOwnProperty.call(UNITS, u)) return 'Choose troops to train.';
   count = Math.floor(count);
-  if (count <= 0) return 'Choose a quantity.';
+  if (!Number.isFinite(count) || count <= 0) return 'Choose a quantity.';
   const active = t.trainQueue.length > 0;
   if (active && t.trainNext) return 'The Barracks is busy and one batch is already queued.';
   const miss = trainHallMissing(t, u);
   if (miss) return miss;
-  // A queued batch may rely on a Barracks / research upgrade that is still in progress; it is re-checked when it starts.
-  if (!unitUnlocked(t, u) && !active) return unitLockText(u, t) + '.';
-  if (!unitUnlocked(t, u) && active && !unitCouldUnlockSoon(t, u)) return unitLockText(u, t) + '.';
+  // Both immediate and queued training require completed research and completed buildings.
+  if (!unitUnlocked(t, u)) return unitLockText(u, t) + '.';
   const cost = trainCost(t, u, count);
   if (!canAfford(t.resources, cost)) return 'Not enough resources.';
   pay(t.resources, cost);
   if (!active) t.trainQueue.push({ unit: u, count, startedAt: now, endsAt: now + trainTimeMs(s, t, u, count), paid: { ...cost } });
   else t.trainNext = { unit: u, count, paid: { ...cost } };
   return null;
-}
-
-/** True if a locked unit might become trainable once current construction / research finishes. */
-function unitCouldUnlockSoon(t: Town, u: UnitId): boolean {
-  const copy: Town = { ...t, buildings: { ...t.buildings }, research: { ...t.research } };
-  for (const b of BUILDING_IDS) copy.buildings[b] = projectedBuilding(t, b);
-  for (const r of RESEARCH_IDS) copy.research[r] = projectedResearch(t, r);
-  return unitUnlocked(copy, u);
 }
 
 export function healCost(troops: Troops): Res {
@@ -2102,6 +2096,7 @@ export function researchQueueLockReason(t: Town, r: ResearchId): string | null {
 export function startResearch(s: GameState, owner: string, r: ResearchId, now: number): string | null {
   now = Math.max(now, s.lastTick);
   const t = townOf(s, owner); if (!t) return 'No town.';
+  if (!Object.prototype.hasOwnProperty.call(RESEARCH, r)) return 'Choose a research.';
   if (t.buildings.academy <= 0) return 'Build the Academy first.';
   const active = t.researchQueue.length > 0;
   if (active && t.researchNext) return 'The Academy is busy and one research is already queued.';
