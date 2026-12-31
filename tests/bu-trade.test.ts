@@ -153,9 +153,9 @@ describe('Player Marketplace', () => {
     expect(bot.resources.wood).toBe(botWoodBefore + prev.netReceive);
     expect(p.resources.food).toBe(3000 + band.fair);
 
-    // Tax rate decreases with Marketplace level (8% at Lv 1 -> 5% at Lv 25)
-    expect(marketTaxRate(1)).toBeCloseTo(0.08, 4);
-    expect(marketTaxRate(25)).toBeCloseTo(0.05, 4);
+    // Tax rate decreases with Marketplace level (15% at Lv 1 -> 3% at Lv 25)
+    expect(marketTaxRate(1)).toBeCloseTo(0.15, 4);
+    expect(marketTaxRate(25)).toBeCloseTo(0.03, 4);
 
     // Daily limit scales with Marketplace level and blocks excess
     expect(dailyTradeLimit(10)).toBeGreaterThan(dailyTradeLimit(1));

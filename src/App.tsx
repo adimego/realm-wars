@@ -1,4 +1,5 @@
 import { holdingBenefitStatus, holdingBenefitsActive } from './game/sim/territory';
+import { marketTaxRate, marketMaxPerTrade, dailyTradeLimit, maxOpenListings } from './game/config/marketplace';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import './index.css';
 import { loadGame, saveGame, clearSave } from './game/save/save';
@@ -32,7 +33,7 @@ import { chapterViews, claimChapterObjective, claimChapterChest, claimableChapte
 import { grantChapterXp } from './game/sim/engine';
 import { bestHuntSquad, bestAttackSquad, findNearestNode, findNearestMonster, energyTiming } from './game/sim/qol';
 import {
-  getBuildingUpgradeEffects, tradeResources, marketRate, marketReceive, marketTradeAmount, SYSTEM_TRADE_RATE_CAP, freeTradeReady, FREE_TRADE_COOLDOWN_MS, warehouseProtection,
+  getBuildingUpgradeEffects, tradeResources, marketRate, marketReceive, marketTradeAmount, warehouseProtection,
   incomingThreats, watchtowerIntelLabel, watchtowerThreatIntel, watchtowerNextIntel, WATCH_INTEL_LEVELS, barracksTrainSpeedBonus, academyResearchSpeedBonus, smithyDiscount,
   getResearchUpgradeEffects, embassyAid, embassyAidUsed, embassyAidMinutes, embassyGarrisonCap,
   unitUnlocked, unitLockText, isSiegeUnit, siegeTrainSpeedBonus, tavernRewardBonusAt, watchtowerDefenseAt,
@@ -729,7 +730,7 @@ const CONSTRUCT_UNLOCKS: Partial<Record<BuildingId, string>> = {
   academy: 'researching economy, military and march technologies.',
   warehouse: 'increasing storage for every resource and protecting your resources from enemy raids.',
   watchtower: 'warnings about incoming enemy marches.',
-  marketplace: 'trading one resource for another.',
+  marketplace: 'player trading and instant system exchange at 50%.',
   smithy: 'discounted hero gear forging.',
   tavern: 'Hero Expeditions: send a hero and troops on timed missions for XP, forging materials, resources and speedups.',
   embassy: 'Kingdom Aid and allied reinforcement capacity.',
@@ -895,6 +896,7 @@ function UpgradeEffects({ s, id, from, to }: { s: GameState; id: BuildingId; fro
           {open && (
             <span className="tip-pop" role="tooltip">
               {from === 0 ? `Constructing the ${BUILDINGS[id].name} gives:` : `Upgrading to level ${to}:`}
+              {id === 'marketplace' && <p style={{ margin: '6px 0' }}>Market tax is deducted from goods you buy and burned. It drops 0.5 percentage points per level, from 15% at level 1 to 3% at level 25. Max per trade is the largest quantity you can offer in one listing. Daily volume counts resource value, and every 5 levels adds an open listing.</p>}
               <ul>{effects.map((e, i) => <li key={i}>{e.label}: {e.from} → {e.to}{e.delta ? ` (${e.delta})` : ''}</li>)}</ul>
             </span>
           )}
@@ -993,6 +995,14 @@ function BuildingPanel({ s, now, id, close, act, dispatchAction, focusMap, openA
                 <p>Protected from raids: <b>{fmt(warehouseProtection(p))}</b> of each resource.</p>
               </>}
               {lvl === 0 && <p className="unlock-hint">🔨 Construct the {def.name} to unlock: {CONSTRUCT_UNLOCKS[id] ?? def.desc}</p>}
+              {id === 'marketplace' && lvl >= def.maxLevel && (
+                <div className="card">
+                  <div className="effect-row"><span className="effect-label">Market tax (burned)</span><b>{Math.round(marketTaxRate(lvl) * 1000) / 10}%</b></div>
+                  <div className="effect-row"><span className="effect-label">Max per trade</span><b>{fmt(marketMaxPerTrade(lvl))}</b></div>
+                  <div className="effect-row"><span className="effect-label">Daily trade volume</span><b>{fmt(dailyTradeLimit(lvl))}</b></div>
+                  <div className="effect-row"><span className="effect-label">Open listings</span><b>{maxOpenListings(lvl)}</b></div>
+                </div>
+              )}
               {lvl >= def.maxLevel ? <p>Maximum level reached.</p> : (
                 <div className="card">
                   <div className="row between"><b>{lvl === 0 ? `Construct ${def.name}` : `Upgrade to level ${to}`}</b><span>⏱ {dur(time)}</span></div>
@@ -1107,11 +1117,9 @@ function MarketplacePanel({ s, now, act }: { s: GameState; now: number; act: Act
   const base = marketTradeAmount(lvl);
   const amount = base * mult;
   const receive = marketReceive(lvl, amount);
-  const freeReady = freeTradeReady(s, now);
-  const freeWait = Math.max(0, (s.city?.freeTradeAt ?? 0) + FREE_TRADE_COOLDOWN_MS - now);
   const convertPanel = (
     <>
-      <p title="The system exchange is instant and returns 50% at every Marketplace level.">System exchange: <b>{Math.round(marketRate(lvl) * 1000) / 10}%</b> · 600 → 300 at every level{lvl >= 23 && <span className="muted"> · trade size +50% (Lv 23 perk)</span>}</p>
+      <p title="The system exchange is instant and returns 50% at every Marketplace level.">System exchange: <b>{Math.round(marketRate(lvl) * 1000) / 10}%</b> · 600 → 300 at every level</p>
       <div className="card">
         <div className="row"><span>Give</span>{RES.map((k) => <button key={k} className={'btn small' + (give === k ? ' gold' : '')} onClick={() => { setGive(k); if (get === k) setGet(RES.find((r) => r !== k)!); }}><img src={asset(RES_ICON[k])} alt="" style={{ width: 16, verticalAlign: 'middle' }} /> {k}</button>)}</div>
         <div className="row" style={{ marginTop: 6 }}><span>Get</span>{RES.filter((k) => k !== give).map((k) => <button key={k} className={'btn small' + (get === k ? ' gold' : '')} onClick={() => setGet(k)}><img src={asset(RES_ICON[k])} alt="" style={{ width: 16, verticalAlign: 'middle' }} /> {k}</button>)}</div>
@@ -1122,13 +1130,6 @@ function MarketplacePanel({ s, now, act }: { s: GameState; now: number; act: Act
           <span><img src={asset(RES_ICON[get])} alt={get} style={{ width: 18, verticalAlign: 'middle' }} /> {fmt(receive)} {get}</span>
         </div>
         <button className="btn" disabled={p.resources[give] < amount} onClick={() => act((st) => { const err = tradeResources(st, give, get, amount); if (!err) { playCoin(); } return err; }, `Traded ${fmt(amount)} ${give} for ${fmt(receive)} ${get}`, { type: 'game_action', action: 'trade', args: [give, get, amount, false] })}>Trade</button>
-        {lvl >= 25 && (
-          <div style={{ marginTop: 6 }}>
-            <button className="btn gold" disabled={!freeReady || p.resources[give] < amount} onClick={() => act((st, t) => { const err = tradeResources(st, give, get, amount, t, true); if (!err) { playCoin(); } return err; }, `Improved system trade: ${fmt(amount)} ${give} for ${fmt(Math.floor(amount * SYSTEM_TRADE_RATE_CAP + 1e-9))} ${get}`, { type: 'game_action', action: 'trade', args: [give, get, amount, true] })}>
-              {freeReady ? `Daily improved system trade (${fmt(amount)} ${give} → ${fmt(Math.floor(amount * SYSTEM_TRADE_RATE_CAP + 1e-9))} ${get})` : `Improved system trade ready in ${dur(freeWait)}`}
-            </button>
-          </div>
-        )}
       </div>
     </>
   );
