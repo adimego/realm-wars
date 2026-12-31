@@ -26,6 +26,7 @@ import {
   type MarchRequest, type SpeedupTarget,
 } from './engine';
 import { migrateCityBuildings } from './city';
+import { hideBotArena } from './heroTraining';
 import { migrateReportsSeen, validReportIds } from './reports';
 import { migrateTrainedScouts, seedTownScouts } from './trainedScouts';
 import { migrateTutorial, syncTutorialProgress, completedTutorial } from './tutorial';
@@ -1072,6 +1073,7 @@ export function projectStateForPlayer(world: MultiplayerWorld, userId: string): 
     // Public human/AI flag for map colouring: only a boolean, derived from the realm's player entries.
     for (const t of view.towns) t.isHuman = t.owner === 'player' || humanKeys.has(t.owner);
     view.bots = redactBots(view.bots);
+    hideBotArena(view);
     delete view.botCastleLimits;
     delete view.diplomaticConflicts;
     {

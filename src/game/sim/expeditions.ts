@@ -9,7 +9,7 @@ import {
 import { isSiegeUnit, tavernRewardBonusAt } from './city';
 import { scoutWorld, switchScoutPerspective } from './multiplayerScout';
 
-export const EXPEDITION_STAGES = 14;
+export const EXPEDITION_STAGES = 20;
 // Local time unit: engine.ts also imports this module, so its MIN may not be initialized yet.
 const MIN = 60_000;
 export const EXPEDITION_REPEAT_COOLDOWN_MS = 30 * MIN;
@@ -44,7 +44,47 @@ const NAMES: [string, string, Troops][] = [
   ['Drake Hollow', 'Drake brood', { cavalry: 0.5, militia: 0.5 }],
   ['Titan Gate', 'Titan guardians', { militia: 0.7, archer: 0.3 }],
   ['Ancient Wyrm Lair', 'The Ancient Wyrm', { militia: 0.4, archer: 0.3, cavalry: 0.3 }],
+  // Rarer tiers unlocked by Tavern milestones.
+  ['Sunken Vault', 'Vault wardens', { militia: 0.6, archer: 0.4 }],
+  ['Obsidian Spire', 'Obsidian sentinels', { militia: 0.5, cavalry: 0.5 }],
+  ['Storm Giant Hall', 'Storm giants', { militia: 0.8, archer: 0.2 }],
+  ['Phoenix Crater', 'Phoenix guardians', { archer: 0.5, cavalry: 0.5 }],
+  ['Void Knight Keep', 'Void knights', { cavalry: 0.6, militia: 0.4 }],
+  ['Celestial Throne', 'Celestial champions', { militia: 0.4, archer: 0.3, cavalry: 0.3 }],
 ];
+
+/** Tavern level that unlocks each rarer expedition tier (stages above the original 14). */
+export const EXPEDITION_TIER_UNLOCKS: { fromStage: number; tavernLevel: number; name: string }[] = [
+  { fromStage: 15, tavernLevel: 10, name: 'Veteran' },
+  { fromStage: 17, tavernLevel: 15, name: 'Elite' },
+  { fromStage: 19, tavernLevel: 20, name: 'Legendary' },
+];
+export const EXPEDITION_BASE_STAGES = 14;
+
+export function expeditionTierName(stage: number): string | null {
+  let name: string | null = null;
+  for (const t of EXPEDITION_TIER_UNLOCKS) if (stage >= t.fromStage) name = t.name;
+  return name;
+}
+
+export function expeditionTierTavernReq(stage: number): number {
+  let req = 1;
+  for (const t of EXPEDITION_TIER_UNLOCKS) if (stage >= t.fromStage) req = t.tavernLevel;
+  return req;
+}
+
+/** Concurrent expedition slots: 1 from Tavern Lv 1, 2 from Lv 10, 3 from Lv 20. */
+export function expeditionSlotsAt(level: number): number {
+  const l = Math.max(0, level);
+  if (l <= 0) return 0;
+  return 1 + (l >= 10 ? 1 : 0) + (l >= 20 ? 1 : 0);
+}
+
+/** Expedition duration multiplier: 1% shorter per Tavern level after the first, down to 76% at Lv 25. */
+export function expeditionDurationMultAt(level: number): number {
+  return 1 - 0.01 * Math.max(0, Math.min(25, level) - 1);
+}
+
 
 export const EXPEDITIONS: ExpeditionStage[] = NAMES.map(([name, enemy, mix], i) => {
   const stage = i + 1;
@@ -53,8 +93,8 @@ export const EXPEDITIONS: ExpeditionStage[] = NAMES.map(([name, enemy, mix], i) 
     power: Math.round(60 * Math.pow(1.42, i)),
     minutes: Math.min(15, 2 + i),
     xp: 30 + 25 * i,
-    materials: 2 + i,
-    medals: 1 + Math.floor(i / 4),
+    materials: 2 + i + (stage > EXPEDITION_BASE_STAGES ? 2 * (stage - EXPEDITION_BASE_STAGES) : 0),
+    medals: 1 + Math.floor(i / 4) + (stage > EXPEDITION_BASE_STAGES ? Math.ceil((stage - EXPEDITION_BASE_STAGES) / 2) : 0),
     speedups: 5 + 3 * i,
     reward: { food: 150 * stage, wood: 120 * stage, stone: 80 * stage, gold: 30 * stage },
   };
@@ -72,8 +112,22 @@ export interface ExpeditionState {
   /** Highest stage cleared (0 = none). */
   cleared: number;
   active: ActiveExpedition | null;
+  /** All expeditions underway (concurrent slots). Older saves only have the single active slot. */
+  actives?: ActiveExpedition[];
   /** When each cleared stage may be repeated. */
   repeatReadyAt: number[];
+}
+
+/** Expeditions underway, reading both the new list and the legacy single slot. */
+export function activeExpeditions(e: ExpeditionState | undefined | null): ActiveExpedition[] {
+  if (!e) return [];
+  if (Array.isArray(e.actives)) return e.actives;
+  return e.active ? [e.active] : [];
+}
+
+function setActiveExpeditions(e: ExpeditionState, list: ActiveExpedition[]): void {
+  e.actives = list;
+  e.active = list[0] ?? null;
 }
 
 declare module './types' {
@@ -103,8 +157,15 @@ const validCooldown = (v: unknown): v is number => typeof v === 'number' && Numb
 export function normalizeExpeditionCooldowns(s: Pick<GameState, 'city' | 'reports'>): void {
   const e = s.city?.expedition;
   if (!e) return;
+  if (!Array.isArray(e.actives)) e.actives = e.active ? [e.active] : [];
+  else if (e.active && !e.actives.length) e.actives = [e.active];
+  e.active = e.actives[0] ?? null;
   const arr = e.repeatReadyAt;
   if (Array.isArray(arr) && arr.length === EXPEDITION_STAGES && Array.from(arr).every(validCooldown)) return;
+  if (Array.isArray(arr) && arr.length < EXPEDITION_STAGES && arr.length >= EXPEDITION_BASE_STAGES && Array.from(arr).every(validCooldown)) {
+    e.repeatReadyAt = Array.from({ length: EXPEDITION_STAGES }, (_, i) => (i < arr.length ? arr[i] : 0));
+    return;
+  }
   const recovered = Array.from({ length: EXPEDITION_STAGES }, () => 0);
   for (const r of s.reports ?? []) {
     if (!r?.title?.startsWith('Expedition Victory:') || !Number.isFinite(r.at)) continue;
@@ -119,7 +180,7 @@ export function normalizeExpeditionCooldowns(s: Pick<GameState, 'city' | 'report
 }
 
 export function expeditionHeroBusy(s: GameState, heroId: HeroId): boolean {
-  return s.city?.expedition?.active?.heroId === heroId;
+  return activeExpeditions(s.city?.expedition).some((a) => a.heroId === heroId);
 }
 
 function enemyTroops(st: ExpeditionStage): Troops {
@@ -146,9 +207,13 @@ export function expeditionSquadPower(s: GameState, stage: number, troops: Troops
   return armyPower(troops, 'attack', hb.attack + hb.hunt * 0.5, hb.siege, p.research, enemy, hb.classAttack, t5CombatBonus(p));
 }
 
+export function expeditionDurationMs(s: GameState, st: ExpeditionStage): number {
+  return Math.round(st.minutes * MIN * expeditionDurationMultAt(playerTown(s).buildings.tavern ?? 0));
+}
+
 export function expeditionBlockReason(s: GameState): string | null {
   const p = playerTown(s);
-  if ((p.buildings.tavern ?? 0) <= 0 && (p.buildings.heroMonument ?? 0) <= 0) return 'Build the Tavern or the Hero Monument to send Hero Expeditions.';
+  if ((p.buildings.tavern ?? 0) <= 0) return 'Build the Tavern to send Hero Expeditions.';
   return null;
 }
 
@@ -159,8 +224,13 @@ export function startExpedition(s: GameState, stage: number, heroId: HeroId | nu
   const st = EXPEDITIONS[stage - 1];
   if (!st) return 'Unknown expedition stage.';
   const e = expeditionState(s);
-  if (e.active) return 'An expedition is already underway.';
+  const underway = activeExpeditions(e);
+  const slots = expeditionSlotsAt(playerTown(s).buildings.tavern ?? 0);
+  if (underway.length >= slots) return slots <= 1 ? 'An expedition is already underway.' : 'All ' + slots + ' expedition slots are in use.';
+  if (underway.some((a) => a.stage === stage)) return 'An expedition to this stage is already underway.';
   if (stage > e.cleared + 1) return 'Clear Stage ' + (stage - 1) + ' first.';
+  const tierReq = expeditionTierTavernReq(stage);
+  if ((playerTown(s).buildings.tavern ?? 0) < tierReq) return 'Stage ' + stage + ' needs Tavern Lv ' + tierReq + '.';
   if (stage <= e.cleared && (e.repeatReadyAt[stage - 1] ?? 0) > now) return 'This stage can be repeated later.';
   const hero = heroById(s, heroId);
   if (!hero || !hero.unlocked) return 'Choose an unlocked hero to lead the expedition.';
@@ -178,7 +248,7 @@ export function startExpedition(s: GameState, stage: number, heroId: HeroId | nu
   }
   if (total <= 0) return 'Send at least one troop with your hero.';
   for (const u of UNIT_IDS) if (send[u]) p.troops[u] = (p.troops[u] ?? 0) - send[u]!;
-  e.active = { stage, heroId: hero.id, troops: send, startedAt: now, endsAt: now + st.minutes * MIN };
+  setActiveExpeditions(e, [...underway, { stage, heroId: hero.id, troops: send, startedAt: now, endsAt: now + expeditionDurationMs(s, st) }]);
   s.reports.unshift({ id: 'r' + (s.nextId++).toString(36), at: now, kind: 'info', title: 'Expedition departed: ' + st.name, lines: ['Stage ' + stage + ' · returns in about ' + st.minutes + ' minutes.'] });
   return null;
 }
@@ -232,10 +302,11 @@ export function expeditionRewards(s: GameState, stage: number, repeat: boolean) 
 /** Resolve finished expeditions. Called from processEvents. */
 export function processExpeditions(s: GameState, now: number, grantXp: (s: GameState, h: Hero | undefined, xp: number) => string[]) {
   const e = s.city?.expedition;
-  if (!e?.active || e.active.endsAt > now) return;
+  if (!e) return;
   normalizeExpeditionCooldowns(s);
-  const a = e.active;
-  e.active = null;
+  const due = activeExpeditions(e).filter((x) => x.endsAt <= now).sort((x, y) => x.endsAt - y.endsAt);
+  for (const a of due) {
+  setActiveExpeditions(e, activeExpeditions(e).filter((x) => x !== a));
   const st = EXPEDITIONS[a.stage - 1];
   const p = playerTown(s);
   const hero = heroById(s, a.heroId);
@@ -283,6 +354,7 @@ export function processExpeditions(s: GameState, now: number, grantXp: (s: GameS
   }
   s.reports.unshift({ id: 'r' + (s.nextId++).toString(36), at: now, kind: 'battle', title: (win ? 'Expedition Victory: ' : 'Expedition Defeat: ') + st.name, lines, win });
   if (s.reports.length > 200) s.reports.length = 200;
+  }
 }
 
 /** Multiplayer: the shared world usually runs as the first lord, so resolve every other lord's expedition as that lord. */
@@ -291,8 +363,8 @@ export function processOtherExpeditions(s: GameState, now: number, grantXp: (s: 
   if (!w) return;
   for (const id of Object.keys(w.players)) {
     if (w.bound === id) continue;
-    const active = w.players[id].city?.expedition?.active;
-    if (!active || active.endsAt > now) continue;
+    const active = activeExpeditions(w.players[id].city?.expedition);
+    if (!active.some((x) => x.endsAt <= now)) continue;
     const previous = w.bound ?? null;
     switchScoutPerspective(s, id);
     try { processExpeditions(s, now, grantXp); }
@@ -303,13 +375,12 @@ export function processOtherExpeditions(s: GameState, now: number, grantXp: (s: 
 export function nextMultiplayerExpedition(s: GameState, from: number, next: number): number {
   const w = scoutWorld(s);
   if (!w) {
-    const end = s.city?.expedition?.active?.endsAt;
-    return end !== undefined && end > from && end < next ? end : next;
+    for (const a of activeExpeditions(s.city?.expedition)) if (a.endsAt > from && a.endsAt < next) next = a.endsAt;
+    return next;
   }
   for (const id of Object.keys(w.players)) {
     const p = w.players[id];
-    const end = (w.bound === id ? s.city : p.city)?.expedition?.active?.endsAt;
-    if (end !== undefined && end > from && end < next) next = end;
+    for (const a of activeExpeditions((w.bound === id ? s.city : p.city)?.expedition)) if (a.endsAt > from && a.endsAt < next) next = a.endsAt;
   }
   return next;
 }
@@ -318,7 +389,7 @@ export function unboundExpeditionHeroBusy(s: GameState, owner: string, heroId: H
   const w = scoutWorld(s);
   if (!w) return false;
   for (const p of Object.values(w.players)) {
-    if (p.ownerKey === owner) return w.bound !== p.userId && p.city?.expedition?.active?.heroId === heroId;
+    if (p.ownerKey === owner) return w.bound !== p.userId && activeExpeditions(p.city?.expedition).some((a) => a.heroId === heroId);
   }
   return false;
 }
@@ -327,8 +398,11 @@ export function unboundExpeditionHeroBusy(s: GameState, owner: string, heroId: H
 export function expeditionReady(s: GameState, now: number): boolean {
   if (expeditionBlockReason(s)) return false;
   const e = expeditionState(s);
-  if (e.active) return false;
+  const underway = activeExpeditions(e);
+  if (underway.length >= expeditionSlotsAt(playerTown(s).buildings.tavern ?? 0)) return false;
   if (!s.heroes.some((h) => h.unlocked && !heroBusy(s, 'player', h.id))) return false;
-  if (e.cleared < EXPEDITION_STAGES) return true;
-  return e.repeatReadyAt.some((t) => t <= now);
+  const tavern = playerTown(s).buildings.tavern ?? 0;
+  const open = (stage: number) => !underway.some((a) => a.stage === stage) && expeditionTierTavernReq(stage) <= tavern;
+  if (e.cleared < EXPEDITION_STAGES && open(e.cleared + 1)) return true;
+  return e.repeatReadyAt.some((t, i) => i <= e.cleared && t <= now && open(i + 1));
 }

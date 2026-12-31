@@ -32,6 +32,13 @@ function worldOf(s: GameState): MultiplayerWorld | undefined {
   return s.multiplayer ? worlds.get(s) : undefined;
 }
 
+function expeditionTroops(e: { active?: { troops: Troops } | null; actives?: { troops: Troops }[] } | null | undefined): number {
+  if (!e) return 0;
+  // Newer saves keep every concurrent expedition in actives, with active mirroring the first one.
+  if (Array.isArray(e.actives)) return e.actives.reduce((n, x) => n + count(x.troops), 0);
+  return count(e.active?.troops);
+}
+
 /** All owned healthy troops, keyed by owner id as seen from the current state. */
 export function ownedTroopCounts(s: GameState): Map<string, number> {
   const out = new Map<string, number>();
@@ -149,16 +156,16 @@ export function ownedTroopCounts(s: GameState): Map<string, number> {
     }
   };
   alliance(s.alliance, 'player');
-  add('player', count(s.city?.expedition?.active?.troops));
+  add('player', expeditionTroops(s.city?.expedition));
   if (w) {
     for (const p of Object.values(w.players)) {
       if (w.bound === p.userId) continue;
       alliance(p.alliance, p.ownerKey);
-      add(p.ownerKey, count(p.city?.expedition?.active?.troops));
+      add(p.ownerKey, expeditionTroops(p.city?.expedition));
     }
     if (w.bound && w.host) {
       alliance(w.host.alliance, 'mp:__host__');
-      add('mp:__host__', count(w.host.city?.expedition?.active?.troops));
+      add('mp:__host__', expeditionTroops(w.host.city?.expedition));
     }
   }
   return out;

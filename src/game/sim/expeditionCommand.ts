@@ -8,7 +8,7 @@ export type ExpeditionCommand = { type: 'start_expedition'; stage: number; heroI
 export function parseExpeditionCommand(raw: unknown): { ok: true; command: ExpeditionCommand } | { ok: false; error: string } {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { ok: false, error: 'Invalid expedition.' };
   const c = raw as Record<string, unknown>;
-  if (typeof c.stage !== 'number' || !Number.isInteger(c.stage) || c.stage < 1 || c.stage > 14) return { ok: false, error: 'Unknown expedition stage.' };
+  if (typeof c.stage !== 'number' || !Number.isInteger(c.stage) || c.stage < 1 || c.stage > 20) return { ok: false, error: 'Unknown expedition stage.' };
   if (typeof c.heroId !== 'string' || !(HERO_IDS as readonly string[]).includes(c.heroId)) return { ok: false, error: 'Choose an unlocked hero to lead the expedition.' };
   if (!c.troops || typeof c.troops !== 'object' || Array.isArray(c.troops)) return { ok: false, error: 'Invalid troops.' };
   const troops: Troops = {};

@@ -473,6 +473,11 @@ describe('power counts every owned healthy troop', () => {
       expect(startExpedition(s, 1, hero.id, t, s.lastTick)).toBeNull();
     });
     expect(lordPower(s, 'player')).toBe(base);
+    move(15, (troops) => {
+      const e = s.city!.expedition!;
+      e.actives = [e.active!, { ...e.active!, troops }];
+      e.active = e.actives[0];
+    });
     p.buildings.embassy = 1;
   });
 

@@ -26,16 +26,16 @@ export const BUILDING_HOW_IT_WORKS: Partial<Record<BuildingId, string>> = {
   barracks: 'Some troops also require research before you can train them.',
   hospital: 'If the Hospital is full, additional wounded troops are lost.',
   academy: 'Upgrading the Academy unlocks research and lets scholars finish it faster.',
-  herohall: 'Heroes are unlocked with Hero Medals and victories over Apex Bosses.',
+  herohall: 'Idle heroes assigned to the Training Arena gain XP each hour, and the Hall boosts all hero XP. Heroes are unlocked with Hero Medals and Apex Boss victories.',
   walls: 'Walls strengthen the troops defending your city against enemy attacks.',
   warehouse: 'Total storage includes your Castle; enemy raiders cannot steal protected resources.',
   watchtower: 'The Watchtower houses scouts and reveals more about enemy marches as it grows.',
   marketplace: 'Market tax is deducted from purchased goods and burned, in addition to any route tariffs; the system exchange always converts at the same rate.',
   smithy: 'The Smithy reduces the cost of forging and upgrading hero gear; higher tiers need a more advanced Smithy.',
-  tavern: 'Send a hero with troops on an expedition to earn rewards.',
+  tavern: 'Only the Tavern sends Hero Expeditions. Higher levels add expedition slots, shorten expeditions and unlock rarer tiers.',
   embassy: 'Kingdom Aid reduces the remaining time of construction or research, and advanced Embassies also aid training.',
   siegeWorkshop: 'Siege engines ignore troop counters and are built to break enemy structures.',
-  heroMonument: 'The monument strengthens all your heroes and can host Hero Expeditions.',
+  heroMonument: 'Hero Trials pit all your unlocked heroes together against each stage; tougher stages open as the Monument grows.',
 };
 
 /** Each row describes reaching that level, using the same effects as the Upgrade tab. */

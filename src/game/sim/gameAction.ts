@@ -7,7 +7,8 @@ import { ALL_GEAR_SLOTS } from '../config/heroSkills';
 import type { GearSlot } from '../config/heroes';
 import type { GameState, Troops } from './types';
 import { cancelQueueJob, recallLandmarkGarrison, recallStronghold, type QueueKind } from './engine';
-import { tradeResources, embassyAid, type AidTarget } from './city';
+import { tradeResources, embassyAid, runHeroTrial, type AidTarget } from './city';
+import { startHeroTraining, recallHeroTraining } from './heroTraining';
 import { postMarketListing, buyMarketListing, cancelMarketListing, setDockTariff, type ResKey } from './trade';
 import { setGateTariff } from './gateTariffs';
 import { upgradeHeroSkill, forgeGearToBag, upgradeBagGear, equipGear, unequipGear, swapGearBetweenHeroes } from './heroesGear';
@@ -105,6 +106,9 @@ export const GAME_ACTIONS: Record<string, Spec[]> = {
   tutorial_sync: ['screen'],
   // Trained scouts
   train_scouts: ['int'],
+  train_hero: ['hero'],
+  recall_hero_training: ['hero'],
+  run_hero_trial: ['int'],
   cancel_scout_training: [],
   station_scouts: ['id', 'int'],
   recall_stationed_scouts: ['id'],
@@ -196,6 +200,9 @@ export function runGameAction(s: GameState, cmd: GameActionCommand, now: number,
     case 'dock_set_tariff': return setDockTariff(s, 'player', S(0), a[1] as unknown as number, now);
     case 'embassy_aid': return embassyAid(s, S(0) as AidTarget, now);
     case 'upgrade_hero_skill': return upgradeHeroSkill(s, S(0) as HeroId, S(1));
+    case 'train_hero': return startHeroTraining(s, S(0) as HeroId, now, (st, id) => heroBusy(st, 'player', id));
+    case 'recall_hero_training': return recallHeroTraining(s, S(0) as HeroId, now);
+    case 'run_hero_trial': return runHeroTrial(s, a[0] as unknown as number, now).error;
     case 'forge_gear': return forgeGearToBag(s, S(0) as GearSlot);
     case 'upgrade_gear': return upgradeBagGear(s, S(0));
     case 'equip_gear': return equipGear(s, S(0) as HeroId, S(1));
