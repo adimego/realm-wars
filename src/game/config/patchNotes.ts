@@ -17,6 +17,20 @@ export const PATCH_NOTE_GROUPS: readonly PatchNoteGroup[] = ['New', 'Changes', '
  * Keep these notes about gameplay, without behind-the-scenes details. */
 export const PATCH_NOTES: readonly PatchNotes[] = [
   {
+    id: '2026-12-31-rally-reinforcements',
+    name: 'Rally Reinforcements',
+    date: '2026-12-31',
+    notes: {
+      New: [
+        'Choose a hero when joining an allied rally, and see the exact march time before you send.',
+      ],
+      Fixes: [
+        'Every alliance member can now join any allied rally, whoever leads it, from the alert or the Rallies tab.',
+        "When you can't join a rally, the join screen now tells you why.",
+      ],
+    },
+  },
+  {
     id: '2026-12-31-clearer-borders-smarter-marches',
     name: 'Clearer Borders & Smarter Marches',
     date: '2026-12-31',
