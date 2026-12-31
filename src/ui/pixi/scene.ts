@@ -8,6 +8,8 @@ import {
 import { isAlly, landmarkHeldByAlly, allianceTag } from '../../game/sim/alliances';
 import { castleVisualTier } from '../../game/sim/castleTier';
 import { MAP_W, MAP_H, NODE_NAMES } from '../../game/config/world';
+import { maskBlockedAt } from '../../game/config/zoneMask';
+import { dockOrientation } from './dockOrientation';
 import { ZONES, zoneCenter } from '../../game/sim/kingdom';
 import { pathLength, pointAlongPath } from '../../game/sim/pathing';
 
@@ -564,20 +566,56 @@ export class WorldScene {
       let hit: Hit;
       let anim: ObjAnim | undefined;
       let ringR = 60;
-      const tex = this.texture(DOCK_ART);
+      const orient = dockOrientation(dk.x, dk.y, this.texture('world/overview.webp'));
+      const back = orient.back;
+      const art = back ? DOCK_ART.back : DOCK_ART.front;
+      const tex = this.texture(art);
       if (tex !== Texture.EMPTY) {
         const w = 88;
-        const sp = this.sprite(DOCK_ART, w);
+        const sp = this.sprite(art, w);
         const h = sp.height;
-        const base = -0.78 * (h + 2 + ps.h) + h;
-        sp.anchor.set(0.5, 1);
-        sp.y = base;
-        const halo = this.shadow(128, 46, haloCol, 0.9); halo.y = base + 6;
-        const sh = this.shadow(128 * 0.8, 46 * 0.8, 0x222a04, 0.5); sh.y = base + 4;
+        const flip = orient.mirror ? -1 : 1;
+        // Anchor where the pier meets the quay, keeping the quay on the inland side.
+        const ax = back ? 0.576 : 0.56, ay = back ? 0.484 : 0.675;
+        const qx = back ? 0.405 : 0.398, qy = back ? 0.698 : 0.645;
+        const quayX = (qx - ax) * w * flip, quayY = (qy - ay) * h;
+        let sx: number, sy: number;
+        const shore = Math.hypot(orient.shoreX, orient.shoreY);
+        if (shore > 0) {
+          const ux = orient.shoreX / shore, uy = orient.shoreY / shore;
+          // Place the first third of the pier at the shoreline so the rest extends over water.
+          const pierX = ((back ? 0.949 : 0.896) - ax) * w * flip;
+          const pierY = ((back ? 0.236 : 0.935) - ay) * h;
+          const pierLength = Math.hypot(pierX, pierY);
+          const along = (pierX * ux + pierY * uy) / pierLength;
+          const advance = Math.min(18, Math.max(0, pierLength * 0.35 * along));
+          sx = orient.shoreX - ux * 4 + pierX / pierLength * advance;
+          sy = orient.shoreY - uy * 4 + pierY / pierLength * advance;
+          // Back away from the water if the quay itself would sit in blocked terrain.
+          for (let n = 0; n < 20 && maskBlockedAt(dk.x + sx + quayX, dk.y + sy + quayY); n++) {
+            sx -= ux * 4; sy -= uy * 4;
+          }
+        } else {
+          sx = -quayX; sy = -quayY;
+        }
+        sp.anchor.set(ax, ay);
+        sp.position.set(sx, sy);
+        if (orient.mirror) sp.scale.x = -Math.abs(sp.scale.x);
+        const left = sx - (orient.mirror ? 1 - ax : ax) * w;
+        const right = left + w;
+        const upper = sy - ay * h;
+        const lower = upper + h;
+        const centerX = sx + quayX, centerY = sy + quayY;
+        const halo = this.shadow(128, 46, haloCol, 0.9); halo.position.set(centerX, centerY + 8);
+        const sh = this.shadow(128 * 0.8, 46 * 0.8, 0x222a04, 0.5); sh.position.set(centerX, centerY + 6);
         root.addChild(halo, sh, sp);
         anim = { kind: 'landmark', halo, baseA: halo.alpha, phase: hashPhase(dk.id) };
-        lb.position.set(dk.x, dk.y + base + 2 + ps.h / 2);
-        hit = { id: dk.id, type: 'dock', x0: dk.x - Math.max(w, ps.w) * 0.55, x1: dk.x + Math.max(w, ps.w) * 0.55, y0: dk.y + base - h - 4, y1: lb.y + ps.h / 2 + 2, depth: dk.y };
+        const labelX = (left + right) / 2;
+        lb.position.set(dk.x + labelX, dk.y + lower + 2 + ps.h / 2);
+        hit = { id: dk.id, type: 'dock',
+          x0: dk.x + Math.min(left - 4, labelX - ps.w * 0.55),
+          x1: dk.x + Math.max(right + 4, labelX + ps.w * 0.55),
+          y0: dk.y + upper - 4, y1: lb.y + ps.h / 2 + 2, depth: dk.y };
         ringR = Math.max(w, h) * 0.8;
       } else {
         // Preserve a recognizable, clickable Dock if the painted texture fails to load.
