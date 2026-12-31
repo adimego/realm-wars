@@ -1083,7 +1083,7 @@ function WatchtowerPanel({ s, now, act }: { s: GameState; now: number; act: Act 
           <div className="muted" style={{ fontSize: 12 }}>Call your allies to garrison your Embassy. Allied troops fight alongside your garrison.</div>
         </div>
       )}
-      <p className="muted">Every level adds +2% garrison defense. Intel unlocks: Lv {L.alerts}: incoming alerts and arrival times · Lv {L.attacker}: attacker name · Lv {L.size}: rough army size (Small / Medium / Large / Massive) · Lv {L.heroType}: march type and leading hero · Lv {L.unitTypes}: unit types and approximate total · Lv {L.exact}: exact unit counts.</p>
+      <p className="muted">Garrison defense is +2% per level, plus extra defense at Lv 21, 23 and 25. Intel unlocks: Lv {L.alerts}: incoming alerts and arrival times · Lv {L.attacker}: attacker name · Lv {L.size}: rough army size (Small / Medium / Large / Massive) · Lv {L.heroType}: march type and leading hero · Lv {L.unitTypes}: unit types and approximate total · Lv {L.exact}: exact unit counts.</p>
     </>
   );
 }
