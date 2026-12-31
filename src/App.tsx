@@ -1112,7 +1112,6 @@ function MarketplacePanel({ s, now, act }: { s: GameState; now: number; act: Act
   const convertPanel = (
     <>
       <p title="The system exchange is instant and returns 50% at every Marketplace level.">System exchange: <b>{Math.round(marketRate(lvl) * 1000) / 10}%</b> · 600 → 300 at every level{lvl >= 23 && <span className="muted"> · trade size +50% (Lv 23 perk)</span>}</p>
-      <p style={{ marginTop: -4 }}><b>Trading with players gets much better rates.</b></p>
       <div className="card">
         <div className="row"><span>Give</span>{RES.map((k) => <button key={k} className={'btn small' + (give === k ? ' gold' : '')} onClick={() => { setGive(k); if (get === k) setGet(RES.find((r) => r !== k)!); }}><img src={asset(RES_ICON[k])} alt="" style={{ width: 16, verticalAlign: 'middle' }} /> {k}</button>)}</div>
         <div className="row" style={{ marginTop: 6 }}><span>Get</span>{RES.filter((k) => k !== give).map((k) => <button key={k} className={'btn small' + (get === k ? ' gold' : '')} onClick={() => setGet(k)}><img src={asset(RES_ICON[k])} alt="" style={{ width: 16, verticalAlign: 'middle' }} /> {k}</button>)}</div>

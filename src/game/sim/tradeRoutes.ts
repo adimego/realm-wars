@@ -123,6 +123,6 @@ export function computeTradeRoute(
 
 export function tradeRouteLabel(r: { kind?: TradeRouteKind; dock?: Dock | null; dockName?: string }): string {
   if (r.kind === 'sea') return 'Sea via ' + (r.dock?.name ?? r.dockName ?? 'Dock');
-  if (r.kind === 'fallback') return 'Emergency route (no Dock)';
+  if (r.kind === 'fallback') return 'Blocked route (3% lost)';
   return 'Land';
 }
