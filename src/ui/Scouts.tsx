@@ -3,7 +3,7 @@ import type { GameState } from '../game/sim/types';
 import { playerTown } from '../game/sim/engine';
 import {
   homeScouts, scoutCapacity, scoutTrainCost, scoutTrainTimeMs, trainScouts, cancelScoutTraining,
-  SCOUT_FOOD_UPKEEP_PER_HOUR, SCOUT_DEFENDER_EDGE, SCOUT_WATCHTOWER_DEFENSE_PER_LEVEL, SCOUT_TIER_THRESHOLDS,
+  SCOUT_FOOD_UPKEEP_PER_HOUR, SCOUT_TIER_THRESHOLDS,
 } from '../game/sim/trainedScouts';
 import { sendScout, scoutIntelTier, stationScouts, recallStationedScouts, scoutBlockReason } from '../game/sim/scout';
 import { structureById } from '../game/sim/territory';
@@ -56,7 +56,7 @@ export function ScoutTrainingCard({ s, now, act }: { s: GameState; now: number; 
       <details className="muted scout-details">
         <summary>How scouting works</summary>
         <p>Your scouts fight the target's scouts. More survivors reveal more intel, up to tier {maxTier}/5 with your Watchtower and Signal Scouts. Dead scouts are lost for good.</p>
-        <p>Home scouts defend against enemy scouts: defense ×{SCOUT_DEFENDER_EDGE} plus {Math.round(SCOUT_WATCHTOWER_DEFENSE_PER_LEVEL * 100)}% per Watchtower level.</p>
+        <p>Home scouts defend against enemy scouts, and the Watchtower strengthens their defense.</p>
         <table className="scout-tier-table">
           <thead><tr><th scope="col">Intel tier</th><th scope="col">Survivors needed</th></tr></thead>
           <tbody>

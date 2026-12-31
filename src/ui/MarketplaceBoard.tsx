@@ -108,10 +108,10 @@ export function MarketplaceBoard({
         <>
           <div className="card" style={{ padding: '6px 10px', marginBottom: 8, fontSize: 12 }}>
             <div className="trade-header-stats" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '3px 10px' }}>
-              <span title="Deducted from goods you buy and burned, based on your Marketplace level. Each level lowers it by 0.5 percentage points: 15% at level 1, down to 3% at level 25.">Market tax: <b>{taxPct}%</b></span>
+              <span title="Deducted from goods you buy and burned, based on your Marketplace level.">Market tax: <b>{taxPct}%</b></span>
               <span title="The most units you can offer in one listing. Upgrade your Marketplace to post larger trades.">Max per trade: <b>{fmt(maxPerTrade)}</b></span>
               <span title="Daily limit in resource value: food and wood count as 1, stone as 1.2, and gold as 2.">Daily volume: <b>{fmt(used)}</b> / {fmt(limit)}</span>
-              <span title="How many listings you can have open at once. Every 5 Marketplace levels adds one.">Open listings: <b>{myListings.length}</b> / {maxOpenListings(lvl)}</span>
+              <span title="How many listings you can have open at once.">Open listings: <b>{myListings.length}</b> / {maxOpenListings(lvl)}</span>
               <span>Zone: <b>{zoneById(myZone).name}</b></span>
             </div>
             <div className="muted" style={{ marginTop: 4 }}>
