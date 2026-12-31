@@ -55,13 +55,14 @@ const attacks = (s: GameState, owner?: string) => s.marches.filter((m) => m.kind
 const notices = (s: GameState) => s.reports.filter((r) => r.title === 'Your castle was scouted');
 
 describe('strategic bot castle attacks', () => {
-  it('scouts with one troop, notifies the player, then attacks with enough troops and keeps a reserve', () => {
+  it('scouts with trained scouts, notifies the player, then attacks with enough troops and keeps a reserve', () => {
     const { s, b, home, p } = solo();
     expect(crossZoneBlock(s, b.id, p.x, p.y, p.id)).toBeFalsy();
     expect(botCastleRaid(s, b, s.lastTick)).toBe(true);
     expect(attacks(s)).toHaveLength(0);
     const sc = s.marches.find((m) => m.owner === b.id && m.kind === 'scout')!;
-    expect(troopCount(sc.troops)).toBe(1);
+    expect(troopCount(sc.troops)).toBe(0);
+    expect(sc.scouts ?? 0).toBeGreaterThan(0);
     expect(notices(s)).toHaveLength(0);
     finishMarch(s, sc.id);
     expect(notices(s)).toHaveLength(1);

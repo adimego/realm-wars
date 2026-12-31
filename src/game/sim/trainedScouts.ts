@@ -17,7 +17,7 @@ export const SCOUT_FOOD_UPKEEP_PER_HOUR = 0.5;
 export const SCOUT_UNIT_SPEED = 105;
 export const SCOUT_MISSION_LIMIT = 3;
 /** Defending scouts fight this much harder than attacking scouts, before Watchtower and research. */
-export const SCOUT_DEFENDER_EDGE = 1.2;
+export const SCOUT_DEFENDER_EDGE = 1.35;
 export const SCOUT_WATCHTOWER_DEFENSE_PER_LEVEL = 0.03;
 
 export const scoutCapacity = (watchtower: number): number => 10 + 6 * Math.max(0, watchtower);

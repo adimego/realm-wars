@@ -1017,6 +1017,8 @@ export function projectStateForPlayer(world: MultiplayerWorld, userId: string): 
         }
       }
     }
+    // Scout counts of every other city, bots included, stay private.
+    for (const t of view.towns) if (t.owner !== 'player') { delete t.scouts; delete t.scoutQueue; delete t.scoutsSeeded; }
     // Other lords' scout parties and stationed scouts stay hidden; your alliance sees its own stationed scouts.
     for (const m of view.marches) {
       if (m.owner === 'player') continue;
