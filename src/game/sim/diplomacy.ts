@@ -1138,7 +1138,8 @@ function resolveBotRallyInner(s: GameState, m: March, now: number) {
   if (playerInvolved) report(s, res.title, res.lines, now, counter ? !res.win : res.win);
   if (counter) pushFeed(s, 'counter', res.title + '.', now);
   else pushFeed(s, 'rally', res.title + '.', now);
-  const pos = { x: m.tx, y: m.ty };
+  const end = m.targetType === 'gate' && m.path?.length ? m.path[m.path.length - 1] : { x: m.tx, y: m.ty };
+  const pos = { x: end.x, y: end.y };
   m.troops = res.leaderBack;
   m.allianceRole = undefined;
   allianceHooks.current?.beginReturn(s, m, m.tx, m.ty, now);

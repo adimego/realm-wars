@@ -2,6 +2,9 @@ import { beginKillTrace, endKillTrace, refreshRankings } from './rankings';
 import { invalidateHoldingIntel } from './intelInvalidation';
 import { recordPushEvent } from './pushShared';
 import { pathLength, pointAlongPath } from './pathing';
+import { pathZoneCrossings, crossingGate } from './armyPathing';
+import { cancelMarchedRally } from './humanAlliances';
+import { canPassGate, findMarchPathForState, ORGANIC_MAP_VERSION } from './kingdom';
 // Pure TypeScript simulation for Realm Wars. No React imports allowed here.
 import { BUILDINGS, BUILDING_IDS, type BuildingId } from '../config/buildings';
 import { UNITS, UNIT_IDS, UNIT_CLASS_NAMES, COUNTERS, COUNTER_BONUS, type UnitId, type UnitClass } from '../config/units';
@@ -1121,6 +1124,9 @@ export function validateMarch(s: GameState, owner: string, req: MarchRequest): s
   const xb = crossZoneBlock(s, owner, tp.x, tp.y, req.targetId);
   // Scouts obey the same gates as armies, whether or not their lord belongs to an alliance.
   if (xb) return xb.message;
+  if (s.kingdom && !findMarchPathForState(s, owner, town.x, town.y, tp.x, tp.y, req.targetId, false)) {
+    return 'No route to this target through gates controlled by your alliance.';
+  }
   // Territory structures are not towns: only a town target can be the attacker's own castle.
   if (req.kind === 'attack' && tp.type === 'town' && townById(s, req.targetId)?.owner === owner) return 'You cannot attack your own castle.';
   const allyErr = AH()?.validate(s, owner, req.kind, req.targetId);
@@ -1194,8 +1200,17 @@ export function marchPosition(m: March, now: number): { x: number; y: number } {
 
 export function beginReturn(s: GameState, m: March, x: number, y: number, now: number) {
   const home = townById(s, m.fromTownId)!;
+  // Gate attacks and scouts may stop on the near side: return from where the army actually arrived.
+  if (m.phase !== 'returning' && m.targetType === 'gate' && m.path?.length && x === m.tx && y === m.ty) {
+    const end = m.path[m.path.length - 1];
+    x = end.x; y = end.y;
+  }
   const hero = marchHero(s, m.owner, m.heroId);
   const retPath = computeMarchPathForState(s, m.owner, x, y, home.x, home.y, undefined, true);
+  if (!retPath.length && s.kingdom) {
+    restoreMarchHome(s, m, now);
+    return;
+  }
   m.phase = 'returning';
   m.sx = x; m.sy = y; m.tx = home.x; m.ty = home.y;
   m.path = retPath;
@@ -1203,6 +1218,113 @@ export function beginReturn(s: GameState, m: March, x: number, y: number, now: n
   // Landmark marches may return with only the hero (troops stayed as the garrison); they still travel the distance.
   const travellers = troopCount(m.troops) > 0 || m.targetType === 'landmark';
   m.arriveAt = now + (m.scouts !== undefined ? ((m.scouts > 0 || travellers) ? scoutTravelMs(s, m.owner, pathLength(retPath)) / territoryMarchMult(s, m.owner, x, y, home.x, home.y) : 1000) : travellers ? travelMs(s, m.owner, pathLength(retPath), m.troops, hero, m.kind) / territoryMarchMult(s, m.owner, x, y, home.x, home.y) : 1000);
+}
+
+interface CrossingCache { total: number; length: number; key: string; crossings: ReturnType<typeof pathZoneCrossings> }
+const pathCrossingCache = new WeakMap<object, CrossingCache>();
+
+/** Whether the part of an army or scout march still ahead crosses only gates held by its alliance. */
+export function remainingMarchRouteLegal(s: GameState, m: March, now: number): boolean {
+  if (!s.kingdom || (m.phase !== 'outbound' && m.phase !== 'returning')) return true;
+  if (m.path && m.path.length === 0) return false;
+  const hasPath = !!m.path && m.path.length >= 2;
+  const cacheKey: object = hasPath ? m.path! : m;
+  const key = hasPath ? '' : m.sx + ',' + m.sy + ',' + m.tx + ',' + m.ty;
+  let c = pathCrossingCache.get(cacheKey);
+  const length = hasPath ? m.path!.length : 2;
+  if (!c || c.key !== key || c.length !== length) {
+    const path = hasPath ? m.path! : [{ x: m.sx, y: m.sy }, { x: m.tx, y: m.ty }];
+    c = { total: pathLength(path), length, key, crossings: pathZoneCrossings(path) };
+    pathCrossingCache.set(cacheKey, c);
+  }
+  const fraction = clamp((now - m.departAt) / Math.max(1, m.arriveAt - m.departAt), 0, 1);
+  const travelled = c.total * fraction;
+  for (const crossing of c.crossings) {
+    if (crossing.distance + 0.001 < travelled) continue;
+    const g = crossingGate(gatesOf(s), crossing);
+    if (!g || !canPassGate(s, g, m.owner)) return false;
+  }
+  return true;
+}
+
+/** Cancel a march and restore every troop, scout, allied contingent and carried resource without losses. */
+function restoreMarchHome(s: GameState, m: March, now: number): void {
+  const home = townById(s, m.fromTownId) ?? townOf(s, m.owner);
+  if (!home) throw new Error('Cannot restore march home: unknown town ' + m.fromTownId);
+  addTroops(home.troops, m.troops);
+  if (m.scouts) home.scouts = homeScouts(home) + m.scouts;
+  if (m.cargo) {
+    const cap = storageCap(home);
+    for (const k of RES_KEYS) {
+      if (m.cargo[k] > 0) home.resources[k] = Math.max(home.resources[k], Math.min(cap * 1.5, home.resources[k] + m.cargo[k]));
+    }
+    m.cargo = zeroRes();
+  }
+  for (const j of m.rallyAllies ?? []) {
+    const ally = townOf(s, j.owner);
+    addTroops((ally ?? home).troops, j.troops);
+  }
+  for (const n of s.nodes) if (n.gathererMarchId === m.id) n.gathererMarchId = null;
+  if (m.rallyId && m.phase !== 'returning') cancelMarchedRally(s, m.id);
+  m.troops = {};
+  if (m.scouts !== undefined) m.scouts = 0;
+  delete m.rallyAllies;
+  m.phase = 'returning';
+  m.sx = home.x; m.sy = home.y; m.tx = home.x; m.ty = home.y;
+  m.path = [{ x: home.x, y: home.y }, { x: home.x, y: home.y }];
+  m.departAt = now; m.arriveAt = now;
+  m.label = 'Returned home: gates closed';
+  s.marches = s.marches.filter((x) => x !== m);
+  if (isPlayer(m.owner)) report(s, 'info', 'March returned home', ['No legal route through your alliance gates was available. Your troops, scouts and cargo returned home intact.'], now);
+  botMarchReturned(s, m, now);
+}
+
+/**
+ * Shared by Solo and Multiplayer, on load and during play.
+ * Reroute illegal army and scout marches from their current positions, or bring them home intact.
+ * Trade caravans use separate routes and are unaffected.
+ */
+export function reconcileMarchRoutes(s: GameState, now = s.lastTick): { rerouted: number; returned: number; restored: number } {
+  const result = { rerouted: 0, returned: 0, restored: 0 };
+  if (!s.kingdom?.gates?.length || !s.marches?.length) return result;
+  if (s.kingdom.mapVersion !== ORGANIC_MAP_VERSION) return result;
+  for (const m of [...s.marches]) {
+    if (m.phase !== 'outbound' && m.phase !== 'returning') continue;
+    if ((m.kind as string) === 'trade') continue;
+    if (remainingMarchRouteLegal(s, m, now)) continue;
+    const pos = m.path && m.path.length === 0 ? { x: m.sx, y: m.sy } : marchPosition(m, now);
+    const home = townById(s, m.fromTownId) ?? townOf(s, m.owner);
+    const oldPath = m.path && m.path.length >= 2 ? m.path : [{ x: m.sx, y: m.sy }, { x: m.tx, y: m.ty }];
+    const oldLength = pathLength(oldPath);
+    const duration = m.arriveAt - m.departAt;
+    const speed = oldLength > 0 && duration > 0 ? oldLength / duration : 0.08;
+    const returning = m.phase === 'returning';
+    const dest = returning && home ? { x: home.x, y: home.y } : { x: m.tx, y: m.ty };
+    let path = findMarchPathForState(s, m.owner, pos.x, pos.y, dest.x, dest.y, returning ? undefined : m.targetId, returning);
+    if (path) result.rerouted++;
+    else if (!returning && home) {
+      path = findMarchPathForState(s, m.owner, pos.x, pos.y, home.x, home.y, undefined, true);
+      if (path) {
+        for (const j of m.rallyAllies ?? []) addTroops((townOf(s, j.owner) ?? home).troops, j.troops);
+        delete m.rallyAllies;
+        if (m.rallyId) cancelMarchedRally(s, m.id);
+        m.phase = 'returning';
+        m.label = 'Turned back by a closed gate';
+        result.returned++;
+      }
+    }
+    if (!path) {
+      restoreMarchHome(s, m, now);
+      result.restored++;
+      continue;
+    }
+    if (m.phase === 'returning' && home) { m.tx = home.x; m.ty = home.y; }
+    m.sx = path[0].x; m.sy = path[0].y;
+    m.path = path;
+    m.departAt = now;
+    m.arriveAt = now + Math.max(1000, Math.round(pathLength(path) / Math.max(speed, 1e-6)));
+  }
+  return result;
 }
 
 // ---------- combat ----------
@@ -1468,12 +1590,22 @@ void spreadWounded; void sumT;
 
 // ---------- arrivals ----------
 function onArrive(s: GameState, m: March, now: number) {
+  if (s.kingdom?.mapVersion === ORGANIC_MAP_VERSION && !remainingMarchRouteLegal(s, m, m.departAt)) {
+    // Recheck the final part from the stored route if control changed earlier in this event.
+    if (!remainingMarchRouteLegal(s, m, now)) {
+      reconcileMarchRoutes(s, now);
+      if (!s.marches.includes(m) || m.arriveAt > now) return;
+    }
+  }
   if (m.phase === 'returning') {
     const home = townById(s, m.fromTownId)!;
     addTroops(home.troops, m.troops);
     if (m.scouts) home.scouts = homeScouts(home) + m.scouts;
     const cap = storageCap(home);
-    for (const k of RES_KEYS) home.resources[k] = Math.min(cap * 1.5, home.resources[k] + m.cargo[k]);
+    for (const k of RES_KEYS) {
+      const carried = m.cargo?.[k] ?? 0;
+      if (carried > 0) home.resources[k] = Math.max(home.resources[k], Math.min(cap * 1.5, home.resources[k] + carried));
+    }
     if (m.owner.startsWith('bot') && RES_KEYS.some((k) => m.cargo[k] > 0)) noteBotProgress(s, m.owner, 'gathers');
     if (isPlayer(m.owner) && RES_KEYS.some((k) => m.cargo[k] > 0)) {
       report(s, 'gather', 'Gatherers returned', [`Brought home ${resList(m.cargo)}.`], now);
@@ -2633,6 +2765,7 @@ function nextEventTime(s: GameState, from: number, to: number): number {
 }
 
 function processEvents(s: GameState, now: number) {
+  reconcileMarchRoutes(s, now);
   settleTraining(s, now);
   if (s.multiplayer) settleOtherTraining(s, now);
   processBotArena(s, now);
@@ -2679,6 +2812,7 @@ function processEvents(s: GameState, now: number) {
   if (s.multiplayer && AH()) processOtherHumanAlliances(s, now, () => AH()!.process(s, now));
   // After arrivals and bot decisions, so a hunt that lands exactly now resolves before its target wanders off.
   processMonsterRoaming(s, now);
+  reconcileMarchRoutes(s, now);
 }
 
 // ---------- monster roaming: living monsters wander to a new spot every 30 real minutes ----------
@@ -2838,6 +2972,7 @@ export function migrateCastleSieges(s: GameState): boolean {
 
 export function tick(s: GameState, now: number): void {
   migrateCastleSieges(s);
+  reconcileMarchRoutes(s, s.lastTick);
   if (now <= s.lastTick) { s.lastTick = Math.max(s.lastTick, now); return; }
   // cap catch-up at 3 days
   const start = Math.max(s.lastTick, now - 3 * 24 * 60 * MIN);

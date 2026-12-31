@@ -304,6 +304,9 @@ describe('alliance push server', () => {
     // The rally starter is not notified about their own rally; the visible leader sees it in game.
     expect(x.sent.filter((n) => n.payload.category === 'alliedRallies').map((n) => n.endpoint)).toEqual([devices.third.endpoint]);
 
+    // Keep this notification fixture on a legal route within the target's zone.
+    const target = humanTown(w, 'leader')!;
+    Object.assign(humanTown(w, 'enemy')!, { x: target.x, y: target.y });
     attack(w, humanTown(w, 'leader')!);
     await x.tick();
     const ally = x.sent.filter((n) => n.payload.category === 'allyAttacks').map((n) => n.endpoint).sort();

@@ -185,6 +185,8 @@ describe('player-chosen multiplayer territory', () => {
       startedAt: w.state.lastTick, departsAt: w.state.lastTick + 60_000, troops: { militia: 6 }, heroId: null,
       joined: [{ owner: 'bot3', troops: { archer: 2 }, heroId: null }], handled: [], phase: 'prep', marchId: null,
     }];
+    // The alliance holds every gate, so all of its returning troops have legal routes home.
+    for (const g of w.state.kingdom!.gates) g.owner = w.players.alpha.ownerKey;
     const bot2Before = w.state.towns.find((t) => t.owner === 'bot2')!.troops.militia ?? 0;
     const castles = w.state.towns.map((t) => [t.id, t.x, t.y, t.owner]);
 

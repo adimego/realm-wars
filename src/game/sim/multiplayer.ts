@@ -21,7 +21,7 @@ import type { AllianceState } from './allianceTypes';
 import { migrateTerritoryV2, migrateGateWatchposts, attachFortressMoveWorld, type AllianceTerritory } from './territory';
 import { cleanupAutoSeededTerritory } from './mpTerritoryCleanup';
 import {
-  newGame, tick, upgradeBuilding, trainTroops, startResearch, startMarch, claimQuest,
+  reconcileMarchRoutes, newGame, tick, upgradeBuilding, trainTroops, startResearch, startMarch, claimQuest,
   healWounded, recallMarch, useSpeedup, unlockHero, grantChapterXp,
   sanitizeMapPlacement, migrateMonsterRoster, migrateResearchTree, migrateHuntProgress,
   ensureProgressiveApexBosses, migrateMonsterRoam, migrateHeroesGear, migrateLandmarks,
@@ -1318,6 +1318,13 @@ export function migrateMultiplayerWorld(world: MultiplayerWorld, now = Date.now(
     for (const rec of Object.values(world.players)) if (!rec.tutorial) rec.tutorial = completedTutorial();
   }
   stabilizeTerritoryKeys(world);
+  unbind(world);
+  bind(world, null);
+  try {
+    reconcileMarchRoutes(world.state, world.state.lastTick);
+  } finally {
+    unbind(world);
+  }
   attachPowerWorld(world);
   migrateWorldRankings(world);
   if (!world.rankings?.snapshot) refreshRankings(world.state, world.state.lastTick);

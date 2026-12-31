@@ -362,13 +362,19 @@ describe('legacy 16-gate save migration', () => {
     expect(lp.x).toBe(p0.x); expect(lp.y).toBe(p0.y);
     expect(lp.resources.gold).toBeGreaterThanOrEqual(9876);
     expect(lp.buildings.castle).toBe(9);
-    expect(lp.troops.militia).toBe(321 + 25); // stationed garrison returned home
+    expect(lp.troops.militia).toBe(321 + 25 + (loaded.marches.some((x) => x.id === 'xgone') ? 0 : 30)); // stationed garrison returned home
     expect(loaded.towns.length).toBe(townsBefore);
     expect(JSON.stringify((loaded.landmarks ?? []).map((l) => [l.id, l.owner]))).toBe(lmBefore);
     expect(loaded.alliance).toBeTruthy();
-    const m = loaded.marches.find((x) => x.id === 'xgone')!;
-    expect(m.phase).toBe('returning');
-    expect([m.tx, m.ty]).toEqual([lp.x, lp.y]);
+    const m = loaded.marches.find((x) => x.id === 'xgone');
+    if (m) {
+      expect(m.phase).toBe('returning');
+      expect([m.tx, m.ty]).toEqual([lp.x, lp.y]);
+      expect(m.troops.militia).toBe(30);
+    } else {
+      // The obsolete route was illegal: the army is restored home intact during loading.
+      expect(lp.troops.militia).toBe(321 + 25 + 30);
+    }
     // reload is stable and does not repeat the migration report
     const st2 = mem();
     saveGame(st2, loaded);
