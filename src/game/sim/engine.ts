@@ -564,6 +564,7 @@ export function newGame(now: number, seed = Math.floor(Math.random() * 1e9)): Ga
   report(s, 'info', 'Welcome to Realm Wars', ['Build up your castle, gather from resource nodes, hunt monsters with your hero, and attack rival castles to plunder their stores.', 'Speedups are earned only through play: hunts, quests and victories.'], now);
   s.reportsSeenIds = s.reports.map((r) => r.id);
   migrateHeroesGear(s);
+  migrateTrainedScouts(s);
   return s;
 }
 
@@ -992,7 +993,13 @@ export function travelMs(s: GameState, owner: string, d: number, troops: Troops,
   return Math.max(8_000, (d / marchSpeed(s, owner, troops, hero, kind)) * MIN);
 }
 
-export interface MarchRequest { kind: MarchKind; targetId: string; troops: Troops; heroId: HeroId | null }
+export interface MarchRequest { kind: MarchKind; targetId: string; troops: Troops; heroId: HeroId | null; /** Trained scouts to send (scout marches). */ scouts?: number; scoutStation?: boolean }
+
+function scoutTravelMs(s: GameState, owner: string, d: number): number {
+  const r = townOf(s, owner)?.research;
+  const speed = SCOUT_UNIT_SPEED * BASE_MARCH_SPEED_FACTOR * researchMarchSpeedMult(r) * researchScoutSpeedMult(r) * SCOUT_SPEED_MULT * (s.speed / STANDARD_SPEED);
+  return Math.max(8_000, (d / speed) * MIN);
+}
 
 function targetPos(s: GameState, kind: MarchKind, targetId: string): { x: number; y: number; type: March['targetType'] } | null {
   if (kind === 'gather') { const n = s.nodes.find((n) => n.id === targetId); return n ? { x: n.x, y: n.y, type: 'node' } : null; }
@@ -1012,10 +1019,20 @@ export function validateMarch(s: GameState, owner: string, req: MarchRequest): s
   const town = townOf(s, owner);
   if (!town) return 'No town.';
   const total = troopCount(req.troops);
-  if (total <= 0) return 'Choose at least one troop.';
+  const trained = req.kind === 'scout' && req.scouts !== undefined;
+  if (trained) {
+    const n = Math.floor(req.scouts ?? 0);
+    if (n <= 0) return 'Choose how many scouts to send.';
+    if (n > homeScouts(town)) return 'You only have ' + homeScouts(town) + ' scouts at home. Train more at the Watchtower.';
+  } else if (total <= 0) return 'Choose at least one troop.';
   for (const u of UNIT_IDS) if ((req.troops[u] ?? 0) > (town.troops[u] ?? 0)) return 'Not enough troops.';
-  const active = s.marches.filter((m) => m.owner === owner && m.phase !== 'returning').length + s.sieges.filter((g) => g.attacker === owner).length;
-  if (active >= marchSlots(s, owner)) return 'All march slots are busy.';
+  if (trained) {
+    const missions = s.marches.filter((m) => m.owner === owner && m.kind === 'scout' && m.scouts !== undefined && m.phase !== 'returning').length;
+    if (missions >= SCOUT_MISSION_LIMIT) return 'All ' + SCOUT_MISSION_LIMIT + ' scout parties are already out.';
+  } else {
+    const active = s.marches.filter((m) => m.owner === owner && m.phase !== 'returning' && !(m.kind === 'scout' && m.scouts !== undefined)).length + s.sieges.filter((g) => g.attacker === owner).length;
+    if (active >= marchSlots(s, owner)) return 'All march slots are busy.';
+  }
   const tp = targetPos(s, req.kind, req.targetId);
   if (!tp) return 'Target not found.';
   if (req.heroId) {
@@ -1061,9 +1078,14 @@ export function validateMarch(s: GameState, owner: string, req: MarchRequest): s
     const friendly = st.allianceKey === allianceKeyOf(s, owner);
     if (st.status === 'ruined') return 'This Alliance Fortress has burned down.';
     if (st.status === 'building') return 'This structure is still under construction.';
+    if (req.kind === 'scout' && trained) {
+      if (friendly && !req.scoutStation) return 'This is your alliance\'s structure. Station scouts there instead.';
+      if (!friendly && req.scoutStation) return 'You can only station scouts at your own alliance\'s structures.';
+    } else {
     if (friendly && req.kind !== 'reinforce') return 'This is your alliance\'s structure. Send reinforcements instead.';
     if (!friendly && req.kind === 'reinforce') return 'You can only reinforce your own alliance\'s structures.';
     if (!friendly && req.kind !== 'attack') return 'Send an attack march to assault an enemy alliance structure.';
+    }
   }
   if (req.kind === 'capture' && (tp.type === 'gate' || tp.type === 'landmark')) {
     const tb = territoryAssaultBlock(s, owner, req.targetId);
@@ -1089,6 +1111,8 @@ export function startMarch(s: GameState, owner: string, req: MarchRequest, now: 
   const troops: Troops = {};
   for (const u of UNIT_IDS) if ((req.troops[u] ?? 0) > 0) troops[u] = Math.floor(req.troops[u]!);
   addTroops(town.troops, troops, -1);
+  const trainedScouts = req.kind === 'scout' && req.scouts !== undefined ? Math.floor(req.scouts) : undefined;
+  if (trainedScouts !== undefined) town.scouts = homeScouts(town) - trainedScouts;
   const hero = marchHero(s, owner, req.heroId);
   if (req.kind === 'hunt' && owner === 'player') {
     const m = s.monsters.find((m) => m.id === req.targetId)!;
@@ -1097,8 +1121,9 @@ export function startMarch(s: GameState, owner: string, req: MarchRequest, now: 
   const path = computeMarchPathForState(s, owner, town.x, town.y, tp.x, tp.y, req.targetId, req.kind === 'scout');
   const m: March = {
     id: uid(s, 'x'), owner, kind: req.kind, phase: 'outbound', fromTownId: town.id, targetId: req.targetId, targetType: tp.type,
-    sx: town.x, sy: town.y, tx: tp.x, ty: tp.y, path, departAt: now, arriveAt: now + travelMs(s, owner, pathLength(path), troops, hero, req.kind) / territoryMarchMult(s, owner, town.x, town.y, tp.x, tp.y),
+    sx: town.x, sy: town.y, tx: tp.x, ty: tp.y, path, departAt: now, arriveAt: now + (trainedScouts !== undefined ? scoutTravelMs(s, owner, pathLength(path)) : travelMs(s, owner, pathLength(path), troops, hero, req.kind)) / territoryMarchMult(s, owner, town.x, town.y, tp.x, tp.y),
     troops, heroId: req.heroId, cargo: zeroRes(), gatherStartAt: null, gatherDoneAt: null, label: '',
+    ...(trainedScouts !== undefined ? { scouts: trainedScouts, scoutsSent: trainedScouts, ...(req.scoutStation ? { scoutStation: true } : {}) } : {}),
   };
   AH()?.tagMarch(s, owner, m);
   s.marches.push(m);
@@ -1142,7 +1167,7 @@ export function beginReturn(s: GameState, m: March, x: number, y: number, now: n
   m.departAt = now;
   // Landmark marches may return with only the hero (troops stayed as the garrison); they still travel the distance.
   const travellers = troopCount(m.troops) > 0 || m.targetType === 'landmark';
-  m.arriveAt = now + (travellers ? travelMs(s, m.owner, pathLength(retPath), m.troops, hero, m.kind) / territoryMarchMult(s, m.owner, x, y, home.x, home.y) : 1000);
+  m.arriveAt = now + (m.scouts !== undefined ? ((m.scouts > 0 || travellers) ? scoutTravelMs(s, m.owner, pathLength(retPath)) / territoryMarchMult(s, m.owner, x, y, home.x, home.y) : 1000) : travellers ? travelMs(s, m.owner, pathLength(retPath), m.troops, hero, m.kind) / territoryMarchMult(s, m.owner, x, y, home.x, home.y) : 1000);
 }
 
 // ---------- combat ----------
@@ -1411,6 +1436,7 @@ function onArrive(s: GameState, m: March, now: number) {
   if (m.phase === 'returning') {
     const home = townById(s, m.fromTownId)!;
     addTroops(home.troops, m.troops);
+    if (m.scouts) home.scouts = homeScouts(home) + m.scouts;
     const cap = storageCap(home);
     for (const k of RES_KEYS) home.resources[k] = Math.min(cap * 1.5, home.resources[k] + m.cargo[k]);
     if (isPlayer(m.owner) && RES_KEYS.some((k) => m.cargo[k] > 0)) {
@@ -2174,6 +2200,7 @@ function botAct(s: GameState, b: BotMind, now: number) {
   const p = PERSONALITIES[b.personality];
   b.lastActionAt = now;
   progressBotHero(s, b.id);
+  botManageScouts(s, b, now);
   AH()?.botTurn(s, b.id, now);
 
   b.pendingAlerts = [];
@@ -2337,6 +2364,7 @@ function completeQueues(s: GameState, t: Town, now: number) {
     if (isPlayer(t.owner) && j.building === 'castle') announceUnlocks(s, t, j.toLevel, now);
     if (t.buildNext) startNextJobs(s, t, j.endsAt, now);
   }
+  completeScoutTraining(t, now);
   for (const j of [...t.trainQueue]) if (j.endsAt <= now) {
     t.troops[j.unit] = (t.troops[j.unit] ?? 0) + j.count;
     t.trainQueue = t.trainQueue.filter((x) => x !== j);
@@ -2482,11 +2510,13 @@ function produce(s: GameState, t: Town, dtMs: number) {
   if (!dirty && c.siege !== t.siegeId) dirty = true;
   let troopsSig = 0;
   for (const u of UNIT_IDS) troopsSig = troopsSig * 1000003 + (t.troops[u] ?? 0);
+  troopsSig = troopsSig * 1000003 + homeScouts(t);
   if (dirty || c.troopsSig !== troopsSig) {
     for (let i = 0; i < RES_KEYS.length; i++) c.rates[i] = productionPerHour(t, RES_KEYS[i]);
     c.cap = storageCap(t);
     let upkeep = 0;
     for (const u of UNIT_IDS) upkeep += (t.troops[u] ?? 0) * UNITS[u].foodUpkeepPerHour;
+    upkeep += scoutUpkeep(t);
     c.upkeep = upkeep;
     c.b = PROD_BUILDINGS.map((b) => t.buildings[b]);
     c.b.push(t.buildings.castle);
@@ -2509,6 +2539,7 @@ function nextEventTime(s: GameState, from: number, to: number): number {
   for (const t of s.towns) {
     for (const j of t.buildQueue) consider(j.endsAt);
     for (const j of t.trainQueue) consider(j.endsAt);
+    consider(scoutTrainingEnd(t));
     for (const j of t.healQueue) consider(j.endsAt);
     for (const j of t.researchQueue) consider(j.endsAt);
   }
@@ -3317,7 +3348,8 @@ import {
 import { installAllianceHooks, noteHoldingCaptured } from './alliances';
 import { processOtherHumanAlliances, otherHumanAllianceNextEvent } from './multiplayerScout';
 import { resolveScoutArrival, SCOUT_SPEED_MULT } from './scout';
-import { botCastleRaid, botMarchReturned, pickArmy, processBotWarFollowUps, recordBotCastleBattle } from './botTactics';
+import { migrateTrainedScouts, homeScouts, completeScoutTraining, scoutTrainingEnd, scoutUpkeep, SCOUT_MISSION_LIMIT, SCOUT_UNIT_SPEED } from './trainedScouts';
+import { botManageScouts, botCastleRaid, botMarchReturned, pickArmy, processBotWarFollowUps, recordBotCastleBattle } from './botTactics';
 installAllianceHooks(beginReturn);
 
 // ---------- progression & economy overhaul migration ----------

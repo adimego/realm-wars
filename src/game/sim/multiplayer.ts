@@ -23,6 +23,7 @@ import {
 } from './engine';
 import { migrateCityBuildings } from './city';
 import { migrateReportsSeen, validReportIds } from './reports';
+import { migrateTrainedScouts, seedTownScouts } from './trainedScouts';
 import { migrateTutorial, syncTutorialProgress, completedTutorial } from './tutorial';
 import { claimChapterObjective, claimChapterChest, type ChapterState } from './chapters';
 import { createAlliance, leaveAlliance, allianceOf, isAlly } from './alliances';
@@ -497,6 +498,7 @@ export function joinMultiplayerWorld(world: MultiplayerWorld, opts: { userId: st
     resources: { food: 400, wood: 400, stone: 320, gold: 160 }, troops: { militia: 40, archer: 10 }, wounded: {},
     buildQueue: [], trainQueue: [], healQueue: [], researchQueue: [], research: {}, siegeId: null,
   };
+  seedTownScouts(town);
   s.towns.push(town);
   const priv = clone(world.host);
   priv.reports = [];
@@ -1046,6 +1048,7 @@ export function migrateMultiplayerWorld(world: MultiplayerWorld, now = Date.now(
   try {
     const s = world.state;
     migrateReportsSeen(s);
+    migrateTrainedScouts(s);
     migrateCastleSieges(s);
     migrateOverhaul(s);
     migrateMonsterRoster(s);
