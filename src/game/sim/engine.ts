@@ -1074,7 +1074,8 @@ export function validateMarch(s: GameState, owner: string, req: MarchRequest): s
   const xb = crossZoneBlock(s, owner, tp.x, tp.y, req.targetId);
   // Scouts slip through closed passes to gather intel.
   if (xb && req.kind !== 'scout') return xb.message;
-  if (req.kind === 'attack' && townById(s, req.targetId)!.owner === owner) return 'You cannot attack your own castle.';
+  // Territory structures are not towns: only a town target can be the attacker's own castle.
+  if (req.kind === 'attack' && tp.type === 'town' && townById(s, req.targetId)?.owner === owner) return 'You cannot attack your own castle.';
   const allyErr = AH()?.validate(s, owner, req.kind, req.targetId);
   if (allyErr) return allyErr;
   return null;
