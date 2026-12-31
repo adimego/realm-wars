@@ -194,7 +194,7 @@ export function gateWaypointsBetween(
   const targetZones = targetGate ? [targetGate.a, targetGate.b] : [maskZoneAt(tx, ty)];
   if (targetZones.includes(fromZone)) return [];
 
-  // Dijkstra over zones using passable gates (or all gates if allowClosed, e.g. scouts/returns)
+  // Dijkstra over zones using passable gates (or all gates if allowClosed, e.g. returns)
   const distZ = new Map<number, number>([[fromZone, 0]]);
   const posZ = new Map<number, Point>([[fromZone, { x: sx, y: sy }]]);
   const prev = new Map<number, { z: number; g: PathGate }>();

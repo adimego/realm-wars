@@ -1539,7 +1539,7 @@ export function migrateOrganicMap(s: GameState, now = s.lastTick ?? Date.now()):
     else if (targetLm) { b.x = targetLm.x; b.y = targetLm.y; }
     else mapEntity(b, 'other');
     m.sx = a.x; m.sy = a.y; m.tx = b.x; m.ty = b.y;
-    m.path = computeMarchPathForState(s, m.owner, m.sx, m.sy, m.tx, m.ty, m.targetId, m.kind === 'scout' || m.phase === 'returning');
+    m.path = computeMarchPathForState(s, m.owner, m.sx, m.sy, m.tx, m.ty, m.targetId, m.phase === 'returning');
   }
 
   k.mapVersion = ORGANIC_MAP_VERSION;

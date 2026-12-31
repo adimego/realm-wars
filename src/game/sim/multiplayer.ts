@@ -867,7 +867,7 @@ function applyPlayerCommandInner(world: MultiplayerWorld, userId: string, comman
         if (count !== undefined && (typeof count !== 'number' || !Number.isSafeInteger(count) || count <= 0 || count > 10_000)) return fail('Invalid scout count.');
         return withPlayer(world, userId, (s) => {
           const facts = scoutTargetFacts(s, targetId);
-          const block = facts && !isAllianceKey(s, 'player') ? crossZoneBlock(s, 'player', facts.x, facts.y, targetId) : null;
+          const block = facts ? crossZoneBlock(s, 'player', facts.x, facts.y, targetId) : null;
           return block ? fail(block.message) : fromErr(sendScout(s, targetId, now, undefined, count));
         });
       }
@@ -1012,7 +1012,7 @@ function applyPlayerCommandInner(world: MultiplayerWorld, userId: string, comman
             const targetId = String(parsed.command.args[0] ?? '');
             const destination = serverMarchTarget(s, targetId);
             const block = destination ? crossZoneBlock(s, 'player', destination.x, destination.y, targetId) : null;
-            if (block && (parsed.command.action === 'launch_rally' || !isAllianceKey(s, 'player'))) return fail(block.message);
+            if (block) return fail(block.message);
           }
           return fromErr(runGameAction(s, parsed.command, s.lastTick, ctx));
         });

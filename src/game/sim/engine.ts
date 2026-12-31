@@ -1120,8 +1120,8 @@ export function validateMarch(s: GameState, owner: string, req: MarchRequest): s
   const lock = palaceLockReason(s, req.targetId, s.lastTick);
   if (lock && req.kind !== 'scout') return lock;
   const xb = crossZoneBlock(s, owner, tp.x, tp.y, req.targetId);
-  // Allied scouts retain their ability to slip through closed passes; lords without an alliance must obey the gates.
-  if (xb && (req.kind !== 'scout' || !isAllianceKey(s, allianceKeyOf(s, owner)))) return xb.message;
+  // Scouts obey the same gates as armies, whether or not their lord belongs to an alliance.
+  if (xb) return xb.message;
   // Territory structures are not towns: only a town target can be the attacker's own castle.
   if (req.kind === 'attack' && tp.type === 'town' && townById(s, req.targetId)?.owner === owner) return 'You cannot attack your own castle.';
   const allyErr = AH()?.validate(s, owner, req.kind, req.targetId);
@@ -1152,7 +1152,7 @@ export function startMarch(s: GameState, owner: string, req: MarchRequest, now: 
     const m = s.monsters.find((m) => m.id === req.targetId)!;
     s.energy -= m.boss ? MARCH.bossEnergy : MARCH.huntEnergy;
   }
-  const path = computeMarchPathForState(s, owner, town.x, town.y, tp.x, tp.y, req.targetId, req.kind === 'scout');
+  const path = computeMarchPathForState(s, owner, town.x, town.y, tp.x, tp.y, req.targetId, false);
   const m: March = {
     id: uid(s, 'x'), owner, kind: req.kind, phase: 'outbound', fromTownId: town.id, targetId: req.targetId, targetType: tp.type,
     sx: town.x, sy: town.y, tx: tp.x, ty: tp.y, path, departAt: now, arriveAt: now + (trainedScouts !== undefined ? scoutTravelMs(s, owner, pathLength(path)) : travelMs(s, owner, pathLength(path), troops, hero, req.kind)) / (territoryMarchMult(s, owner, town.x, town.y, tp.x, tp.y) * (tp.type === 'territory' && req.kind === 'reinforce' && structureById(s, req.targetId)?.status === 'burning' ? allianceFireResponseSpeed(s, allianceKeyOf(s, owner)) : 1)),
@@ -1487,7 +1487,7 @@ function onArrive(s: GameState, m: March, now: number) {
   if (m.phase === 'outbound' && s.kingdom && townById(s, m.fromTownId)) {
     // Recheck marches dispatched before this rule, and marches whose alliance or gate control changed in transit.
     const block = crossZoneBlock(s, m.owner, m.tx, m.ty, m.targetId);
-    if (block && (m.kind !== 'scout' || !isAllianceKey(s, allianceKeyOf(s, m.owner)))) {
+    if (block) {
       for (const j of m.rallyAllies ?? []) {
         const home = townOf(s, j.owner);
         if (home) addTroops(home.troops, j.troops);

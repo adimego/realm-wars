@@ -277,6 +277,58 @@ describe('alliance-less lords obey gates', () => {
     expect(scout.ok).toBe(false);
     if (!scout.ok) expect(scout.error).toMatch(/join or found an alliance/i);
   });
+  for (const who of ['player', 'bot'] as const) {
+    it('blocks ' + who + ' alliance scouts at closed gates and turns back scouts whose gate closes', () => {
+      const s = solo(who === 'player');
+      const actor = who === 'player' ? playerTown(s) : s.towns.find((t) => t.owner !== 'player')!;
+      if (who === 'bot') botAlliance(s, actor);
+      const z = zoneAt(actor.x, actor.y);
+      const g = gatesOf(s).find((x) => x.a === z || x.b === z)!;
+      const far = g.a === z ? g.b : g.a;
+      const target = s.towns.find((t) => t !== actor && t.owner !== 'player' && t.owner !== actor.owner)!;
+      Object.assign(target, side(s, g.id, far, 200));
+      const scout = () => who === 'player'
+        ? sendScout(s, target.id, s.lastTick)
+        : startMarch(s, actor.owner, { kind: 'scout', targetId: target.id, troops: {}, heroId: null, scouts: 5 }, s.lastTick);
+
+      expect(scout()).toMatch(/closed|capture|gate/i);
+      expect(march(s, actor.owner, 'scout', target.id)).toMatch(/closed|capture|gate/i);
+      expect(s.marches.filter((m) => m.owner === actor.owner)).toHaveLength(0);
+      expect(actor.scouts).toBe(20);
+      if (who === 'player') expect(sendScout(s, g.id, s.lastTick)).toBeNull();
+
+      g.owner = actor.owner;
+      expect(scout()).toBeNull();
+      const m = s.marches.find((x) => x.owner === actor.owner && x.targetId === target.id)!;
+      expect(m).toBeDefined();
+      g.owner = null;
+      tick(s, m.arriveAt + 1);
+      expect(m.label).toBe('Turned back by a closed gate');
+      expect(m.phase).toBe('returning');
+      expect(s.reports.some((r) => r.kind === 'scout' && (r as any).scout?.targetId === target.id)).toBe(false);
+    });
+  }
+
+  it('rejects allied non-holder scouts on the multiplayer server and allows the gate holder', () => {
+    const { w } = multi();
+    const s = w.state;
+    for (const gate of gatesOf(s)) gate.owner = w.players.a.ownerKey;
+    const c = s.towns.find((q) => q.id === w.players.c.townId)!;
+    const z = zoneAt(c.x, c.y);
+    const g = gatesOf(s).find((x) => x.a === z || x.b === z)!;
+    const target = s.towns.find((q) => q.id === w.players.d.townId)!;
+    Object.assign(target, side(s, g.id, g.a === z ? g.b : g.a, 200));
+    const scout = applyPlayerCommand(w, 'c', { type: 'send_scout', targetId: target.id });
+    expect(scout.ok).toBe(false);
+    if (!scout.ok) expect(scout.error).toMatch(/closed|capture|gate/i);
+    const legacy = applyPlayerCommand(w, 'c', { type: 'send_march', kind: 'scout', targetId: target.id, troops: { militia: 1 } });
+    expect(legacy.ok).toBe(false);
+    expect(c.scouts).toBe(20);
+
+    for (const gate of gatesOf(s)) gate.owner = w.players.c.ownerKey;
+    expect(applyPlayerCommand(w, 'c', { type: 'send_scout', targetId: target.id }).ok).toBe(true);
+  });
+
 });
 
 describe('Shrines and Docks', () => {
