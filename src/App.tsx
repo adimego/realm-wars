@@ -19,7 +19,7 @@ import { ModeSelectScreen } from './ui/ModeSelectScreen';
 import { MultiplayerClient, type MpSnapshot } from './game/net/mpClient';
 import type { PlayerCommand } from './game/sim/multiplayer';
 import { MultiplayerAlliancePanel } from './ui/MultiplayerAlliance';
-import { PushNotificationSettings } from './ui/PushNotificationSettings';
+import { PushNotificationSettings, SoloNotificationSettings } from './ui/PushNotificationSettings';
 import {
   tick, playerTown, upgradeBuilding, trainTroops, healWounded, startResearch, startMarch, recallMarch,
   unlockHero, useSpeedup, buildingCost, buildingTimeMs, researchCost, healCost, storageCap, hospitalCap,
@@ -610,7 +610,7 @@ export default function App() {
                 {mpClientRef.current && <PushNotificationSettings key={mpSnap?.userId ?? ''} snap={mpSnap} send={(command) => mpClientRef.current?.sendCommand(command) ?? Promise.resolve({ ok: false, error: 'Not connected to the server.' })} />}
               </>
             ) : (
-              <p>Realm Wars is a strategy game. In Solo mode, rival castles are run by computer players. There are no purchases: every speedup and boost is earned by hunting monsters, completing quests and winning battles.</p>
+              <><p>Realm Wars is a strategy game. In Solo mode, rival castles are run by computer players. There are no purchases: every speedup and boost is earned by hunting monsters, completing quests and winning battles.</p><SoloNotificationSettings /></>
             )}
             <p className="muted">World speed: Standard (1 real minute = {state.speed} game minutes). Progress continues while you are away.</p>
             <div className="row">

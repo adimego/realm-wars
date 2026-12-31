@@ -1,5 +1,7 @@
 // Multiplayer push notification detection. All data here stays on the server.
 import type { MultiplayerWorld, HumanPlayerRecord } from './multiplayer';
+import { collectAlliancePush, newAlliancePushState, rememberAlliancePush } from './pushAlliance';
+import { multiplayerWarAlerts } from './pushAllianceView';
 import type { March } from './types';
 import { BUILDINGS, type BuildingId } from '../config/buildings';
 import { WATCH_INTEL_LEVELS, roughArmySize, approximateTroopTotal } from './city';
@@ -79,6 +81,9 @@ export function subscribePush(w: MultiplayerWorld, userId: string, raw: unknown,
   else {
     if (!pp.devices.length) {
       for (const x of incoming(w)) if (x.p.userId === userId) remember(pp, incomingKey(x.m));
+      const st = (pp.alliance ??= newAlliancePushState());
+      st.pending = []; delete st.delayed;
+      for (const a of multiplayerWarAlerts(w, userId)) rememberAlliancePush(st, a.id);
     }
     pp.devices.push({ ...sub, addedAt: now });
   }
@@ -211,6 +216,12 @@ export class PushDetector {
       }
       out.push({ userId: b.userId, payload: { category: b.category, ...msg, tag: 'realm-wars-' + b.kind, url: '/realm-wars/' } });
     }
+    // Existing notifications count toward the same per-player allowance as alliance alerts.
+    for (const n of out) {
+      const pp = playerPush(w, n.userId);
+      if (pp) (pp.alliance ??= newAlliancePushState()).sent.push(now);
+    }
+    out.push(...collectAlliancePush(w, now, active));
     return out;
   }
 

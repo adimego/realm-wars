@@ -173,7 +173,7 @@ describe('multiplayer push notifications', () => {
     expect(collect().map((n) => [n.userId, n.payload.category])).toEqual([['bob', 'buildings']]);
 
     const restored = deserializeMultiplayerWorld(serializeMultiplayerWorld(w));
-    expect(restored.push!.alice.preferences).toEqual({ attacks: true, scouting: true, buildings: false });
+    expect(restored.push!.alice.preferences).toEqual({ alliedRallies: true, allyAttacks: true, structures: true, attacks: true, scouting: true, buildings: false });
   });
 
   it('is opt-in, deduplicates across restarts, aggregates simultaneous events and throttles repeats', () => {

@@ -12,6 +12,7 @@ export type PushSender = (subscription: PushSubscriptionData, payload: string) =
 export interface PushOptions {
   publicKey: string;
   privateKey: string;
+  subject?: string;
   /** Injectable transport for tests. */
   sender?: PushSender;
 }
@@ -19,10 +20,12 @@ export interface PushOptions {
 export function pushOptionsFromEnv(env: Record<string, string | undefined> = process.env): PushOptions | undefined {
   const publicKey = env.VAPID_PUBLIC_KEY?.trim();
   const privateKey = env.VAPID_PRIVATE_KEY?.trim();
+  const configuredSubject = env.VAPID_SUBJECT?.trim();
+  const subject = configuredSubject || VAPID_SUBJECT;
   if (!publicKey || !privateKey) return undefined;
   try {
-    webpush.setVapidDetails(VAPID_SUBJECT, publicKey, privateKey);
-    return { publicKey, privateKey };
+    webpush.setVapidDetails(subject, publicKey, privateKey);
+    return { publicKey, privateKey, subject };
   } catch {
     return undefined;
   }
@@ -45,7 +48,7 @@ export class PushService {
       TTL: 3600,
       urgency: 'high',
       timeout: 10_000,
-      vapidDetails: { subject: VAPID_SUBJECT, publicKey: opts.publicKey, privateKey: opts.privateKey },
+      vapidDetails: { subject: opts.subject || VAPID_SUBJECT, publicKey: opts.publicKey, privateKey: opts.privateKey },
     }));
   }
 
@@ -54,7 +57,7 @@ export class PushService {
     return {
       enabled: true,
       publicKey: this.opts.publicKey,
-      preferences: { ...(pp?.preferences ?? defaultPushPreferences()) },
+      preferences: { ...defaultPushPreferences(), ...pp?.preferences },
       devices: pp?.devices.length ?? 0,
     };
   }

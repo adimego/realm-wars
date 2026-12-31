@@ -93,7 +93,7 @@ export class MultiplayerRealmServer {
   private pushSummary(userId: string): PushSummary {
     if (this.push) return this.push.summary(userId);
     const pp = playerPush(this.world, userId);
-    return { enabled: false, publicKey: null, preferences: { ...(pp?.preferences ?? defaultPushPreferences()) }, devices: pp?.devices.length ?? 0 };
+    return { enabled: false, publicKey: null, preferences: { ...defaultPushPreferences(), ...pp?.preferences }, devices: pp?.devices.length ?? 0 };
   }
 
   private now(): number {
