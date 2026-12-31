@@ -7,7 +7,7 @@ import { RESEARCH } from '../config/heroes';
 import { UNITS, UNIT_IDS } from '../config/units';
 import type { Personality } from '../config/ai';
 import { hospitalBedsAt } from '../config/progression';
-import { crossZoneBlock, zoneAt, reachableZones } from './kingdom';
+import { zoneAt, reachableZones } from './kingdom';
 import { structureDefenders, type TerritoryStructure } from './territory';
 
 export const RES_LIST: (keyof Res)[] = ['food', 'wood', 'stone', 'gold'];
@@ -99,10 +99,9 @@ export function botReachableZones(s: GameState, owner: string, home: Town): Set<
   return reachableZones(s, owner, zoneAt(home.x, home.y));
 }
 
-export function botCanReach(s: GameState, owner: string, x: number, y: number, reach: Set<number> | null): boolean {
+export function botCanReach(x: number, y: number, reach: Set<number> | null): boolean {
   if (!reach) return true;
-  if (reach.has(zoneAt(x, y))) return true;
-  return crossZoneBlock(s, owner, x, y) === null;
+  return reach.has(zoneAt(x, y));
 }
 
 /** Resource the bot is shortest on, weighted by personality needs. */
@@ -133,7 +132,7 @@ export function botPickGatherNode<N extends GatherNode>(s: GameState, owner: str
     const dd = d(n.x, n.y, home.x, home.y);
     if (dd >= 1100) continue;
     if (!room.includes(n.kind)) continue;
-    if (!botCanReach(s, owner, n.x, n.y, reach)) continue;
+    if (!botCanReach(n.x, n.y, reach)) continue;
     let w = 1 + n.tier * 0.4 + (1 - dd / 1100);
     if (n.kind === need) w *= 2.5;
     const fill = home.resources[n.kind] / Math.max(1, cap);
@@ -151,12 +150,16 @@ export interface HuntMonster { id: string; x: number; y: number; alive: boolean;
 export function botPickMonster<M extends HuntMonster>(s: GameState, owner: string, home: Town, mons: M[], partyPower: (m: M) => number, r: number, d: (ax: number, ay: number, bx: number, by: number) => number, busy: (id: string) => boolean): M | null {
   const reach = botReachableZones(s, owner, home);
   const cands: { m: M; w: number }[] = [];
+  // The hunting party is the same for every monster.
+  let power: number | null = null;
   for (const m of mons) {
-    if (!m.alive || m.boss || busy(m.id)) continue;
+    if (!m.alive || m.boss) continue;
     const dd = d(m.x, m.y, home.x, home.y);
     if (dd >= 900) continue;
-    if (!botCanReach(s, owner, m.x, m.y, reach)) continue;
-    const ratio = partyPower(m) / Math.max(1, m.power);
+    if (!botCanReach(m.x, m.y, reach)) continue;
+    if (busy(m.id)) continue;
+    power ??= partyPower(m);
+    const ratio = power / Math.max(1, m.power);
     if (ratio < 1.25) continue;
     cands.push({ m, w: Math.min(3, ratio) + m.power / 2000 + (1 - dd / 900) });
   }
