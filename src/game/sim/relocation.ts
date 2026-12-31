@@ -270,7 +270,10 @@ function botConsiderLocalRelocation(s: GameState, owner: string, now: number, rn
   if (!bot) return false;
   const mem = bot as BotMind & { relocCheckAt?: number };
   if ((mem.relocCheckAt ?? 0) > now) return false;
+  const first = mem.relocCheckAt === undefined;
   mem.relocCheckAt = now + (10 + rng() * 14) * 60 * MIN;
+  // Settle in first: spread the first local move over time instead of every bot searching at once.
+  if (first) return false;
   if (rng() >= 0.35) return false;
   if (typeof t.lastRelocatedAt === 'number' && now - t.lastRelocatedAt < 20 * 60 * MIN) return false;
   const zone = zoneAt(t.x, t.y);
@@ -282,33 +285,57 @@ function botConsiderLocalRelocation(s: GameState, owner: string, now: number, rn
   }
   const nodes = s.nodes.filter((n) => n.respawnAt === null && zoneAt(n.x, n.y) === zone);
   if (nodes.length < 3) return false;
-  const near = (x: number, y: number) => nodes.filter((n) => Math.hypot(n.x - x, n.y - y) < 700).length;
+  const near = (x: number, y: number) => {
+    let n = 0;
+    for (const o of nodes) {
+      const dx = o.x - x, dy = o.y - y;
+      if (dx * dx + dy * dy < 700 * 700) n++;
+    }
+    return n;
+  };
   const here = near(t.x, t.y);
   if (here >= 3) return false;
   let best: { x: number; y: number } | null = null, bn = here + 1;
-  for (let i = 0; i < 12; i++) {
+  for (let i = 0; i < 4; i++) {
     const c = nodes[Math.floor(rng() * nodes.length)];
-    const spot = openSpotNear(s, c.x + (rng() - 0.5) * 300, c.y + (rng() - 0.5) * 300, 'castle', zone);
-    if (zoneAt(spot.x, spot.y) !== zone) continue;
-    if (!canRelocateTo(s, owner, spot.x, spot.y, now).ok) continue;
-    const k = near(spot.x, spot.y);
-    if (k > bn) { bn = k; best = spot; }
+    const px = c.x + (rng() - 0.5) * 300, py = c.y + (rng() - 0.5) * 300;
+    const spot = nearbyRelocationSpot(s, owner, px, py, zone, now, (x, y) => near(x, y) > bn);
+    if (!spot) continue;
+    bn = near(spot.x, spot.y);
+    best = spot;
   }
   return best ? relocateTown(s, owner, best.x, best.y, now).ok : false;
 }
 
-/** Open land inside the alliance's connected territory in `zone`, preferring spots near its structures. */
+// A destination itself and a few nearby offsets. Local bot moves use the same spacing as player relocation.
+const LOCAL_RELOCATION_OFFSETS: { x: number; y: number }[] = [{ x: 0, y: 0 }];
+for (const radius of [80, 160, 240]) {
+  for (let i = 0; i < 8; i++) {
+    const a = i * Math.PI / 4;
+    LOCAL_RELOCATION_OFFSETS.push({ x: Math.round(Math.cos(a) * radius), y: Math.round(Math.sin(a) * radius) });
+  }
+}
+
+function nearbyRelocationSpot(s: GameState, owner: string, px: number, py: number, zone: number, now: number, accept: (x: number, y: number) => boolean): { x: number; y: number } | null {
+  for (const o of LOCAL_RELOCATION_OFFSETS) {
+    const x = Math.round(px + o.x), y = Math.round(py + o.y);
+    if (!accept(x, y) || zoneAt(x, y) !== zone) continue;
+    if (canRelocateTo(s, owner, x, y, now).ok) return { x, y };
+  }
+  return null;
+}
+
+/** Open land inside the alliance's connected territory in zone, preferring spots near its structures. */
 function findTerritorySpot(s: GameState, owner: string, zone: number, key: string, now: number, rng: () => number): { x: number; y: number } | null {
   const posts = connectedStructures(s, key).filter((st) => st.zone === zone);
-  for (const post of posts) {
-    for (let i = 0; i < 24; i++) {
+  // Check a bounded set of posts so a large alliance does not stall a tick when no spot is free.
+  for (const post of posts.slice(0, 4)) {
+    for (let i = 0; i < 6; i++) {
       const ang = rng() * Math.PI * 2, r = 220 + rng() * Math.max(60, radiusOf(post) - 260);
       const px = post.x + Math.cos(ang) * r, py = post.y + Math.sin(ang) * r;
       if (zoneAt(px, py) !== zone) continue;
-      const spot = openSpotNear(s, px, py, 'castle', zone);
-      if (zoneAt(spot.x, spot.y) !== zone) continue;
-      if (!inConnectedTerritory(s, key, spot.x, spot.y)) continue;
-      if (canRelocateTo(s, owner, spot.x, spot.y, now).ok) return spot;
+      const spot = nearbyRelocationSpot(s, owner, px, py, zone, now, (x, y) => inConnectedTerritory(s, key, x, y));
+      if (spot) return spot;
     }
   }
   return null;
