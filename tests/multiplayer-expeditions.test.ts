@@ -132,7 +132,7 @@ describe('multiplayer Hero Expeditions', () => {
   it('rejects malformed, unowned and unavailable selections without changing the player', () => {
     const w = realm();
     const malformed = [
-      go({ stage: 0 }), go({ stage: 15 }), go({ stage: 1.5 }), go({ stage: '1' }),
+      go({ stage: 0 }), go({ stage: 21 }), go({ stage: 1.5 }), go({ stage: '1' }),
       go({ heroId: null }), go({ heroId: 'nobody' }), go({ heroId: '__proto__' }),
       go({ troops: null }), go({ troops: [] }), go({ troops: {} }),
       go({ troops: { dragon: 1 } }), go({ troops: { militia: 0 } }), go({ troops: { militia: -1 } }),
@@ -156,6 +156,8 @@ describe('multiplayer Hero Expeditions', () => {
     humanTown(w, 'carol')!.buildings.tavern = 0;
     expect(send(w, 'carol')).toMatchObject({ ok: false });
     humanTown(w, 'carol')!.buildings.heroMonument = 1;
+    expect(send(w, 'carol')).toMatchObject({ ok: false });
+    humanTown(w, 'carol')!.buildings.tavern = 1;
     expect(send(w, 'carol')).toEqual({ ok: true });
   });
 

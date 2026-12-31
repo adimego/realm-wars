@@ -2,6 +2,9 @@ import { holdingBenefitStatus, holdingBenefitsActive } from './game/sim/territor
 import { marketTaxRate, marketMaxPerTrade, dailyTradeLimit, maxOpenListings } from './game/config/marketplace';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { SettingsTabs } from './ui/BuildingHelp';
+import { TrainingArena } from './ui/TrainingArena';
+import { TrialsPanel } from './ui/TrialsPanel';
+import { heroTraining } from './game/sim/heroTraining';
 import './index.css';
 import { loadGame, saveGame, clearSave } from './game/save/save';
 import { CloudSaveManager } from './game/save/cloudSave';
@@ -37,7 +40,7 @@ import {
   getBuildingUpgradeEffects, tradeResources, marketRate, marketReceive, marketTradeAmount, warehouseProtection,
   incomingThreats, watchtowerIntelLabel, watchtowerThreatIntel, watchtowerNextIntel, barracksTrainSpeedBonus, academyResearchSpeedBonus, smithyDiscount,
   getResearchUpgradeEffects, embassyAid, embassyAidUsed, embassyAidMinutes, embassyGarrisonCap,
-  unitUnlocked, unitLockText, isSiegeUnit, siegeTrainSpeedBonus, tavernRewardBonusAt, watchtowerDefenseAt,
+  unitUnlocked, unitLockText, isSiegeUnit, siegeTrainSpeedBonus, tavernRewardBonusAt, watchtowerDefenseAt, monumentPowerBonus, trialStagesAt,
 } from './game/sim/city';
 import {
   syncTutorialProgress, advanceTutorial, skipTutorial, restartTutorial, finishTutorial, tutorialNextAvailable, stepOneIsBarracks,
@@ -730,7 +733,7 @@ const CONSTRUCT_UNLOCKS: Partial<Record<BuildingId, string>> = {
   barracks: 'training troops for your army.',
   walls: 'stronger defenses for your castle against enemy attacks.',
   hospital: 'healing wounded troops after hunts and battles.',
-  herohall: 'more hero energy and Hero Hall perks.',
+  herohall: 'more hero energy and the Training Arena.',
   academy: 'researching economy, military and march technologies.',
   warehouse: 'increasing storage for every resource and protecting your resources from enemy raids.',
   watchtower: 'warnings about incoming enemy marches.',
@@ -739,7 +742,7 @@ const CONSTRUCT_UNLOCKS: Partial<Record<BuildingId, string>> = {
   tavern: 'Hero Expeditions: send a hero and troops on timed missions for XP, forging materials, resources and speedups.',
   embassy: 'Kingdom Aid and allied reinforcement capacity.',
   siegeWorkshop: 'building Battering Rams and Catapults.',
-  heroMonument: 'the hero XP and power aura and Hero Expeditions.',
+  heroMonument: 'Hero Trials and the hero power aura.',
 };
 
 // ---------------- City ----------------
@@ -951,7 +954,7 @@ function QueueSlots({ s, now, kind, act }: { s: GameState; now: number; kind: Qu
 
 const ACTION_LABEL: Partial<Record<BuildingId, string>> = {
   barracks: 'Train', hospital: 'Heal', academy: 'Research', herohall: 'Heroes', castle: 'Realm', walls: 'Defense',
-  warehouse: 'Storage', watchtower: 'Watch', marketplace: 'Trade', smithy: 'Forge', tavern: 'Expeditions', embassy: 'Aid', siegeWorkshop: 'Siege', heroMonument: 'Expeditions',
+  warehouse: 'Storage', watchtower: 'Watch', marketplace: 'Trade', smithy: 'Forge', tavern: 'Expeditions', embassy: 'Aid', siegeWorkshop: 'Siege', heroMonument: 'Trials',
 };
 
 function BuildingPanel({ s, now, id, close, act, dispatchAction, focusMap, openAlliance }: { s: GameState; now: number; id: BuildingId; close: () => void; act: Act; dispatchAction: DispatchAction; focusMap?: FocusMap; openAlliance?: (sub?: AllianceSubTab, rallyId?: string | null) => void }) {
@@ -1026,7 +1029,7 @@ function BuildingPanel({ s, now, id, close, act, dispatchAction, focusMap, openA
           ) : id === 'barracks' ? <TrainPanel s={s} now={now} act={act} dispatchAction={dispatchAction} />
             : id === 'hospital' ? <HealPanel s={s} now={now} dispatchAction={dispatchAction} />
             : id === 'academy' ? <ResearchPanel s={s} now={now} act={act} dispatchAction={dispatchAction} />
-            : id === 'herohall' ? <HeroHallPanel s={s} />
+            : id === 'herohall' ? <HeroHallPanel s={s} now={now} dispatchAction={dispatchAction} />
             : id === 'warehouse' ? <WarehousePanel s={s} />
             : id === 'watchtower' ? <><ScoutTrainingCard s={s} now={now} act={act} /><WatchtowerPanel s={s} now={now} act={act} /></>
             : id === 'marketplace' ? <MarketplacePanel s={s} now={now} act={act} />
@@ -1034,7 +1037,7 @@ function BuildingPanel({ s, now, id, close, act, dispatchAction, focusMap, openA
             : id === 'tavern' ? <TavernPanel s={s} now={now} act={act} />
             : id === 'embassy' ? <EmbassyPanel s={s} now={now} act={act} focusMap={focusMap} openAlliance={openAlliance} />
             : id === 'siegeWorkshop' ? <TrainPanel s={s} now={now} act={act} dispatchAction={dispatchAction} siegeOnly />
-            : id === 'heroMonument' ? <MonumentPanel s={s} now={now} act={act} />
+            : id === 'heroMonument' ? <MonumentPanel s={s} now={now} dispatchAction={dispatchAction} />
             : <RealmPanel s={s} now={now} act={act} />}
         </div>
       </div>
@@ -1220,12 +1223,12 @@ function EmbassyPanel({ s, now, act, focusMap, openAlliance }: { s: GameState; n
   );
 }
 
-function MonumentPanel({ s, now, act }: { s: GameState; now: number; act: Act }) {
+function MonumentPanel({ s, now, dispatchAction }: { s: GameState; now: number; dispatchAction: DispatchAction }) {
   const lvl = playerTown(s).buildings.heroMonument ?? 0;
   return (
     <>
-      <p>Hero XP aura: <b>+{4 * lvl}%</b> · Hero power aura: <b>+{2 * lvl}%</b></p>
-      <ExpeditionPanel s={s} now={now} act={act} />
+      <p>Hero power aura: <b>+{Math.round(monumentPowerBonus(playerTown(s)) * 1000) / 10}%</b> · Trial stages available: <b>{trialStagesAt(lvl)}</b></p>
+      <TrialsPanel s={s} now={now} dispatchAction={dispatchAction} />
     </>
   );
 }
@@ -1405,7 +1408,7 @@ function ResearchPanel({ s, now, act, dispatchAction }: { s: GameState; now: num
   );
 }
 
-function HeroHallPanel({ s }: { s: GameState }) {
+function HeroHallPanel({ s, now, dispatchAction }: { s: GameState; now: number; dispatchAction: DispatchAction }) {
   const p = playerTown(s);
   return (
     <>
@@ -1417,12 +1420,13 @@ function HeroHallPanel({ s }: { s: GameState }) {
             <img className="portrait" src={asset(d.art)} alt={d.name} />
             <div style={{ flex: 1 }}>
               <b>{d.name}</b> <span className="muted">{d.title}</span>
-              {h.unlocked ? <div className="muted">Level {h.level} · XP {Math.floor(h.xp)}/{heroXpForLevel(h.level)} {heroBusy(s, 'player', h.id) ? '· marching' : ''}</div>
+              {h.unlocked ? <div className="muted">Level {h.level} · XP {Math.floor(h.xp)}/{heroXpForLevel(h.level)} {heroTraining(s, h.id) ? '· 🏟️ training' : heroBusy(s, 'player', h.id) ? '· marching' : ''}</div>
                 : <div className="muted">Locked · unlock with {d.medalsToUnlock} hero medals (earned by hunting)</div>}
             </div>
           </div>
         );
       })}
+      <TrainingArena s={s} now={now} dispatchAction={dispatchAction} />
       <p className="muted">Open the Heroes tab to level details, unlock heroes and craft gear. Hero Hall level {p.buildings.herohall}.</p>
     </>
   );
@@ -1703,7 +1707,7 @@ function TargetPanel({ s, now, targetId, targetType, close, act, dispatchAction,
               <button aria-pressed={hero === null} className={'btn small' + (hero === null ? '' : ' gold')} onClick={() => setHero(null)}>No hero</button>
               {unlocked.map((h) => (
                 <button key={h.id} aria-pressed={hero === h.id} className={'btn small' + (hero === h.id ? '' : ' gold')} disabled={heroBusy(s, 'player', h.id)} onClick={() => setHero(h.id)}>
-                  {HEROES[h.id].name} Lv{h.level}{heroBusy(s, 'player', h.id) ? ' (busy)' : ''}
+                  {HEROES[h.id].name} Lv{h.level}{heroTraining(s, h.id) ? ' (training)' : heroBusy(s, 'player', h.id) ? ' (busy)' : ''}
                 </button>
               ))}
             </div>
@@ -1834,7 +1838,7 @@ function LandmarkPanel({ s, now, id, close, act, dispatchAction, showGate, nav }
           <button aria-pressed={hero === null} className={'btn small' + (hero === null ? '' : ' gold')} onClick={() => setHero(null)}>No hero</button>
           {unlocked.map((h) => (
             <button key={h.id} aria-pressed={hero === h.id} className={'btn small' + (hero === h.id ? '' : ' gold')} disabled={heroBusy(s, 'player', h.id)} onClick={() => setHero(h.id)}>
-              {HEROES[h.id].name} Lv{h.level}{heroBusy(s, 'player', h.id) ? ' (busy)' : ''}
+              {HEROES[h.id].name} Lv{h.level}{heroTraining(s, h.id) ? ' (training)' : heroBusy(s, 'player', h.id) ? ' (busy)' : ''}
             </button>
           ))}
         </div>
@@ -1875,7 +1879,7 @@ function HeroesScreen({ s, act, dispatchAction }: { s: GameState; act: Act; disp
               <div className="muted">{d.title}</div>
               {h.unlocked ? (
                 <>
-                  <div className="muted">Level {h.level}{heroBusy(s, 'player', h.id) ? ' · marching' : ''}</div>
+                  <div className="muted">Level {h.level}{heroTraining(s, h.id) ? <span className="training-badge"> · 🏟️ Training</span> : heroBusy(s, 'player', h.id) ? ' · marching' : ''}</div>
                   <Progress from={0} to={heroXpForLevel(h.level)} now={h.xp} />
                   <div className="muted">XP {Math.floor(h.xp)} / {heroXpForLevel(h.level)}</div>
                   <HeroPowerLine s={s} h={h} />

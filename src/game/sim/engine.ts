@@ -15,14 +15,15 @@ import {
 import { PERSONALITIES, WAKE_SPREAD, type Personality } from '../config/ai';
 import { STANDARD_SPEED, MAP_W, MAP_H, NODE_KINDS, NODE_NAMES, NODE_TIER_RATE, NODE_BASE_AMOUNT, NODE_GATHER_PER_MIN, NODE_RESPAWN_REAL_MIN, MONSTERS, MONSTER_POWER, BOSS_POWER_MULT, APEX_BOSSES, MONSTER_BY_KIND, monsterPool, regularLevels, tierForLevel, type MonsterTier, MONSTER_RESPAWN_REAL_MIN, BOSS_RESPAWN_REAL_MIN, MARCH, ENERGY, WOUNDED_SHARE, DEFENDER_WOUNDED_SHARE, HUNT_WOUNDED_SHARE, NEUTRAL_CAPTURE_WOUNDED_SHARE, footprintOnBlocked, spacingBetween, castleSpritesOverlap, MAP_EDGE_MARGIN, ZONE_W, ZONE_H, type MapPlaceKind } from '../config/world';
 import { freshTutorial } from './tutorial';
-import { cleanRound, productionAtLevel, cityStorageAt, upgradeTotalCost, upgradeTimeMinutes, splitByMix, RESEARCH_COST_ANCHORS, RESEARCH_TIME_ANCHORS, interpGeo, hospitalBedsAt, heroHallEnergy, heroHallXpMult, UPKEEP_ECONOMY_SCALE } from '../config/progression';
-import { freshCityFeatures, warehouseProtection, barracksTrainSpeedBonus, academyResearchSpeedBonus, watchtowerDefenseBonus, gearCosts, gearTierLockReason, wallsDefenseAt, wallsAttackerLossMult, siegeAttackBonus, siegeTrainSpeedBonus, unitUnlocked, unitLockText, isSiegeUnit, monumentXpBonus, monumentPowerBonus, hospitalHealSpeedMult } from './city';
+import { cleanRound, productionAtLevel, cityStorageAt, upgradeTotalCost, upgradeTimeMinutes, splitByMix, RESEARCH_COST_ANCHORS, RESEARCH_TIME_ANCHORS, interpGeo, hospitalBedsAt, heroHallEnergy, UPKEEP_ECONOMY_SCALE } from '../config/progression';
+import { freshCityFeatures, warehouseProtection, barracksTrainSpeedBonus, academyResearchSpeedBonus, watchtowerDefenseBonus, gearCosts, gearTierLockReason, wallsDefenseAt, wallsAttackerLossMult, siegeAttackBonus, siegeTrainSpeedBonus, unitUnlocked, unitLockText, isSiegeUnit, monumentPowerBonus, hospitalHealSpeedMult } from './city';
 export { hospitalHealSpeedMult };
 import type { GameState, Town, Res, Troops, March, MarchKind, Hero, Report, BotMind, Quest, Monster, HuntProgress, BotHero } from './types';
 import { migrateHeroesGear, heroStatBonuses, classBonusOf, skillLevel, cityHeroBonus, homeGarrisonBonus, botHeroOf, progressBotHero, botHeroSummary, emptyGear, type BonusMap } from './heroesGear';
 import { HERO_SKILLS, SLOT_STATS } from '../config/heroSkills';
 import type { ResearchLevels as RL } from '../config/research';
 import { processExpeditions, expeditionHeroBusy, processOtherExpeditions, nextMultiplayerExpedition, unboundExpeditionHeroBusy } from './expeditions';
+import { heroTraining, heroXpBonus, settleTraining, settleOtherTraining, processBotArena } from './heroTraining';
 import { migrateChapters, noteChapterEvent } from './chapters';
 import { migrateVassals } from './vassals';
 import {
@@ -982,12 +983,12 @@ export function heroBonus(h: Hero | undefined, s?: GameState): HeroBonus {
   };
 }
 export function heroBusy(s: GameState, owner: string, heroId: HeroId): boolean {
-  return s.marches.some((m) => m.owner === owner && m.heroId === heroId) || s.sieges.some((g) => g.attacker === owner && g.heroId === heroId) || (owner === 'player' && !!AH()?.heroBusy(s, heroId)) || (owner === 'player' && expeditionHeroBusy(s, heroId)) || (s.multiplayer === true && owner !== 'player' && owner.startsWith('mp:') && unboundExpeditionHeroBusy(s, owner, heroId));
+  return s.marches.some((m) => m.owner === owner && m.heroId === heroId) || s.sieges.some((g) => g.attacker === owner && g.heroId === heroId) || (owner === 'player' && !!AH()?.heroBusy(s, heroId)) || (owner === 'player' && expeditionHeroBusy(s, heroId)) || (owner === 'player' && heroTraining(s, heroId)) || (s.multiplayer === true && owner !== 'player' && owner.startsWith('mp:') && unboundExpeditionHeroBusy(s, owner, heroId));
 }
 function grantXp(h: Hero | undefined, xp: number, s?: GameState): string[] {
   if (!h) return [];
   const lines: string[] = [];
-  if (s && s.heroes.includes(h)) xp = Math.round(xp * (1 + monumentXpBonus(playerTown(s))) * heroHallXpMult(playerTown(s).buildings.herohall));
+  if (s && s.heroes.includes(h)) xp = Math.round(xp * (1 + heroXpBonus(s)));
   h.xp += xp;
   while (h.xp >= heroXpForLevel(h.level) && h.level < 60) { h.xp -= heroXpForLevel(h.level); h.level++; lines.push(`${HEROES[h.id].name} reached level ${h.level}!`); }
   return lines;
@@ -2235,7 +2236,10 @@ function botLoginInterval(s: GameState, b: BotMind, now: number): number {
 /** The rival lord's hero, if it is at home and free to march. */
 function botMarchHeroId(s: GameState, owner: string): HeroId | null {
   const bh = botHeroOf(s, owner);
-  if (!bh || heroBusy(s, owner, bh.archetype)) return null;
+  if (!bh) return null;
+  // Hidden arena use: a training rival hero leaves the arena instantly when its lord marches.
+  if (s.botArena?.[owner]) s.botArena[owner].since = undefined;
+  if (heroBusy(s, owner, bh.archetype)) return null;
   return bh.archetype;
 }
 
@@ -2608,6 +2612,9 @@ function nextEventTime(s: GameState, from: number, to: number): number {
 }
 
 function processEvents(s: GameState, now: number) {
+  settleTraining(s, now);
+  if (s.multiplayer) settleOtherTraining(s, now);
+  processBotArena(s, now);
   processExpeditions(s, now, (st, h, xp) => grantXp(h, xp, st));
   if (s.multiplayer) processOtherExpeditions(s, now, (st, h, xp) => grantXp(h, xp, st));
   migrateVassals(s);

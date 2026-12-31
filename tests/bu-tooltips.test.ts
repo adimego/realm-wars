@@ -77,11 +77,11 @@ describe('research and building tooltips match the simulation', () => {
     expect(row.to).not.toBe(row.from);
   });
 
-  it('says the Hero Monument unlocks Hero Expeditions', () => {
+  it('says the Hero Monument unlocks Hero Trials', () => {
     const s = newGame(T0, 2);
     const rows = getBuildingUpgradeEffects(s, playerTown(s), 'heroMonument', 0, 1);
-    expect(rows.some((r) => r.to === 'Hero Expeditions')).toBe(true);
-    expect(rows.some((r) => /Stage Trials/.test(r.to))).toBe(false);
+    expect(rows.some((r) => r.to === 'Hero Trials')).toBe(true);
+    expect(rows.some((r) => r.to === 'Hero Expeditions')).toBe(false);
   });
 
   it('shows Trophy Looting hero XP from hunts', () => {

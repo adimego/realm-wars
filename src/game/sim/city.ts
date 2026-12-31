@@ -1,3 +1,4 @@
+import { normalizeExpeditionCooldowns } from './expeditions';
 import { scoutAttackMult, scoutDefenseResearchMult, SCOUT_STEALTH_DEEP_LEVEL } from './trainedScouts';
 // Gameplay for the 8 extra city buildings (Warehouse, Watchtower, Marketplace, Smithy,
 // Tavern, Embassy, Siege Workshop, Hero Monument) and the upgrade-effect previews for all 18 buildings.
@@ -11,6 +12,8 @@ import { researchProductionMult, researchMarchSlotBonus, researchHospitalCapMult
 import type { GameState, Town, Res, Troops, CityFeatures, Hero } from './types';
 import { landmarkBuffs, landmarksOf } from './landmarks';
 import { curveBonus, productionAtLevel, cityStorageAt, warehouseStorageAt, milestoneCount, hospitalBedsAt, heroHallEnergy, heroHallXpMult } from '../config/progression';
+import { heroXpBonus, heroHallXpBonusAt, legacyMonumentXpBonusAt, trainingSlotsAt, trainingXpPerHourAt, normalizeTraining } from './heroTraining';
+import { expeditionSlotsAt, expeditionDurationMultAt, EXPEDITION_TIER_UNLOCKS } from './expeditions';
 
 import { STANDARD_SPEED } from '../config/world';
 
@@ -47,7 +50,20 @@ export function migrateCityBuildings(s: GameState): boolean {
   if (!Array.isArray(c.bountyReadyAt) || c.bountyReadyAt.length !== 3) { c.bountyReadyAt = [0, 0, 0]; changed = true; }
   if (!c.embassyAid || typeof c.embassyAid !== 'object') { c.embassyAid = {}; changed = true; }
   if (typeof c.trialsCleared !== 'number') { c.trialsCleared = 0; changed = true; }
-  if (!Array.isArray(c.trialDailyAt) || c.trialDailyAt.length !== TRIALS.length) { c.trialDailyAt = TRIALS.map(() => 0); changed = true; }
+  if (!Array.isArray(c.trialDailyAt)) { c.trialDailyAt = TRIALS.map(() => 0); changed = true; }
+  else if (c.trialDailyAt.length !== TRIALS.length) {
+    // Keep saved daily timers and pad new trial stages.
+    c.trialDailyAt = TRIALS.map((_, i) => (typeof c.trialDailyAt[i] === 'number' && Number.isFinite(c.trialDailyAt[i]) ? c.trialDailyAt[i] : 0));
+    changed = true;
+  }
+  if (typeof c.heroXpBonusFloor !== 'number' || !Number.isFinite(c.heroXpBonusFloor)) {
+    // Passive hero XP bonus moved from the Monument to the Hero Hall: remember the old combined bonus.
+    const pt = (s.towns ?? []).find((t) => t.owner === 'player');
+    c.heroXpBonusFloor = pt ? legacyMonumentXpBonusAt(pt.buildings.heroMonument ?? 0) + (heroHallXpMult(pt.buildings.herohall ?? 0) - 1) : 0;
+    changed = true;
+  }
+  normalizeTraining(s);
+  normalizeExpeditionCooldowns(s);
   return changed;
 }
 
@@ -302,7 +318,7 @@ export function claimBounty(s: GameState, id: number, heroId: HeroId | null, now
   const hero = heroId ? s.heroes.find((h) => h.id === heroId && h.unlocked) : s.heroes.find((h) => h.unlocked);
   if (!hero) return 'No hero available for this bounty.';
   const r = bountyRewards(lvl, id);
-  const ups = addHeroXp(hero, Math.round(r.xp * heroHallXpMult(lvlOf(p, 'herohall'))));
+  const ups = addHeroXp(hero, Math.round(r.xp * (1 + heroXpBonus(s))));
   s.medals += r.medals;
   s.materials += r.materials;
   s.speedups += r.speedups;
@@ -440,7 +456,8 @@ export function barracksTrainSpeedBonus(level: number): number { return 0.01 * M
 export function academyResearchSpeedBonus(level: number): number { return 0.02 * Math.max(0, level); }
 
 // ======================= Hero Monument =======================
-export function monumentXpBonus(t: Town | undefined): number { return monumentXpBonusAt(lvlOf(t, 'heroMonument')); }
+/** The Monument XP aura moved to the Hero Hall. Kept for older callers; use heroXpBonus. */
+export function monumentXpBonus(t: Town | undefined): number { return legacyMonumentXpBonusAt(lvlOf(t, 'heroMonument')); }
 export function monumentPowerBonus(t: Town | undefined): number { return monumentPowerBonusAt(lvlOf(t, 'heroMonument')); }
 
 export interface TrialDef { stage: number; name: string; enemy: string; power: number; medals: number; materials: number; xp: number }
@@ -450,7 +467,24 @@ export const TRIALS: TrialDef[] = [
   { stage: 3, name: 'Orc Warband', enemy: 'Orc Warlord and guards', power: 190, medals: 2, materials: 8, xp: 110 },
   { stage: 4, name: 'Golem Guardian', enemy: 'Stone Golem', power: 290, medals: 2, materials: 12, xp: 160 },
   { stage: 5, name: 'Ancient Wyvern Trial', enemy: 'Ancient Wyvern', power: 420, medals: 3, materials: 18, xp: 240 },
+  { stage: 6, name: 'Dragonbone Crypt', enemy: 'Bone dragon', power: 570, medals: 3, materials: 24, xp: 320 },
+  { stage: 7, name: 'Storm Giant Hall', enemy: 'Storm giant king', power: 750, medals: 4, materials: 31, xp: 410 },
+  { stage: 8, name: 'Phoenix Spire', enemy: 'Elder phoenix', power: 960, medals: 4, materials: 39, xp: 510 },
+  { stage: 9, name: 'Void Knight Keep', enemy: 'Void knight commander', power: 1200, medals: 5, materials: 48, xp: 620 },
+  { stage: 10, name: 'Celestial Champion', enemy: 'Celestial champion', power: 1480, medals: 6, materials: 58, xp: 740 },
 ];
+
+/** Monument level required for each trial stage. Stages 1-5 need only a built Monument. */
+export function trialMonumentReq(stage: number): number {
+  return stage <= 5 ? 1 : Math.min(25, 5 * (stage - 5));
+}
+
+/** Highest trial stage available at a Monument level. */
+export function trialStagesAt(level: number): number {
+  let n = 0;
+  for (const t of TRIALS) if (level >= trialMonumentReq(t.stage)) n = t.stage;
+  return n;
+}
 export const TRIAL_DAILY_MS = 24 * 60 * MIN;
 
 /** Combined might of the player's unlocked heroes (levels, gear and the Monument power aura). */
@@ -475,6 +509,7 @@ export function runHeroTrial(s: GameState, stage: number, now: number): { error:
   if (!def) return { error: 'Unknown trial.' };
   const c = city(s);
   if (stage > c.trialsCleared + 1) return { error: `Clear Stage ${stage - 1} first.` };
+  if (lvlOf(p, 'heroMonument') < trialMonumentReq(stage)) return { error: `Stage ${stage} needs Hero Monument Lv ${trialMonumentReq(stage)}.` };
   const repeat = stage <= c.trialsCleared;
   if (repeat && (c.trialDailyAt[stage - 1] ?? 0) + TRIAL_DAILY_MS > now) return { error: "This trial's daily reward is not ready yet." };
   const power = heroTrialPower(s);
@@ -485,9 +520,9 @@ export function runHeroTrial(s: GameState, stage: number, now: number): { error:
     const share = repeat ? 0.5 : 1;
     const medals = Math.max(1, Math.round(def.medals * share));
     const mats = Math.max(1, Math.round(def.materials * share));
-    const xp = Math.round(def.xp * share * (1 + monumentXpBonus(p)));
+    const xp = Math.round(def.xp * share * (1 + heroXpBonus(s)));
     s.medals += medals; s.materials += mats;
-    for (const h of heroes) lines.push(...addHeroXp(h, Math.round(xp * heroHallXpMult(lvlOf(p, 'herohall')))));
+    for (const h of heroes) lines.push(...addHeroXp(h, xp));
     if (!repeat) c.trialsCleared = stage;
     c.trialDailyAt[stage - 1] = now;
     lines.push(`${repeat ? 'Daily reward' : 'First clear'}: +${medals} hero medals, +${mats} gear materials, +${xp} XP to each hero.`);
@@ -584,6 +619,9 @@ export function getBuildingUpgradeEffects(s: GameState, town: Town, buildingId: 
     case 'herohall': {
       const eb = researchEnergyBonus(town.research);
       out.push(num('Max hero energy', 100 + heroHallEnergy(a) + eb, 100 + heroHallEnergy(b) + eb));
+      out.push(num('Training slots', trainingSlotsAt(a), trainingSlotsAt(b)));
+      out.push(num('Training XP per hour', trainingXpPerHourAt(a), trainingXpPerHourAt(b)));
+      out.push(percent('Hero XP bonus', heroHallXpBonusAt(a), heroHallXpBonusAt(b)));
       break;
     }
     case 'warehouse':
@@ -615,6 +653,12 @@ export function getBuildingUpgradeEffects(s: GameState, town: Town, buildingId: 
       break;
     case 'tavern':
       out.push(percent('Expedition reward bonus', tavernRewardBonus(a), tavernRewardBonus(b)));
+      out.push(num('Expedition slots', expeditionSlotsAt(a), expeditionSlotsAt(b)));
+      out.push(text('Expedition duration', Math.round(expeditionDurationMultAt(Math.max(1, a)) * 100) + '%', Math.round(expeditionDurationMultAt(Math.max(1, b)) * 100) + '%'));
+      {
+        const tiers = EXPEDITION_TIER_UNLOCKS.filter((t) => t.tavernLevel > a && t.tavernLevel <= b).map((t) => t.name + ' expeditions');
+        if (tiers.length) out.push(text('Unlocks', '—', tiers.join(', ')));
+      }
       break;
     case 'embassy':
       out.push(num('Aid timer reduction', embassyAidMinutes(a), embassyAidMinutes(b), 'm'));
@@ -630,9 +674,9 @@ export function getBuildingUpgradeEffects(s: GameState, town: Town, buildingId: 
       break;
     }
     case 'heroMonument':
-      out.push(percent('Hero XP aura', monumentXpBonusAt(a), monumentXpBonusAt(b)));
       out.push(percent('Hero power aura', monumentPowerBonusAt(a), monumentPowerBonusAt(b)));
-      if (a < 1 && b >= 1) out.push(text('Unlocks', '—', 'Hero Expeditions'));
+      out.push(num('Trial stages available', trialStagesAt(a), trialStagesAt(b)));
+      if (a < 1 && b >= 1) out.push(text('Unlocks', '—', 'Hero Trials'));
       break;
     default:
       break;
