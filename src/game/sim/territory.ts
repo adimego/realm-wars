@@ -12,6 +12,12 @@ import {
   type Gate, tooCloseToGate, GATE_CLEARANCE,
 } from './kingdom';
 import { landmarksOf } from './landmarks';
+import {
+  ALLIANCE_RESEARCH_BY_ID, isAllianceResearchId, allianceResearchCost, allianceResearchDurationMs,
+  allianceWatchpostCapBonus, allianceBuildSpeedMult, allianceTreasuryIncomeMult,
+  allianceRepairCostMult, allianceRebuildTimeMult, allianceFireResponseMult, allianceGarrisonDefenseBonus,
+  type AllianceResearchId, type AllianceResearchLevels,
+} from '../config/allianceResearch';
 
 const MIN = 60_000;
 /** Bot marches to alliance structures use a fixed pace (map units per game minute); raised 15% with the global march speed. */
@@ -90,6 +96,21 @@ export interface TerritoryStructure {
 
 export interface GateBreach { gateId: string; at: number; until: number; footholdId: string | null; zone: number }
 
+export interface ActiveAllianceResearch {
+  id: AllianceResearchId;
+  targetLevel: number;
+  startedAt: number;
+  endsAt: number;
+  startedBy: string;
+  startedByName: string;
+}
+
+export interface AllianceResearchFeedEntry {
+  id: string;
+  at: number;
+  text: string;
+}
+
 export interface AllianceTerritory {
   allianceKey: string;
   treasury: Treasury;
@@ -100,6 +121,8 @@ export interface AllianceTerritory {
   gateHolders?: Record<string, string | null>;
   /** Internal AI cadence (never shown). */
   aiNextAt?: number;
+  /** Internal AI research cadence (never shown). */
+  aiResearchNextAt?: number;
   /** Alliance War Banner active until this time (+8% army attack & defense for all members). */
   warBannerUntil?: number;
   /** Alliance Harvest Decree active until this time (+15% gathering for all members). */
@@ -108,6 +131,12 @@ export interface AllianceTerritory {
   decreeReadyAt?: number;
   /** Lifetime treasury spending on repairs, rebuilds and decrees (stats / diagnostics). */
   treasurySpent?: Partial<Treasury>;
+  /** Completed alliance research levels. */
+  research?: AllianceResearchLevels;
+  /** Currently running alliance research project (at most one at a time). */
+  activeResearch?: ActiveAllianceResearch | null;
+  /** Public alliance research activity feed (who started / completed research). */
+  researchFeed?: AllianceResearchFeedEntry[];
 }
 
 export interface TerritoryState {
@@ -234,7 +263,8 @@ export function watchpostCap(s: GameState, key: string): number {
   const embBonus = [5, 10, 15, 20].filter((l) => emb >= l).length;
   const memBonus = Math.floor(membersOfKey(s, key).length / 2);
   const lmBonus = Math.min(2, landmarksHeldByKey(s, key));
-  return Math.min(WATCHPOST_CAP_MAX, WATCHPOST_CAP_BASE + embBonus + memBonus + lmBonus);
+  const resBonus = allianceWatchpostCapBonus(allianceResearchLevels(s, key));
+  return Math.min(WATCHPOST_CAP_MAX + resBonus, WATCHPOST_CAP_BASE + embBonus + memBonus + lmBonus + resBonus);
 }
 
 export function isCapExempt(st: TerritoryStructure, now: number): boolean {
@@ -260,7 +290,8 @@ export function watchpostCost(s: GameState, key: string): Treasury {
 export function watchpostBuildMs(s: GameState, key: string): number {
   const a = allianceTerritory(s, key);
   const n = a ? a.structures.filter((x) => x.kind === 'watchpost').length : 0;
-  return gameMinMs(s, Math.min(WATCHPOST_BUILD_CAP_GAME_MIN, WATCHPOST_BUILD_GAME_MIN + WATCHPOST_BUILD_STEP_GAME_MIN * n));
+  const baseMs = gameMinMs(s, Math.min(WATCHPOST_BUILD_CAP_GAME_MIN, WATCHPOST_BUILD_GAME_MIN + WATCHPOST_BUILD_STEP_GAME_MIN * n));
+  return Math.round(baseMs / allianceBuildSpeedMult(allianceResearchLevels(s, key)));
 }
 
 export function fortressRebuildCost(): Treasury {
@@ -834,7 +865,8 @@ export function placeFortress(s: GameState, actor: string, x: number, y: number,
   if (!chk.ok) return chk.reason;
   const key = actorKey(s, actor)!;
   const a = ensureAllianceTerritory(s, key, now);
-  a.structures.push(newStructure(s, key, 'fortress', x, y, now, gameMinMs(s, FORTRESS_BUILD_GAME_MIN), zeroT()));
+  const fortMs = Math.round(gameMinMs(s, FORTRESS_BUILD_GAME_MIN) / allianceBuildSpeedMult(allianceResearchLevels(s, key)));
+  a.structures.push(newStructure(s, key, 'fortress', x, y, now, fortMs, zeroT()));
   if (key === 'player') treport(s, 'Alliance Fortress construction started', ['Your free Alliance Fortress is rising. It projects territory within ' + FORTRESS_RADIUS + ' px once complete.'], now);
   return null;
 }
@@ -888,6 +920,12 @@ export function treasuryIncomePerHour(s: GameState, key: string): Treasury {
   const conn = connectedStructures(s, key);
   for (const st of conn) addTres(out, st.kind === 'fortress' ? INCOME_FORTRESS : INCOME_WATCHPOST);
   if (conn.length) addTres(out, INCOME_GATE, gatesHeldByKey(s, key).length);
+  const mult = allianceTreasuryIncomeMult(allianceResearchLevels(s, key));
+  if (mult !== 1) {
+    out.wood = Math.round(out.wood * mult);
+    out.stone = Math.round(out.stone * mult);
+    out.gold = Math.round(out.gold * mult);
+  }
   return out;
 }
 
@@ -1083,12 +1121,20 @@ export function rebuildFortress(s: GameState, actor: string, now: number): strin
   const fort = a?.structures.find((x) => x.kind === 'fortress');
   if (!a || !fort) return 'Your alliance has no Alliance Fortress.';
   if (fort.status !== 'ruined') return 'The Alliance Fortress does not need rebuilding.';
-  const cost = fortressRebuildCost();
+  const levels = allianceResearchLevels(s, key);
+  const rawCost = fortressRebuildCost();
+  const costMult = allianceRepairCostMult(levels);
+  const cost: Treasury = {
+    wood: Math.round(rawCost.wood * costMult),
+    stone: Math.round(rawCost.stone * costMult),
+    gold: Math.round(rawCost.gold * costMult),
+  };
   if (!canPay(a.treasury, cost)) return 'The Alliance Treasury needs ' + fmtT(cost) + ' to rebuild the Fortress.';
   payT(a.treasury, cost);
   fort.status = 'building';
   fort.buildStartedAt = now;
-  fort.buildEndsAt = now + gameMinMs(s, FORTRESS_BUILD_GAME_MIN);
+  const rebuildMs = Math.round(gameMinMs(s, FORTRESS_BUILD_GAME_MIN) * allianceRebuildTimeMult(levels) / allianceBuildSpeedMult(levels));
+  fort.buildEndsAt = now + rebuildMs;
   fort.builders = [];
   return null;
 }
@@ -1253,9 +1299,13 @@ function noteSpend(a: AllianceTerritory, c: Treasury) {
 }
 
 /** Cost of an Emergency Repair on a structure. */
-export function emergencyRepairCost(st: TerritoryStructure): Treasury {
-  if (st.status === 'ruined') return fortressRebuildCost();
-  return st.kind === 'fortress' ? { wood: 3000, stone: 2400, gold: 900 } : { wood: 1500, stone: 1200, gold: 400 };
+export function emergencyRepairCost(st: TerritoryStructure, s?: GameState): Treasury {
+  const base = st.status === 'ruined'
+    ? fortressRebuildCost()
+    : (st.kind === 'fortress' ? { wood: 3000, stone: 2400, gold: 900 } : { wood: 1500, stone: 1200, gold: 400 });
+  const mult = s ? allianceRepairCostMult(allianceResearchLevels(s, st.allianceKey)) : 1;
+  if (mult === 1) return base;
+  return { wood: Math.round(base.wood * mult), stone: Math.round(base.stone * mult), gold: Math.round(base.gold * mult) };
 }
 
 /**
@@ -1269,7 +1319,7 @@ export function emergencyRepair(s: GameState, actor: string, structureId: string
   if (key !== st.allianceKey) return 'Only members of this alliance can repair it.';
   const a = allianceTerritory(s, key)!;
   if (st.status !== 'burning' && st.status !== 'ruined') return 'This structure is not damaged.';
-  const cost = emergencyRepairCost(st);
+  const cost = emergencyRepairCost(st, s);
   if (!canPay(a.treasury, cost)) return 'The Alliance Treasury needs ' + fmtT(cost) + ' for this repair.';
   if (st.status === 'ruined') {
     const err = rebuildFortress(s, actor, now);
@@ -1359,6 +1409,136 @@ function processCrumble(s: GameState, a: AllianceTerritory, now: number) {
 }
 
 /** Advance territory timers: income, construction, burning, footholds, gate captures, crumbling and alliance AI. */
+
+// ---------- Alliance Research ----------
+
+export function allianceResearchLevels(s: GameState, key: string | null): AllianceResearchLevels {
+  if (!key) return {};
+  return allianceTerritory(s, key)?.research ?? {};
+}
+
+export function activeAllianceResearch(s: GameState, key: string | null): ActiveAllianceResearch | null {
+  if (!key) return null;
+  return allianceTerritory(s, key)?.activeResearch ?? null;
+}
+
+export function allianceResearchFeed(s: GameState, key: string | null): AllianceResearchFeedEntry[] {
+  if (!key) return [];
+  return allianceTerritory(s, key)?.researchFeed ?? [];
+}
+
+export function allianceStructureGarrisonDefense(s: GameState, key: string | null): number {
+  return allianceGarrisonDefenseBonus(allianceResearchLevels(s, key));
+}
+
+export function allianceFireResponseSpeed(s: GameState, key: string | null): number {
+  return allianceFireResponseMult(allianceResearchLevels(s, key));
+}
+
+function pushResearchFeed(s: GameState, a: AllianceTerritory, at: number, text: string) {
+  a.researchFeed ??= [];
+  a.researchFeed.unshift({ id: uid(s, 'rf'), at, text });
+  if (a.researchFeed.length > 20) a.researchFeed.length = 20;
+}
+
+export function canStartAllianceResearch(
+  s: GameState,
+  key: string | null,
+  id: AllianceResearchId,
+  isLeader = true,
+): string | null {
+  if (!key || !territoryAllianceKeys(s).includes(key)) return 'Found an alliance to start alliance research.';
+  if (!isLeader) return 'Only the alliance leader can start alliance research.';
+  if (!isAllianceResearchId(id)) return 'Unknown alliance research.';
+  const a = allianceTerritory(s, key);
+  if (a?.activeResearch) return 'Your alliance is already researching ' + ALLIANCE_RESEARCH_BY_ID[a.activeResearch.id].name + '.';
+  const def = ALLIANCE_RESEARCH_BY_ID[id];
+  const cur = a?.research?.[id] ?? 0;
+  if (cur >= def.maxLevel) return def.name + ' is already at max level.';
+  const cost = allianceResearchCost(id, cur + 1);
+  if (!a || !canPay(a.treasury, cost)) return 'The Alliance Treasury needs ' + fmtT(cost) + ' for ' + def.name + ' Lv ' + (cur + 1) + '.';
+  return null;
+}
+
+/** Start an alliance research project funded from the Alliance Treasury (leader only, one at a time, timed in real hours). */
+export function startAllianceResearch(
+  s: GameState,
+  actor: string,
+  id: AllianceResearchId,
+  now: number,
+  opts?: { isLeader?: boolean; actorName?: string },
+): string | null {
+  const key = allianceKeyOf(s, actor);
+  const isLeader = opts?.isLeader ?? true;
+  const err = canStartAllianceResearch(s, key, id, isLeader);
+  if (err) return err;
+  const a = ensureAllianceTerritory(s, key!, now);
+  const def = ALLIANCE_RESEARCH_BY_ID[id];
+  const nextLv = (a.research?.[id] ?? 0) + 1;
+  const cost = allianceResearchCost(id, nextLv);
+  payT(a.treasury, cost);
+  noteSpend(a, cost);
+  const durMs = allianceResearchDurationMs(id, nextLv);
+  const actorName = opts?.actorName ?? s.towns.find((t) => t.owner === actor)?.name ?? 'Leader';
+  a.activeResearch = {
+    id,
+    targetLevel: nextLv,
+    startedAt: now,
+    endsAt: now + durMs,
+    startedBy: actor,
+    startedByName: actorName,
+  };
+  pushResearchFeed(s, a, now, actorName + ' started ' + def.name + ' Lv ' + nextLv + '.');
+  if (key === 'player') {
+    treport(s, 'Alliance Research started: ' + def.name + ' Lv ' + nextLv, [actorName + ' funded ' + def.name + ' Lv ' + nextLv + ' from the Alliance Treasury (' + fmtT(cost) + ').'], now);
+  }
+  return null;
+}
+
+function tickAllianceResearch(s: GameState, a: AllianceTerritory, now: number) {
+  const ar = a.activeResearch;
+  if (!ar || now < ar.endsAt) return;
+  a.research ??= {};
+  a.research[ar.id] = Math.max(a.research[ar.id] ?? 0, ar.targetLevel);
+  const def = ALLIANCE_RESEARCH_BY_ID[ar.id];
+  pushResearchFeed(s, a, now, def.name + ' Lv ' + ar.targetLevel + ' completed!');
+  if (a.allianceKey === 'player') {
+    treport(s, 'Alliance Research completed: ' + def.name + ' Lv ' + ar.targetLevel, [def.name + ' reached Lv ' + ar.targetLevel + '.'], now);
+  }
+  a.activeResearch = null;
+}
+
+const BOT_RESEARCH_POOL: readonly AllianceResearchId[] = [
+  'treasury_income', 'build_speed', 'watchpost_slots', 'garrison_defense', 'repair_mastery',
+];
+
+function botConsiderAllianceResearch(s: GameState, a: AllianceTerritory, actor: string, now: number) {
+  if (a.activeResearch) return;
+  if ((a.aiResearchNextAt ?? 0) > now) return;
+  a.aiResearchNextAt = now + (2.5 + trand(s) * 4.5) * HOUR;
+  // Keep a small reserve so bot alliances can still place watchposts or repair structures.
+  const reserve = { wood: 2500, stone: 1800, gold: 700 };
+  const candidates: AllianceResearchId[] = [];
+  for (const id of BOT_RESEARCH_POOL) {
+    const def = ALLIANCE_RESEARCH_BY_ID[id];
+    const cur = a.research?.[id] ?? 0;
+    if (cur >= def.maxLevel) continue;
+    const cost = allianceResearchCost(id, cur + 1);
+    if (
+      a.treasury.wood >= cost.wood + reserve.wood &&
+      a.treasury.stone >= cost.stone + reserve.stone &&
+      a.treasury.gold >= cost.gold + reserve.gold
+    ) {
+      candidates.push(id);
+    }
+  }
+  if (!candidates.length) return;
+  // Prefer lower-level techs for balanced growth with a touch of randomness.
+  candidates.sort((x, y) => ((a.research?.[x] ?? 0) - (a.research?.[y] ?? 0)) || (trand(s) - 0.5));
+  const pick = candidates[0];
+  startAllianceResearch(s, actor, pick, now, { isLeader: true });
+}
+
 export function processTerritory(s: GameState, now: number) {
   if (!s.kingdom) return;
   bootstrapTerritory(s, now);
@@ -1367,6 +1547,7 @@ export function processTerritory(s: GameState, now: number) {
   detectGateCaptures(s, now);
   for (const a of ts.alliances) {
     accrueIncome(s, a, now);
+    tickAllianceResearch(s, a, now);
     completeBuilds(s, a, now);
     processBurns(s, a, now);
     a.breaches = a.breaches.filter((b) => b.until > now);
@@ -1393,7 +1574,7 @@ export function botConsiderTerritory(s: GameState, botId: string, now: number) {
   aiBuilders(s, key, now);
   if (aiDefend(s, key, now)) return;
   if (key !== 'player' && aiAttackTerritory(s, key, botId, now)) return;
-  if (key !== 'player') aiExpand(s, key, now);
+  if (key !== 'player') { botConsiderAllianceResearch(s, a, botId, now); aiExpand(s, key, now); }
   else {
     const fort = a.structures.find((x) => x.kind === 'fortress');
     if (fort?.status === 'ruined') rebuildFortress(s, botId, now);
@@ -1403,6 +1584,7 @@ export function botConsiderTerritory(s: GameState, botId: string, now: number) {
 export function territoryNextEvent(s: GameState, t: number, limit: number): number {
   let best = limit;
   for (const a of s.territory?.alliances ?? []) {
+    if (a.activeResearch && a.activeResearch.endsAt > t && a.activeResearch.endsAt < best) best = a.activeResearch.endsAt;
     for (const st of a.structures) {
       if (st.status === 'building' && st.buildEndsAt > t && st.buildEndsAt < best) best = st.buildEndsAt;
       if (st.status === 'burning' && st.burnEndsAt !== null && st.burnEndsAt > t && st.burnEndsAt < best) best = st.burnEndsAt;
