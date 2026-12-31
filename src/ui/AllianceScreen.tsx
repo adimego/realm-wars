@@ -73,7 +73,7 @@ export interface AllianceScreenProps {
   browseTargets: () => void;
   reinforce: (townId: string) => void;
   nav?: ProfileNav;
-  onPlaceTerritory?: (kind: 'fortress' | 'watchpost') => void;
+  onPlaceTerritory?: (kind: import('./Territory').PlaceChoice) => void;
 }
 
 export function AllianceScreen(props: AllianceScreenProps) {

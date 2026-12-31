@@ -8,7 +8,9 @@ import {
 } from '../config/world';
 import { maskBlockedAt } from '../config/zoneMask';
 import { UNITS, UNIT_IDS } from '../config/units';
-import type { GameState, Troops, Town, Point } from './types';
+import type { GameState, Troops, Town, Point, March } from './types';
+import type { AllianceState } from './allianceTypes';
+import type { StructureScouts } from './trainedScouts';
 import {
   zoneAt, zoneLabel, zoneCenter, allianceKeyOf, allianceNameOf, gatesOf, reachableZones, openSpotNear,
   type Gate,
@@ -159,6 +161,10 @@ export interface AllianceTerritory {
   research?: AllianceResearchLevels;
   /** Currently running alliance research project (at most one at a time). */
   activeResearch?: ActiveAllianceResearch | null;
+  /** Fortress under construction at a new site; the current Fortress keeps working until it finishes. */
+  fortressMove?: FortressMove;
+  /** When the alliance may next start moving its Fortress. */
+  fortressMoveReadyAt?: number;
   /** Public alliance research activity feed (who started / completed research). */
   researchFeed?: AllianceResearchFeedEntry[];
 }
@@ -1095,6 +1101,11 @@ function clearOfTargets(s: GameState, x: number, y: number): string | null {
 }
 
 function clearOfStructures(s: GameState, x: number, y: number, skipId?: string): boolean {
+  // A site where a Fortress is moving to is reserved.
+  for (const a of s.territory?.alliances ?? []) {
+    const mv = a.fortressMove;
+    if (mv && mv.id !== skipId && dist(mv.x, mv.y, x, y) < INTER_STRUCTURE_CLEARANCE) return false;
+  }
   return !allStructures(s).some((o) => o.id !== skipId && dist(o.x, o.y, x, y) < INTER_STRUCTURE_CLEARANCE);
 }
 
@@ -1162,6 +1173,75 @@ export function previewReaches(s: GameState, x: number, y: number): { id: string
 
 function actorKey(s: GameState, actor: string): string | null { return allianceKeyOf(s, actor); }
 
+type Bounds = { x0: number; x1: number; y0: number; y1: number };
+const NODE_ASPECT: Record<string, number> = { food: 274 / 384, wood: 326 / 384, stone: 334 / 384, gold: 324 / 384 };
+const MONSTER_ASPECT: Record<string, number> = {
+  dragon: 331 / 384, goblin: 384 / 363, golem: 384 / 282, gryphon: 384 / 372,
+  harpy: 347 / 384, lion: 384 / 379, orc: 384 / 333, wyvern: 349 / 384,
+};
+const MONSTER_SHAPE: Record<string, string> = {
+  harpy: 'harpy', gryphon: 'gryphon', apex_skyfang: 'gryphon', dire_lion: 'lion',
+  orc_warlord: 'orc', stone_golem: 'golem', apex_ironback: 'golem', emerald_wyvern: 'wyvern',
+  crimson_dragon: 'dragon', apex_cinderlord: 'dragon', treant: 'golem', golem: 'golem',
+  ghost: 'orc', orc: 'orc', ogre: 'orc', necromancer: 'orc', dragon: 'dragon',
+};
+
+/** Conservative overlap check for a resource or monster that is about to spawn or roam to (x, y). */
+export function structureOverlapsResource(kind: StructureKind, sx: number, sy: number, x: number, y: number, resource?: object): boolean {
+  if (Math.abs(x - sx) > 220 || Math.abs(y - sy) > 320) return false;
+  const b = structureBounds(kind, sx, sy);
+  const r = resource as Partial<ResourceObject> | undefined;
+  if (r && typeof r.kind === 'string' && r.kind in NODE_ASPECT && typeof r.tier === 'number')
+    return overlaps(b, x, y, 62 + r.tier * 9, NODE_ASPECT[r.kind]);
+  if (r && typeof r.level === 'number' && typeof r.alive === 'boolean') {
+    const w = r.boss ? 124 : Math.round(44 + r.level * 4.2);
+    return overlaps(b, x, y, w, monsterSpriteRatio(r.kind ?? '', !!r.boss, r.art));
+  }
+  // Unknown entity: reserve the largest bounds.
+  return overlaps(b, x, y, 124, 1.362);
+}
+interface ResourceObject { kind?: string; tier?: number; level?: number; alive?: boolean; boss?: boolean; art?: string }
+
+function monsterSpriteRatio(kind: string, boss: boolean, art?: string): number {
+  let shape = MONSTER_SHAPE[kind];
+  if (!shape) {
+    if (['goblin_chieftain', 'slime', 'mushroom', 'boar', 'bat', 'goblin', 'spider'].includes(kind)) shape = 'goblin';
+    else if (art && art.startsWith('monsters/')) shape = art.slice(9).replace(/\.webp$/, '');
+    else shape = boss ? 'dragon' : 'goblin';
+  }
+  return MONSTER_ASPECT[shape] ?? 1.362;
+}
+
+/** Visible sprite bounds of an Alliance Fortress or Frontier Watchpost, as drawn on the map. */
+function structureBounds(kind: StructureKind, x: number, y: number): Bounds {
+  const w = kind === 'fortress' ? 190 : 104;
+  const bottom = w * 0.28, top = bottom - w;
+  return kind === 'fortress'
+    ? { x0: x - w * 0.491, x1: x + w * 0.491, y0: y + top + w * 0.309, y1: y + top + w * 0.991 }
+    : { x0: x - w * 0.269, x1: x + w * 0.269, y0: y + top + w * 0.013, y1: y + top + w * 0.988 };
+}
+function overlaps(a: Bounds, x: number, y: number, w: number, ratio: number): boolean {
+  const h = w * ratio;
+  const bottom = y + 0.22 * h - 0.78 * 19;
+  const m = 8;
+  return a.x0 < x + w / 2 + m && x - w / 2 < a.x1 + m && a.y0 < bottom + m && bottom - h < a.y1 + m;
+}
+
+/** Reject alliance structures whose sprite overlaps a visible resource node or monster. */
+export function structureResourceReason(s: GameState, kind: StructureKind, x: number, y: number): string | null {
+  const boxes = [structureBounds(kind, Math.round(x), Math.round(y))];
+  for (const n of s.nodes ?? []) {
+    if (n.respawnAt !== null) continue;
+    if (overlaps(boxes[0], n.x, n.y, 62 + n.tier * 9, NODE_ASPECT[n.kind] ?? 0.87)) return 'Too close to a resource node.';
+  }
+  for (const m of s.monsters ?? []) {
+    if (!m.alive) continue;
+    const w = m.boss ? 124 : Math.round(44 + m.level * 4.2);
+    if (overlaps(boxes[0], m.x, m.y, w, monsterSpriteRatio(m.kind, !!m.boss, m.art))) return 'Too close to a monster.';
+  }
+  return null;
+}
+
 /** Full placement validation for a Watchpost (does not check treasury funds). */
 export function canPlaceWatchpost(s: GameState, actor: string, x: number, y: number, now: number): PlaceCheck {
   const key = actorKey(s, actor);
@@ -1180,6 +1260,8 @@ export function canPlaceWatchpost(s: GameState, actor: string, x: number, y: num
   if (clr) return { ok: false, reason: clr };
   if (!clearOfCastles(s, x, y)) return { ok: false, reason: 'Too close to a castle — pick a more open spot.' };
   if (!clearOfStructures(s, x, y)) return { ok: false, reason: 'Too close to another alliance structure.' };
+  const resource = structureResourceReason(s, 'watchpost', x, y);
+  if (resource) return { ok: false, reason: resource };
   const rival = rivalTerritoryReason(s, key, x, y);
   if (rival) return { ok: false, reason: rival };
   if (watchpostCount(s, key, now) >= watchpostCap(s, key)) return { ok: false, reason: 'Watchpost cap reached (' + watchpostCount(s, key, now) + ' / ' + watchpostCap(s, key) + ').' };
@@ -1201,6 +1283,8 @@ export function canPlaceFortress(s: GameState, actor: string, x: number, y: numb
   if (clr) return { ok: false, reason: clr };
   if (!clearOfCastles(s, x, y)) return { ok: false, reason: 'Too close to a castle — pick a more open spot.' };
   if (!clearOfStructures(s, x, y)) return { ok: false, reason: 'Too close to another alliance structure.' };
+  const resource = structureResourceReason(s, 'fortress', x, y);
+  if (resource) return { ok: false, reason: resource };
   const rival = rivalTerritoryReason(s, key, x, y);
   if (rival) return { ok: false, reason: rival };
   return { ok: true };
@@ -1466,13 +1550,22 @@ export function recallStructureGarrison(s: GameState, actor: string, structureId
   return null;
 }
 
-/** Demolish one of your alliance's Watchposts (no refund). */
+/** Refund to the Alliance Treasury for dismantling a Watchpost: half of what was paid. */
+export function watchpostDismantleRefund(st: TerritoryStructure): Treasury {
+  const c = st.cost ?? zeroT();
+  return { wood: Math.floor((c.wood ?? 0) * 0.5), stone: Math.floor((c.stone ?? 0) * 0.5), gold: Math.floor((c.gold ?? 0) * 0.5) };
+}
+
+/** Dismantle one of your alliance's Watchposts (50% refund to the Alliance Treasury). */
 export function demolishStructure(s: GameState, actor: string, structureId: string, now: number): string | null {
   const st = structureById(s, structureId);
   if (!st) return 'Structure not found.';
-  if (allianceKeyOf(s, actor) !== st.allianceKey) return 'Only members of this alliance can demolish it.';
+  if (allianceKeyOf(s, actor) !== st.allianceKey) return 'Only members of this alliance can dismantle it.';
   if (st.kind === 'fortress') return 'The Alliance Fortress cannot be demolished.';
   const a = allianceTerritory(s, st.allianceKey)!;
+  accrueIncome(s, a, now);
+  const refund = watchpostDismantleRefund(st);
+  addTres(a.treasury, refund);
   returnGarrison(s, st, 1, now);
   a.structures = a.structures.filter((x) => x.id !== st.id);
   refreshConnectivity(s, a, now);
@@ -1522,17 +1615,17 @@ function refreshConnectivity(s: GameState, a: AllianceTerritory, now: number) {
 }
 
 // ---------- footholds ----------
-function spotOpen(s: GameState, x: number, y: number, zone: number): boolean {
+function spotOpen(s: GameState, x: number, y: number, zone: number, kind: StructureKind = 'watchpost'): boolean {
   if (zoneAt(x, y) !== zone) return false;
   if (gateTerritoryPlacementReason(s, x, y)) return false;
   if (structureTerrainReason(x, y)) return false;
   if (!clearOfCastles(s, x, y) || !clearOfStructures(s, x, y)) return false;
-  return true;
+  return !structureResourceReason(s, kind, x, y);
 }
 
 /** Open structure ground inside a zone (terrain, castles and other structures respected). */
 export function spotOpenForFortress(s: GameState, x: number, y: number, zone: number): boolean {
-  return spotOpen(s, x, y, zone);
+  return spotOpen(s, x, y, zone, 'fortress');
 }
 
 /** Open land ~250 px on the far side of a gate (the side away from the alliance's connected territory / Fortress). */
@@ -1566,7 +1659,7 @@ export function footholdSpot(s: GameState, key: string, g: Gate): Point | null {
     }
   }
   const near = openSpotNear(s, g.x + dx * FOOTHOLD_DISTANCE, g.y + dy * FOOTHOLD_DISTANCE, 'other', far);
-  if (zoneAt(near.x, near.y) === far && !structureTerrainReason(near.x, near.y)) {
+  if (zoneAt(near.x, near.y) === far && !structureTerrainReason(near.x, near.y) && !structureResourceReason(s, 'watchpost', near.x, near.y)) {
     if (!rivalTerritoryReason(s, key, near.x, near.y)) return near;
     rivalFallback ??= near;
   }
@@ -1955,6 +2048,7 @@ export function processTerritory(s: GameState, now: number) {
     tickAllianceResearch(s, a, now);
     completeBuilds(s, a, now);
     processBurns(s, a, now);
+    processFortressMove(s, a, now);
     a.breaches = a.breaches.filter((b) => b.until > now);
     refreshConnectivity(s, a, now);
     processCrumble(s, a, now);
@@ -1980,7 +2074,16 @@ export function botConsiderTerritory(s: GameState, botId: string, now: number) {
   if (aiDefend(s, key, now)) return;
   const humanLed = isHumanAllianceKey(s, key);
   if (!humanLed && aiAttackTerritory(s, key, botId, now)) return;
-  if (!humanLed) { botConsiderAllianceResearch(s, a, botId, now); aiExpand(s, key, now); }
+  if (!humanLed) {
+    // Dismantle one disconnected Watchpost left behind by a Fortress move rather than letting it crumble.
+    if (a.fortressMoveReadyAt !== undefined && !a.fortressMove && botAwake(s, botId, now)) {
+      const cut = a.structures.find((st) => st.kind === 'watchpost' && st.status === 'intact' && st.disconnectedAt !== null);
+      if (cut && now - cut.disconnectedAt! >= gameMinMs(s, DISCONNECT_CRUMBLE_GAME_MIN / 2)) demolishStructure(s, botId, cut.id, now);
+    }
+    botConsiderAllianceResearch(s, a, botId, now);
+    if (fortressMoveHooks.bot?.(s, botId, now, () => trand(s))) return;
+    aiExpand(s, key, now);
+  }
   else {
     const fort = a.structures.find((x) => x.kind === 'fortress');
     if (fort?.status === 'ruined') rebuildFortress(s, botId, now);
@@ -1990,6 +2093,7 @@ export function botConsiderTerritory(s: GameState, botId: string, now: number) {
 export function territoryNextEvent(s: GameState, t: number, limit: number): number {
   let best = limit;
   for (const a of s.territory?.alliances ?? []) {
+    if (a.fortressMove && a.fortressMove.endsAt > t && a.fortressMove.endsAt < best) best = a.fortressMove.endsAt;
     if (a.activeResearch && a.activeResearch.endsAt > t && a.activeResearch.endsAt < best) best = a.activeResearch.endsAt;
     for (const st of a.structures) {
       if (st.status === 'building' && st.buildEndsAt > t && st.buildEndsAt < best) best = st.buildEndsAt;
@@ -2008,17 +2112,17 @@ function findFortressSpot(s: GameState, key: string): Point | null {
     for (let i = 0; i < 16; i++) {
       const ang = (i / 16) * Math.PI * 2;
       const x = Math.round(leader.x + Math.cos(ang) * r), y = Math.round(leader.y + Math.sin(ang) * r);
-      if (!spotOpen(s, x, y, zone) || clearOfTargets(s, x, y) || rivalTerritoryReason(s, key, x, y)) continue;
+      if (!spotOpen(s, x, y, zone, 'fortress') || clearOfTargets(s, x, y) || rivalTerritoryReason(s, key, x, y)) continue;
       return { x, y };
     }
   }
   const p = openSpotNear(s, leader.x + 400, leader.y, 'other', zone);
-  if (!structureTerrainReason(p.x, p.y) && !gateTerritoryPlacementReason(s, p.x, p.y) && !rivalTerritoryReason(s, key, p.x, p.y)) return p;
+  if (!structureTerrainReason(p.x, p.y) && !gateTerritoryPlacementReason(s, p.x, p.y) && !rivalTerritoryReason(s, key, p.x, p.y) && !structureResourceReason(s, 'fortress', p.x, p.y)) return p;
   for (const r of [800, 900, 1000, 1200, 1400, 1600]) {
     for (let i = 0; i < 24; i++) {
       const ang = (i / 24) * Math.PI * 2;
       const x = Math.round(leader.x + Math.cos(ang) * r), y = Math.round(leader.y + Math.sin(ang) * r);
-      if (!spotOpen(s, x, y, zone) || clearOfTargets(s, x, y) || rivalTerritoryReason(s, key, x, y)) continue;
+      if (!spotOpen(s, x, y, zone, 'fortress') || clearOfTargets(s, x, y) || rivalTerritoryReason(s, key, x, y)) continue;
       return { x, y };
     }
   }
@@ -2651,3 +2755,246 @@ export function resolveStructureAttack(s: GameState, attacker: string, structure
   return withDefenseReports(s, structureId, attacker, troops, undefined, now, false, () => resolveStructureAttackInner(s, attacker, structureId, troops, now, opts));
 }
 import { withDefenseReports, defenseResult, rememberBurnRecipients, reportBurnedDown } from './defenseReportHooks';
+
+// ---------- moving the Alliance Fortress ----------
+export const FORTRESS_MOVE_COST: Readonly<Treasury> = { wood: 1000, stone: 1000, gold: 500 };
+export const FORTRESS_MOVE_BUILD_GAME_MIN = 600; // 30 real min at Standard speed
+export const FORTRESS_MOVE_COOLDOWN_GAME_MIN = 28800; // 24 real hours at Standard speed
+
+export interface FortressMove {
+  /** Id of the new Fortress. */
+  id: string;
+  /** Id of the Fortress being replaced. */
+  fromId: string;
+  x: number;
+  y: number;
+  zone: number;
+  startedAt: number;
+  endsAt: number;
+  paid: Treasury;
+  previousCooldown: number | null;
+}
+
+type MoveAlliance = Pick<AllianceState, 'rallies' | 'alliedRallies' | 'counterRallies'>;
+const moveWorlds = new WeakMap<GameState, { alliances: () => MoveAlliance[]; isLeader: () => boolean }>();
+/** Lets the Fortress move check rallies and leadership stored per human in a multiplayer world. */
+export function attachFortressMoveWorld(s: GameState, w: NonNullable<ReturnType<typeof moveWorlds.get>>): void {
+  moveWorlds.set(s, w);
+}
+/** Engine hook that turns back marches headed for a removed Fortress. */
+export const fortressMoveHooks: {
+  removed?: (s: GameState, m: March, now: number) => void;
+  bot?: (s: GameState, botId: string, now: number, random: () => number) => boolean;
+} = {};
+
+function moveDurationText(ms: number): string {
+  const mins = Math.max(1, Math.ceil(ms / MIN));
+  const h = Math.floor(mins / 60), m = mins % 60;
+  return h > 0 ? h + 'h' + (m ? ' ' + m + 'm' : '') : m + 'm';
+}
+
+function moveLeaderReason(s: GameState, actor: string): string | null {
+  const key = actorKey(s, actor);
+  if (!key || !territoryAllianceKeys(s).includes(key)) return 'Found an alliance to move its Alliance Fortress.';
+  if (key === 'player') {
+    if (actor !== 'player') return 'Only the alliance leader can move the Alliance Fortress.';
+    if (s.multiplayer) {
+      if (s.mpIsAllianceLeader === false) return 'Only the alliance leader can move the Alliance Fortress.';
+      const w = moveWorlds.get(s);
+      if (w && !w.isLeader()) return 'Only the alliance leader can move the Alliance Fortress.';
+    }
+    return null;
+  }
+  const human = humanAllianceByKey(s, key);
+  if (human) return human.leader === actor ? null : 'Only the alliance leader can move the Alliance Fortress.';
+  const ai = s.kingdom?.aiAlliances.find((a) => a.id === key);
+  if (!ai || isHumanAllianceKey(s, key) || !ai.members.includes(actor)) return 'Only the alliance leader can move the Alliance Fortress.';
+  return null;
+}
+
+/** Why the Fortress itself cannot move right now because of combat, or null. */
+export function fortressCombatBlock(s: GameState, fort: TerritoryStructure): string | null {
+  if (fort.status === 'burning') return 'Your Alliance Fortress is burning — put out the fire before moving it.';
+  if (s.marches.some((m) => m.targetId === fort.id && m.phase !== 'returning' &&
+      (m.kind === 'attack' || m.kind === 'siege' || m.kind === 'capture' || m.allianceRole === 'rally' || m.allianceRole === 'alliedRally' || m.allianceRole === 'counterRally') &&
+      allianceKeyOf(s, m.owner) !== fort.allianceKey)) return 'Your Alliance Fortress is under attack — wait until the attack is over.';
+  const alliances: (MoveAlliance | undefined)[] = [s.alliance, ...(moveWorlds.get(s)?.alliances() ?? [])];
+  for (const a of alliances) {
+    if (!a) continue;
+    if ([...(a.rallies ?? []), ...(a.alliedRallies ?? []), ...(a.counterRallies ?? [])].some((r) => r.targetId === fort.id))
+      return 'A rally is gathered against your Alliance Fortress — wait until it is over.';
+  }
+  return null;
+}
+
+export function fortressMoveBuildMs(s: GameState, key: string): number {
+  return Math.round(gameMinMs(s, FORTRESS_MOVE_BUILD_GAME_MIN) / allianceBuildSpeedMult(allianceResearchLevels(s, key)));
+}
+
+/** Whether the alliance can start a Fortress move now (does not check the chosen spot). */
+export function fortressMoveBlock(s: GameState, actor: string, now: number): string | null {
+  const leader = moveLeaderReason(s, actor);
+  if (leader) return leader;
+  const a = allianceTerritory(s, actorKey(s, actor));
+  const fort = a?.structures.find((x) => x.kind === 'fortress');
+  if (!a || !fort) return 'Your alliance needs an Alliance Fortress first.';
+  if (fort.status === 'ruined') return 'Your Alliance Fortress has burned down — rebuild it first.';
+  if (fort.status === 'building') return 'Your Alliance Fortress is still under construction.';
+  if (a.fortressMove) return 'Your Alliance Fortress is already moving.';
+  const combat = fortressCombatBlock(s, fort);
+  if (combat) return combat;
+  if ((a.fortressMoveReadyAt ?? 0) > now) return 'Your alliance can move its Fortress again in ' + moveDurationText(a.fortressMoveReadyAt! - now) + '.';
+  if (!canPay(a.treasury, { ...FORTRESS_MOVE_COST })) return 'The Alliance Treasury needs ' + fmtT(FORTRESS_MOVE_COST) + ' to move the Fortress.';
+  return null;
+}
+
+/** Placement rules for moving: normal Fortress rules, and only inside the alliance's current connected territory. */
+export function canMoveFortressTo(s: GameState, actor: string, x: number, y: number): PlaceCheck {
+  const leader = moveLeaderReason(s, actor);
+  if (leader) return { ok: false, reason: leader };
+  const key = actorKey(s, actor)!;
+  const a = allianceTerritory(s, key);
+  if (!a?.structures.some((f) => f.kind === 'fortress')) return { ok: false, reason: 'Your alliance needs an Alliance Fortress first.' };
+  // Captured-gate territory belongs to its holder, but no structure may be built or moved into it.
+  const gateTerritory = gateTerritoryPlacementReason(s, x, y);
+  if (gateTerritory) return { ok: false, reason: gateTerritory };
+  const terr = structureTerrainReason(x, y);
+  if (terr) return { ok: false, reason: terr };
+  const rx = Math.round(x), ry = Math.round(y);
+  const clr = clearOfTargets(s, x, y) ?? clearOfTargets(s, rx, ry);
+  if (clr) return { ok: false, reason: clr };
+  const rival = rivalTerritoryReason(s, key, x, y);
+  if (rival) return { ok: false, reason: 'This spot is inside another alliance\'s territory — move your Fortress within your own territory.' };
+  if (!inConnectedTerritory(s, key, x, y) || !inConnectedTerritory(s, key, rx, ry))
+    return { ok: false, reason: 'The new site must be inside your alliance\'s connected territory — pick a spot near your Fortress or a connected Watchpost.' };
+  if (!clearOfCastles(s, x, y) || !clearOfCastles(s, rx, ry)) return { ok: false, reason: 'Too close to a castle — pick a more open spot.' };
+  if (!clearOfStructures(s, x, y) || !clearOfStructures(s, rx, ry)) return { ok: false, reason: 'Too close to another alliance structure.' };
+  const resource = structureResourceReason(s, 'fortress', rx, ry);
+  if (resource) return { ok: false, reason: resource };
+  return { ok: true };
+}
+
+export function moveFortress(s: GameState, actor: string, x: number, y: number, now: number): string | null {
+  const block = fortressMoveBlock(s, actor, now);
+  if (block) return block;
+  const chk = canMoveFortressTo(s, actor, x, y);
+  if (!chk.ok) return chk.reason;
+  const key = actorKey(s, actor)!;
+  const a = allianceTerritory(s, key)!;
+  const fort = a.structures.find((f) => f.kind === 'fortress')!;
+  accrueIncome(s, a, now);
+  const paid = { ...FORTRESS_MOVE_COST };
+  payT(a.treasury, paid);
+  noteSpend(a, paid);
+  const ms = fortressMoveBuildMs(s, key);
+  a.fortressMove = {
+    id: uid(s, 'af'), fromId: fort.id, x: Math.round(x), y: Math.round(y), zone: zoneAt(Math.round(x), Math.round(y)),
+    startedAt: now, endsAt: now + ms, paid, previousCooldown: a.fortressMoveReadyAt ?? null,
+  };
+  a.fortressMoveReadyAt = now + gameMinMs(s, FORTRESS_MOVE_COOLDOWN_GAME_MIN);
+  if (key === 'player') treport(s, 'Alliance Fortress move started', ['Paid ' + fmtT(paid) + ' from the Alliance Treasury. Your current Fortress keeps working until the new one is complete.'], now);
+  return null;
+}
+
+function refundMove(a: AllianceTerritory): Treasury {
+  const mv = a.fortressMove!;
+  addTres(a.treasury, mv.paid);
+  if (a.treasurySpent) for (const k of TK) a.treasurySpent[k] = Math.max(0, (a.treasurySpent[k] ?? 0) - mv.paid[k]);
+  if (mv.previousCooldown === null) delete a.fortressMoveReadyAt;
+  else a.fortressMoveReadyAt = mv.previousCooldown;
+  delete a.fortressMove;
+  return mv.paid;
+}
+
+export function cancelFortressMove(s: GameState, actor: string, now: number): string | null {
+  const leader = moveLeaderReason(s, actor);
+  if (leader) return leader === 'Only the alliance leader can move the Alliance Fortress.' ? 'Only the alliance leader can cancel a Fortress move.' : leader;
+  const a = allianceTerritory(s, actorKey(s, actor));
+  if (!a?.fortressMove) return 'Your alliance is not moving its Fortress.';
+  accrueIncome(s, a, now);
+  const paid = refundMove(a);
+  if (a.allianceKey === 'player') treport(s, 'Alliance Fortress move cancelled', ['The full cost (' + fmtT(paid) + ') was refunded to the Alliance Treasury.'], now);
+  return null;
+}
+
+/** Render-only view of a Fortress move's new site. Stored outside the alliance's structures so the current Fortress stays the only one. */
+export function pendingFortressMoves(s: GameState): (TerritoryStructure & { fortressMove: true })[] {
+  const out: (TerritoryStructure & { fortressMove: true })[] = [];
+  for (const a of s.territory?.alliances ?? []) {
+    const mv = a.fortressMove;
+    if (!mv) continue;
+    out.push({ ...previewStructure(a.allianceKey, 'fortress', mv.x, mv.y), id: mv.id, zone: mv.zone, status: 'building', buildStartedAt: mv.startedAt, buildEndsAt: mv.endsAt, placedAt: mv.startedAt, fortressMove: true });
+  }
+  return out;
+}
+
+/** Watchposts that would be connected if the Fortress stood at (x, y). Does not change the game. */
+export function watchpostsAfterFortressMove(s: GameState, key: string, x: number, y: number): Set<string> | null {
+  const a = allianceTerritory(s, key);
+  const old = a?.structures.find((f) => f.kind === 'fortress');
+  if (!a || !old) return null;
+  const original = a.structures;
+  const saved = original.map((st) => st.disconnectedAt);
+  const next = { ...previewStructure(key, 'fortress', x, y), id: '__move_preview', placedAt: s.lastTick };
+  try {
+    a.structures = [next, ...original.filter((st) => st !== old)];
+    fields.delete(s);
+    return new Set(connectivityOf(s, key).connected);
+  } finally {
+    a.structures = original;
+    original.forEach((st, i) => { st.disconnectedAt = saved[i]; });
+    fields.delete(s);
+  }
+}
+
+function processFortressMove(s: GameState, a: AllianceTerritory, now: number) {
+  const mv = a.fortressMove;
+  if (!mv) return;
+  const old = a.structures.find((st) => st.id === mv.fromId && st.kind === 'fortress');
+  if (!old || old.status === 'ruined') {
+    // A destroyed Fortress stays destroyed under the normal burn-and-destroy rules.
+    const paid = refundMove(a);
+    if (a.allianceKey === 'player') treport(s, 'Alliance Fortress move cancelled', ['Your Alliance Fortress burned down, so the move was cancelled. The full cost (' + fmtT(paid) + ') was refunded.'], now);
+    return;
+  }
+  if (mv.endsAt > now) return;
+  // A Fortress under attack cannot slip away by finishing a move; the move completes once the danger passes.
+  if (fortressCombatBlock(s, old)) return;
+
+  if (!inConnectedTerritory(s, a.allianceKey, mv.x, mv.y) ||
+      gateTerritoryPlacementReason(s, mv.x, mv.y) ||
+      structureTerrainReason(mv.x, mv.y) || clearOfTargets(s, mv.x, mv.y) ||
+      structureResourceReason(s, 'fortress', mv.x, mv.y) ||
+      !clearOfCastles(s, mv.x, mv.y) ||
+      allStructures(s).some((o) => dist(o.x, o.y, mv.x, mv.y) < INTER_STRUCTURE_CLEARANCE)) {
+    const paid = refundMove(a);
+    if (a.allianceKey === 'player') treport(s, 'Alliance Fortress move cancelled', ['The new site is no longer valid. Your Fortress remains where it was, and the full cost (' + fmtT(paid) + ') was refunded.'], now);
+    return;
+  }
+
+  const next = newStructure(s, a.allianceKey, 'fortress', mv.x, mv.y, now, 0, old.cost ?? zeroT());
+  next.id = mv.id;
+  next.zone = mv.zone;
+  next.buildStartedAt = mv.startedAt;
+  // The whole garrison and all stationed scouts transfer to the new Fortress.
+  next.garrison = old.garrison;
+  next.garrisonBy = old.garrisonBy;
+  const oldScouts = old as TerritoryStructure & StructureScouts;
+  const nextScouts = next as TerritoryStructure & StructureScouts;
+  if (oldScouts.scouts !== undefined) nextScouts.scouts = oldScouts.scouts;
+  if (oldScouts.scoutsBy !== undefined) nextScouts.scoutsBy = oldScouts.scoutsBy;
+  a.structures = [next, ...a.structures.filter((st) => st !== old)];
+  delete a.fortressMove;
+  fields.delete(s);
+
+  for (const m of s.marches) {
+    if (m.targetId !== old.id || m.phase === 'returning') continue;
+    fortressMoveHooks.removed?.(s, m, now);
+  }
+  refreshConnectivity(s, a, now);
+  const cut = a.structures.filter((st) => st.kind === 'watchpost' && projects(st) && st.disconnectedAt !== null).length;
+  if (a.allianceKey === 'player') treport(s, 'Alliance Fortress moved', [
+    'Your Alliance Fortress now stands in ' + zoneLabel(next.zone) + '. Its garrison and scouts moved with it.',
+    ...(cut ? [cut + ' Watchpost' + (cut === 1 ? ' is' : 's are') + ' no longer connected and no longer give territory or income. Dismantle them for a 50% refund or reconnect them before they crumble.'] : []),
+  ], now);
+}

@@ -63,7 +63,7 @@ export function MultiplayerAlliancePanel({
   jump?: ScoutJump;
   renderReport?: (intel: ScoutIntel, jump: ScoutJump) => ReactNode;
   act?: Act;
-  onPlaceTerritory?: (kind: 'fortress' | 'watchpost') => void;
+  onPlaceTerritory?: (kind: import('./Territory').PlaceChoice) => void;
   /** Renders alliance shrine income and Dock tariffs inside the Trade tab. */
   renderTradeTab?: () => ReactNode;
 }) {

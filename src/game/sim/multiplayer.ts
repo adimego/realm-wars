@@ -13,7 +13,7 @@ import { ENERGY, MAP_SPACING } from '../config/world';
 import { heroHallEnergy } from '../config/progression';
 import type { GameState, Town, Hero, Quest, Report, HuntProgress, CityFeatures, TutorialState, MarchKind, Troops, BotMind } from './types';
 import type { AllianceState } from './allianceTypes';
-import { migrateTerritoryV2, migrateGateWatchposts, type AllianceTerritory } from './territory';
+import { migrateTerritoryV2, migrateGateWatchposts, attachFortressMoveWorld, type AllianceTerritory } from './territory';
 import { cleanupAutoSeededTerritory } from './mpTerritoryCleanup';
 import {
   newGame, tick, upgradeBuilding, trainTroops, startResearch, startMarch, claimQuest,
@@ -38,7 +38,7 @@ import { sendScout, isScoutReport, scoutTargetFacts, type ScoutIntel } from './s
 import { startExpedition, normalizeExpeditionCooldowns } from './expeditions';
 import { parseExpeditionCommand, type ExpeditionCommand } from './expeditionCommand';
 import { ensureBotOffers } from './diplomacy';
-import { attachScoutWorld, mpScoutBlock, tierLimitedIntel } from './multiplayerScout';
+import { attachScoutWorld, privateAlliance, mpScoutBlock, tierLimitedIntel } from './multiplayerScout';
 import { attachHumanAlliances, publicHumanAlliances } from './humanAlliances';
 import { heldBySameAlliance } from './kingdom';
 import type { PlayerPush, PushCategory, PushDevice } from './pushShared';
@@ -247,6 +247,21 @@ function bind(w: MultiplayerWorld, userId: string | null): void {
   const s = w.state;
   attachScoutWorld(w, { switchTo: (id) => { unbind(w); bind(w, id); } });
   attachHumanAlliances(w);
+  attachFortressMoveWorld(s, {
+    alliances: () => {
+      const out = [];
+      for (const p of Object.values(w.players)) {
+        const a = privateAlliance(w, p);
+        if (a) out.push(a);
+      }
+      if (w.bound && w.host?.alliance) out.push(w.host.alliance);
+      return out;
+    },
+    isLeader: () => {
+      const al = sharedAllianceOf(w, boundId(w));
+      return !al || al.leaderId === boundId(w);
+    },
+  });
   if (boundId(w) === userId && s.towns.some((t) => t.owner === 'player')) return;
   unbind(w);
   if (userId === null) {
@@ -354,6 +369,11 @@ function mergeTerritory(into: AllianceTerritory, from: AllianceTerritory): void 
     merged.sort((a, b) => b.at - a.at);
     into.researchFeed = merged.slice(0, 20);
   }
+  if (from.fortressMove) {
+    if (!into.fortressMove && into.structures.some((st) => st.id === from.fortressMove!.fromId)) into.fortressMove = from.fortressMove;
+    else for (const k of ['wood', 'stone', 'gold'] as const) into.treasury[k] += from.fortressMove.paid[k];
+  }
+  if (from.fortressMoveReadyAt !== undefined) into.fortressMoveReadyAt = Math.max(into.fortressMoveReadyAt ?? 0, from.fortressMoveReadyAt);
   (from as { merged?: boolean }).merged = true;
 }
 

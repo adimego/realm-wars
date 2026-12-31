@@ -28,6 +28,8 @@ import {
   rivalTerritoryReason, OBJECTIVE_NEUTRAL_RADIUS, canPlaceWatchpost, gateTerritoryVisibleAt, gateTerritoryPlacementReason, canPlaceFortress, placeWatchpost, placeFortress, seedAllianceTerritory, territoryState, rebuildFortress,
 } from '../src/game/sim/territory';
 
+import * as FM from '../src/game/sim/territory';
+
 const T0 = new Date(2026, 11, 25, 12, 0, 0).getTime();
 let seq = 0;
 
@@ -806,5 +808,197 @@ describe('building inside gate territory', () => {
     expect(allStructures(s).some((st) => st.allianceKey === al.id)).toBe(false);
     expect(canPlaceFortress(s, w.players.a.ownerKey, p.x, p.y).reason).toBe("Can't build inside gate territory.");
     expect(JSON.stringify(result)).toContain("Can't build inside gate territory.");
+  });
+});
+
+describe('moving a Fortress and gate territory', () => {
+  it('rejects moves into the corridor and both lobes of neutral and held gates, for players and bots', () => {
+    for (const who of ['player', 'bot']) {
+      const s = solo(true);
+      const bot = s.towns.find((t) => t.owner !== 'player')!;
+      const actor = who === 'player' ? 'player' : bot.owner;
+      const key = who === 'player' ? 'player' : botAlliance(s, bot);
+      for (const kind of ['outer', 'border', 'promised'] as const) {
+        const g = gatesOf(s).find((q) => q.kind === kind)!;
+        territoryVersion(s);
+        const points: { x: number; y: number }[] = [];
+        for (const lobe of gateShape(g).sides) {
+          let found = false;
+          for (let d = -120; d <= 120 && !found; d += 40) for (let w = -320; w <= 320 && !found; w += 40) {
+            const x = Math.round(lobe.x + Math.cos(lobe.normal) * d - Math.sin(lobe.normal) * w);
+            const y = Math.round(lobe.y + Math.sin(lobe.normal) * d + Math.cos(lobe.normal) * w);
+            if (insideGateShape(g, x, y) && !structureTerrainReason(x, y) && Math.hypot(x - g.x, y - g.y) >= 200) {
+              points.push({ x, y }); found = true;
+            }
+          }
+          const length = Math.hypot(lobe.x - g.x, lobe.y - g.y);
+          for (let d = 80; d < length; d += 10) {
+            const x = Math.round(g.x + Math.cos(lobe.angle) * d), y = Math.round(g.y + Math.sin(lobe.angle) * d);
+            if (insideGateShape(g, x, y) && gateLobeDistance(lobe, x, y) > 0) { points.push({ x, y }); break; }
+          }
+        }
+        expect(points).toHaveLength(4);
+        const other = gateShape(g).sides[1];
+        const fx = Math.round(other.x + Math.cos(other.normal) * (other.radius + 200));
+        const fy = Math.round(other.y + Math.sin(other.normal) * (other.radius + 200));
+        if (!allianceTerritory(s, key)) territoryState(s).alliances.push({ allianceKey: key, treasury: { wood: 0, stone: 0, gold: 0 }, structures: [], incomeAt: s.lastTick, breaches: [] });
+        const a = allianceTerritory(s, key)!;
+        a.structures = [];
+        const fort = post(s, key, 'fortress', fx, fy);
+        a.treasury = { wood: 10000, stone: 10000, gold: 5000 };
+        a.incomeAt = s.lastTick;
+
+        g.owner = actor;
+        territoryVersion(s);
+        expect(points.some((p) => FM.inConnectedTerritory(s, key, p.x, p.y) && territoryOwnerAt(s, p.x, p.y) === key)).toBe(true);
+        for (const owner of [actor, null]) {
+          g.owner = owner;
+          territoryVersion(s);
+          for (const p of points) {
+            expect(FM.canMoveFortressTo(s, actor, p.x, p.y)).toEqual({ ok: false, reason: "Can't build inside gate territory." });
+            expect(FM.moveFortress(s, actor, p.x, p.y, s.lastTick)).toBe("Can't build inside gate territory.");
+          }
+          expect(a.treasury).toEqual({ wood: 10000, stone: 10000, gold: 5000 });
+          expect(a.fortressMove).toBeUndefined();
+          expect(a.structures.map((st) => st.id)).toEqual([fort.id]);
+        }
+        g.owner = null;
+      }
+    }
+  });
+
+  it('allows a move through a captured gate into connected territory outside it, but not when the gate is neutral', () => {
+    let setup: { s: GameState; g: ReturnType<typeof gatesOf>[number]; spot: { x: number; y: number } } | null = null;
+    const counts: Record<string, number> = {};
+    for (let i = 0; i < 20 && !setup; i++) {
+      const s = solo(true);
+      const g = gatesOf(s)[i];
+      territoryVersion(s);
+      for (const lobe of gateShape(g).sides) {
+        const other = gateShape(g).sides.find((q) => q !== lobe)!;
+        allianceTerritory(s, 'player')!.structures = [];
+        post(s, 'player', 'fortress',
+          Math.round(other.x + Math.cos(other.normal) * (other.radius + 200)),
+          Math.round(other.y + Math.sin(other.normal) * (other.radius + 200)));
+        // A Watchpost beyond the gate carries territory across it; the gate itself still cannot hold a Fortress.
+        const wx = Math.round(lobe.x + Math.cos(lobe.normal) * (lobe.radius + 250));
+        const wy = Math.round(lobe.y + Math.sin(lobe.normal) * (lobe.radius + 250));
+        post(s, 'player', 'watchpost', wx, wy);
+        const a = allianceTerritory(s, 'player')!;
+        a.treasury = { wood: 10000, stone: 10000, gold: 5000 };
+        a.incomeAt = s.lastTick;
+        g.owner = 'player';
+        territoryVersion(s);
+        for (let d = 30; d <= 270 && !setup; d += 40) for (let w = -320; w <= 320 && !setup; w += 40) {
+          const x = Math.round(lobe.x + Math.cos(lobe.normal) * (lobe.radius + d) - Math.sin(lobe.normal) * w);
+          const y = Math.round(lobe.y + Math.sin(lobe.normal) * (lobe.radius + d) + Math.cos(lobe.normal) * w);
+          if (zoneAt(x, y) !== lobe.zone || gateTerritoryPlacementReason(s, x, y)) continue;
+          const check = FM.canMoveFortressTo(s, 'player', x, y);
+          if (!check.ok) { counts[check.reason] = (counts[check.reason] ?? 0) + 1; continue; }
+          g.owner = null;
+          territoryVersion(s);
+          const neutral = FM.canMoveFortressTo(s, 'player', x, y).ok;
+          g.owner = 'player';
+          territoryVersion(s);
+          if (!neutral) setup = { s, g, spot: { x, y } };
+        }
+        if (setup) break;
+        g.owner = null;
+      }
+      if (i >= 3 && !setup) break;
+    }
+    expect(setup, JSON.stringify(counts)).not.toBeNull();
+    const { s, g, spot } = setup!;
+    const a = allianceTerritory(s, 'player')!;
+    expect(FM.inConnectedTerritory(s, 'player', spot.x, spot.y)).toBe(true);
+    g.owner = null;
+    territoryVersion(s);
+    expect(FM.canMoveFortressTo(s, 'player', spot.x, spot.y).ok).toBe(false);
+    g.owner = 'player';
+    territoryVersion(s);
+
+    // A pending move saved before this rule is cancelled and refunded if its destination is in gate territory.
+    expect(FM.moveFortress(s, 'player', spot.x, spot.y, s.lastTick)).toBeNull();
+    const old = a.structures[0].id;
+    const lobe = gateShape(g).sides.find((q) => q.zone === zoneAt(spot.x, spot.y))!;
+    const inside = { x: Math.round(lobe.x), y: Math.round(lobe.y) };
+    expect(gateTerritoryPlacementReason(s, inside.x, inside.y)).not.toBeNull();
+    Object.assign(a.fortressMove!, { x: inside.x, y: inside.y, zone: lobe.zone });
+    processTerritory(s, a.fortressMove!.endsAt);
+    expect(a.fortressMove).toBeUndefined();
+    expect(a.structures.find((st) => st.kind === 'fortress')!.id).toBe(old);
+    expect(a.treasury.wood).toBeGreaterThanOrEqual(10000);
+    expect(a.treasury.stone).toBeGreaterThanOrEqual(10000);
+    expect(a.treasury.gold).toBeGreaterThanOrEqual(5000);
+  });
+
+  it('uses the resolved human alliance for leader and treasury checks in Multiplayer', () => {
+    const { w, al } = multi();
+    const s = w.state;
+    const second = w.alliances.find((x) => x.members.includes('c'))!;
+    s.nodes = [];
+    s.monsters = [];
+    for (const [alliance, user] of [[al, 'a'], [second, 'c']] as const) {
+      const a = allianceTerritory(s, alliance.id) ?? (() => {
+        territoryState(s).alliances.push({ allianceKey: alliance.id, treasury: { wood: 0, stone: 0, gold: 0 }, structures: [], incomeAt: s.lastTick, breaches: [] });
+        return allianceTerritory(s, alliance.id)!;
+      })();
+      a.structures = [];
+      const t = s.towns.find((q) => q.id === w.players[user].townId)!;
+      let placed = false;
+      for (const d of [400, 500, 600, 700, 800, 900]) {
+        for (let i = 0; i < 24 && !placed; i++) {
+          const x = Math.round(t.x + Math.cos(i / 24 * Math.PI * 2) * d), y = Math.round(t.y + Math.sin(i / 24 * Math.PI * 2) * d);
+          if (!structureTerrainReason(x, y) && !gateTerritoryPlacementReason(s, x, y) && !territoryOwnerAt(s, x, y)) {
+            post(s, alliance.id, 'fortress', x, y); placed = true;
+          }
+        }
+        if (placed) break;
+      }
+      expect(placed).toBe(true);
+      a.treasury = { wood: 10000, stone: 10000, gold: 5000 };
+      a.incomeAt = s.lastTick;
+    }
+    // Repair a one-sided membership record, as older saved worlds may contain.
+    w.players.a.allianceId = null;
+    migrateMultiplayerWorld(w, s.lastTick);
+    const restored = deserializeMultiplayerWorld(serializeMultiplayerWorld(w));
+    const rs = restored.state;
+    const mine = () => allianceTerritory(rs, al.id)!;
+    const theirs = () => allianceTerritory(rs, second.id)!;
+    const f = mine().structures.find((st) => st.kind === 'fortress')!;
+    let p: { x: number; y: number } | undefined;
+    const view = projectStateForPlayer(restored, 'a');
+    for (const d of [180, 220, 260, 300, 350]) for (let i = 0; i < 48 && !p; i++) {
+      const x = Math.round(f.x + Math.cos(i / 48 * Math.PI * 2) * d), y = Math.round(f.y + Math.sin(i / 48 * Math.PI * 2) * d);
+      if (FM.canMoveFortressTo(view, 'player', x, y).ok) p = { x, y };
+    }
+    expect(p).toBeDefined();
+    const act = (user: string, action: string, args: number[] = []) =>
+      applyPlayerCommand(restored, user, { type: 'game_action', action, args } as any);
+
+    const member = projectStateForPlayer(restored, 'b');
+    expect(FM.fortressMoveBlock(member, 'player', member.lastTick)).toMatch(/leader/);
+    expect(act('b', 'move_fortress', [p!.x, p!.y]).ok).toBe(false);
+    expect(act('c', 'move_fortress', [p!.x, p!.y]).ok).toBe(false);
+    const g = gatesOf(rs)[0];
+    expect(JSON.stringify(act('a', 'move_fortress', [g.x, g.y]))).toContain("Can't build inside gate territory.");
+
+    mine().treasury.gold = 100;
+    expect(JSON.stringify(act('a', 'move_fortress', [p!.x, p!.y]))).toContain('Treasury needs');
+    expect(mine().fortressMove).toBeUndefined();
+    mine().treasury.gold = 5000;
+
+    expect(FM.fortressMoveBlock(rs, restored.players.b.ownerKey, rs.lastTick)).toMatch(/leader/);
+    expect(FM.fortressMoveBlock(rs, restored.players.a.ownerKey, rs.lastTick)).toBeNull();
+
+    const before = mine().treasury.gold, otherBefore = theirs().treasury.gold;
+    expect(act('a', 'move_fortress', [p!.x, p!.y]).ok).toBe(true);
+    expect(mine().treasury.gold).toBeCloseTo(before - 500, 0);
+    expect(theirs().treasury.gold).toBeCloseTo(otherBefore, 0);
+    expect(theirs().fortressMove).toBeUndefined();
+    expect(act('b', 'cancel_fortress_move').ok).toBe(false);
+    expect(act('a', 'cancel_fortress_move').ok).toBe(true);
+    expect(mine().treasury.gold).toBeCloseTo(before, 0);
   });
 });

@@ -22,7 +22,7 @@ import { trainScouts, cancelScoutTraining } from './trainedScouts';
 import { joinAlliedRally, respondNapProposal, proposeNap, breakNap, withdrawNapProposal } from './diplomacy';
 import {
   placeFortress, placeWatchpost, sendBuilders, extinguishStructure, rebuildFortress, recallStructureGarrison, demolishStructure,
-  donateToTreasury, proclaimAllianceDecree, emergencyRepair, startAllianceResearch,
+  donateToTreasury, proclaimAllianceDecree, emergencyRepair, startAllianceResearch, moveFortress, cancelFortressMove,
 } from './territory';
 import type { AllianceResearchId } from '../config/allianceResearch';
 import { claimMonarchChest } from './kingdom';
@@ -63,6 +63,8 @@ export const GAME_ACTIONS: Record<string, Spec[]> = {
   recall_ally_reinforcement: ['id'],
   // Stage 5: territory
   place_structure: ['placeKind', 'coord', 'coord'],
+  move_fortress: ['coord', 'coord'],
+  cancel_fortress_move: [],
   send_builders: ['id'],
   extinguish_structure: ['id'],
   rebuild_fortress: [],
@@ -175,7 +177,7 @@ export interface GameActionContext {
   inSharedAlliance: boolean;
 }
 
-const LEADER_ONLY = new Set(['rename_alliance', 'dismiss_ally', 'alliance_decree', 'demolish_structure', 'start_alliance_research', 'dock_set_tariff', 'gate_set_tariff']);
+const LEADER_ONLY = new Set(['rename_alliance', 'dismiss_ally', 'alliance_decree', 'demolish_structure', 'start_alliance_research', 'move_fortress', 'cancel_fortress_move', 'dock_set_tariff', 'gate_set_tariff']);
 
 /** Runs a validated action on `s` with the acting lord bound as 'player'. Returns an error string or null. */
 export function runGameAction(s: GameState, cmd: GameActionCommand, now: number, ctx: GameActionContext): string | null {
@@ -218,6 +220,8 @@ export function runGameAction(s: GameState, cmd: GameActionCommand, now: number,
     }
     case 'recall_ally_reinforcement': return recallAllyReinforcement(s, S(0), now);
     case 'place_structure': return S(0) === 'fortress' ? placeFortress(s, 'player', a[1] as unknown as number, a[2] as unknown as number, now) : placeWatchpost(s, 'player', a[1] as unknown as number, a[2] as unknown as number, now);
+    case 'move_fortress': return moveFortress(s, 'player', a[0] as unknown as number, a[1] as unknown as number, now);
+    case 'cancel_fortress_move': return cancelFortressMove(s, 'player', now);
     case 'send_builders': return sendBuilders(s, 'player', S(0), now);
     case 'extinguish_structure': return extinguishStructure(s, 'player', S(0), now);
     case 'rebuild_fortress': return rebuildFortress(s, 'player', now);

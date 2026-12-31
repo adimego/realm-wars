@@ -59,9 +59,9 @@ import { installAudioUnlock, isSfxEnabled, toggleSfx, onSfxChange, playClick, pl
 import { AllianceEmbassy, CastleDiplomacy, RallyLauncher, AllyAidStatus, RequestReinforcementsButton, RallyCards, AllianceAlertsList, type FocusMap } from './ui/Alliance';
 import { isAlly, landmarkHeldByAlly, allianceTag, activeAlliedRallies, rallyTargetInfo } from './game/sim/alliances';
 import { PixiWorldMap, type PixiWorldMapHandle, type RelocateView, type PlaceView } from './ui/PixiWorldMap';
-import { TerritoryPanel, TerritoryPlaceBanner, placeHere, type PlaceMode } from './ui/Territory';
+import { TerritoryPanel, TerritoryPlaceBanner, placeHere, territoryPickCheck, type PlaceMode, type PlaceChoice } from './ui/Territory';
 import { territoryPreview } from './ui/pixi/territoryBorders';
-import { canPlaceWatchpost, canPlaceFortress, nearestConnected, WATCHPOST_RADIUS, FORTRESS_RADIUS, connectedStructures, activeBreaches, structureById } from './game/sim/territory';
+import { nearestConnected, WATCHPOST_RADIUS, FORTRESS_RADIUS, connectedStructures, activeBreaches, structureById } from './game/sim/territory';
 import { zoneAt, relocationBlockReason, canRelocateTo, relocateTown, relocationZones, zoneLabel, zoneCenter } from './game/sim/engine';
 import { KingdomOverview, PalaceEventHud, PalaceEventPanel, RoyalCourtPanel, RoyalBadge, StrongholdPanel, GateBlockNotice, PalacePreviewSettings } from './ui/Kingdom';
 import { palaceLockReason } from './game/sim/engine';
@@ -110,7 +110,8 @@ export default function App() {
   const [scoutPick, setScoutPick] = useState<{ targetId: string; message?: string } | null>(null);
   const [reloc, setReloc] = useState<RelocateMode>({ active: false, pick: null });
   const [placeMode, setPlaceMode] = useState<PlaceMode>({ active: false, kind: 'watchpost', pick: null });
-  const startPlace = (kind: 'fortress' | 'watchpost') => { setPanel(null); setReloc({ active: false, pick: null }); setScreen('map'); screenRef.current = 'map'; setPlaceMode({ active: true, kind, pick: null }); };
+  const startPlace = (kind: PlaceChoice) => { setPanel(null); setReloc({ active: false, pick: null }); setScreen('map'); screenRef.current = 'map'; setPlaceMode({ active: true, kind: kind === 'move' ? 'fortress' : kind, pick: null, moving: kind === 'move' });
+    if (kind === 'move') { const f = state.territory?.alliances.find((a) => a.allianceKey === 'player')?.structures.find((st) => st.kind === 'fortress'); if (f) setFocusReq((q) => ({ x: f.x, y: f.y, n: (q?.n ?? 0) + 1 })); } };
   const [relocReq, setRelocReq] = useState<{ zone: number; n: number } | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [accountOpen, setAccountOpen] = useState(false);
@@ -1485,13 +1486,17 @@ function MapView({ s, now, openTarget, act, dispatchAction, highlightId, focusRe
   const [landTap, setLandTap] = useState<{ x: number; y: number } | null>(null);
   const placeView: PlaceView | null = placeMode.active ? {
     active: true, pick: placeMode.pick, radius: placeMode.kind === 'fortress' ? FORTRESS_RADIUS : WATCHPOST_RADIUS,
-    valid: (x, y) => (placeMode.kind === 'fortress' ? canPlaceFortress(s, 'player', x, y) : canPlaceWatchpost(s, 'player', x, y, now)).ok,
+    valid: (x, y) => territoryPickCheck(s, placeMode, x, y, now).ok,
     outline: (x, y) => territoryPreview(s, placeMode.kind, x, y),
     link: (x, y) => { if (placeMode.kind === 'fortress') return null; const n = nearestConnected(s, 'player', x, y); return n ? { x: n.x, y: n.y } : null; },
   } : null;
   const confirmPlace = () => {
     let ok = false;
-    const err = act((st, t) => { const e = placeHere(st, placeMode, t); ok = !e; return e; }, placeMode.kind === 'fortress' ? 'Alliance Fortress construction started' : 'Frontier Watchpost construction started', { type: 'game_action', action: 'place_structure', args: [placeMode.kind, placeMode.pick?.x ?? -1, placeMode.pick?.y ?? -1] });
+    const coords = [placeMode.pick?.x ?? -1, placeMode.pick?.y ?? -1];
+    const err = act((st, t) => { const e = placeHere(st, placeMode, t); ok = !e; return e; },
+      placeMode.moving ? 'Alliance Fortress move started' : placeMode.kind === 'fortress' ? 'Alliance Fortress construction started' : 'Frontier Watchpost construction started',
+      placeMode.moving ? { type: 'game_action', action: 'move_fortress', args: coords } : { type: 'game_action', action: 'place_structure', args: [placeMode.kind, ...coords] });
+    if (s.multiplayer && placeMode.moving && !err) ok = true;
     if (!err && ok) { playBuild(); if (placeMode.pick) mapRef.current?.focus(placeMode.pick.x, placeMode.pick.y, 0.6); setPlaceMode({ ...placeMode, active: false, pick: null }); }
   };
   const relocView: RelocateView | null = reloc.active ? { active: true, pick: reloc.pick, valid: (x, y) => canRelocateTo(s, 'player', x, y, now).ok, art: castleTierArt(me.buildings.castle), level: me.buildings.castle } : null;
