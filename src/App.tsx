@@ -28,7 +28,7 @@ import {
   getBuildingUpgradeEffects, tradeResources, marketRate, marketReceive, marketTradeAmount, freeTradeReady, FREE_TRADE_COOLDOWN_MS, warehouseProtection,
   incomingThreats, watchtowerIntelLabel, watchtowerThreatIntel, watchtowerNextIntel, WATCH_INTEL_LEVELS, barracksTrainSpeedBonus, academyResearchSpeedBonus, smithyDiscount,
   getResearchUpgradeEffects, embassyAid, embassyAidUsed, embassyAidMinutes, embassyGarrisonCap,
-  unitUnlocked, unitLockText, isSiegeUnit, siegeTrainSpeedBonus,
+  unitUnlocked, unitLockText, isSiegeUnit, siegeTrainSpeedBonus, tavernRewardBonusAt,
 } from './game/sim/city';
 import {
   syncTutorialProgress, advanceTutorial, skipTutorial, restartTutorial, finishTutorial, tutorialNextAvailable, stepOneIsBarracks,
@@ -1152,7 +1152,7 @@ function TavernPanel({ s, now, act }: { s: GameState; now: number; act: Act }) {
   const lvl = playerTown(s).buildings.tavern ?? 0;
   return (
     <>
-      <p>Expedition reward bonus: <b>+{15 * lvl}%</b> from the Tavern.</p>
+      <p>Expedition reward bonus: <b>+{Math.round(tavernRewardBonusAt(lvl) * 100)}%</b> from the Tavern (+4% per level).</p>
       <ExpeditionPanel s={s} now={now} act={act} />
     </>
   );

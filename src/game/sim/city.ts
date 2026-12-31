@@ -634,7 +634,7 @@ export function getBuildingUpgradeEffects(s: GameState, town: Town, buildingId: 
       out.push(percent('Gear forge discount', smithyDiscountAt(a), smithyDiscountAt(b)));
       break;
     case 'tavern':
-      out.push(percent('Bounty reward bonus', tavernRewardBonus(a), tavernRewardBonus(b)));
+      out.push(percent('Expedition reward bonus', tavernRewardBonus(a), tavernRewardBonus(b)));
       break;
     case 'embassy':
       out.push(num('Aid timer reduction', embassyAidMinutes(a), embassyAidMinutes(b), 'm'));
@@ -813,8 +813,9 @@ export function wallsDefenseAt(level: number): number {
 export function wallsSiegeDurationMult(level: number): number { return (level >= 22 ? 1.1 : 1) * (level >= 24 ? 1.1 : 1); }
 /** Walls Lv 25: attackers lose 5% more troops. */
 export function wallsAttackerLossMult(level: number): number { return level >= 25 ? 1.05 : 1; }
-/** Tavern bounty bonus: +15% per level plus a +10% bonus step at Lv 5/10/15/20/25. */
-export function tavernRewardBonusAt(level: number): number { return 0.15 * Math.max(0, level) + 0.10 * milestoneCount(level); }
+/** Tavern expedition reward bonus: +4% per Tavern level (level 0 gives none). */
+export const TAVERN_EXPEDITION_BONUS_PER_LEVEL = 0.04;
+export function tavernRewardBonusAt(level: number): number { return TAVERN_EXPEDITION_BONUS_PER_LEVEL * Math.max(0, level); }
 /** Hero Monument XP aura: +4% per level plus +2% bonus step at Lv 5/10/15/20/25. */
 export function monumentXpBonusAt(level: number): number { return 0.04 * Math.max(0, level) + 0.02 * milestoneCount(level); }
 /** Hero Monument power aura: +2% per level plus +1% bonus step at Lv 5/10/15/20/25. */

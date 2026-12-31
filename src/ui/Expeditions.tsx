@@ -3,7 +3,7 @@ import type { GameState, Troops } from '../game/sim/types';
 import { playerTown, heroBusy } from '../game/sim/engine';
 import {
   EXPEDITIONS, EXPEDITION_STAGES, expeditionState, expeditionBlockReason, startExpedition, bestExpeditionSquad,
-  expeditionSquadPower, expeditionEnemyPower,
+  expeditionSquadPower, expeditionEnemyPower, expeditionRewards,
 } from '../game/sim/expeditions';
 import { UNIT_IDS, UNITS } from '../game/config/units';
 import { HEROES, type HeroId } from '../game/config/heroes';
@@ -31,7 +31,7 @@ export function ExpeditionPanel({ s, now, act }: { s: GameState; now: number; ac
   return (
     <div className="expeditions">
       <h3 style={{ margin: '6px 0' }}>🧭 Hero Expeditions</h3>
-      <p className="muted" style={{ fontSize: 12 }}>Send a hero with real troops from your garrison on a timed expedition ({EXPEDITIONS[0].minutes}–{EXPEDITIONS[EXPEDITION_STAGES - 1].minutes} min). On return the squad fights with the full combat formula — hero, all six gear slots, skills, research and class counters. Losses are wounded and go to the Hospital. Cleared stages can be repeated after a cooldown for half rewards.</p>
+      <p className="muted" style={{ fontSize: 12 }}>Send a hero with real troops from your garrison on a timed expedition ({EXPEDITIONS[0].minutes}–{EXPEDITIONS[EXPEDITION_STAGES - 1].minutes} min). On return the squad fights with the full combat formula — hero, all six gear slots, skills, research and class counters. On a win, losses are wounded and go to the Hospital; on a defeat, 75% of losses are wounded and the rest are lost. Wounded beyond the Hospital's free beds are lost. Cleared stages can be repeated after a cooldown for half rewards.</p>
       {why && <div className="card">{why}</div>}
       {active && (() => {
         const a = EXPEDITIONS[active.stage - 1];
@@ -46,7 +46,7 @@ export function ExpeditionPanel({ s, now, act }: { s: GameState; now: number; ac
       <div className="card">
         <div className="row between"><b>Stage {st.stage}: {st.name}</b><span className="muted">{st.minutes} min · {stage <= e.cleared ? 'Cleared (repeat: half rewards)' : 'First clear'}</span></div>
         <div className="muted">{st.enemy} · enemy power {fmt(enemy)}</div>
-        <div style={{ fontSize: 13 }}>Rewards: +{st.xp} hero XP · +{st.materials} materials · +{st.medals} medals · +{st.speedups}m speedups · resources</div>
+        <div style={{ fontSize: 13 }}>{(() => { const rw = expeditionRewards(s, st.stage, stage <= e.cleared); const res = (['food','wood','stone','gold'] as const).filter((k) => (rw.reward[k] ?? 0) > 0).map((k) => '+' + rw.reward[k] + ' ' + k).join(' · '); return <>Rewards{stage <= e.cleared ? ' (repeat, half)' : ''}: +{rw.xp} hero XP · +{rw.materials} materials · +{rw.medals} medals · +{rw.speedups}m speedups{res ? ' · ' + res : ''}{rw.tavernBonus > 0 ? ' · Tavern +' + Math.round(rw.tavernBonus * 100) + '%' : ''}</>; })()}</div>
         <div className="row" style={{ gap: 4, flexWrap: 'wrap', marginTop: 6 }}>
           <span className="muted">Hero:</span>
           {unlocked.map((h) => <button key={h.id} className={'btn small' + (hero === h.id ? ' gold' : '')} disabled={heroBusy(s, 'player', h.id)} onClick={() => setHero(h.id)}>{HEROES[h.id].name}{heroBusy(s, 'player', h.id) ? ' (busy)' : ''}</button>)}
