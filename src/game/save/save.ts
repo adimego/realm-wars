@@ -1,3 +1,4 @@
+import { pruneSoloWarAlertsRead } from '../sim/allianceWarAlerts';
 import { migrateWallDurability } from '../sim/wallDurability';
 import { reconcileMarchRoutes } from '../sim/engine';
 import type { GameState } from '../sim/types';
@@ -100,10 +101,12 @@ export function loadGame(storage: StorageLike, now: number): { state: GameState;
   if (s.alliance) ensureBotOffers(s, s.lastTick);
   reconcileMarchRoutes(s, s.lastTick);
   refreshRankings(s, s.lastTick);
+  pruneSoloWarAlertsRead(s);
   return { state: s, offlineMs, fresh: false };
 }
 
 export function saveGame(storage: StorageLike, s: GameState): void {
+  pruneSoloWarAlertsRead(s);
   storage.setItem(SAVE_KEY, serialize(s));
 }
 

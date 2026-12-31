@@ -1,3 +1,4 @@
+import { pruneSoloWarAlertsRead } from './allianceWarAlerts';
 import { beginKillTrace, endKillTrace, refreshRankings } from './rankings';
 import { invalidateHoldingIntel } from './intelInvalidation';
 import { recordPushEvent } from './pushShared';
@@ -2997,7 +2998,10 @@ export function tick(s: GameState, now: number): void {
   }
   processEvents(s, now);
   s.lastTick = now;
-  if (!s.multiplayer) refreshRankings(s, now);
+  if (!s.multiplayer) {
+    refreshRankings(s, now);
+    pruneSoloWarAlertsRead(s);
+  }
 }
 
 // ---------- capturable landmarks ----------

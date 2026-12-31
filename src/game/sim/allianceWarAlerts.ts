@@ -181,3 +181,69 @@ export function deriveWarAlerts(s: GameState, extra: ExtraAllianceRallies[] = []
 export function isSupersededRallyAlert(al: { title: string }): boolean {
   return al.title.startsWith('Allied Rally: ');
 }
+
+// ---------- per-player read state ----------
+declare module './types' {
+  interface GameState {
+    /** Alert ids this player has read or dismissed. Saved in Solo; in Multiplayer projected from the viewer's own player record. */
+    warAlertsRead?: string[];
+  }
+}
+
+export const WAR_ALERT_READ_BATCH = 60;
+export function validWarAlertIds(ids: unknown): ids is string[] {
+  return Array.isArray(ids) && ids.length <= WAR_ALERT_READ_BATCH &&
+    ids.every((id) => typeof id === "string" && id.length > 0 && id.length <= 200);
+}
+
+type StoredAlert = { id: string; title: string };
+/** Older stored alliance notices appear in the same list as live alerts. */
+export const legacyAlertId = (id: string) => "legacy:" + id;
+
+export function activeAllianceAlertIds(alerts: WarAlert[], stored: StoredAlert[] | undefined): string[] {
+  return [
+    ...alerts.map((a) => a.id),
+    ...(stored ?? []).filter((a) => !isSupersededRallyAlert(a)).map((a) => legacyAlertId(a.id)),
+  ];
+}
+
+export function retainedWarAlertReads(previous: string[] | undefined, active: string[], requested: string[] = []): string[] {
+  const keep = new Set([...(Array.isArray(previous) ? previous : []), ...requested]);
+  return [...new Set(active)].filter((id) => keep.has(id));
+}
+
+export function sameAlertIds(a: string[] | undefined, b: string[]): boolean {
+  const x = Array.isArray(a) ? a : [];
+  return x.length === b.length && x.every((v, i) => v === b[i]);
+}
+
+export function isWarAlertRead(s: GameState, id: string): boolean {
+  return Array.isArray(s.warAlertsRead) && s.warAlertsRead.includes(id);
+}
+
+export function unreadWarAlerts(s: GameState): WarAlert[] {
+  const read = new Set(Array.isArray(s.warAlertsRead) ? s.warAlertsRead : []);
+  return warAlerts(s).filter((a) => !read.has(a.id));
+}
+
+export function unreadAllianceAlertCount(s: GameState): number {
+  const read = new Set(Array.isArray(s.warAlertsRead) ? s.warAlertsRead : []);
+  return [...new Set(activeAllianceAlertIds(warAlerts(s), s.alliance?.alerts))].filter((id) => !read.has(id)).length;
+}
+
+/** Mark active alerts read in Solo. Unknown and ended ids are ignored. */
+export function markWarAlertsRead(s: GameState, ids: string[]): boolean {
+  const next = retainedWarAlertReads(s.warAlertsRead, activeAllianceAlertIds(warAlerts(s), s.alliance?.alerts), ids);
+  if (sameAlertIds(s.warAlertsRead, next)) return false;
+  if (next.length) s.warAlertsRead = next; else delete s.warAlertsRead;
+  return true;
+}
+
+export function pruneSoloWarAlertsRead(s: GameState): void {
+  if (!s.multiplayer && s.warAlertsRead) markWarAlertsRead(s, []);
+}
+
+/** Show local Multiplayer reads immediately while the server records them. */
+export function mergeWarAlertReads(s: GameState, ids: Iterable<string>): GameState {
+  return { ...s, warAlertsRead: retainedWarAlertReads(s.warAlertsRead, activeAllianceAlertIds(warAlerts(s), s.alliance?.alerts), [...ids]) };
+}

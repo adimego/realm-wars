@@ -65,10 +65,11 @@ export function collectAlliancePush(w: MultiplayerWorld, now: number, active: (u
     const isActive = active(userId);
     const gameNow = w.state.lastTick;
     const current = new Map(alerts.map((a) => [a.id, a]));
+    const read = new Set(w.players[userId].warAlertsRead ?? []);
 
     for (const a of alerts) {
       if (!rememberAlliancePush(st, a.id)) continue;
-      if (isActive || !eligible(a, pp.preferences, gameNow)) continue;
+      if (isActive || read.has(a.id) || !eligible(a, pp.preferences, gameNow)) continue;
       if (st.pending.length < ALLIANCE_PUSH_LIMITS.maxPending) st.pending.push(a.id);
       else if (a.type !== 'rally') {
         // Defense warnings replace a queued rally call when the queue is full.
@@ -93,7 +94,7 @@ export function collectAlliancePush(w: MultiplayerWorld, now: number, active: (u
 
     const queued = st.pending
       .map((id) => current.get(id))
-      .filter((a): a is WarAlert => !!a && eligible(a, pp.preferences, gameNow));
+      .filter((a): a is WarAlert => !!a && !read.has(a.id) && eligible(a, pp.preferences, gameNow));
     queued.sort((a, b) => Number(a.type === 'rally') - Number(b.type === 'rally') || a.deadline - b.deadline);
 
     const available = () =>

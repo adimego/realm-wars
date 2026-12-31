@@ -162,6 +162,11 @@ export class PushDetector {
     };
 
     for (const { p, m } of incoming(w)) {
+      if (p.warAlertsRead?.includes('war:march:' + m.id)) {
+        const pp = playerPush(w, p.userId);
+        if (pp?.devices.length) remember(pp, incomingKey(m));
+        continue;
+      }
       add(p.userId, incomingKey(m), 'incoming', 'attacks', () => ({
         title: '⚔️ Attack on your castle',
         body: ['An enemy army is marching toward your castle.', ...intel(w, p, m.owner, marchTroops(m))].join(' '),
