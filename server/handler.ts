@@ -1,5 +1,5 @@
 import {
-  ALLIANCE_MAX_MEMBERS,
+  allianceMemberMax,
   allianceChatFor,
   applyPlayerCommand,
   createMultiplayerWorld,
@@ -326,7 +326,7 @@ export class MultiplayerRealmServer {
       tag: a.tag,
       leaderId: a.leaderId,
       memberCount: sharedAllianceSize(this.world, a.id),
-      maxMembers: ALLIANCE_MAX_MEMBERS,
+      maxMembers: allianceMemberMax(),
     }));
   }
 
