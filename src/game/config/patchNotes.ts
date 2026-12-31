@@ -17,6 +17,24 @@ export const PATCH_NOTE_GROUPS: readonly PatchNoteGroup[] = ['New', 'Changes', '
  * Keep these notes about gameplay, without behind-the-scenes details. */
 export const PATCH_NOTES: readonly PatchNotes[] = [
   {
+    id: '2026-12-31-alliance-holdings',
+    name: 'Alliance Holdings & Faster Starts',
+    date: '2026-12-31',
+    notes: {
+      New: [
+        "The Alliance Territory tab now lists your alliance's Shrines, Docks and gates, with each one's buff, hourly Alliance Treasury income and the stacked buffs every member receives.",
+      ],
+      Changes: [
+        "Shrines, Docks and gates captured by any alliance member now belong to the whole alliance and stay with it if the capturer leaves.",
+        "The start menu now appears much faster, especially when returning to an older Solo Kingdom.",
+        "Multiplayer uses far less data by sending only what changed, and pauses updates while the game is in a background tab.",
+      ],
+      Fixes: [
+        "Captures made by alliance members are now always credited to their current alliance.",
+      ],
+    },
+  },
+  {
     id: '2026-12-31-rally-reinforcements',
     name: 'Rally Reinforcements',
     date: '2026-12-31',
