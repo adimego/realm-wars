@@ -315,8 +315,23 @@ export const MAP_SPACING = {
 };
 
 /** Relocation allows castles closer together; initial generation keeps MAP_SPACING.castleCastle.
- *  230 px clears even two maximum-level castle sprites (196 px wide, about 212 px tall). */
+ *  The old circular 230 px rule is replaced by the largest castle sprite bounds plus a small margin,
+ *  so castles may stand much closer as long as their sprites do not overlap. */
 export const RELOCATION_CASTLE_SPACING = 230;
+/** Largest castle sprite (Lv 25, tier 4), relative to the town point. Measured opaque bounds. */
+export const CASTLE_SPRITE_BOUNDS = { halfW: 97, up: 173, down: 37 };
+/** Gap kept between castle sprites when relocating. */
+export const RELOCATION_CASTLE_MARGIN = 8;
+
+/** True when two castle sprites would overlap, including the relocation margin. */
+export function castleSpritesOverlap(ax: number, ay: number, bx: number, by: number, margin = RELOCATION_CASTLE_MARGIN): boolean {
+  const b = CASTLE_SPRITE_BOUNDS;
+  const horizontal = Math.abs(ax - bx) < b.halfW * 2 + margin;
+  const aTop = ay - b.up, aBottom = ay + b.down;
+  const bTop = by - b.up, bBottom = by + b.down;
+  const vertical = aTop < bBottom + margin && bTop < aBottom + margin;
+  return horizontal && vertical;
+}
 
 export function minSpacing(a: MapPlaceKind, b: MapPlaceKind): number {
   if (a === 'castle' && b === 'castle') return MAP_SPACING.castleCastle;

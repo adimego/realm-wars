@@ -46,7 +46,9 @@ export const MULTIPLAYER_VERSION = 1;
 /** Human castles keep at least this many px from every Mountain Pass Gate (stricter than the 340 px solo rule). */
 export const MP_GATE_CLEARANCE = 342;
 export const MP_OWNER_PREFIX = 'mp:';
-export const ALLIANCE_MAX_MEMBERS = 5;
+import { allianceMemberMax } from '../config/alliance';
+export { allianceMemberMax };
+export const ALLIANCE_MAX_MEMBERS = allianceMemberMax();
 const HOST_KEY = 'mp:__host__';
 
 export interface AllianceChatMessage {
@@ -880,7 +882,7 @@ function applyPlayerCommandInner(world: MultiplayerWorld, userId: string, comman
         if (!al) return fail('Alliance not found.');
         if (rec.allianceId === al.id) return fail('You are already in this alliance.');
         if (rec.allianceId) return fail('Leave your current alliance first.');
-        if (sharedAllianceSize(world, al.id) >= ALLIANCE_MAX_MEMBERS) return fail('That alliance is full.');
+        if (sharedAllianceSize(world, al.id) >= allianceMemberMax(world, al.id)) return fail('That alliance is full.');
         rec.allianceId = al.id;
         al.members.push(userId);
         appendAllianceChat(al, { id: 'c_' + world.nextSeq++, userId, lordName: rec.lordName, text: rec.lordName + ' joined the alliance.', at: now });

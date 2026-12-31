@@ -4,7 +4,7 @@ import { playerTown, heroBusy, allianceKeyOf, allianceNameOf, startMarch, zoneLa
 import {
   structureById, isConnected, donateToTreasury, sendBuilders, extinguishStructure, demolishStructure, rebuildFortress,
   recallStructureGarrison, watchpostCost, fortressRebuildCost, territorySummaryFor, canPlaceWatchpost, canPlaceFortress,
-  placeWatchpost, placeFortress, previewReaches, nearestConnected, wouldConnect, radiusOf, WATCHPOST_RADIUS, FORTRESS_RADIUS,
+  placeWatchpost, placeFortress, previewReaches, nearestConnected, wouldConnect,
   type TerritoryStructure, allianceTerritory, emergencyRepair, emergencyRepairCost, proclaimAllianceDecree,
   ALLIANCE_DECREE_COST, ALLIANCE_WAR_BANNER_BONUS, ALLIANCE_HARVEST_BONUS,
 } from '../game/sim/territory';
@@ -51,12 +51,11 @@ export function TerritoryPanel({ s, now, id, close, act, onRelocateHere }: { s: 
               {st.status === 'building' ? 'Under construction' : st.status === 'burning' ? '🔥 Burning' : st.status === 'ruined' ? 'Burned down' : conn ? 'Connected' : 'Disconnected'}
             </span>
           </div>
-          <div className="card">
-            Projects territory within {radiusOf(st)} px{st.kind === 'watchpost' ? ' and links to structures whose circles overlap it by 80 px or more' : ''}.
+          {(st.status === 'building' || st.status === 'burning' || (!conn && st.disconnectedAt !== null)) && <div className="card">
             {st.status === 'building' && <> Building — completes in <b>{dur(Math.max(0, st.buildEndsAt - now))}</b>{st.builders.length ? ' · ' + st.builders.length + '/4 allied builder groups helping' : ''}.</>}
             {st.status === 'burning' && st.burnEndsAt !== null && <> The fire consumes it in <b>{dur(Math.max(0, st.burnEndsAt - now))}</b> unless reinforcements extinguish it.</>}
             {st.status !== 'building' && !conn && st.disconnectedAt !== null && <> Cut off from the Alliance Fortress — no bonuses, relocation or income here; it crumbles if not reconnected.</>}
-          </div>
+          </div>}
           <div className="card">
             <b>Garrison:</b> {garrison} troops{myStationed ? ' (including yours)' : ''}
             <div className="muted">{UNIT_IDS.filter((u) => (st.garrison[u] ?? 0) > 0).map((u) => st.garrison[u] + ' ' + UNITS[u].name).join(', ') || 'No troops stationed — a small local watch defends it.'}</div>
@@ -185,7 +184,7 @@ export function TerritorySection({ s, now, act, focusMap, onPlace }: { s: GameSt
           </div>
         );
       })()}
-      <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>Territory radius: Fortress {FORTRESS_RADIUS} px, Watchpost {WATCHPOST_RADIUS} px. Extend connected territory to within 120 px of a gate or landmark to assault it.</div>
+      <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>Extend connected territory up to a gate or landmark to assault it.</div>
     </div>
   );
 }

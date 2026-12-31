@@ -20,6 +20,7 @@ import {
 } from './game/sim/engine';
 import { unreadReports, markReportsSeen } from './game/sim/reports';
 import { ExpeditionPanel } from './ui/Expeditions';
+import { ArmyScreen } from './ui/ArmyScreen';
 import { expeditionReady } from './game/sim/expeditions';
 import { chapterViews, claimChapterObjective, claimChapterChest, claimableChapterCount, type ChapterReward } from './game/sim/chapters';
 import { grantChapterXp } from './game/sim/engine';
@@ -28,7 +29,7 @@ import {
   getBuildingUpgradeEffects, tradeResources, marketRate, marketReceive, marketTradeAmount, freeTradeReady, FREE_TRADE_COOLDOWN_MS, warehouseProtection,
   incomingThreats, watchtowerIntelLabel, watchtowerThreatIntel, watchtowerNextIntel, WATCH_INTEL_LEVELS, barracksTrainSpeedBonus, academyResearchSpeedBonus, smithyDiscount,
   getResearchUpgradeEffects, embassyAid, embassyAidUsed, embassyAidMinutes, embassyGarrisonCap,
-  unitUnlocked, unitLockText, isSiegeUnit, siegeTrainSpeedBonus,
+  unitUnlocked, unitLockText, isSiegeUnit, siegeTrainSpeedBonus, tavernRewardBonusAt, watchtowerDefenseAt,
 } from './game/sim/city';
 import {
   syncTutorialProgress, advanceTutorial, skipTutorial, restartTutorial, finishTutorial, tutorialNextAvailable, stepOneIsBarracks,
@@ -39,7 +40,7 @@ import { BUILDINGS, BUILDING_IDS, type BuildingId } from './game/config/building
 import { UNITS, UNIT_IDS, UNIT_CLASS_NAMES, unitsOfClass, type UnitId, type UnitClass } from './game/config/units';
 import { storageAtLevel, warehouseStorageAt } from './game/config/progression';
 import { HEROES, RESEARCH, RESEARCH_BRANCHES, researchInBranch, heroXpForLevel, type HeroId, type ResearchId, type ResearchBranch } from './game/config/heroes';
-import { researchCarryMult, rlvl } from './game/config/research';
+import { researchCarryMult, researchProductionMult, rlvl } from './game/config/research';
 import { NODE_NAMES, MARCH, MONSTER_BY_KIND, MONSTER_TIER_NAMES, tierForLevel } from './game/config/world';
 import { HeroSkills, HeroGearSlots, GearBag, HeroPowerLine } from './ui/HeroGear';
 import { botHeroOf, botHeroSummary, cityHeroBonus } from './game/sim/engine';
@@ -63,7 +64,7 @@ import { AllianceScreen, allianceAttentionCount, type AllianceSubTab } from './u
 import { isScoutReport, type ScoutIntel } from './game/sim/scout';
 import { ScoutContext, useScoutSender, useScoutUi, friendlyScoutTarget } from './ui/ScoutContext';
 
-type Screen = 'city' | 'map' | 'heroes' | 'quests' | 'reports' | 'alliance';
+type Screen = 'city' | 'map' | 'army' | 'heroes' | 'quests' | 'reports' | 'alliance';
 type Panel =
   | { kind: 'building'; id: BuildingId }
   | { kind: 'credits' }
@@ -460,6 +461,7 @@ export default function App() {
       <div className="stage">
         {screen === 'city' && <CityView s={state} now={now} open={(id) => setPanel({ kind: 'building', id })} highlight={cityHighlight} threat={threats.length > 0} />}
         {screen === 'map' && <MapView s={state} now={now} openTarget={(targetId, targetType) => setPanel(targetType === 'landmark' ? { kind: 'landmark', id: targetId } : targetType === 'gate' || targetType === 'tower' ? { kind: 'stronghold', id: targetId } : targetType === 'territory' ? { kind: 'territory', id: targetId } : { kind: 'march', targetId, targetType: targetType as 'node' | 'monster' | 'town' })} act={act} dispatchAction={dispatchAction} highlightId={mapHighlight?.id ?? mapHighlightId} focusReq={focusReq} reloc={reloc} setReloc={setReloc} relocFocus={relocReq} placeMode={placeMode} setPlaceMode={setPlaceMode} requestRelocZone={setRelocReq} />}
+        {screen === 'army' && <ArmyScreen s={state} now={now} />}
         {screen === 'heroes' && <HeroesScreen s={state} act={act} dispatchAction={dispatchAction} />}
         {screen === 'quests' && <QuestsScreen s={state} dispatchAction={dispatchAction} />}
         {screen === 'reports' && <ReportsScreen s={state} now={now} act={act}
@@ -590,7 +592,7 @@ export default function App() {
         )}
       </div>
       <div className="navbar">
-        {([['city', '🏰 City'], ['map', '🗺️ Map'], ['alliance', '🤝 Alliance'], ['heroes', '🦸 Heroes'], ['quests', '📜 Quests'], ['reports', '📋 Reports']] as [Screen, string][]).map(([id, label]) => (
+        {([['city', '🏰 City'], ['map', '🗺️ Map'], ['army', '🛡️ Army'], ['alliance', '🤝 Alliance'], ['heroes', '🦸 Heroes'], ['quests', '📜 Quests'], ['reports', '📋 Reports']] as [Screen, string][]).map(([id, label]) => (
           <button key={id} data-nav={id} className={'navbtn' + (screen === id ? ' active' : '') + (navHighlight.includes(id) ? ' tutorial-pulse' : '')} onClick={() => {
             setScreen(id); screenRef.current = id;
             if (id === 'reports') {
@@ -1046,7 +1048,7 @@ function WatchtowerPanel({ s, now, act }: { s: GameState; now: number; act: Act 
   const L = WATCH_INTEL_LEVELS;
   return (
     <>
-      <p>Intel level: <b>{watchtowerIntelLabel(lvl)}</b> · Garrison defense: <b>+{2 * lvl}%</b>{next && <> · Next intel: <b>{next.name}</b> at Lv {next.level}</>}</p>
+      <p>Intel level: <b>{watchtowerIntelLabel(lvl)}</b> · Garrison defense: <b>+{+(watchtowerDefenseAt(lvl) * 100).toFixed(1)}%</b>{next && <> · Next intel: <b>{next.name}</b> at Lv {next.level}</>}</p>
       {threats.length === 0 ? <div className="card">🕊️ No enemy marches are heading for your castle.</div> : threats.map((t) => {
         const v = watchtowerThreatIntel(lvl, t);
         const heroText = (() => {
@@ -1081,7 +1083,7 @@ function WatchtowerPanel({ s, now, act }: { s: GameState; now: number; act: Act 
           <div className="muted" style={{ fontSize: 12 }}>Call your allies to garrison your Embassy. Allied troops fight alongside your garrison.</div>
         </div>
       )}
-      <p className="muted">Every level adds +2% garrison defense. Intel unlocks: Lv {L.alerts}: incoming alerts and arrival times · Lv {L.attacker}: attacker name · Lv {L.size}: rough army size (Small / Medium / Large / Massive) · Lv {L.heroType}: march type and leading hero · Lv {L.unitTypes}: unit types and approximate total · Lv {L.exact}: exact unit counts.</p>
+      <p className="muted">Garrison defense is +2% per level, plus extra defense at Lv 21, 23 and 25. Intel unlocks: Lv {L.alerts}: incoming alerts and arrival times · Lv {L.attacker}: attacker name · Lv {L.size}: rough army size (Small / Medium / Large / Massive) · Lv {L.heroType}: march type and leading hero · Lv {L.unitTypes}: unit types and approximate total · Lv {L.exact}: exact unit counts.</p>
     </>
   );
 }
@@ -1152,7 +1154,7 @@ function TavernPanel({ s, now, act }: { s: GameState; now: number; act: Act }) {
   const lvl = playerTown(s).buildings.tavern ?? 0;
   return (
     <>
-      <p>Expedition reward bonus: <b>+{15 * lvl}%</b> from the Tavern.</p>
+      <p>Expedition reward bonus: <b>+{Math.round(tavernRewardBonusAt(lvl) * 100)}%</b> from the Tavern (+4% per level).</p>
       <ExpeditionPanel s={s} now={now} act={act} />
     </>
   );
@@ -2173,7 +2175,8 @@ function ResourceDetail({ s, now, which, close }: { s: GameState; now: number; w
     const techLvl = rlvl(p.research, tech);
     const lmProd = landmarkBuffs(s, 'player').production;
     const royalProd = royalBuffsFor(s, 'player').production;
-    const base = lvl > 0 ? total / ((1 + 0.10 * techLvl) * (1 + lmProd + royalProd)) : 0;
+    const techMult = researchProductionMult(p.research, which);
+    const base = lvl > 0 ? total / (techMult * (1 + lmProd + royalProd)) : 0;
     const cap = storageCap(p);
     const prot = warehouseProtection(p);
     const name = which[0].toUpperCase() + which.slice(1);
@@ -2185,7 +2188,7 @@ function ResourceDetail({ s, now, which, close }: { s: GameState; now: number; w
         {(p.buildings.warehouse ?? 0) > 0 && <div className="detail-row"><span>Warehouse storage bonus</span><b>+{fmt(warehouseStorageAt(p.buildings.warehouse))}</b></div>}
         <div className="detail-row"><span>Warehouse protection</span><b>{fmt(prot)} safe from raids</b></div>
         <div className="detail-row"><span>{BUILDINGS[b].name} Lv {lvl} (base)</span><b>+{fmt(base)}/h</b></div>
-        <div className="detail-row"><span>{RESEARCH[tech as ResearchId]?.name ?? tech} Lv {techLvl}</span><b>+{techLvl * 10}%</b></div>
+        <div className="detail-row"><span>{RESEARCH[tech as ResearchId]?.name ?? tech} Lv {techLvl}</span><b>+{+( (techMult - 1) * 100 ).toFixed(1)}%</b></div>
         {s.speed !== 1 && <div className="detail-row"><span>World speed</span><b>×{s.speed}</b></div>}
         {heroProd > 0 && <div className="detail-row"><span>Hero skills (at home)</span><b>+{+(heroProd * 100).toFixed(1)}%</b></div>}
         {landmarkBuffs(s, 'player').production > 0 && <div className="detail-row"><span>Landmarks held</span><b>+{Math.round(landmarkBuffs(s, 'player').production * 100)}%</b></div>}

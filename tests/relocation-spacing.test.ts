@@ -52,7 +52,8 @@ function closeSpot(s: GameState, owner = 'player') {
 
 function checkBoundary(s: GameState, owner: string, anchor: P) {
   const me = s.towns.find((t) => t.owner === owner)!;
-  const invalid = ring(anchor, D - 3).find((p) => clearOthers(s, p, anchor, me) && zoneAt(p.x, p.y) === zoneAt(me.x, me.y) && dist(me, p) >= 40);
+  const invalid = [{ x: anchor.x + 40, y: anchor.y }, { x: anchor.x - 40, y: anchor.y }, { x: anchor.x, y: anchor.y + 40 }, { x: anchor.x, y: anchor.y - 40 }]
+    .find((p) => clearOthers(s, p, anchor, me) && zoneAt(p.x, p.y) === zoneAt(me.x, me.y) && dist(me, p) >= 40);
   expect(invalid).toBeDefined();
   const result = canRelocateTo(s, owner, invalid!.x, invalid!.y, s.lastTick);
   expect(result.ok).toBe(false);

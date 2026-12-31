@@ -55,13 +55,13 @@ function foundWithAllies(s: GameState, ids: string[]) {
 }
 
 describe('alliance & diplomacy', () => {
-  it('scales ally slots with Embassy level', () => {
+  it('allows 4 allied lords from Embassy level 1', () => {
     expect(embassyAllySlots(0)).toBe(0);
-    expect(embassyAllySlots(1)).toBe(1);
-    expect(embassyAllySlots(2)).toBe(1);
-    expect(embassyAllySlots(5)).toBe(2);
-    expect(embassyAllySlots(9)).toBe(2);
-    expect(embassyAllySlots(10)).toBe(3);
+    expect(embassyAllySlots(1)).toBe(4);
+    expect(embassyAllySlots(2)).toBe(4);
+    expect(embassyAllySlots(5)).toBe(4);
+    expect(embassyAllySlots(9)).toBe(4);
+    expect(embassyAllySlots(10)).toBe(4);
     expect(embassyAllySlots(15)).toBe(4);
     // Alliances cap at 5 members: you plus 4 allied lords.
     expect(embassyAllySlots(20)).toBe(4);
@@ -113,8 +113,7 @@ describe('alliance & diplomacy', () => {
     expect(inviteToAlliance(s, hostile.id, T0)).toMatch(/Hostile/);
     expect(inviteToAlliance(s, friendly[0], T0)).toBeNull();
     expect(isAlly(s, friendly[0])).toBe(true);
-    expect(inviteBlockReason(s, friendly[1])).toMatch(/host 1 allied lord/);
-    playerTown(s).buildings.embassy = 5;
+    expect(inviteBlockReason(s, friendly[1])).toBeNull();
     expect(inviteToAlliance(s, friendly[1], T0)).toBeNull();
     expect(s.alliance!.members.length).toBe(2);
     expect(dismissAlly(s, friendly[0], T0)).toBeNull();

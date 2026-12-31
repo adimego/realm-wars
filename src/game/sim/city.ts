@@ -387,15 +387,15 @@ export function embassyAid(s: GameState, target: AidTarget, now: number): string
  * (Previously the 3rd and 4th slots came at Lv 4 and Lv 6.) Allies already in the alliance are never removed.
  */
 /** An alliance holds at most 5 people: you plus up to 4 allied lords. */
-export const ALLIANCE_MAX_MEMBERS = 5;
+import { allianceMemberMax } from '../config/alliance';
+export { allianceMemberMax };
+export const ALLIANCE_MAX_MEMBERS = allianceMemberMax();
 export const ALLIANCE_MAX_ALLIES = ALLIANCE_MAX_MEMBERS - 1;
 
 /** Allied lord slots by Embassy level: 1 at Lv 1, +1 at Lv 5, 10 and 15, capped at 4 (5 members including you). */
 export function embassyAllySlots(level: number): number {
   if (level <= 0) return 0;
-  let n = 1;
-  for (const l of [5, 10, 15]) if (level >= l) n++;
-  return Math.min(n, ALLIANCE_MAX_ALLIES);
+  return Math.max(0, allianceMemberMax() - 1);
 }
 
 // ======================= Siege Workshop =======================
@@ -590,7 +590,7 @@ export function getBuildingUpgradeEffects(s: GameState, town: Town, buildingId: 
       break;
     case 'hospital':
       out.push(num('Wounded capacity', hospitalCapAt(a, town), hospitalCapAt(b, town)));
-      out.push(percent('Healing speed', 0.15 * Math.max(0, a - 1), 0.15 * Math.max(0, b - 1)));
+      out.push(percent('Healing speed', hospitalHealSpeedBonusAt(a), hospitalHealSpeedBonusAt(b)));
       break;
     case 'academy': {
       out.push(percent('Research speed', academyResearchSpeedBonus(a), academyResearchSpeedBonus(b)));
@@ -634,7 +634,7 @@ export function getBuildingUpgradeEffects(s: GameState, town: Town, buildingId: 
       out.push(percent('Gear forge discount', smithyDiscountAt(a), smithyDiscountAt(b)));
       break;
     case 'tavern':
-      out.push(percent('Bounty reward bonus', tavernRewardBonus(a), tavernRewardBonus(b)));
+      out.push(percent('Expedition reward bonus', tavernRewardBonus(a), tavernRewardBonus(b)));
       break;
     case 'embassy':
       out.push(num('Aid timer reduction', embassyAidMinutes(a), embassyAidMinutes(b), 'm'));
@@ -652,7 +652,7 @@ export function getBuildingUpgradeEffects(s: GameState, town: Town, buildingId: 
     case 'heroMonument':
       out.push(percent('Hero XP aura', monumentXpBonusAt(a), monumentXpBonusAt(b)));
       out.push(percent('Hero power aura', monumentPowerBonusAt(a), monumentPowerBonusAt(b)));
-      if (a < 1 && b >= 1) out.push(text('Unlocks', '—', 'Hero Stage Trials'));
+      if (a < 1 && b >= 1) out.push(text('Unlocks', '—', 'Hero Expeditions'));
       break;
     default:
       break;
@@ -716,7 +716,7 @@ export function getResearchUpgradeEffects(s: GameState, town: Town, researchId: 
   const timeLine = (label: string, base: number, ma: number, mb: number) => {
     out.push({ label, from: fmtDur(base / ma), to: fmtDur(base / mb), delta: mb > ma ? '−' + Math.round((1 - ma / mb) * 100) + '%' : undefined });
   };
-  const slots = (t: Town) => { let n = MARCH.baseSlots; if (t.buildings.castle >= 5) n++; if (t.buildings.castle >= 10) n++; return n + slotBonus(t.research); };
+  const slots = (t: Town) => { let n = MARCH.baseSlots; for (const l of [5, 10, 15, 20, 22, 24]) if (t.buildings.castle >= l) n++; return n + slotBonus(t.research); };
   const hosp = (t: Town) => t.buildings.hospital <= 0 ? 0 : Math.round(hospitalBedsAt(t.buildings.hospital) * hospMult(t.research));
   const sample = (units: UnitId[]): Troops => { const tr: Troops = {}; for (const u of units) tr[u] = 100; return tr; };
   const atkPower = (tr: Troops, t: Town) => UNIT_IDS.reduce((x, u) => x + (tr[u] ?? 0) * UNITS[u].attack * researchUnitAttackMult(t.research, u), 0);
@@ -760,7 +760,7 @@ export function getResearchUpgradeEffects(s: GameState, town: Town, researchId: 
       timeLine('Train 100 Militia', trainBase, researchTrainSpeedMult(ra), researchTrainSpeedMult(rb));
       break;
     case 'siegeEngineering':
-      out.push(multLine('Siege attack', researchUnitAttackMult(ra, 'ram') / (1 + 0.04 * (ra.drills ?? 0)), researchUnitAttackMult(rb, 'ram') / (1 + 0.04 * (rb.drills ?? 0))));
+      out.push(multLine('Siege engine attack (every attack)', researchUnitAttackMult(ra, 'ram'), researchUnitAttackMult(rb, 'ram')));
       break;
     case 'tracking':
       out.push(multLine('Hunt damage', researchHuntDamageMult(ra), researchHuntDamageMult(rb)));
@@ -768,6 +768,7 @@ export function getResearchUpgradeEffects(s: GameState, town: Town, researchId: 
       break;
     case 'trophyLooting': {
       out.push(multLine('Hunt rewards', researchHuntRewardMult(ra), researchHuntRewardMult(rb)));
+      out.push(multLine('Hero XP from hunts', researchHuntRewardMult(ra), researchHuntRewardMult(rb)));
       const ea = 100 + heroHallEnergy(town.buildings.herohall) + curveBonus('energy', a);
       const eb = 100 + heroHallEnergy(town.buildings.herohall) + curveBonus('energy', b);
       out.push(num('Max Hero Energy', ea, eb));
@@ -813,8 +814,9 @@ export function wallsDefenseAt(level: number): number {
 export function wallsSiegeDurationMult(level: number): number { return (level >= 22 ? 1.1 : 1) * (level >= 24 ? 1.1 : 1); }
 /** Walls Lv 25: attackers lose 5% more troops. */
 export function wallsAttackerLossMult(level: number): number { return level >= 25 ? 1.05 : 1; }
-/** Tavern bounty bonus: +15% per level plus a +10% bonus step at Lv 5/10/15/20/25. */
-export function tavernRewardBonusAt(level: number): number { return 0.15 * Math.max(0, level) + 0.10 * milestoneCount(level); }
+/** Tavern expedition reward bonus: +4% per Tavern level (level 0 gives none). */
+export const TAVERN_EXPEDITION_BONUS_PER_LEVEL = 0.04;
+export function tavernRewardBonusAt(level: number): number { return TAVERN_EXPEDITION_BONUS_PER_LEVEL * Math.max(0, level); }
 /** Hero Monument XP aura: +4% per level plus +2% bonus step at Lv 5/10/15/20/25. */
 export function monumentXpBonusAt(level: number): number { return 0.04 * Math.max(0, level) + 0.02 * milestoneCount(level); }
 /** Hero Monument power aura: +2% per level plus +1% bonus step at Lv 5/10/15/20/25. */
@@ -826,7 +828,7 @@ export const ENDGAME_PERKS: Partial<Record<BuildingId, Record<number, string>>> 
   barracks: { 21: 'Training speed +3%', 22: 'T5 troop cost −5%', 23: 'Training speed +4%', 24: 'T5 training time −10%', 25: 'Training speed +5%; T5 troops +5% attack and defense' },
   walls: { 21: 'City defense +6% (instead of +4%)', 22: 'Reinforced curtain walls', 23: 'City defense +6% (instead of +4%)', 24: 'Reinforced gatehouse', 25: 'City defense +10% (instead of +4%); attackers lose 5% more troops' },
   watchtower: { 21: 'Garrison defense +4% (instead of +2%)', 22: "Shows the attacker's Castle level", 23: 'Garrison defense +4% (instead of +2%)', 24: "Shows the attacker's alliance tag", 25: 'Exact unit counts; garrison defense +6% (instead of +2%)' },
-  embassy: { 21: 'Reinforcement cap +150 pop', 22: 'Kingdom Aid also works on training', 23: 'Reinforcement cap +200 pop', 24: '+1 allied lord slot (6 total)', 25: 'Reinforcement cap +300 pop; Kingdom Aid −10 min extra' },
+  embassy: { 21: 'Reinforcement cap +150 pop', 22: 'Kingdom Aid also works on training', 23: 'Reinforcement cap +200 pop', 24: 'Alliances hold 5 lords, leader included', 25: 'Reinforcement cap +300 pop; Kingdom Aid −10 min extra' },
   academy: { 21: 'Research speed +4%', 22: 'Research cost −3%', 23: 'Research speed +5%', 24: 'Research cost −3%', 25: 'Research speed +6%; research cost −4%' },
   smithy: { 21: 'Gear discount +3%', 22: 'Gear upgrade cost −3% extra', 23: 'Gear discount +3%', 24: 'Gear materials cost −5%', 25: 'Gear discount +5%; hero gear bonus +5%' },
   hospital: { 21: '+150 beds', 22: 'Healing speed +10%', 23: '+200 beds', 24: 'Healing cost −10%', 25: '+300 beds; healing speed +15%' },
@@ -839,4 +841,12 @@ export function endgamePerksBetween(b: BuildingId, from: number, to: number): st
   const out: string[] = [];
   for (let l = Math.max(21, from + 1); l <= to; l++) if (m[l]) out.push('Lv ' + l + ': ' + m[l]);
   return out;
+}
+
+/** Hospital healing-speed multiplier from the Hospital level, including Lv 22 and Lv 25 endgame perks. */
+export function hospitalHealSpeedMult(level: number): number { return (1 + (level >= 22 ? 0.10 : 0)) * (1 + (level >= 25 ? 0.15 : 0)); }
+/** Total healing-speed bonus of a Hospital level, as a fraction. */
+export function hospitalHealSpeedBonusAt(level: number): number {
+  if (level <= 0) return 0;
+  return (1 + 0.15 * (level - 1)) * hospitalHealSpeedMult(level) - 1;
 }

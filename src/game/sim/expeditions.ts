@@ -6,7 +6,7 @@ import type { HeroId } from '../config/heroes';
 import {
   playerTown, heroById, heroBusy, heroBonus, armyPower, t5CombatBonus, rand, troopCount, hospitalCap,
 } from './engine';
-import { isSiegeUnit } from './city';
+import { isSiegeUnit, tavernRewardBonusAt } from './city';
 import { scoutWorld, switchScoutPerspective } from './multiplayerScout';
 
 export const EXPEDITION_STAGES = 14;
@@ -212,6 +212,23 @@ export function bestExpeditionSquad(s: GameState, stage: number): { heroId: Hero
 
 export interface ExpeditionHooks { grantXp: (s: GameState, h: Hero | undefined, xp: number) => string[]; detail?: unknown }
 
+
+/** Rewards an expedition actually pays: half on a repeat, then the Tavern bonus (+4% per Tavern level). */
+export function expeditionRewards(s: GameState, stage: number, repeat: boolean) {
+  const st = EXPEDITIONS[stage - 1];
+  const share = (repeat ? 0.5 : 1) * (1 + tavernRewardBonusAt(playerTown(s).buildings.tavern ?? 0));
+  const reward: Partial<Res> = {};
+  for (const k of ['food', 'wood', 'stone', 'gold'] as (keyof Res)[]) reward[k] = Math.round((st.reward[k] ?? 0) * share);
+  return {
+    xp: Math.round(st.xp * share),
+    materials: Math.max(1, Math.round(st.materials * share)),
+    medals: Math.max(repeat ? 0 : 1, Math.round(st.medals * share)),
+    speedups: Math.round(st.speedups * share),
+    reward,
+    tavernBonus: tavernRewardBonusAt(playerTown(s).buildings.tavern ?? 0),
+  };
+}
+
 /** Resolve finished expeditions. Called from processEvents. */
 export function processExpeditions(s: GameState, now: number, grantXp: (s: GameState, h: Hero | undefined, xp: number) => string[]) {
   const e = s.city?.expedition;
@@ -232,7 +249,6 @@ export function processExpeditions(s: GameState, now: number, grantXp: (s: GameS
   const losses: Troops = {};
   let wounded = 0;
   const repeat = a.stage <= e.cleared;
-  const share = repeat ? 0.5 : 1;
   let room = Math.max(0, hospitalCap(p) - troopCount(p.wounded) - p.healQueue.reduce((x, j) => x + troopCount(j.troops), 0));
   for (const u of UNIT_IDS) {
     const n = a.troops[u] ?? 0;
@@ -249,14 +265,15 @@ export function processExpeditions(s: GameState, now: number, grantXp: (s: GameS
   }
   lines.push('Squad losses: ' + (UNIT_IDS.filter((u) => losses[u]).map((u) => losses[u] + ' ' + UNITS[u].name).join(', ') || 'none') + ' (' + wounded + ' wounded sent to the Hospital).');
   if (win) {
-    const xp = Math.round(st.xp * share);
-    const mats = Math.max(1, Math.round(st.materials * share));
-    const medals = Math.max(repeat ? 0 : 1, Math.round(st.medals * share));
-    const sp = Math.round(st.speedups * share);
+    const paid = expeditionRewards(s, a.stage, repeat);
+    const xp = paid.xp;
+    const mats = paid.materials;
+    const medals = paid.medals;
+    const sp = paid.speedups;
     s.materials += mats;
     s.medals += medals;
     s.speedups += sp;
-    for (const k of ['food', 'wood', 'stone', 'gold'] as (keyof Res)[]) p.resources[k] += Math.round((st.reward[k] ?? 0) * share);
+    for (const k of ['food', 'wood', 'stone', 'gold'] as (keyof Res)[]) p.resources[k] += paid.reward[k] ?? 0;
     lines.push(...grantXp(s, hero, xp));
     lines.push((repeat ? 'Repeat reward: ' : 'Victory: ') + '+' + xp + ' hero XP, +' + mats + ' forging materials, +' + medals + ' medals, +' + sp + ' speedup minutes.');
     if (!repeat) e.cleared = a.stage;

@@ -138,15 +138,15 @@ describe('other buildings keep improving past their old caps', () => {
     expect(marketRate(25)).toBeCloseTo(0.985);
   });
 
-  it('Embassy ally slots are spaced out, with Lv 1-2 unchanged', () => {
-    expect(embassyAllySlots(1)).toBe(1);
-    expect(embassyAllySlots(2)).toBe(1);
-    expect(embassyAllySlots(5)).toBe(2);
-    expect(embassyAllySlots(10)).toBe(3);
+  it('Embassy ally slots are 4 from level 1', () => {
+    expect(embassyAllySlots(1)).toBe(4);
+    expect(embassyAllySlots(2)).toBe(4);
+    expect(embassyAllySlots(5)).toBe(4);
+    expect(embassyAllySlots(10)).toBe(4);
     expect(embassyAllySlots(15)).toBe(4);
     const s = fresh();
     const fx = getBuildingUpgradeEffects(s, playerTown(s), 'embassy', 9, 10);
-    expect(fx.find((e) => e.label === 'Allied lord slots')).toMatchObject({ from: '2', to: '3' });
+    expect(fx.find((e) => e.label === 'Allied lord slots')).toMatchObject({ from: '4', to: '4' });
   });
 
   it('Barracks levels speed up training', () => {

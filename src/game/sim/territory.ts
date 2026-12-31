@@ -946,6 +946,8 @@ export interface StructureCombat {
   /** Whether a bot lord is currently awake (used so sleeping allies never send builders). */
   awake: (s: GameState, botId: string, now: number) => boolean;
   personality: (s: GameState, botId: string) => string | null;
+  /** Normal march start, including validation and closed gates. Supplied by the engine. */
+  startMarch?: (s: GameState, owner: string, req: { kind: 'attack' | 'reinforce'; targetId: string; troops: Troops; heroId: null }, now: number) => string | null;
 }
 export const structureCombatHook: { current: StructureCombat | null } = { current: null };
 
@@ -1507,7 +1509,7 @@ function aiDonate(s: GameState, key: string, now: number) {
   const a = allianceTerritory(s, key);
   if (!a) return;
   for (const id of membersOfKey(s, key)) {
-    if (id === 'player') continue;
+    if (!isBotLord(s, id)) continue;
     const t = s.towns.find((x) => x.owner === id);
     if (!t) continue;
     const give: Treasury = { wood: 0, stone: 0, gold: 0 };
@@ -1524,19 +1526,14 @@ function aiDefend(s: GameState, key: string, now: number): boolean {
     if (st.status !== 'burning' && !(projects(st) && countT(st.garrison) < 20)) continue;
     if (st.status !== 'burning' && trand(s) > 0.25) continue;
     for (const id of membersOfKey(s, key)) {
-      if (id === 'player') continue;
+      if (!isBotLord(s, id)) continue;
       const t = s.towns.find((x) => x.owner === id);
       if (!t || countT(t.troops) < 60) continue;
       if (s.marches.some((m) => m.owner === id && m.targetId === st.id)) continue;
       const send: Troops = {};
       for (const u of UNIT_IDS) { const n = Math.floor((t.troops[u] ?? 0) * 0.3); if (n > 0) send[u] = n; }
       if (countT(send) < 10) continue;
-      for (const u of UNIT_IDS) if (send[u]) t.troops[u] = (t.troops[u] ?? 0) - send[u]!;
-      s.marches.push({
-        id: uid(s, 'x'), owner: id, kind: 'reinforce', phase: 'outbound', fromTownId: t.id, targetId: st.id, targetType: 'territory',
-        sx: t.x, sy: t.y, tx: st.x, ty: st.y, departAt: now, arriveAt: now + Math.max(20_000, (dist(t.x, t.y, st.x, st.y) / BOT_STRUCTURE_MARCH_SPEED) * MIN / Math.max(1, s.speed / STANDARD_SPEED)),
-        troops: send, heroId: null, cargo: { food: 0, wood: 0, stone: 0, gold: 0 }, gatherStartAt: null, gatherDoneAt: null, label: 'Reinforcing',
-      });
+      if (!startBotStructureMarch(s, id, 'reinforce', st.id, send, now)) continue;
       acted = true;
       break;
     }
@@ -1568,7 +1565,7 @@ function aiExpand(s: GameState, key: string, now: number): boolean {
   if (!a) return false;
   const fort = a.structures.find((x) => x.kind === 'fortress');
   if (!fort) return false;
-  if (fort.status === 'ruined') { rebuildFortress(s, membersOfKey(s, key).find((m) => m !== 'player') ?? key, now); return true; }
+  if (fort.status === 'ruined') { rebuildFortress(s, membersOfKey(s, key).find((m) => isBotLord(s, m)) ?? key, now); return true; }
   if (a.structures.some((x) => x.status === 'building')) return false;
   // Rebuild severed links first: aim a new post between the Fortress network and a disconnected post.
   const conn = connectivityOf(s, key).connected;
@@ -1637,6 +1634,14 @@ export function territoryWarStats(s: GameState) {
   return (s.territoryWars ??= { attacks: 0, rallies: 0, burns: 0, repairs: 0, decrees: 0, builders: 0 });
 }
 
+
+const isBotLord = (s: GameState, id: string) => s.bots.some((b) => b.id === id);
+
+function startBotStructureMarch(s: GameState, owner: string, kind: 'attack' | 'reinforce', targetId: string, troops: Troops, now: number): boolean {
+  const start = structureCombatHook.current?.startMarch;
+  if (!start) return false;
+  return start(s, owner, { kind, targetId, troops, heroId: null }, now) === null;
+}
 const botAwake = (s: GameState, id: string, now: number) => structureCombatHook.current?.awake(s, id, now) ?? true;
 const botPersonality = (s: GameState, id: string) => structureCombatHook.current?.personality(s, id) ?? null;
 
@@ -1647,7 +1652,7 @@ function aiBuilders(s: GameState, key: string, now: number) {
   for (const st of a.structures) {
     if (st.status !== 'building' || st.builders.length >= BUILDER_MAX_ALLIES) continue;
     for (const id of membersOfKey(s, key)) {
-      if (id === 'player' || st.builders.includes(id)) continue;
+      if (!isBotLord(s, id) || st.builders.includes(id)) continue;
       if (!botAwake(s, id, now)) continue;
       if (st.builders.length >= BUILDER_MAX_ALLIES) break;
       if (sendBuilders(s, id, st.id, now) === null) territoryWarStats(s).builders++;
@@ -1711,18 +1716,13 @@ function aiAttackTerritory(s: GameState, key: string, botId: string, now: number
   const send: Troops = {};
   for (const u of UNIT_IDS) { const n = Math.floor((t.troops[u] ?? 0) * share); if (n > 0) send[u] = n; }
   if (countT(send) < 30) return false;
-  for (const u of UNIT_IDS) if (send[u]) t.troops[u] = (t.troops[u] ?? 0) - send[u]!;
-  const speed = Math.max(1, s.speed / STANDARD_SPEED);
-  const travel = Math.max(30_000, (dist(t.x, t.y, st.x, st.y) / BOT_STRUCTURE_MARCH_SPEED) * MIN / speed);
-  const march: GameState['marches'][number] = {
-    id: uid(s, 'x'), owner: botId, kind: 'attack', phase: 'outbound', fromTownId: t.id, targetId: st.id, targetType: 'territory',
-    sx: t.x, sy: t.y, tx: st.x, ty: st.y, departAt: now, arriveAt: now + travel, troops: send, heroId: null,
-    cargo: { food: 0, wood: 0, stone: 0, gold: 0 }, gatherStartAt: null, gatherDoneAt: null, label: 'Attacking',
-  };
+  if (!startBotStructureMarch(s, botId, 'attack', st.id, send, now)) return false;
+  const march = [...s.marches].reverse().find((m) => m.owner === botId && m.targetId === st.id && m.kind === 'attack');
+  if (!march) return false;
   // Rally: a second awake member contributes troops to the same strike.
   if (trand(s) < 0.45) {
     for (const id of membersOfKey(s, key)) {
-      if (id === botId || id === 'player') continue;
+      if (id === botId || !isBotLord(s, id)) continue;
       if (!botAwake(s, id, now)) continue;
       const mt = s.towns.find((x) => x.owner === id);
       if (!mt || countT(mt.troops) < 80) continue;

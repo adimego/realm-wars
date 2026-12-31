@@ -12,10 +12,11 @@ import {
   researchCityDefenseBonus, researchMarchSlotBonus, researchUnitAttackMult, researchUnitDefenseMult, isCavalry, type ResearchLevels,
 } from '../config/research';
 import { PERSONALITIES, WAKE_SPREAD, type Personality } from '../config/ai';
-import { STANDARD_SPEED, MAP_W, MAP_H, NODE_KINDS, NODE_NAMES, NODE_TIER_RATE, NODE_BASE_AMOUNT, NODE_GATHER_PER_MIN, NODE_RESPAWN_REAL_MIN, MONSTERS, MONSTER_POWER, BOSS_POWER_MULT, APEX_BOSSES, MONSTER_BY_KIND, monsterPool, regularLevels, tierForLevel, type MonsterTier, MONSTER_RESPAWN_REAL_MIN, BOSS_RESPAWN_REAL_MIN, MARCH, ENERGY, WOUNDED_SHARE, DEFENDER_WOUNDED_SHARE, HUNT_WOUNDED_SHARE, NEUTRAL_CAPTURE_WOUNDED_SHARE, footprintOnBlocked, spacingBetween, RELOCATION_CASTLE_SPACING, MAP_EDGE_MARGIN, ZONE_W, ZONE_H, type MapPlaceKind } from '../config/world';
+import { STANDARD_SPEED, MAP_W, MAP_H, NODE_KINDS, NODE_NAMES, NODE_TIER_RATE, NODE_BASE_AMOUNT, NODE_GATHER_PER_MIN, NODE_RESPAWN_REAL_MIN, MONSTERS, MONSTER_POWER, BOSS_POWER_MULT, APEX_BOSSES, MONSTER_BY_KIND, monsterPool, regularLevels, tierForLevel, type MonsterTier, MONSTER_RESPAWN_REAL_MIN, BOSS_RESPAWN_REAL_MIN, MARCH, ENERGY, WOUNDED_SHARE, DEFENDER_WOUNDED_SHARE, HUNT_WOUNDED_SHARE, NEUTRAL_CAPTURE_WOUNDED_SHARE, footprintOnBlocked, spacingBetween, castleSpritesOverlap, MAP_EDGE_MARGIN, ZONE_W, ZONE_H, type MapPlaceKind } from '../config/world';
 import { freshTutorial } from './tutorial';
 import { cleanRound, productionAtLevel, cityStorageAt, upgradeTotalCost, upgradeTimeMinutes, splitByMix, RESEARCH_COST_ANCHORS, RESEARCH_TIME_ANCHORS, interpGeo, hospitalBedsAt, heroHallEnergy, heroHallXpMult, UPKEEP_ECONOMY_SCALE } from '../config/progression';
-import { freshCityFeatures, warehouseProtection, barracksTrainSpeedBonus, academyResearchSpeedBonus, watchtowerDefenseBonus, gearCosts, gearTierLockReason, wallsDefenseAt, wallsAttackerLossMult, siegeAttackBonus, siegeTrainSpeedBonus, unitUnlocked, unitLockText, isSiegeUnit, monumentXpBonus, monumentPowerBonus } from './city';
+import { freshCityFeatures, warehouseProtection, barracksTrainSpeedBonus, academyResearchSpeedBonus, watchtowerDefenseBonus, gearCosts, gearTierLockReason, wallsDefenseAt, wallsAttackerLossMult, siegeAttackBonus, siegeTrainSpeedBonus, unitUnlocked, unitLockText, isSiegeUnit, monumentXpBonus, monumentPowerBonus, hospitalHealSpeedMult } from './city';
+export { hospitalHealSpeedMult };
 import type { GameState, Town, Res, Troops, March, MarchKind, Hero, Report, BotMind, Quest, Monster, HuntProgress, BotHero } from './types';
 import { migrateHeroesGear, heroStatBonuses, classBonusOf, skillLevel, cityHeroBonus, homeGarrisonBonus, botHeroOf, progressBotHero, botHeroSummary, emptyGear, type BonusMap } from './heroesGear';
 import { HERO_SKILLS, SLOT_STATS } from '../config/heroSkills';
@@ -438,7 +439,7 @@ export function sanitizeMapPlacement(s: GameState, hiddenHost?: Town): number {
         if (o.kind !== 'castle') return true;
         // The hidden multiplayer host is invisible and must not push visible castles away.
         if (hiddenHost && (e.ref === hiddenHost || o.ref === hiddenHost)) return false;
-        return Math.hypot(o.x - e.ref.x, o.y - e.ref.y) < RELOCATION_CASTLE_SPACING;
+        return castleSpritesOverlap(o.x, o.y, e.ref.x, e.ref.y);
       });
     }
     if (fitsAgainst(e.ref.x, e.ref.y, e.kind, existing)) { accepted.push({ x: e.ref.x, y: e.ref.y, kind: e.kind, ref: e.ref, res: e.res }); continue; }
@@ -1074,7 +1075,8 @@ export function validateMarch(s: GameState, owner: string, req: MarchRequest): s
   const xb = crossZoneBlock(s, owner, tp.x, tp.y, req.targetId);
   // Scouts slip through closed passes to gather intel.
   if (xb && req.kind !== 'scout') return xb.message;
-  if (req.kind === 'attack' && townById(s, req.targetId)!.owner === owner) return 'You cannot attack your own castle.';
+  // Territory structures are not towns: only a town target can be the attacker's own castle.
+  if (req.kind === 'attack' && tp.type === 'town' && townById(s, req.targetId)?.owner === owner) return 'You cannot attack your own castle.';
   const allyErr = AH()?.validate(s, owner, req.kind, req.targetId);
   if (allyErr) return allyErr;
   return null;
@@ -1908,7 +1910,7 @@ export function healCostFor(t: Town, troops: Troops): Res {
   return c;
 }
 /** Hospital Endgame perks: healing speed +10% at Lv 22 and +15% at Lv 25. */
-export function hospitalHealSpeedMult(level: number): number { return (1 + (level >= 22 ? 0.10 : 0)) * (1 + (level >= 25 ? 0.15 : 0)); }
+
 export function healWounded(s: GameState, owner: string, now: number): string | null {
   now = Math.max(now, s.lastTick);
   const t = townOf(s, owner); if (!t) return 'No town.';
@@ -3376,6 +3378,7 @@ export function migrateOverhaul(s: GameState): boolean {
 
 // ---------- full combat for alliance territory structures ----------
 structureCombatHook.current = {
+  startMarch: (s, owner, req, now) => startMarch(s, owner, req, now),
   fight(s, attacker, st, atk, def, heroId) {
     const home = townOf(s, attacker);
     const hero = marchHero(s, attacker, heroId as HeroId | null);

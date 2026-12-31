@@ -12,7 +12,8 @@ const MIN = 60_000;
 export const AI_ALLIANCE_CASTLE_REQ = 5;
 export const AI_ALLIANCE_EMBASSY_REQ = 1;
 /** Rival alliances hold at most 5 lords (same cap as the player's alliance). */
-export const AI_ALLIANCE_MEMBER_CAP = 5;
+import { botAllianceMemberMax } from '../config/alliance';
+export const AI_ALLIANCE_MEMBER_CAP = botAllianceMemberMax();
 /** At most this many rival alliances kingdom-wide, and at most one founded per zone, so alliances consolidate. */
 export const AI_ALLIANCE_KINGDOM_CAP = 8;
 export const AI_ALLIANCE_PER_ZONE_CAP = 1;
