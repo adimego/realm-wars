@@ -1,7 +1,7 @@
 // Shared Solo/Multiplayer trade routing. Distances are internal; players only see time and route names.
 import { UNITS } from '../config/units';
 import { STANDARD_SPEED } from '../config/world';
-import { ZONES, gatesOf, reachableZones, zoneAt, zoneCenter } from './kingdom';
+import { ZONES, gatesOf, zoneAt, zoneCenter } from './kingdom';
 import type { Dock } from './trade';
 import type { GameState, Point } from './types';
 
@@ -11,10 +11,16 @@ export const TRADE_REFERENCE_MARCH_SPEED = UNITS.scoutRider.speed * 1.75 * 1.15;
 export const TRADE_CARAVAN_SPEED = TRADE_REFERENCE_MARCH_SPEED * 3;
 export const TRADE_WATER_TIME_FACTOR = 2 / 3;
 
-export type TradeRouteKind = 'land' | 'sea' | 'fallback';
+export type TradeRouteKind = 'land' | 'sea';
+export interface TradeRouteGate {
+  id: string;
+  name: string;
+  owner: string | null;
+}
 export interface TradeRoute {
   kind: TradeRouteKind;
   dock: Dock | null;
+  gates: TradeRouteGate[];
   travelMs: number;
   landDistance: number;
   waterDistance: number;
@@ -23,44 +29,53 @@ export interface TradeRoute {
 type Endpoint = { owner: string; point: Point };
 const dist = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
 
-export function tradeEndpoint(s: GameState, owner: string, fallbackZone: number): Endpoint {
+export function tradeEndpoint(s: GameState, owner: string, recordedZone: number): Endpoint {
   const t = s.towns.find((x) => x.owner === owner);
-  return { owner, point: t ? { x: t.x, y: t.y } : zoneCenter(fallbackZone) };
+  return { owner, point: t ? { x: t.x, y: t.y } : zoneCenter(recordedZone) };
 }
 
-/** Shortest gate route available to one lord under the same passage rules as armies. */
-function landDistance(s: GameState, from: Endpoint, to: Point): number {
-  const start = zoneAt(from.point.x, from.point.y);
+/** Shortest land path: trade caravans may pass through every gate, regardless of who holds it. */
+function landPath(s: GameState, from: Point, to: Point): { distance: number; gates: TradeRouteGate[] } {
+  const start = zoneAt(from.x, from.y);
   const end = zoneAt(to.x, to.y);
-  if (start === end || !s.kingdom) return dist(from.point, to);
+  if (start === end || !s.kingdom) return { distance: dist(from, to), gates: [] };
 
-  const gates = gatesOf(s).filter((g) => {
-    if (g.owner === null) return false;
-    // Reuse the kingdom's passage check, including changes to alliance gate rules.
-    const only = { ...s, kingdom: { ...s.kingdom!, gates: [g] } };
-    return reachableZones(only, from.owner, g.a).has(g.b);
-  });
-  type Node = { gate: number; zone: number; cost: number; done: boolean };
+  const gates = gatesOf(s);
+  type Node = { gate: number; zone: number; cost: number; done: boolean; prev: number };
   const nodes: Node[] = [];
   gates.forEach((g, i) => {
-    nodes.push({ gate: i, zone: g.b, cost: g.a === start ? dist(from.point, g) : Infinity, done: false });
-    nodes.push({ gate: i, zone: g.a, cost: g.b === start ? dist(from.point, g) : Infinity, done: false });
+    nodes.push({ gate: i, zone: g.b, cost: g.a === start ? dist(from, g) : Infinity, done: false, prev: -1 });
+    nodes.push({ gate: i, zone: g.a, cost: g.b === start ? dist(from, g) : Infinity, done: false, prev: -1 });
   });
   while (true) {
-    let cur: Node | undefined;
-    for (const n of nodes) if (!n.done && Number.isFinite(n.cost) && (!cur || n.cost < cur.cost)) cur = n;
-    if (!cur) return Infinity;
+    let ci = -1;
+    for (let i = 0; i < nodes.length; i++) {
+      const n = nodes[i];
+      if (!n.done && Number.isFinite(n.cost) && (ci < 0 || n.cost < nodes[ci].cost)) ci = i;
+    }
+    if (ci < 0) break;
+    const cur = nodes[ci];
     cur.done = true;
     const g = gates[cur.gate];
-    if (cur.zone === end) return cur.cost + dist(g, to);
+    if (cur.zone === end) {
+      const chain: TradeRouteGate[] = [];
+      for (let i = ci; i >= 0; i = nodes[i].prev) {
+        const step = gates[nodes[i].gate];
+        chain.push({ id: step.id, name: step.name, owner: step.owner });
+      }
+      chain.reverse();
+      return { distance: cur.cost + dist(g, to), gates: chain };
+    }
     for (let i = 0; i < gates.length; i++) {
       const h = gates[i];
       const k = h.a === cur.zone ? 2 * i : h.b === cur.zone ? 2 * i + 1 : -1;
       if (k < 0) continue;
       const cost = cur.cost + dist(g, h);
-      if (cost < nodes[k].cost) nodes[k].cost = cost;
+      if (cost < nodes[k].cost) { nodes[k].cost = cost; nodes[k].prev = ci; }
     }
   }
+  // Legacy maps without a connecting gate graph still deliver the goods.
+  return { distance: dist(from, to), gates: [] };
 }
 
 function speedOf(s: GameState): number {
@@ -83,19 +98,15 @@ function deliveryMs(s: GameState, land: number, water: number, crossZone: boolea
 
 const tariff = (d: Dock) => d.owner === null ? 3 : Math.max(0, Math.min(10, Math.round(d.tariffPct)));
 
-/**
- * Compare an open land route with shipping through each outer Dock.
- * Either trading partner can provide passage through gates its alliance controls;
- * a route never crosses a gate closed to its carrier.
- */
+/** Compare the land route, open through every gate, with shipping through each outer Dock. */
 export function computeTradeRoute(
   s: GameState, sender: string, receiver: string, senderZone: number, receiverZone = senderZone,
 ): TradeRoute {
   const a = tradeEndpoint(s, sender, senderZone);
   const b = tradeEndpoint(s, receiver, receiverZone);
   const cross = zoneAt(a.point.x, a.point.y) !== zoneAt(b.point.x, b.point.y);
-  let land = landDistance(s, a, b.point);
-  if (cross && receiver !== sender) land = Math.min(land, landDistance(s, { owner: receiver, point: a.point }, b.point));
+  const path = landPath(s, a.point, b.point);
+  const land = path.distance;
 
   let sea: { dock: Dock; land: number; water: number; cost: number } | null = null;
   if (cross) {
@@ -111,18 +122,14 @@ export function computeTradeRoute(
     }
   }
 
-  if (Number.isFinite(land) && (!sea || land <= sea.cost)) {
-    return { kind: 'land', dock: null, travelMs: deliveryMs(s, land, 0, cross), landDistance: land, waterDistance: 0 };
+  if (!sea || land <= sea.cost) {
+    return { kind: 'land', dock: null, gates: path.gates, travelMs: deliveryMs(s, land, 0, cross), landDistance: land, waterDistance: 0 };
   }
-  if (sea) {
-    return { kind: 'sea', dock: sea.dock, travelMs: deliveryMs(s, sea.land, sea.water, cross), landDistance: sea.land, waterDistance: sea.water };
-  }
-  const direct = dist(a.point, b.point);
-  return { kind: 'fallback', dock: null, travelMs: deliveryMs(s, direct, 0, cross), landDistance: direct, waterDistance: 0 };
+  return { kind: 'sea', dock: sea.dock, gates: [], travelMs: deliveryMs(s, sea.land, sea.water, cross), landDistance: sea.land, waterDistance: sea.water };
 }
 
-export function tradeRouteLabel(r: { kind?: TradeRouteKind; dock?: Dock | null; dockName?: string }): string {
+export function tradeRouteLabel(r: { kind?: TradeRouteKind; dock?: Dock | null; dockName?: string; gates?: { name: string }[] }): string {
   if (r.kind === 'sea') return 'Sea via ' + (r.dock?.name ?? r.dockName ?? 'Dock');
-  if (r.kind === 'fallback') return 'Blocked route (3% lost)';
+  if (r.gates?.length) return 'Land via ' + r.gates.map((g) => g.name).join(' → ');
   return 'Land';
 }

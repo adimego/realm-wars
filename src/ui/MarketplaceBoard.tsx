@@ -112,14 +112,14 @@ export function MarketplaceBoard({
               <span>Zone: <b>{zoneById(myZone).name}</b></span>
             </div>
             <div className="muted" style={{ marginTop: 4 }}>
-              Each delivery takes the fastest route. Sea travel is 50% faster than land travel. Land routes pay no tariff; sea routes pay the named Dock&apos;s tariff. If no land or sea route is open, the goods still arrive but 3% is lost on the way.
+              Each delivery takes the fastest route. Sea travel is 50% faster than land travel. Trade caravans can pass through every gate. Land routes pay the tariff of each held gate (total tariffs are capped at 15%); sea routes pay the named Dock&apos;s tariff.
             </div>
             {myDeliveries.length > 0 && (
               <div style={{ marginTop: 4, borderTop: '1px solid rgba(255,255,255,0.08)', paddingTop: 4 }}>
                 <b>In transit ({myDeliveries.length}):</b>{' '}
                 {myDeliveries.map((d) => (
                   <span key={d.id} className="pill" style={{ marginRight: 4, fontSize: 11 }}>
-+{fmt(d.amount)} {d.res} ({d.routeKind ? tradeRouteLabel({ kind: d.routeKind, dock: null, dockName: d.dockName ?? (d.viaDockId ? dockById(s, d.viaDockId)?.name : undefined) }) + ', ' : ''}{dur(Math.max(0, d.arriveAt - now))})
++{fmt(d.amount)} {d.res} ({d.routeKind ? tradeRouteLabel({ kind: d.routeKind, gates: d.gateNames?.map((name) => ({ name })), dock: null, dockName: d.dockName ?? (d.viaDockId ? dockById(s, d.viaDockId)?.name : undefined) }) + ', ' : ''}{dur(Math.max(0, d.arriveAt - now))})
                   </span>
                 ))}
               </div>
@@ -205,7 +205,7 @@ export function MarketplaceBoard({
                           </div>
                           <TradeRouteInfo p={prev} res={l.offerRes} />
                           <div className="muted" style={{ fontSize: 12, marginBottom: 8 }}>
-                            Your payment to {l.sellerName}: {tradeRouteLabel({ kind: prev.paymentRoute.kind, dock: prev.paymentRoute.dock })} · ETA {dur(prev.paymentRoute.travelMs)}
+                            Your payment to {l.sellerName}: {tradeRouteLabel(prev.paymentRoute)} · ETA {dur(prev.paymentRoute.travelMs)}
                           </div>
                           <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
                             <button
@@ -373,7 +373,7 @@ export function MarketplaceBoard({
                       </div>
                       <div style={{ marginTop: 2 }}>
                         {fmt(h.offerAmount)} {h.offerRes} ↔ {fmt(h.askAmount)} {h.askRes}
-                        {' '}· <span className="muted">Tax {fmt(h.marketTax)}{h.dockTariff > 0 ? ` · ${h.dockName ?? 'Dock'} tariff ${fmt(h.dockTariff)}` : ''}</span>
+                        {' '}· <span className="muted">Tax {fmt(h.marketTax)}{(h.gateTariff ?? 0) > 0 ? ' · Gate tariffs ' + fmt(h.gateTariff ?? 0) : ''}{h.dockTariff > 0 ? ` · ${h.dockName ?? 'Dock'} tariff ${fmt(h.dockTariff)}` : ''}</span>
                       </div>
                     </div>
                   );
