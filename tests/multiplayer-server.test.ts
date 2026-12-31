@@ -131,11 +131,16 @@ describe('Multiplayer server protocol, auth, validation & rate limiting', () => 
   });
 
   it('persists snapshots and tops up nodes/monsters when config targets grow', async () => {
+    // A fixed world seed gives this restart test a map with room to refill the removed entities.
+    // Randomly generated worlds can start with a crowded home zone where node top-ups take the remaining space.
+    const now = 1_700_000_000_000;
     const store = new MemoryStore();
+    store.raw = serializeMultiplayerWorld(createMultiplayerWorld(7919, now));
     const server1 = await MultiplayerRealmServer.boot({
       store,
       verifier: mockVerifier,
       authTimeoutMs: 0,
+      now: () => now,
     });
     const sockA = new MockSocket();
     server1.handleConnect(sockA);
@@ -155,19 +160,21 @@ describe('Multiplayer server protocol, auth, validation & rate limiting', () => 
       store,
       verifier: mockVerifier,
       authTimeoutMs: 0,
+      now: () => now,
     });
     expect(server2.getWorld().players['u-alice']?.lordName).toBe('Alice Persistent');
-    // Refilling depends on available ground and may leave a crowded zone slightly below its previous count.
     const after = server2.getWorld().state;
     expect(after.nodes.length).toBeGreaterThan(origNodes - 6);
     expect(after.monsters.length).toBeGreaterThan(origMonsters - 4);
+    expect(after.nodes.length).toBe(origNodes);
+    expect(after.monsters.length).toBe(origMonsters);
     const nodeIds = new Set(after.nodes.map((n) => n.id));
     const monsterIds = new Set(after.monsters.map((m) => m.id));
     expect(restored.state.nodes.every((n) => nodeIds.has(n.id))).toBe(true);
     expect(restored.state.monsters.every((m) => monsterIds.has(m.id))).toBe(true);
 
     // Running migrateMultiplayerWorld a second time is idempotent
-    const second = migrateMultiplayerWorld(server2.getWorld());
+    const second = migrateMultiplayerWorld(server2.getWorld(), now);
     expect(second.addedNodes).toBe(0);
     expect(second.addedMonsters).toBe(0);
   });
