@@ -267,6 +267,8 @@ export interface Report {
   win?: boolean;
   /** Detailed battle breakdown (absent in reports saved before battle polish). */
   battleDetail?: BattleDetail;
+  /** Alliance structure this defense report concerns. */
+  structureId?: string;
   /** Multiplayer: alliance this scout report was last shared with. */
   sharedToAlliance?: string;
 }

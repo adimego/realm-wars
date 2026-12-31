@@ -1051,6 +1051,8 @@ export function projectStateForPlayer(world: MultiplayerWorld, userId: string): 
       for (const lm of holdLandmarks) {
         if (lm.owner && lm.owner !== 'player' && !isAlly(view, lm.owner) && !lm.scouted) lm.garrison = {};
       }
+      for (const sh of [...gatesOf(view), ...towersOf(view), ...(view.trade?.docks ?? [])]) delete sh.pooledContributors;
+      for (const a of view.territory?.alliances ?? []) for (const st of a.structures) delete st.burnReportTo;
       for (const sh of [...gatesOf(view), ...towersOf(view)]) {
         if (sh.owner && sh.owner !== 'player' && !heldBySameAlliance(view, sh.owner, 'player') && !sh.scouted) sh.garrison = {};
       }

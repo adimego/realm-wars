@@ -1762,10 +1762,10 @@ function LandmarkPanel({ s, now, id, close, act, dispatchAction, showGate, nav }
       {lm.id === 'lm_citadel' && palaceLockReason(s, lm.id, now) && <div className="card gate-block">🛡️ {palaceLockReason(s, lm.id, now)}</div>}
       {lm.id === 'lm_citadel' && <button type="button" className="btn gold royal-court-open" style={{ marginBottom: 6 }} onClick={() => setCourtOpen(true)}>👑 Royal Court — Monarch Powers & Royal Titles</button>}
       {courtOpen && <RoyalCourtPanel s={s} now={now} close={() => setCourtOpen(false)} act={act} />}
-      <div className="card lm-buff" title="Any lord whose castle is in this zone can attack this landmark without connecting Watchposts. Attacks from other zones must pass through gates controlled by the attacker's alliance."><b>Buff while held and connected:</b> {def.buffText}{mine && holdingBenefitsActive(s, lm.owner, lm.x, lm.y) ? <span className="lm-active"> · Active for your realm</span> : null}
+      <div className="card lm-buff" title="Any lord whose castle is in this zone can attack this landmark without connecting Watchposts. Attacks from other zones must pass through gates controlled by the attacker's alliance."><b>Buff while held:</b> {def.buffText}{(mine || allyHeld) ? <span className="lm-active"> · Active for your realm</span> : null}
         <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>Anyone in this zone can attack without connecting Watchposts. Attacks from other zones require open gates.</div>
-        {holdingBenefitStatus(s, lm) && <div style={{ marginTop: 4, fontWeight: 600 }}>{holdingBenefitStatus(s, lm)}</div>}
-        <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>Alliance buffs and treasury income apply only while your alliance's territory connects to this landmark.</div>
+        {holdingBenefitStatus(s, lm, true) && <div style={{ marginTop: 4, fontWeight: 600 }}>{holdingBenefitStatus(s, lm, true)}</div>}
+        <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>Buffs always apply to the holding alliance, or only to a holder without an alliance. Treasury income applies only while the holding alliance's territory connects to this landmark.</div>
       </div>
       {(() => {
         const baseInc = landmarkTreasuryIncome(lm);
@@ -1774,7 +1774,7 @@ function LandmarkPanel({ s, now, id, close, act, dispatchAction, showGate, nav }
         return (
           <div className="card lm-income">
             <b>Alliance Treasury income while held:</b> +{fmt(inc.wood)} wood · +{fmt(inc.stone)} stone · +{fmt(inc.gold)} gold / hr
-            {(mine || allyHeld) ? <span className="lm-active"> · {holdingBenefitsActive(s, lm.owner, lm.x, lm.y) ? 'Paying into your alliance treasury' : holdingBenefitStatus(s, lm)}</span> : null}
+            {(mine || allyHeld) ? <span className="lm-active"> · {holdingBenefitsActive(s, lm.owner, lm.x, lm.y) ? 'Paying into your alliance treasury' : holdingBenefitStatus(s, lm, true)}</span> : null}
           </div>
         );
       })()}
@@ -2250,7 +2250,7 @@ function LandmarkBuffPill({ s }: { s: GameState }) {
           {(s.landmarks ?? []).map((lm) => {
             const def = landmarkDef(lm);
             const holder = lm.owner === null ? 'Neutral' : lm.owner === 'player' ? 'You' : 'Rival Lord';
-            return <div key={lm.id} className={'detail-row' + (lm.owner === 'player' ? ' lm-held' : '')}><span>{def.icon} {def.name}<br /><small className="muted">{def.buffText}</small>{lm.owner !== null && <><br /><small className="muted">{holdingBenefitStatus(s, lm)}</small></>}</span><b>{holder}</b></div>;
+            return <div key={lm.id} className={'detail-row' + (lm.owner === 'player' ? ' lm-held' : '')}><span>{def.icon} {def.name}<br /><small className="muted">{def.buffText}</small>{lm.owner !== null && <><br /><small className="muted">{holdingBenefitStatus(s, lm, true)}</small></>}</span><b>{holder}</b></div>;
           })}
           {held.length === 0 && <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>Capture Shrines, Sanctums or the Sovereign Citadel to gain realm-wide buffs.</div>}
         </div>
@@ -2302,7 +2302,7 @@ function MapFinder({ s, onFind, close }: { s: GameState; onFind: (hit: { id: str
             const def = landmarkDef(lm);
             const holder = lm.owner === null ? 'Neutral' : lm.owner === 'player' ? 'You' : 'Rival';
             return (
-              <button type="button" key={lm.id} className={'finder-chip lm-chip lm-' + (lm.owner === null ? 'neutral' : lm.owner === 'player' ? 'mine' : 'rival')} title={def.buffText + (lm.owner !== null ? ' · ' + holdingBenefitStatus(s, lm) : '')} onClick={() => onFind({ id: lm.id, x: lm.x, y: lm.y, label: def.name + ' · ' + holder }, 'landmark')}>
+              <button type="button" key={lm.id} className={'finder-chip lm-chip lm-' + (lm.owner === null ? 'neutral' : lm.owner === 'player' ? 'mine' : 'rival')} title={def.buffText + (lm.owner !== null ? ' · ' + holdingBenefitStatus(s, lm, true) : '')} onClick={() => onFind({ id: lm.id, x: lm.x, y: lm.y, label: def.name + ' · ' + holder }, 'landmark')}>
                 {def.icon} {def.name.replace('Shrine of ', '').replace('The ', '')}
               </button>
             );

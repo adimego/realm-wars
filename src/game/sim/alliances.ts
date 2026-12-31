@@ -807,7 +807,7 @@ function splitLosses(t: Troops, frac: number): Troops {
 
 const ownerNameForLandmark = (s: GameState, owner: string | null) => (owner === null ? 'Neutral Garrison' : townOf(s, owner)?.name ?? 'A lord');
 
-function resolveRally(s: GameState, m: March, now: number) {
+function resolveRallyInner(s: GameState, m: March, now: number) {
   const a = allianceOf(s);
   const r = a.rallies.find((x) => x.id === m.rallyId);
   const allies = (m.rallyAllies ?? []).map((j) => ({ owner: j.owner, troops: copyT(j.troops) }));
@@ -929,6 +929,7 @@ function resolveRally(s: GameState, m: March, now: number) {
         for (const u of UNIT_IDS) { const l = Math.min(town.troops[u] ?? 0, defLoss[u] ?? 0); if (l) { town.troops[u] = (town.troops[u] ?? 0) - l; if (!town.troops[u]) delete town.troops[u]; } }
         rallyVsLord = true;
         hospitalize(s, victim, troopsDiff(townBefore, town.troops), 'defender', rallyDefWounded);
+        lines.push(...applyDefenderLosses(s, town, defLoss, def, now, rallyDefWounded));
         lines.push('Defenders lost: ' + troopList(defLoss) + ' (' + sumTroops(rallyDefWounded) + ' wounded).');
         lines.push('Combined attack power ' + Math.round(ap) + ' vs defense ' + Math.round(dpr) + '.');
         rallyDefLossTown = defLoss;
@@ -979,17 +980,17 @@ function resolveRally(s: GameState, m: March, now: number) {
           rallyVsLord = true;
           const fallen: Troops = {};
           for (const u of UNIT_IDS) { const g = sh.garrison[u] ?? 0; fallen[u] = win ? g - Math.floor(g * 0.5) : g; }
-          if (rd) hospitalize(s, prevOwner, capTroops(rd.defLoss, fallen), 'defender', rallyDefWounded);
+          if (rd) hospitalizePooled(s, sh, prevOwner, capTroops(rd.defLoss, fallen), rallyDefWounded);
           lines.push('Defending wounded sent to the Hospital: ' + sumTroops(rallyDefWounded) + '.');
         }
         if (win) {
           if (prevOwner !== null && !d.watch) {
             const dt = townOf(s, prevOwner);
-            if (dt) { const back: Troops = {}; for (const u of UNIT_IDS) { const n = Math.floor((sh.garrison[u] ?? 0) * 0.5); if (n > 0) back[u] = n; } addT(dt.troops, back); }
+            if (dt) { const back: Troops = {}; for (const u of UNIT_IDS) { const n = Math.floor((sh.garrison[u] ?? 0) * 0.5); if (n > 0) back[u] = n; } if (!returnPooledSurvivors(s, sh, prevOwner, back)) addT(dt.troops, back); }
           }
           const survivors = copyT(leader);
           addT(survivors, splitLosses(leader, lossFrac), -1);
-          sh.owner = 'player'; noteHoldingCaptured(s, 'player', sh.id, now); sh.capturedAt = now; sh.regenAt = null; sh.scouted = false; if (s.multiplayer) invalidateHoldingIntel(s, sh.id);
+          sh.owner = 'player'; delete sh.pooledContributors; noteHoldingCaptured(s, 'player', sh.id, now); sh.capturedAt = now; sh.regenAt = null; sh.scouted = false; if (s.multiplayer) invalidateHoldingIntel(s, sh.id);
           sh.garrison = survivors;
           leaderStationed = true;
           lines.push('Victory! Your rally captured ' + sh.name + '. Your surviving troops hold it as the garrison.');
@@ -1104,6 +1105,15 @@ function resolveRally(s: GameState, m: March, now: number) {
     else lines.push(lordName(s, j.owner) + ' lost: ' + troopList(share(j.troops)) + '.');
   });
   lines.push(...contributorLines(s, leader, allies));
+  if (territoryCombat || rd) {
+    const reportedAttackLoss: Troops = {};
+    if (territoryCombat) {
+      mergeTroops(reportedAttackLoss, territoryLeaderLoss);
+      for (const l of territoryAllyLoss) mergeTroops(reportedAttackLoss, l);
+    } else mergeTroops(reportedAttackLoss, losses);
+    if (rd) defenseResult(s, { win, ap: rd.ap, dp: rd.dp, atkLoss: reportedAttackLoss, defLoss: rd.defLoss, defTroops: rd.defTroops });
+    else updateRallyAttackLosses(s, reportedAttackLoss);
+  }
   const rallyReport = report(s, kind, title, lines, now, win);
   if (rd) {
     const losses = splitLosses(combined, lossFrac);
@@ -1325,3 +1335,8 @@ export function allianceVisibleText(s: GameState, now: number): string {
 
 export * from './diplomacy';
 export { holdForJoiners };
+
+function resolveRally(s: GameState, m: March, now: number): void {
+  return withDefenseReports(s, m.targetId, 'player', m.troops, m.rallyAllies, now, true, () => resolveRallyInner(s, m, now));
+}
+import { withDefenseReports, defenseResult, updateRallyAttackLosses, hospitalizePooled, returnPooledSurvivors } from './defenseReportHooks';

@@ -139,7 +139,7 @@ export function landmarkBuffs(s: GameState, owner: string): LandmarkBuffs {
       if (lm.owner === null) continue;
       if (lm.owner !== owner && !(palaceAlliance && palaceAlliance(s, lm.owner) !== null && palaceAlliance(s, lm.owner) === palaceAlliance(s, owner))) continue;
     }
-    if (!landmarkBenefitActive(s, lm)) continue;
+    // Buffs apply to the holder and every member of their alliance regardless of territory connection.
     const b = landmarkDef(lm).buffs;
     for (const k of Object.keys(b) as (keyof LandmarkBuffs)[]) out[k] += b[k] ?? 0;
   }

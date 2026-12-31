@@ -1744,7 +1744,7 @@ function wallsExtraAttackerLoss(town: Town, losses: Troops, sent: Troops): Troop
   return out;
 }
 
-function arriveAttack(s: GameState, m: March, now: number) {
+function arriveAttackInner(s: GameState, m: March, now: number) {
   const town = townById(s, m.targetId);
   const home = townById(s, m.fromTownId)!;
   if (!town || town.owner === m.owner) { beginReturn(s, m, m.tx, m.ty, now); return; }
@@ -1775,6 +1775,7 @@ function arriveAttack(s: GameState, m: March, now: number) {
     ],
     defense: { ...townDefenseFacts(s, town, defBefore), landmarkAttackPct: r1((landmarkBuffs(s, m.owner).armyAttack + royalBuffsFor(s, m.owner).armyAttack) * 100) },
   });
+  defenseResult(s, { win: res.win, ap: res.atkPower, dp: res.defPower, atkLoss: res.atkLoss, defLoss: res.defLoss, defTroops: defBefore });
   recordBotCastleBattle(s, m.owner, town, res.win, troopCount(res.atkLoss) / Math.max(1, troopCount(sentA)), now);
   AH()?.onBattle(s, m.owner, town.owner, now, res.win);
   if (m.owner === 'player' && res.win) AH()?.onPlayerVictory(s, town.owner);
@@ -2915,7 +2916,7 @@ function applyDefenderGarrisonLosses(lm: Landmark, losses: Troops) {
   addTroops(lm.garrison, losses, -1);
 }
 
-function arriveCapture(s: GameState, m: March, now: number) {
+function arriveCaptureInner(s: GameState, m: March, now: number) {
   const lm = landmarkById(s, m.targetId);
   const home = townById(s, m.fromTownId)!;
   if (!lm) { beginReturn(s, m, m.tx, m.ty, now); return; }
@@ -2982,6 +2983,7 @@ function arriveCapture(s: GameState, m: March, now: number) {
     }
     dl = { wounded: sumT(wounded), dead: dl.dead, woundedByUnit: wounded };
   }
+  defenseResult(s, { win, ap, dp, atkLoss, defLoss, defTroops: defTroopsBefore });
   AH()?.onLandmarkAttack(s, m.owner, lm, prevOwner, now);
   const captureDetail = (): BattleDetail => {
     const lbA = landmarkBuffs(s, m.owner);
@@ -3162,13 +3164,14 @@ function strongholdAttackPower(s: GameState, owner: string, troops: Troops, hero
 function arriveStrongholdReinforce(s: GameState, m: March, sh: StrongholdLike, now: number) {
   if (!heldBySameAlliance(s, sh.owner, m.owner)) { beginReturn(s, m, sh.x, sh.y, now); return; }
   if (sh.owner === null) { sh.owner = m.owner; if (s.multiplayer) invalidateHoldingIntel(s, sh.id); }
+  addPooledReinforcement(s, sh, m.owner, m.troops);
   for (const u of UNIT_IDS) if (m.troops[u]) sh.garrison[u] = (sh.garrison[u] ?? 0) + m.troops[u]!;
   if (m.owner === 'player') report(s, 'info', 'Reinforced: ' + sh.name, ['Your troops joined the garrison (' + troopList(sh.garrison) + ').'], now);
   m.troops = {};
   beginReturn(s, m, sh.x, sh.y, now);
 }
 
-function arriveStronghold(s: GameState, m: March, now: number) {
+function arriveStrongholdInner(s: GameState, m: March, now: number) {
   const found = strongholdById(s, m.targetId);
   if (!found) { beginReturn(s, m, m.tx, m.ty, now); return; }
   const { sh, kind } = found;
@@ -3196,7 +3199,8 @@ function arriveStronghold(s: GameState, m: March, now: number) {
   const defLoss = splitLosses(def.troops, defFrac);
   const strongholdVsLord = prevOwner !== null && !def.watch;
   const share = strongholdVsLord ? WOUNDED_SHARE : clamp(NEUTRAL_CAPTURE_WOUNDED_SHARE + hb.woundReduce, 0.2, 0.9);
-  const shDefWounded = strongholdVsLord ? hospitalize(s, prevOwner, capTroops(defLoss, sh.garrison), 'defender') : null;
+  const shDefWounded = strongholdVsLord ? hospitalizePooled(s, sh, prevOwner, capTroops(defLoss, sh.garrison)) : null;
+  defenseResult(s, { win, ap, dp, atkLoss, defLoss });
   const al = applyLosses(s, home, m.troops, atkLoss, share);
   const noun = kind === 'gate' ? 'Gate' : kind === 'dock' ? 'Dock' : 'Watch-Tower';
   const lines: string[] = [
@@ -3210,10 +3214,11 @@ function arriveStronghold(s: GameState, m: March, now: number) {
       if (dt) {
         const back: Troops = {};
         for (const u of UNIT_IDS) { const n = Math.floor(((sh.garrison[u] ?? 0) - (defLoss[u] ?? 0)) * 0.5); if (n > 0) back[u] = n; }
-        addTroops(dt.troops, back, 1);
+        if (!returnPooledSurvivors(s, sh, prevOwner, back)) addTroops(dt.troops, back, 1);
       }
     }
     sh.owner = m.owner;
+    delete sh.pooledContributors;
     noteHoldingCaptured(s, m.owner, sh.id, now);
     sh.capturedAt = now;
     sh.regenAt = null;
@@ -3240,7 +3245,7 @@ function arriveStronghold(s: GameState, m: March, now: number) {
   beginReturn(s, m, sh.x, sh.y, now);
 }
 
-function arriveTerritory(s: GameState, m: March, now: number) {
+function arriveTerritoryInner(s: GameState, m: March, now: number) {
   const st = structureById(s, m.targetId);
   if (!st || st.status === 'ruined') { beginReturn(s, m, m.tx, m.ty, now); return; }
   if (st.allianceKey === allianceKeyOf(s, m.owner)) {
@@ -3486,4 +3491,28 @@ structureCombatHook.current = {
 export function grantChapterXp(s: GameState, xp: number): void {
   const hs = s.heroes.filter((h) => h.unlocked).sort((a, b) => b.level - a.level);
   if (hs[0]) grantXp(hs[0], xp, s);
+}
+
+function arriveAttack(s: GameState, m: March, now: number): void {
+  return withDefenseReports(s, m.targetId, m.owner, m.troops, undefined, now, false, () => arriveAttackInner(s, m, now));
+}
+
+function arriveCapture(s: GameState, m: March, now: number): void {
+  return withDefenseReports(s, m.targetId, m.owner, m.troops, undefined, now, false, () => arriveCaptureInner(s, m, now));
+}
+
+function arriveStronghold(s: GameState, m: March, now: number): void {
+  if (m.kind === 'scout') return arriveStrongholdInner(s, m, now);
+  const f = strongholdById(s, m.targetId);
+  if (!f || m.kind === 'reinforce' || heldBySameAlliance(s, f.sh.owner, m.owner)) return arriveStrongholdInner(s, m, now);
+  return withDefenseReports(s, m.targetId, m.owner, m.troops, undefined, now, false, () => arriveStrongholdInner(s, m, now));
+}
+
+
+import { withDefenseReports, defenseResult, addPooledReinforcement, hospitalizePooled, returnPooledSurvivors } from './defenseReports';
+
+
+function arriveTerritory(s: GameState, m: March, now: number): void {
+  if (!m.rallyAllies?.length || m.kind === 'reinforce') return arriveTerritoryInner(s, m, now);
+  return withDefenseReports(s, m.targetId, m.owner, m.troops, m.rallyAllies, now, true, () => arriveTerritoryInner(s, m, now));
 }

@@ -432,7 +432,14 @@ export function scoutOutcomeLines(i: ScoutIntel): string[] {
     (i.survivalTier !== undefined ? ' · survival earned tier ' + i.survivalTier + (i.maxTier !== undefined && i.survivalTier > i.maxTier ? ', capped at ' + i.maxTier + ' by your Watchtower and Signal Scouts' : '') : '') + '.'];
 }
 
-function placeName(f: TargetFacts): string { return f.type === 'town' ? 'castle' : f.type === 'fortress' || f.type === 'watchpost' ? 'alliance structure' : f.type; }
+function placeName(f: TargetFacts): string {
+  if (f.type === 'town') return 'castle';
+  if (f.type === 'fortress') return 'Alliance Fortress';
+  if (f.type === 'watchpost') return 'Watchpost';
+  if (f.type === 'dock') return 'Dock';
+  if (f.type === 'tower') return 'Watch-Tower';
+  return f.type;
+}
 
 /** Tell the target's owner about a scout visit (or a failed attempt). */
 export function warnTarget(s: GameState, m: March, f: TargetFacts, o: ScoutOutcome | null, now: number, scouterName: string, scouterKey: string): void {
@@ -447,7 +454,8 @@ export function warnTarget(s: GameState, m: March, f: TargetFacts, o: ScoutOutco
     const rep: Report = {
       id: 'r' + (s.nextId++).toString(36), at: now, kind: 'info',
       title: failed ? 'Enemy scouts caught' : 'Your ' + place + ' was scouted',
-      lines: [scoutWarningLine(detail, scouterName, failed, place)],
+      lines: detail === 'vague' || f.type === 'town' ? [scoutWarningLine(detail, scouterName, failed, place)]
+        : [scoutWarningLine(detail, scouterName, failed, place), 'Location: ' + (structureLocation(s, m.targetId)?.location ?? f.name) + '.'],
     };
     if (w) {
       const victim = humanByOwner(w, victimKey);
@@ -461,13 +469,12 @@ export function warnTarget(s: GameState, m: March, f: TargetFacts, o: ScoutOutco
     }
     if (victimKey === 'player' && m.owner !== 'player') { s.reports.unshift(rep); if (s.reports.length > 80) s.reports.length = 80; }
   };
-  if (st) {
-    if (w) {
-      for (const p of Object.values(w.players)) {
-        const key = p.userId === w.bound ? 'player' : p.ownerKey;
-        if (allianceKeyOf(s, key) === st.allianceKey) notify(key, p.userId === w.bound ? (s.towns.find((t) => t.owner === 'player')?.buildings.watchtower ?? 0) : (s.towns.find((t) => t.owner === p.ownerKey)?.buildings.watchtower ?? 0));
-      }
-    } else if (st.allianceKey === 'player') notify('player', playerTown(s).buildings.watchtower ?? 0);
+  const structure = structureLocation(s, m.targetId);
+  if (st || structure) {
+    if (structure) for (const owner of structureReportRecipients(s, m.targetId)) {
+      const visible = w ? (humanByOwner(w, owner)?.userId === w.bound && w.bound ? 'player' : owner) : owner;
+      notify(visible, s.towns.find((t) => t.owner === visible)?.buildings.watchtower ?? 0);
+    }
     return;
   }
   if (f.type !== 'town' || !f.owner) return;
@@ -529,7 +536,7 @@ function resolveMultiplayerScout(s: GameState, m: March, now: number): boolean {
     const safe = tierLimitedIntel(withOutcome(intel, o));
     const r: ScoutReport = { id: 'r' + (s.nextId++).toString(36), at: now, kind: 'scout', title: '🔭 Scout report: ' + f.name, lines: [...scoutOutcomeLines(safe), ...scoutLines(safe)], scout: safe };
     addHumanReport(w, scouter, r);
-    if (o) warnTarget(s, m, f, o, now, scouter.lordName, scouter.userId === w.bound ? 'player' : scouter.ownerKey);
+    if (o || f.type !== 'town') warnTarget(s, m, f, o, now, scouter.lordName, scouter.userId === w.bound ? 'player' : scouter.ownerKey);
     else {
       const victim = f.type === 'town' ? humanByOwner(w, f.owner) : undefined;
       if (victim && f.town && victim.userId !== scouter.userId) {
@@ -573,6 +580,11 @@ export function resolveScoutArrival(s: GameState, m: March, now: number): boolea
     if (lm) lm.scouted = true;
     const sh = strongholdById(s, m.targetId);
     if (sh) sh.sh.scouted = true;
+  }
+  if (m.owner !== 'player' && f && f.type !== 'town') {
+    // Rival Solo lords scouting an alliance structure.
+    const o = fightScouts(s, m, f);
+    warnTarget(s, m, f, o, now, s.towns.find((t) => t.owner === m.owner)?.name ?? 'A rival lord', m.owner);
   }
   if (m.owner === 'player' && f) {
     const o = fightScouts(s, m, f);
@@ -618,3 +630,5 @@ export function sendAllyResources(s: GameState, botId: string, now: number): str
   }
   return null;
 }
+
+import { structureLocation, structureReportRecipients } from './defenseReportHooks';

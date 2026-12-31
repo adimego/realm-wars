@@ -902,7 +902,7 @@ export function isTerritoryTouchingGate(s: GameState, key: string | null, g: Gat
   return false;
 }
 
-/** Landmark and Dock income and bonuses require a real alliance and a connection to its territory. */
+/** Landmark income and Dock tariffs require a real alliance and a connection to its territory. Landmark buffs do not. */
 export function holdingBenefitsActive(s: GameState, owner: string | null, x: number, y: number): boolean {
   if (owner === null) return false;
   const key = allianceKeyOf(s, owner);
@@ -910,11 +910,11 @@ export function holdingBenefitsActive(s: GameState, owner: string | null, x: num
   return isTerritoryTouchingTarget(s, key, x, y);
 }
 
-export function holdingBenefitStatus(s: GameState, h: { owner: string | null; x: number; y: number }): string | null {
+export function holdingBenefitStatus(s: GameState, h: { owner: string | null; x: number; y: number }, landmark = false): string | null {
   if (h.owner === null) return null;
   if (holdingBenefitsActive(s, h.owner, h.x, h.y)) return 'Connected · alliance benefits active';
-  if (!isAllianceKey(s, allianceKeyOf(s, h.owner))) return 'No alliance · no treasury income';
-  return 'Disconnected · no treasury income';
+  if (!isAllianceKey(s, allianceKeyOf(s, h.owner))) return landmark ? 'No alliance · no treasury income (buffs active for holder only)' : 'No alliance · no treasury income';
+  return landmark ? 'Disconnected · no treasury income (buffs still active)' : 'Disconnected · no treasury income';
 }
 
 /**
@@ -1085,7 +1085,9 @@ export function placeFortress(s: GameState, actor: string, x: number, y: number,
   const key = actorKey(s, actor)!;
   const a = ensureAllianceTerritory(s, key, now);
   const fortMs = Math.round(gameMinMs(s, FORTRESS_BUILD_GAME_MIN) / allianceBuildSpeedMult(allianceResearchLevels(s, key)));
-  a.structures.push(newStructure(s, key, 'fortress', x, y, now, fortMs, zeroT()));
+  const placedFort = newStructure(s, key, 'fortress', x, y, now, fortMs, zeroT());
+  placedFort.placedBy = actor;
+  a.structures.push(placedFort);
   if (key === 'player') treport(s, 'Alliance Fortress construction started', ['Your free Alliance Fortress is rising. It projects alliance territory once complete.'], now);
   return null;
 }
@@ -1100,7 +1102,9 @@ export function placeWatchpost(s: GameState, actor: string, x: number, y: number
   if (!canPay(a.treasury, cost)) return 'The Alliance Treasury needs ' + fmtT(cost) + ' for the next Watchpost.';
   const ms = watchpostBuildMs(s, key);
   payT(a.treasury, cost);
-  a.structures.push(newStructure(s, key, 'watchpost', x, y, now, ms, cost));
+  const placedWatchpost = newStructure(s, key, 'watchpost', x, y, now, ms, cost);
+  placedWatchpost.placedBy = actor;
+  a.structures.push(placedWatchpost);
   if (key === 'player' && actor === 'player') treport(s, 'Frontier Watchpost construction started', ['Paid ' + fmtT(cost) + ' from the Alliance Treasury.'], now);
   return null;
 }
@@ -1182,6 +1186,7 @@ function returnGarrison(s: GameState, st: TerritoryStructure, share: number, now
 }
 
 function startBurning(s: GameState, st: TerritoryStructure, attacker: string, now: number) {
+  rememberBurnRecipients(s, st);
   st.status = 'burning';
   st.burnStartedAt = now;
   st.burnEndsAt = now + gameMinMs(s, st.kind === 'fortress' ? BURN_FORTRESS_GAME_MIN : BURN_WATCHPOST_GAME_MIN);
@@ -1212,7 +1217,7 @@ export interface StructureCombat {
 export const structureCombatHook: { current: StructureCombat | null } = { current: null };
 
 /** Resolve an attack on a Fortress / Watchpost. Defeating the garrison sets it Burning. Mutates the attacking troops. */
-export function resolveStructureAttack(s: GameState, attacker: string, structureId: string, troops: Troops, now: number, opts?: { heroId?: string | null; deferAttackerWounds?: boolean }): StructureAttackResult | null {
+function resolveStructureAttackInner(s: GameState, attacker: string, structureId: string, troops: Troops, now: number, opts?: { heroId?: string | null; deferAttackerWounds?: boolean }): StructureAttackResult | null {
   const st = structureById(s, structureId);
   if (!st || !projects(st)) return null;
   if (allianceKeyOf(s, attacker) === st.allianceKey) return null;
@@ -1270,6 +1275,7 @@ export function resolveStructureAttack(s: GameState, attacker: string, structure
       win: attacker === 'player' ? win : !win,
     });
   }
+  defenseResult(s, { win, ap, dp, atkLoss, defLoss });
   return { win, burning, atkLoss, defLoss, atkWounded, defWounded, atkPower: Math.round(ap), defPower: Math.round(dp) };
 }
 
@@ -1288,6 +1294,7 @@ export function reinforceStructure(s: GameState, owner: string, structureId: str
 }
 
 function extinguish(s: GameState, st: TerritoryStructure, now: number) {
+  delete st.burnReportTo;
   st.status = 'intact';
   st.burnEndsAt = null;
   st.burnStartedAt = null;
@@ -1604,6 +1611,7 @@ function completeBuilds(s: GameState, a: AllianceTerritory, now: number) {
 function processBurns(s: GameState, a: AllianceTerritory, now: number) {
   for (const st of [...a.structures]) {
     if (st.status !== 'burning' || st.burnEndsAt === null || st.burnEndsAt > now) continue;
+    reportBurnedDown(s, st, now);
     if (st.kind === 'watchpost') {
       const refund = { wood: Math.round(st.cost.wood * BURN_REFUND_SHARE), stone: Math.round(st.cost.stone * BURN_REFUND_SHARE), gold: Math.round(st.cost.gold * BURN_REFUND_SHARE) };
       addTres(a.treasury, refund);
@@ -2479,3 +2487,8 @@ export function migrateGateWatchposts(s: GameState): { removed: number; refunds:
   fields.delete(s);
   return { removed: removedIds.size, refunds };
 }
+
+export function resolveStructureAttack(s: GameState, attacker: string, structureId: string, troops: Troops, now: number, opts?: { heroId?: string | null; deferAttackerWounds?: boolean }): StructureAttackResult | null {
+  return withDefenseReports(s, structureId, attacker, troops, undefined, now, false, () => resolveStructureAttackInner(s, attacker, structureId, troops, now, opts));
+}
+import { withDefenseReports, defenseResult, rememberBurnRecipients, reportBurnedDown } from './defenseReportHooks';

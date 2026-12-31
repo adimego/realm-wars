@@ -299,16 +299,19 @@ describe('Shrines and Docks', () => {
     }
   });
 
-  it('pays alliance income, tariffs and bonuses only while connected; alliance-less holders keep ownership without benefits', () => {
+  it('pays alliance income and tariffs only while connected; landmark buffs always apply to the holding alliance or an alliance-less holder', () => {
     const s = solo(true);
     const lm = landmarksOf(s).find((l) => l.id !== 'lm_citadel')!;
     const dock = docksOf(s).find((d) => d.zoneId === zoneAt(lm.x, lm.y))!;
     lm.owner = 'player'; dock.owner = 'player';
     const zero = { wood: 0, stone: 0, gold: 0 };
-    const noBuff = landmarkBuffs(s, 'player');
-    expect(Object.values(noBuff).every((v) => !v)).toBe(true);
+    const ally = s.towns.filter((t) => t.owner !== 'player').at(-1)!;
+    allianceOf(s).members.push(ally.owner);
+    const buffs = landmarkBuffs(s, 'player');
+    expect(Object.values(buffs).some((v) => !!v)).toBe(true);
+    expect(landmarkBuffs(s, ally.owner)).toEqual(buffs);
     expect(landmarkTreasuryIncomePerHour(s, 'player', allianceKeyOf)).toEqual(zero);
-    expect(holdingBenefitStatus(s, lm)).toBe('Disconnected · no treasury income');
+    expect(holdingBenefitStatus(s, lm, true)).toBe('Disconnected · no treasury income (buffs still active)');
 
     const lf = post(s, 'player', 'fortress', lm.x + 250, lm.y);
     const a = allianceTerritory(s, 'player')!;
@@ -327,8 +330,10 @@ describe('Shrines and Docks', () => {
     const bot = s.towns.find((t) => t.owner !== 'player')!;
     lm.owner = bot.owner; dock.owner = bot.owner;
     expect(landmarkTreasuryIncomePerHour(s, bot.owner, allianceKeyOf)).toEqual(zero);
-    expect(Object.values(landmarkBuffs(s, bot.owner)).every((v) => !v)).toBe(true);
-    expect(holdingBenefitStatus(s, lm)).toBe('No alliance · no treasury income');
+    expect(landmarkBuffs(s, bot.owner)).toEqual(buffs);
+    expect(Object.values(landmarkBuffs(s, 'player')).every((v) => !v)).toBe(true);
+    expect(Object.values(landmarkBuffs(s, ally.owner)).every((v) => !v)).toBe(true);
+    expect(holdingBenefitStatus(s, lm, true)).toBe('No alliance · no treasury income (buffs active for holder only)');
     const gold = JSON.stringify(s.territory!.alliances.map((x) => x.treasury));
     collectDockTariff(s, dock, 'wood', 100, 1000, dock.zoneId, dock.zoneId, s.lastTick);
     expect(JSON.stringify(s.territory!.alliances.map((x) => x.treasury))).toBe(gold);

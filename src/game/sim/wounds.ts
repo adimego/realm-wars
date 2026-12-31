@@ -29,7 +29,15 @@ export function sumTroops(t: Troops | undefined): number {
 }
 
 /** Send wounded casualties to a hospital without removing troops from any contingent. Overflow dies. */
-export function hospitalizeIn(town: Town | undefined | null, losses: Troops, share: number): WoundResult {
+export const casualtyRecorder: { current: null | ((town: Town, losses: Troops, share: number, r: WoundResult, side?: 'attacker' | 'defender') => void) } = { current: null };
+
+export function hospitalizeIn(town: Town | undefined | null, losses: Troops, share: number, side?: 'attacker' | 'defender'): WoundResult {
+  const r = hospitalizeInner(town, losses, share);
+  if (town && casualtyRecorder.current) casualtyRecorder.current(town, losses, share, r, side);
+  return r;
+}
+
+function hospitalizeInner(town: Town | undefined | null, losses: Troops, share: number): WoundResult {
   let wounded = 0, dead = 0;
   const woundedByUnit: Troops = {}, deadByUnit: Troops = {};
   const count = (t: Troops | undefined) => t ? Object.values(t).reduce((a: number, v) => a + (v ?? 0), 0) : 0;
@@ -50,7 +58,7 @@ export function hospitalizeIn(town: Town | undefined | null, losses: Troops, sha
 
 export function hospitalize(s: GameState, owner: string | null | undefined, losses: Troops, side: 'attacker' | 'defender', into?: Troops): WoundResult {
   const town = owner ? s.towns.find((t) => t.owner === owner) : undefined;
-  const r = hospitalizeIn(town, losses, side === 'attacker' ? WOUNDED_SHARE : DEFENDER_WOUNDED_SHARE);
+  const r = hospitalizeIn(town, losses, side === 'attacker' ? WOUNDED_SHARE : DEFENDER_WOUNDED_SHARE, side);
   if (into) mergeTroops(into, r.woundedByUnit);
   return r;
 }
