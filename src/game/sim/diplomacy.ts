@@ -1272,6 +1272,8 @@ function coalitionBotTurn(s: GameState, botId: string, now: number) {
     }
     if ((a.counterNextAt ?? 0) > now) continue;
     if (a.counterRallies!.some((r) => r.coalitionId === c.id && r.phase === 'prep')) continue;
+    // A bot with no reachable target must not put the whole coalition on cooldown.
+    if (!counterTargetFor(s, c, botId)) continue;
     if (rand(s) > 0.25) continue;
     const err = startCounterRally(s, c, botId, now);
     a.counterNextAt = now + (err ? 8 : 30) * MIN;
