@@ -68,7 +68,7 @@ export function ListingEstimate({ s }: { s: GameState }) {
       <div>Land, same zone: ETA {same.length ? range(same) : '1m 0s–2m 0s'} · Tariff 0%</div>
       {landTimes.length > 0 && <div>Land, other zones: ETA {range(landTimes)} · Tariff 0%</div>}
       {seaTimes.length > 0 && <div>⚓ Sea via Dock: ETA {range(seaTimes)} · Tariff {feeText}</div>}
-      {fallbackTimes.length > 0 && <div>Emergency route (no Dock): ETA {range(fallbackTimes)} · 3% burned fee</div>}
+      {fallbackTimes.length > 0 && <div>No open route: ETA {range(fallbackTimes)} · 3% lost on the way</div>}
       {!cross.length && !same.length && <div>The exact route depends on who buys your listing.</div>}
       <div>The final route and ETA depend on the buyer's location.</div>
     </div>

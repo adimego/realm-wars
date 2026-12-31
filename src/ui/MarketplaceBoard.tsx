@@ -112,7 +112,7 @@ export function MarketplaceBoard({
               <span>Zone: <b>{zoneById(myZone).name}</b></span>
             </div>
             <div className="muted" style={{ marginTop: 4 }}>
-              Each delivery takes the fastest route. Sea travel is 50% faster than land travel. Land routes pay no tariff; sea routes pay the named Dock&apos;s tariff. If neither route is open, an emergency delivery loses 3%.
+              Each delivery takes the fastest route. Sea travel is 50% faster than land travel. Land routes pay no tariff; sea routes pay the named Dock&apos;s tariff. If no land or sea route is open, the goods still arrive but 3% is lost on the way.
             </div>
             {myDeliveries.length > 0 && (
               <div style={{ marginTop: 4, borderTop: '1px solid rgba(255,255,255,0.08)', paddingTop: 4 }}>
