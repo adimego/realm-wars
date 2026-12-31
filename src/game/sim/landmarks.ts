@@ -1,5 +1,6 @@
 // Kingdom landmarks: capturable Shrines, Sanctums and the Sovereign Citadel, plus the realm-wide buffs they grant.
 // Pure TypeScript, no React. Must not import engine.ts (engine imports this module).
+import { holdingAllianceKey, allianceKeyOf } from './kingdom';
 import { MAP_W, MAP_H, ZONE_W, ZONE_H, footprintOnBlocked, minSpacing, MAP_EDGE_MARGIN, type MapPlaceKind } from '../config/world';
 import { UNIT_IDS, UNITS, type UnitId } from '../config/units';
 import type { GameState, Landmark, LandmarkKey, LandmarkTier, Troops } from './types';
@@ -121,10 +122,10 @@ export function troopsAttackPower(t: Troops): number {
 /** Set by the kingdom module: alliance key of a lord (palace buffs are shared by the alliance). */
 export let palaceAlliance: ((s: GameState, owner: string) => string | null) | null = null;
 export function setPalaceAlliance(fn: (s: GameState, owner: string) => string | null) { palaceAlliance = fn; }
-let benefitCheck: ((s: GameState, owner: string | null, x: number, y: number) => boolean) | null = null;
+let benefitCheck: ((s: GameState, owner: string | null, x: number, y: number, holding?: Landmark) => boolean) | null = null;
 export function setLandmarkBenefitCheck(fn: typeof benefitCheck): void { benefitCheck = fn; }
 export function landmarkBenefitActive(s: GameState, lm: Landmark): boolean {
-  return lm.owner !== null && (!benefitCheck || benefitCheck(s, lm.owner, lm.x, lm.y));
+  return lm.owner !== null && (!benefitCheck || benefitCheck(s, lm.owner, lm.x, lm.y, lm));
 }
 
 export function landmarkBuffs(s: GameState, owner: string): LandmarkBuffs {
@@ -133,11 +134,11 @@ export function landmarkBuffs(s: GameState, owner: string): LandmarkBuffs {
     if (lm.id === 'lm_citadel') {
       // The Grand Palace benefits the whole alliance that holds it.
       if (lm.owner === null) continue;
-      if (lm.owner !== owner && !(palaceAlliance && palaceAlliance(s, lm.owner) === palaceAlliance(s, owner))) continue;
+      if (lm.owner !== owner && !(holdingAllianceKey(s, lm) !== null && holdingAllianceKey(s, lm) === allianceKeyOf(s, owner))) continue;
     } else {
       // Landmark buffs are shared by every member of the holding alliance.
       if (lm.owner === null) continue;
-      if (lm.owner !== owner && !(palaceAlliance && palaceAlliance(s, lm.owner) !== null && palaceAlliance(s, lm.owner) === palaceAlliance(s, owner))) continue;
+      if (lm.owner !== owner && !(holdingAllianceKey(s, lm) !== null && holdingAllianceKey(s, lm) === allianceKeyOf(s, owner))) continue;
     }
     // Buffs apply to the holder and every member of their alliance regardless of territory connection.
     const b = landmarkDef(lm).buffs;
@@ -158,7 +159,8 @@ export function heldLandmarksByAlliance(
 ): Landmark[] {
   const resolve = keyOf ?? palaceAlliance;
   if (!resolve) return [];
-  return landmarksOf(s).filter((lm) => lm.owner !== null && resolve(s, lm.owner) === allianceKey);
+  void resolve;
+  return landmarksOf(s).filter((lm) => lm.owner !== null && holdingAllianceKey(s, lm) === allianceKey);
 }
 
 /** Hourly Alliance Treasury income contributed by landmarks held by the given alliance key. */

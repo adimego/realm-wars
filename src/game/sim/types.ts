@@ -335,8 +335,10 @@ export interface Landmark {
   key: LandmarkKey;
   x: number;
   y: number;
-  /** null = Neutral; otherwise 'player' or a bot id. */
+  /** null = Neutral; otherwise 'player' or a bot id. The lord whose troops garrison it. */
   owner: string | null;
+  /** Alliance (or solo lord) the capture attached to; see allianceHoldings.ts. */
+  allianceHolder?: string | null;
   /** Troops stationed by the holder (or the Neutral Garrison while neutral). */
   garrison: Troops;
   /** Neutral garrison at full strength (regen target while neutral). */

@@ -1,3 +1,6 @@
+import { migrateAllianceHoldings } from './allianceHoldings';
+import { holdsForLord } from './kingdom';
+import { attachHoldingToAlliance } from './allianceHoldings';
 import { pruneSoloWarAlertsRead } from './allianceWarAlerts';
 import { beginKillTrace, endKillTrace, refreshRankings } from './rankings';
 import {
@@ -1192,7 +1195,7 @@ export function validateMarch(s: GameState, owner: string, req: MarchRequest): s
   }
   if (tp.type === 'gate' || tp.type === 'tower' || tp.type === 'dock') {
     const sh = strongholdById(s, req.targetId)!.sh;
-    const held = heldBySameAlliance(s, sh.owner, owner);
+    const held = holdsForLord(s, sh, owner);
     if (req.kind === 'capture' && sh.owner === owner) return 'You already hold this ' + tp.type + '. Reinforce its garrison instead.';
     if (req.kind === 'capture' && held) return 'Your alliance already holds this ' + tp.type + '. Reinforce it instead.';
     if (req.kind === 'reinforce' && !held) return 'You can only reinforce a ' + tp.type + ' held by your alliance.';
@@ -1204,7 +1207,7 @@ export function validateMarch(s: GameState, owner: string, req: MarchRequest): s
   }
   if (req.kind === 'reinforce' && tp.type === 'landmark') {
     const l = landmarksOf(s).find((l) => l.id === req.targetId)!;
-    if (l.owner !== owner && !(owner === 'player' && l.owner !== null && s.alliance?.members.includes(l.owner))) return 'You can only reinforce a landmark you hold.';
+    if (l.owner !== owner && !holdsForLord(s, l, owner)) return 'You can only reinforce a landmark you hold.';
   }
   if (tp.type === 'territory') {
     const st = structureById(s, req.targetId)!;
@@ -3080,6 +3083,7 @@ export function migrateCastleSieges(s: GameState): boolean {
 export function tick(s: GameState, now: number): void {
   migrateCastleSieges(s);
   reconcileMarchRoutes(s, s.lastTick);
+  migrateAllianceHoldings(s);
   if (now <= s.lastTick) { s.lastTick = Math.max(s.lastTick, now); return; }
   // cap catch-up at 3 days
   const start = Math.max(s.lastTick, now - 3 * 24 * 60 * MIN);
@@ -3212,7 +3216,7 @@ function arriveCaptureInner(s: GameState, m: March, now: number) {
   const home = townById(s, m.fromTownId)!;
   if (!lm) { beginReturn(s, m, m.tx, m.ty, now); return; }
   if (lm.id === GRAND_PALACE_ID && palaceLockReason(s, lm.id, now)) { beginReturn(s, m, lm.x, lm.y, now); return; }
-  if (lm.owner === m.owner) {
+  if (lm.owner === m.owner || (lm.owner !== null && holdsForLord(s, lm, m.owner))) {
     // Became ours while marching: join the garrison instead.
     return arriveLandmarkReinforce(s, m, now);
   }
@@ -3323,7 +3327,7 @@ function arriveCaptureInner(s: GameState, m: March, now: number) {
         if (troopCountOf(back) > 0) lines.push(`${townName(s, prevOwner)}'s surviving garrison (${troopList(back)}) retreated home.`);
       }
     }
-    lm.owner = m.owner;
+    lm.owner = m.owner; attachHoldingToAlliance(s, lm, m.owner);
     noteHoldingCaptured(s, m.owner, lm.id, now);
     lm.capturedAt = now;
     lm.regenAt = null;
@@ -3355,7 +3359,7 @@ function arriveCaptureInner(s: GameState, m: March, now: number) {
 
 function arriveLandmarkReinforce(s: GameState, m: March, now: number) {
   const lm = landmarkById(s, m.targetId);
-  if (!lm || lm.owner !== m.owner) { beginReturn(s, m, m.tx, m.ty, now); return; }
+  if (!lm || (lm.owner !== m.owner && !(lm.owner !== null && holdsForLord(s, lm, m.owner)))) { beginReturn(s, m, m.tx, m.ty, now); return; }
   addInto(lm.garrison, m.troops);
   const sent = { ...m.troops };
   m.troops = {};
@@ -3459,8 +3463,8 @@ function strongholdAttackPower(s: GameState, owner: string, troops: Troops, hero
 }
 
 function arriveStrongholdReinforce(s: GameState, m: March, sh: StrongholdLike, now: number) {
-  if (!heldBySameAlliance(s, sh.owner, m.owner)) { beginReturn(s, m, sh.x, sh.y, now); return; }
-  if (sh.owner === null) { sh.owner = m.owner; if (s.multiplayer) invalidateHoldingIntel(s, sh.id); }
+  if (!holdsForLord(s, sh, m.owner)) { beginReturn(s, m, sh.x, sh.y, now); return; }
+  if (sh.owner === null) { sh.owner = m.owner; attachHoldingToAlliance(s, sh, m.owner); if (s.multiplayer) invalidateHoldingIntel(s, sh.id); }
   addPooledReinforcement(s, sh, m.owner, m.troops);
   for (const u of UNIT_IDS) if (m.troops[u]) sh.garrison[u] = (sh.garrison[u] ?? 0) + m.troops[u]!;
   if (m.owner === 'player') report(s, 'info', 'Reinforced: ' + sh.name, ['Your troops joined the garrison (' + troopList(sh.garrison) + ').'], now);
@@ -3481,7 +3485,7 @@ function arriveStrongholdInner(s: GameState, m: March, now: number) {
     beginReturn(s, m, sh.x, sh.y, now);
     return;
   }
-  if (m.kind === 'reinforce' || heldBySameAlliance(s, sh.owner, m.owner)) return arriveStrongholdReinforce(s, m, sh, now);
+  if (m.kind === 'reinforce' || holdsForLord(s, sh, m.owner)) return arriveStrongholdReinforce(s, m, sh, now);
   const def = strongholdDefenders(s, sh, kind);
   const prevOwner = sh.owner;
   const hero = marchHero(s, m.owner, m.heroId);
@@ -3517,7 +3521,7 @@ function arriveStrongholdInner(s: GameState, m: March, now: number) {
         if (!returnPooledSurvivors(s, sh, prevOwner, back)) addTroops(dt.troops, back, 1);
       }
     }
-    sh.owner = m.owner;
+    sh.owner = m.owner; attachHoldingToAlliance(s, sh, m.owner);
     delete sh.pooledContributors;
     noteHoldingCaptured(s, m.owner, sh.id, now);
     sh.capturedAt = now;
@@ -3643,7 +3647,7 @@ function botConsiderKingdom(s: GameState, b: BotMind, now: number): boolean {
   type Cand = { id: string; x: number; y: number; score: number; troops: Troops };
   const cands: Cand[] = [];
   for (const g of gatesOf(s)) {
-    if (heldBySameAlliance(s, g.owner, b.id)) continue;
+    if (holdsForLord(s, g, b.id)) continue;
     if (!reach.has(g.a) && !reach.has(g.b)) continue;
     const opens = (!reach.has(g.a) ? 1 : 0) + (!reach.has(g.b) ? 1 : 0);
     if (opens === 0) continue;
@@ -3651,19 +3655,19 @@ function botConsiderKingdom(s: GameState, b: BotMind, now: number): boolean {
     cands.push({ id: g.id, x: g.x, y: g.y, score: 2 + opens + towardCenter + (g.owner === null ? 0.5 : 0), troops: strongholdDefenders(s, g, 'gate').troops });
   }
   for (const dk of s.trade?.docks ?? []) {
-    if (heldBySameAlliance(s, dk.owner, b.id)) continue;
+    if (holdsForLord(s, dk, b.id)) continue;
     if (!reach.has(dk.zoneId)) continue;
     cands.push({ id: dk.id, x: dk.x, y: dk.y, score: dk.owner === null ? 2.2 : 1.6, troops: strongholdDefenders(s, dk, 'dock').troops });
   }
   const phase = palaceStatus(s, now).phase;
   if (phase !== 'locked') {
     for (const tw of s.kingdom.towers) {
-      if (heldBySameAlliance(s, tw.owner, b.id)) continue;
+      if (holdsForLord(s, tw, b.id)) continue;
       if (!reach.has(zoneAt(tw.x, tw.y))) continue;
       cands.push({ id: tw.id, x: tw.x, y: tw.y, score: phase === 'vanguard' ? 5 : 2.5, troops: strongholdDefenders(s, tw, 'tower').troops });
     }
     const palace = landmarksOf(s).find((l) => l.id === GRAND_PALACE_ID);
-    if (palace && (phase === 'siege' || phase === 'final') && !heldBySameAlliance(s, palace.owner, b.id) && reach.has(zoneAt(palace.x, palace.y))) {
+    if (palace && (phase === 'siege' || phase === 'final') && !holdsForLord(s, palace, b.id) && reach.has(zoneAt(palace.x, palace.y))) {
       cands.push({ id: palace.id, x: palace.x, y: palace.y, score: 6, troops: landmarkDefenders(palace).troops });
     }
   }

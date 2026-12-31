@@ -1,3 +1,4 @@
+import { migrateAllianceHoldings } from '../sim/allianceHoldings';
 import { pruneSoloWarAlertsRead } from '../sim/allianceWarAlerts';
 import { migrateWallDurability } from '../sim/wallDurability';
 import { reconcileMarchRoutes } from '../sim/engine';
@@ -89,6 +90,8 @@ export function loadGame(storage: StorageLike, now: number): { state: GameState;
   migrateGateWatchposts(s);
   if (s.territory) s.territory.gateRingsV1 = true;
   migrateTrade(s, now);
+  // Captured Shrines, Docks and gates attach to the capturer's alliance.
+  migrateAllianceHoldings(s);
   // Saves made before alliance territory: preserve the one-time starting territory of an existing alliance.
   bootstrapTerritory(s, now);
   if (legacyTerritory && !seededLegacy && s.kingdom && s.alliance?.founded) seedAllianceTerritory(s, 'player', now);

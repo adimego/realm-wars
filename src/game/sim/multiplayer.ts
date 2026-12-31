@@ -1,3 +1,5 @@
+import { migrateAllianceHoldings } from './allianceHoldings';
+import { holdsForLord } from './kingdom';
 import { activeAllianceAlertIds, retainedWarAlertReads, sameAlertIds, validWarAlertIds } from './allianceWarAlerts';
 import { multiplayerWarAlerts } from './pushAllianceView';
 import { hideBotGrowth } from './botGrowth';
@@ -48,7 +50,6 @@ import { parseExpeditionCommand, type ExpeditionCommand } from './expeditionComm
 import { ensureBotOffers } from './diplomacy';
 import { attachScoutWorld, privateAlliance, mpScoutBlock, tierLimitedIntel } from './multiplayerScout';
 import { attachHumanAlliances, publicHumanAlliances } from './humanAlliances';
-import { heldBySameAlliance } from './kingdom';
 import type { PlayerPush, PushCategory, PushDevice } from './pushShared';
 import { humanAllyRalliesFor } from './mpAlliance';
 import { deriveWarAlerts, type ExtraAllianceRallies } from './allianceWarAlerts';
@@ -1141,12 +1142,12 @@ export function projectStateForPlayer(world: MultiplayerWorld, userId: string): 
       // Rival-held gates, towers and landmarks reveal their garrison only to lords who scouted them.
       const holdLandmarks = view.landmarks ?? [];
       for (const lm of holdLandmarks) {
-        if (lm.owner && lm.owner !== 'player' && !isAlly(view, lm.owner) && !lm.scouted) lm.garrison = {};
+        if (lm.owner && lm.owner !== 'player' && !holdsForLord(view, lm, 'player') && !lm.scouted) lm.garrison = {};
       }
       for (const sh of [...gatesOf(view), ...towersOf(view), ...(view.trade?.docks ?? [])]) delete sh.pooledContributors;
       for (const a of view.territory?.alliances ?? []) for (const st of a.structures) delete st.burnReportTo;
       for (const sh of [...gatesOf(view), ...towersOf(view)]) {
-        if (sh.owner && sh.owner !== 'player' && !heldBySameAlliance(view, sh.owner, 'player') && !sh.scouted) sh.garrison = {};
+        if (sh.owner && sh.owner !== 'player' && !holdsForLord(view, sh, 'player') && !sh.scouted) sh.garrison = {};
       }
       view.reports = view.reports.map((r) => isScoutReport(r) ? { ...r, scout: tierLimitedIntel(r.scout) } : r);
     }
@@ -1190,7 +1191,7 @@ export function projectStateForPlayer(world: MultiplayerWorld, userId: string): 
       view.trade.history = view.trade.history.filter((h) => h.seller === 'player' || h.buyer === 'player');
       view.trade.dailyVolume = view.trade.dailyVolume?.['player'] ? { player: view.trade.dailyVolume['player'] } : {};
       for (const dk of view.trade.docks ?? []) {
-        if (dk.owner && dk.owner !== 'player' && !heldBySameAlliance(view, dk.owner, 'player') && !dk.scouted) dk.garrison = {};
+        if (dk.owner && dk.owner !== 'player' && !holdsForLord(view, dk, 'player') && !dk.scouted) dk.garrison = {};
       }
     }
         view.towns = view.towns.filter((t) => t.owner !== HOST_KEY);
@@ -1327,6 +1328,7 @@ export function migrateMultiplayerWorld(world: MultiplayerWorld, now = Date.now(
   }
 
   migrateGateWatchposts(world.state);
+  migrateAllianceHoldings(world.state);
   if (world.state.territory) world.state.territory.gateRingsV1 = true;
 
   // 2. Ensure every human player's private data has current schema fields.

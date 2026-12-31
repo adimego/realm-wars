@@ -1,3 +1,4 @@
+import { AllianceHoldingsCard } from './AllianceHoldings';
 import { structureAllianceName } from '../game/sim/kingdom';
 import { useState } from 'react';
 import type { GameState, Troops } from '../game/sim/types';
@@ -250,6 +251,7 @@ export function TerritorySection({ s, now, act, focusMap, onPlace }: { s: GameSt
           </div>
         );
       })()}
+      <AllianceHoldingsCard s={s} focusMap={focusMap} />
       <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>Extend connected territory to a gate's ring to assault that gate. Shrines and Docks in your zone can be attacked directly; connect your territory to earn their income. Shrine buffs apply even when disconnected.</div>
     </div>
   );

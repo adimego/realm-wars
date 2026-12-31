@@ -1,3 +1,4 @@
+import { holdingAllianceKey, holdsForLord } from './kingdom';
 import { holdingBenefitsActive } from './territory';
 import { humanAllianceByKey } from './humanAlliances';
 // Player Marketplace (open listings with escrow, tax, price band, daily limits, delivery)
@@ -15,7 +16,7 @@ import { computeTradeRoute, type TradeRoute, type TradeRouteKind } from './trade
 import { collectGateTariffs, routeGateTariff, updateBotGateTariffs, TRADE_TARIFF_CAP_PCT, type GateTariffState, type RouteTariff } from './gateTariffs';
 export * from './gateTariffs';
 export { computeTradeRoute, tradeRouteLabel, TRADE_CARAVAN_SPEED, TRADE_WATER_TIME_FACTOR, type TradeRoute, type TradeRouteKind } from './tradeRoutes';
-import { ZONES, zoneAt, zoneById, zoneCenter, allianceKeyOf, heldBySameAlliance } from './kingdom';
+import { ZONES, zoneAt, zoneById, zoneCenter, allianceKeyOf } from './kingdom';
 import { allianceTerritory, bootstrapTerritory, STRUCTURE_CLEARANCE, OBJECTIVE_NEUTRAL_RADIUS } from './territory';
 
 const MIN = 60_000;
@@ -129,6 +130,8 @@ export interface Dock {
   x: number;
   y: number;
   owner: string | null;
+  /** Alliance (or solo lord) the capture attached to; see allianceHoldings.ts. */
+  allianceHolder?: string | null;
   garrison: Troops;
   neutralMax: Troops;
   regenAt: number | null;
@@ -274,8 +277,8 @@ export function collectDockTariff(
   if (tariffAmount <= 0) return;
   const { treasuryRes, amount } = toTreasuryTariff(res, tariffAmount);
   if (dock.owner !== null) {
-    const key = allianceKeyOf(s, dock.owner);
-    if (key && holdingBenefitsActive(s, dock.owner, dock.x, dock.y)) {
+    const key = holdingAllianceKey(s, dock);
+    if (key && holdingBenefitsActive(s, dock.owner, dock.x, dock.y, dock)) {
       let a = allianceTerritory(s, key);
       if (!a) { bootstrapTerritory(s, now); a = allianceTerritory(s, key); }
       if (a) {
@@ -722,7 +725,7 @@ export function setDockTariff(s: GameState, actor: string, dockId: string, pct: 
   const dk = dockById(s, dockId);
   if (!dk) return 'Dock not found.';
   if (dk.owner === null) return 'This Dock is not held by any alliance.';
-  if (!heldBySameAlliance(s, dk.owner, actor)) return 'Your alliance does not hold this Dock.';
+  if (!holdsForLord(s, dk, actor)) return 'Your alliance does not hold this Dock.';
   // In Solo, 'player' is always the alliance leader; in MP, gameAction/multiplayer checks leader permission too,
   // and if the actor holds it or is in the player's alliance as leader, allow.
   const rounded = Math.round(pct);
@@ -875,7 +878,7 @@ export function botConsiderTrade(s: GameState, botId: string, now: number) {
 
 /** Held Docks belonging to a given alliance key. */
 export function heldDocksByAlliance(s: GameState, allianceKey: string): Dock[] {
-  return docksOf(s).filter((d) => d.owner !== null && allianceKeyOf(s, d.owner) === allianceKey);
+  return docksOf(s).filter((d) => d.owner !== null && holdingAllianceKey(s, d) === allianceKey);
 }
 
 /** Combined recent tariff revenue entries across all Docks held by an alliance. */

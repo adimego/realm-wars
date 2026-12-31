@@ -1,3 +1,5 @@
+import { holdingAllianceKey, holdsForLord } from './kingdom';
+import { attachHoldingToAlliance } from './allianceHoldings';
 import { territoryAssaultBlock } from './territory';
 import { botJoinCastleRally, botWithdrawFromHumanRally } from './botTactics';
 import { joinHumanRallyAfterScout } from './diplomacy';
@@ -142,7 +144,7 @@ export function isAlly(s: GameState, botId: string | null | undefined): boolean 
 
 /** True when an ally of the player holds this landmark. */
 export function landmarkHeldByAlly(s: GameState, lm: Landmark): boolean {
-  return lm.owner !== null && isAlly(s, lm.owner);
+  return lm.owner !== null && lm.owner !== 'player' && holdingAllianceKey(s, lm) === 'player' && !!s.alliance?.founded;
 }
 
 export function allianceTag(s: GameState): string | null {
@@ -557,7 +559,7 @@ export function rallyTargetInfo(s: GameState, targetId: string): { type: RallyTa
   if (shf) {
     const { sh, kind } = shf;
     const noun = kind === 'gate' ? 'Gate' : kind === 'dock' ? 'Dock' : 'Watch-Tower';
-    if (heldBySameAlliance(s, sh.owner, 'player')) return { type: kind, name: sh.name, x: sh.x, y: sh.y, ok: false, why: 'Your alliance already holds this ' + noun + '.' };
+    if (holdsForLord(s, sh, 'player')) return { type: kind, name: sh.name, x: sh.x, y: sh.y, ok: false, why: 'Your alliance already holds this ' + noun + '.' };
     const lock = palaceLockReason(s, sh.id, s.lastTick);
     if (lock) return { type: kind, name: sh.name, x: sh.x, y: sh.y, ok: false, why: lock };
     const block = crossZoneBlock(s, 'player', sh.x, sh.y, sh.id);
@@ -1000,7 +1002,7 @@ function resolveRallyInner(s: GameState, m: March, now: number) {
           }
           const survivors = copyT(leader);
           addT(survivors, splitLosses(leader, lossFrac), -1);
-          sh.owner = 'player'; delete sh.pooledContributors; noteHoldingCaptured(s, 'player', sh.id, now); sh.capturedAt = now; sh.regenAt = null; sh.scouted = false; if (s.multiplayer) invalidateHoldingIntel(s, sh.id);
+          sh.owner = 'player'; attachHoldingToAlliance(s, sh, 'player'); delete sh.pooledContributors; noteHoldingCaptured(s, 'player', sh.id, now); sh.capturedAt = now; sh.regenAt = null; sh.scouted = false; if (s.multiplayer) invalidateHoldingIntel(s, sh.id);
           sh.garrison = survivors;
           leaderStationed = true;
           lines.push('Victory! Your rally captured ' + sh.name + '. Your surviving troops hold it as the garrison.');
@@ -1056,7 +1058,7 @@ function resolveRallyInner(s: GameState, m: March, now: number) {
           }
           const survivors = copyT(leader);
           addT(survivors, splitLosses(leader, lossFrac), -1);
-          lm.owner = 'player'; noteHoldingCaptured(s, 'player', lm.id, now); lm.capturedAt = now; lm.regenAt = null; lm.scouted = false; if (s.multiplayer) invalidateHoldingIntel(s, lm.id);
+          lm.owner = 'player'; attachHoldingToAlliance(s, lm, 'player'); noteHoldingCaptured(s, 'player', lm.id, now); lm.capturedAt = now; lm.regenAt = null; lm.scouted = false; if (s.multiplayer) invalidateHoldingIntel(s, lm.id);
           lm.garrison = survivors;
           leaderStationed = true;
           loot.gold += 200;
