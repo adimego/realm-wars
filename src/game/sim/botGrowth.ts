@@ -293,7 +293,7 @@ function reserveFor(t: Town, drive: BotDrive): Res {
   const out: Res = { food: 0, wood: 0, stone: 0, gold: 0 };
   if (!c || t.buildQueue.some((j) => j.building === 'castle')) return out;
   const cap = storageCap(t);
-  const f = drive === 'ambitious' ? 0.4 : 0.5;
+  const f = drive === 'ambitious' ? 0.25 : 0.5;
   for (const k of RES_KEYS) out[k] = Math.min(c[k] ?? 0, cap * 0.6) * f * (t.resources[k] >= cap * 0.85 ? 0.5 : 1);
   return out;
 }
@@ -431,6 +431,9 @@ function manageTraining(s: GameState, b: BotMind, t: Town, drive: BotDrive, now:
   const reserve = reserveFor(t, drive);
   const away = (s as GrowthState).botGrowth?.[b.id]?.expedition?.troops;
   const army = troopCount(t.troops) + troopCount(away) + s.marches.reduce((a, m) => a + (m.owner === b.id ? troopCount(m.troops) : 0), 0);
+  const cap = storageCap(t);
+  // Steady lords maintain a moderate army and only train past it to spend down storage.
+  if (drive === 'steady' && army >= Math.max(100, t.buildings.castle * 18) && t.resources.food < cap * 0.8) return;
   // Keep enough troops for several gathering parties before saving hard for the Castle.
   const small = army < Math.max(60, t.buildings.castle * 12);
   const keep = small ? 0.25 : 0.8;
@@ -541,8 +544,14 @@ export function botGrowthTurn(s: GameState, b: BotMind, now: number, h: GrowthHo
   }
   balanceForCastle(t, r.drive);
   manageBuild(s, b, t, r.drive, now, h.rand);
-  manageResearch(s, b, t, r.drive, now, h.rand);
-  manageTraining(s, b, t, r.drive, now);
+  // Ambitious lords grow their army alongside the city before spending the rest on research.
+  if (r.drive === 'ambitious') {
+    manageTraining(s, b, t, r.drive, now);
+    manageResearch(s, b, t, r.drive, now, h.rand);
+  } else {
+    manageResearch(s, b, t, r.drive, now, h.rand);
+    manageTraining(s, b, t, r.drive, now);
+  }
   useBotSpeedups(t, r, now, r.drive, h.rand);
   if (r.drive === 'ambitious' ? h.rand() < 0.3 : h.rand() < 0.12) startBotExpedition(s, t, r, now);
   keepGathering(s, b, t, r.drive, now, h.rand, h.dist);
