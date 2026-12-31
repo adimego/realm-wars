@@ -31,6 +31,6 @@ describe('patch notes', () => {
     const tags = html.match(/<details[^>]*>/g) ?? [];
     expect(tags.length).toBe(PATCH_NOTES.length);
     expect(tags.map((tag) => tag.includes('open'))).toEqual(PATCH_NOTES.map((_, i) => i === 0));
-    expect(html).toContain(PATCH_NOTES[0].name);
+    expect(html).toContain(PATCH_NOTES[0].name.replace(/&/g, '&amp;'));
   });
 });

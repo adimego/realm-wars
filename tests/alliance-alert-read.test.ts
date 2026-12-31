@@ -112,7 +112,10 @@ describe('Solo alliance alert read state', () => {
     const { s, enemy, allyTown } = solo();
     s.alliance!.alerts = [];
     const m1 = march(s, enemy, allyTown, 'attack', 'town', { arriveAt: s.lastTick + 3_600_000 });
-    const m2 = march(s, enemy, playerTown(s), 'attack', 'town', { arriveAt: s.lastTick + 1000 });
+    // Start this attack near the player so the loaded march does not cross a closed gate.
+    const m2 = march(s, enemy, playerTown(s), 'attack', 'town', {
+      sx: playerTown(s).x + 100, sy: playerTown(s).y, arriveAt: s.lastTick + 1000,
+    });
     markWarAlertsRead(s, ids(s));
     const data = new Map<string, string>();
     const storage: StorageLike = { getItem: (k) => data.get(k) ?? null, setItem: (k, v) => { data.set(k, v); }, removeItem: (k) => { data.delete(k); } };
