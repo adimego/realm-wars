@@ -590,7 +590,7 @@ export function getBuildingUpgradeEffects(s: GameState, town: Town, buildingId: 
       break;
     case 'hospital':
       out.push(num('Wounded capacity', hospitalCapAt(a, town), hospitalCapAt(b, town)));
-      out.push(percent('Healing speed', 0.15 * Math.max(0, a - 1), 0.15 * Math.max(0, b - 1)));
+      out.push(percent('Healing speed', hospitalHealSpeedBonusAt(a), hospitalHealSpeedBonusAt(b)));
       break;
     case 'academy': {
       out.push(percent('Research speed', academyResearchSpeedBonus(a), academyResearchSpeedBonus(b)));
@@ -652,7 +652,7 @@ export function getBuildingUpgradeEffects(s: GameState, town: Town, buildingId: 
     case 'heroMonument':
       out.push(percent('Hero XP aura', monumentXpBonusAt(a), monumentXpBonusAt(b)));
       out.push(percent('Hero power aura', monumentPowerBonusAt(a), monumentPowerBonusAt(b)));
-      if (a < 1 && b >= 1) out.push(text('Unlocks', '—', 'Hero Stage Trials'));
+      if (a < 1 && b >= 1) out.push(text('Unlocks', '—', 'Hero Expeditions'));
       break;
     default:
       break;
@@ -716,7 +716,7 @@ export function getResearchUpgradeEffects(s: GameState, town: Town, researchId: 
   const timeLine = (label: string, base: number, ma: number, mb: number) => {
     out.push({ label, from: fmtDur(base / ma), to: fmtDur(base / mb), delta: mb > ma ? '−' + Math.round((1 - ma / mb) * 100) + '%' : undefined });
   };
-  const slots = (t: Town) => { let n = MARCH.baseSlots; if (t.buildings.castle >= 5) n++; if (t.buildings.castle >= 10) n++; return n + slotBonus(t.research); };
+  const slots = (t: Town) => { let n = MARCH.baseSlots; for (const l of [5, 10, 15, 20, 22, 24]) if (t.buildings.castle >= l) n++; return n + slotBonus(t.research); };
   const hosp = (t: Town) => t.buildings.hospital <= 0 ? 0 : Math.round(hospitalBedsAt(t.buildings.hospital) * hospMult(t.research));
   const sample = (units: UnitId[]): Troops => { const tr: Troops = {}; for (const u of units) tr[u] = 100; return tr; };
   const atkPower = (tr: Troops, t: Town) => UNIT_IDS.reduce((x, u) => x + (tr[u] ?? 0) * UNITS[u].attack * researchUnitAttackMult(t.research, u), 0);
@@ -760,7 +760,7 @@ export function getResearchUpgradeEffects(s: GameState, town: Town, researchId: 
       timeLine('Train 100 Militia', trainBase, researchTrainSpeedMult(ra), researchTrainSpeedMult(rb));
       break;
     case 'siegeEngineering':
-      out.push(multLine('Siege attack', researchUnitAttackMult(ra, 'ram') / (1 + 0.04 * (ra.drills ?? 0)), researchUnitAttackMult(rb, 'ram') / (1 + 0.04 * (rb.drills ?? 0))));
+      out.push(multLine('Siege engine attack (every attack)', researchUnitAttackMult(ra, 'ram'), researchUnitAttackMult(rb, 'ram')));
       break;
     case 'tracking':
       out.push(multLine('Hunt damage', researchHuntDamageMult(ra), researchHuntDamageMult(rb)));
@@ -768,6 +768,7 @@ export function getResearchUpgradeEffects(s: GameState, town: Town, researchId: 
       break;
     case 'trophyLooting': {
       out.push(multLine('Hunt rewards', researchHuntRewardMult(ra), researchHuntRewardMult(rb)));
+      out.push(multLine('Hero XP from hunts', researchHuntRewardMult(ra), researchHuntRewardMult(rb)));
       const ea = 100 + heroHallEnergy(town.buildings.herohall) + curveBonus('energy', a);
       const eb = 100 + heroHallEnergy(town.buildings.herohall) + curveBonus('energy', b);
       out.push(num('Max Hero Energy', ea, eb));
@@ -840,4 +841,12 @@ export function endgamePerksBetween(b: BuildingId, from: number, to: number): st
   const out: string[] = [];
   for (let l = Math.max(21, from + 1); l <= to; l++) if (m[l]) out.push('Lv ' + l + ': ' + m[l]);
   return out;
+}
+
+/** Hospital healing-speed multiplier from the Hospital level, including Lv 22 and Lv 25 endgame perks. */
+export function hospitalHealSpeedMult(level: number): number { return (1 + (level >= 22 ? 0.10 : 0)) * (1 + (level >= 25 ? 0.15 : 0)); }
+/** Total healing-speed bonus of a Hospital level, as a fraction. */
+export function hospitalHealSpeedBonusAt(level: number): number {
+  if (level <= 0) return 0;
+  return (1 + 0.15 * (level - 1)) * hospitalHealSpeedMult(level) - 1;
 }

@@ -28,7 +28,7 @@ import {
   getBuildingUpgradeEffects, tradeResources, marketRate, marketReceive, marketTradeAmount, freeTradeReady, FREE_TRADE_COOLDOWN_MS, warehouseProtection,
   incomingThreats, watchtowerIntelLabel, watchtowerThreatIntel, watchtowerNextIntel, WATCH_INTEL_LEVELS, barracksTrainSpeedBonus, academyResearchSpeedBonus, smithyDiscount,
   getResearchUpgradeEffects, embassyAid, embassyAidUsed, embassyAidMinutes, embassyGarrisonCap,
-  unitUnlocked, unitLockText, isSiegeUnit, siegeTrainSpeedBonus, tavernRewardBonusAt,
+  unitUnlocked, unitLockText, isSiegeUnit, siegeTrainSpeedBonus, tavernRewardBonusAt, watchtowerDefenseAt,
 } from './game/sim/city';
 import {
   syncTutorialProgress, advanceTutorial, skipTutorial, restartTutorial, finishTutorial, tutorialNextAvailable, stepOneIsBarracks,
@@ -39,7 +39,7 @@ import { BUILDINGS, BUILDING_IDS, type BuildingId } from './game/config/building
 import { UNITS, UNIT_IDS, UNIT_CLASS_NAMES, unitsOfClass, type UnitId, type UnitClass } from './game/config/units';
 import { storageAtLevel, warehouseStorageAt } from './game/config/progression';
 import { HEROES, RESEARCH, RESEARCH_BRANCHES, researchInBranch, heroXpForLevel, type HeroId, type ResearchId, type ResearchBranch } from './game/config/heroes';
-import { researchCarryMult, rlvl } from './game/config/research';
+import { researchCarryMult, researchProductionMult, rlvl } from './game/config/research';
 import { NODE_NAMES, MARCH, MONSTER_BY_KIND, MONSTER_TIER_NAMES, tierForLevel } from './game/config/world';
 import { HeroSkills, HeroGearSlots, GearBag, HeroPowerLine } from './ui/HeroGear';
 import { botHeroOf, botHeroSummary, cityHeroBonus } from './game/sim/engine';
@@ -1046,7 +1046,7 @@ function WatchtowerPanel({ s, now, act }: { s: GameState; now: number; act: Act 
   const L = WATCH_INTEL_LEVELS;
   return (
     <>
-      <p>Intel level: <b>{watchtowerIntelLabel(lvl)}</b> · Garrison defense: <b>+{2 * lvl}%</b>{next && <> · Next intel: <b>{next.name}</b> at Lv {next.level}</>}</p>
+      <p>Intel level: <b>{watchtowerIntelLabel(lvl)}</b> · Garrison defense: <b>+{+(watchtowerDefenseAt(lvl) * 100).toFixed(1)}%</b>{next && <> · Next intel: <b>{next.name}</b> at Lv {next.level}</>}</p>
       {threats.length === 0 ? <div className="card">🕊️ No enemy marches are heading for your castle.</div> : threats.map((t) => {
         const v = watchtowerThreatIntel(lvl, t);
         const heroText = (() => {
@@ -2173,7 +2173,8 @@ function ResourceDetail({ s, now, which, close }: { s: GameState; now: number; w
     const techLvl = rlvl(p.research, tech);
     const lmProd = landmarkBuffs(s, 'player').production;
     const royalProd = royalBuffsFor(s, 'player').production;
-    const base = lvl > 0 ? total / ((1 + 0.10 * techLvl) * (1 + lmProd + royalProd)) : 0;
+    const techMult = researchProductionMult(p.research, which);
+    const base = lvl > 0 ? total / (techMult * (1 + lmProd + royalProd)) : 0;
     const cap = storageCap(p);
     const prot = warehouseProtection(p);
     const name = which[0].toUpperCase() + which.slice(1);
@@ -2185,7 +2186,7 @@ function ResourceDetail({ s, now, which, close }: { s: GameState; now: number; w
         {(p.buildings.warehouse ?? 0) > 0 && <div className="detail-row"><span>Warehouse storage bonus</span><b>+{fmt(warehouseStorageAt(p.buildings.warehouse))}</b></div>}
         <div className="detail-row"><span>Warehouse protection</span><b>{fmt(prot)} safe from raids</b></div>
         <div className="detail-row"><span>{BUILDINGS[b].name} Lv {lvl} (base)</span><b>+{fmt(base)}/h</b></div>
-        <div className="detail-row"><span>{RESEARCH[tech as ResearchId]?.name ?? tech} Lv {techLvl}</span><b>+{techLvl * 10}%</b></div>
+        <div className="detail-row"><span>{RESEARCH[tech as ResearchId]?.name ?? tech} Lv {techLvl}</span><b>+{+( (techMult - 1) * 100 ).toFixed(1)}%</b></div>
         {s.speed !== 1 && <div className="detail-row"><span>World speed</span><b>×{s.speed}</b></div>}
         {heroProd > 0 && <div className="detail-row"><span>Hero skills (at home)</span><b>+{+(heroProd * 100).toFixed(1)}%</b></div>}
         {landmarkBuffs(s, 'player').production > 0 && <div className="detail-row"><span>Landmarks held</span><b>+{Math.round(landmarkBuffs(s, 'player').production * 100)}%</b></div>}
