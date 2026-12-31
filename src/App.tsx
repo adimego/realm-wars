@@ -2,6 +2,7 @@ import { holdingBenefitStatus, holdingBenefitsActive } from './game/sim/territor
 import { marketTaxRate, marketMaxPerTrade, dailyTradeLimit, maxOpenListings } from './game/config/marketplace';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { SettingsTabs } from './ui/BuildingHelp';
+import { DurabilityBar } from './ui/DurabilityBar';
 import { Rankings } from './ui/Rankings';
 import { soloRankings } from './game/sim/rankings';
 import { lordPower } from './game/sim/power';
@@ -1000,6 +1001,7 @@ function BuildingPanel({ s, now, id, close, act, dispatchAction, focusMap, openA
           {tab === 'upgrade' || !hasAction || lvl === 0 ? (
             <>
               <p>{def.desc}</p>
+              {id === 'walls' && lvl > 0 && <DurabilityBar s={s} now={now} town={p} />}
               {id === 'castle' && lvl > 0 && (() => {
                 const tier = castleVisualTier(lvl);
                 const next = nextCastleTier(lvl);
@@ -1261,7 +1263,7 @@ function TrainPanel({ s, now, act, dispatchAction, siegeOnly }: { s: GameState; 
     <>
       <QueueSlots s={s} now={now} kind="train" act={act} />
       {siegeOnly ? (
-        <p className="train-intro">Siege Workshop Lv {p.buildings.siegeWorkshop ?? 0}: siege attack <b>+{4 * (p.buildings.siegeWorkshop ?? 0)}%</b>, siege training speed <b>+{5 * (p.buildings.siegeWorkshop ?? 0)}%</b>. Siege engines ignore troop counters and are built to break enemy walls and structures.</p>
+        <p className="train-intro">Siege Workshop Lv {p.buildings.siegeWorkshop ?? 0}: siege attack <b>+{4 * (p.buildings.siegeWorkshop ?? 0)}%</b>, siege training speed <b>+{5 * (p.buildings.siegeWorkshop ?? 0)}%</b>. Siege engines ignore troop counters and are built to break enemy walls and structures. Each engine deals its own wall damage (Siege Cart 16, Battering Ram 24, Catapult 48, Grand Trebuchet 112, Bombard 192 before bonuses), raised by this Workshop, Siege Engineering and siege hero bonuses. Damaged walls and fortifications lose part of their defense bonus and repair themselves fully in 5 hours.</p>
       ) : (
         <>
           <p className="train-intro">Barracks Lv {p.buildings.barracks}: training speed <b>+{Math.round(barracksTrainSpeedBonus(p.buildings.barracks) * 100)}%</b>.</p>
@@ -1793,6 +1795,7 @@ function LandmarkPanel({ s, now, id, close, act, dispatchAction, showGate, nav }
         {holdingBenefitStatus(s, lm, true) && <div style={{ marginTop: 4, fontWeight: 600 }}>{holdingBenefitStatus(s, lm, true)}</div>}
         <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>Buffs always apply to the holding alliance, or only to a holder without an alliance. Treasury income applies only while the holding alliance's territory connects to this landmark.</div>
       </div>
+      <DurabilityBar s={s} now={now} id={lm.id} />
       {(() => {
         const baseInc = landmarkTreasuryIncome(lm);
         const tithe = (mine || allyHeld) ? allianceTreasuryIncomeMult(allianceResearchLevels(s, allianceKeyOfViewer(s, 'player'))) : 1;

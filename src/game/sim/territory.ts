@@ -1,5 +1,6 @@
 import { gateShape, gateShapeDistance, insideGateShape, circleToGateShape, gateShapesDistance, adaptGateShape, copyGateShape } from './gateShape';
 import { setLandmarkBenefitCheck } from './landmarks';
+import { wallHitLines, bringSiegeEngines, setPendingStructureSiege, setPendingStructureNow, takeStructureWallHit, type WallHit } from './wallDurability';
 import { hospitalize, sumTroops } from './wounds';
 // Hybrid Alliance Fortress & Frontier Watchposts territory system.
 // Pure TypeScript, no React. Must not import engine.ts (engine imports this module).
@@ -1421,7 +1422,7 @@ function startBurning(s: GameState, st: TerritoryStructure, attacker: string, no
   }
 }
 
-export interface StructureAttackResult { win: boolean; burning: boolean; atkLoss: Troops; defLoss: Troops; atkWounded?: Troops; defWounded?: Troops; atkPower?: number; defPower?: number }
+export interface StructureAttackResult { win: boolean; burning: boolean; atkLoss: Troops; defLoss: Troops; atkWounded?: Troops; defWounded?: Troops; atkPower?: number; defPower?: number; wall?: WallHit }
 
 /** Full combat calculation supplied by the engine (heroes, research, gear, class counters, siege engines, territory defense). */
 export interface StructureCombat {
@@ -1437,16 +1438,20 @@ export interface StructureCombat {
 export const structureCombatHook: { current: StructureCombat | null } = { current: null };
 
 /** Resolve an attack on a Fortress / Watchpost. Defeating the garrison sets it Burning. Mutates the attacking troops. */
-function resolveStructureAttackInner(s: GameState, attacker: string, structureId: string, troops: Troops, now: number, opts?: { heroId?: string | null; deferAttackerWounds?: boolean }): StructureAttackResult | null {
+function resolveStructureAttackInner(s: GameState, attacker: string, structureId: string, troops: Troops, now: number, opts?: { heroId?: string | null; deferAttackerWounds?: boolean; siegeAllies?: { owner: string; troops: Troops }[] }): StructureAttackResult | null {
   const st = structureById(s, structureId);
   if (!st || !projects(st)) return null;
   if (allianceKeyOf(s, attacker) === st.allianceKey) return null;
   const def = structureDefenders(st);
+  let wallHit: WallHit | null = null;
   let ap: number, dp: number, win: boolean;
   const atkLoss: Troops = {}, defLoss: Troops = {};
   const hook = structureCombatHook.current;
   if (hook) {
+    setPendingStructureSiege(opts?.siegeAllies ?? null);
+    setPendingStructureNow(now);
     const r = hook.fight(s, attacker, st, troops, def.troops, opts?.heroId ?? null);
+    wallHit = takeStructureWallHit();
     ap = r.atkPower; dp = r.defPower; win = r.win;
     for (const u of UNIT_IDS) {
       if (r.atkLoss[u]) { const l = Math.min(troops[u] ?? 0, r.atkLoss[u]!); if (l > 0) { atkLoss[u] = l; troops[u] = troops[u]! - l; if (!troops[u]) delete troops[u]; } }
@@ -1491,12 +1496,13 @@ function resolveStructureAttackInner(s: GameState, attacker: string, structureId
       id: 'r' + (s.nextId++).toString(36), at: now, kind: 'battle', title: 'Battle at ' + allianceNameOf(s, st.allianceKey) + ' ' + name,
       lines: ['Attack power ' + Math.round(ap) + ' vs defense ' + Math.round(dp) + (def.watch ? ' (small local watch)' : '') + '.', win ? (burning ? 'The garrison was defeated — the structure is burning.' : 'The attackers won.') : 'The garrison held.',
         ...(!opts?.deferAttackerWounds && sumTroops(atkLoss) > 0 ? ['Attackers lost ' + sumTroops(atkLoss) + ' troops (' + sumTroops(atkWounded) + ' wounded).'] : []),
-        ...(!def.watch && sumTroops(defLoss) > 0 ? ['Defenders lost ' + sumTroops(defLoss) + ' troops (' + sumTroops(defWounded) + ' wounded).'] : [])],
+        ...(!def.watch && sumTroops(defLoss) > 0 ? ['Defenders lost ' + sumTroops(defLoss) + ' troops (' + sumTroops(defWounded) + ' wounded).'] : []),
+        ...wallHitLines(wallHit)],
       win: attacker === 'player' ? win : !win,
     });
   }
-  defenseResult(s, { win, ap, dp, atkLoss, defLoss });
-  return { win, burning, atkLoss, defLoss, atkWounded, defWounded, atkPower: Math.round(ap), defPower: Math.round(dp) };
+  defenseResult(s, { win, ap, dp, atkLoss, defLoss, wall: wallHit ?? undefined });
+  return { win, burning, atkLoss, defLoss, atkWounded, defWounded, atkPower: Math.round(ap), defPower: Math.round(dp), wall: wallHit ?? undefined };
 }
 
 /** Station troops from a member's march into a structure's garrison; reinforcing a burning structure extinguishes it. */
@@ -2562,6 +2568,7 @@ function aiAttackTerritory(s: GameState, key: string, botId: string, now: number
   const send: Troops = {};
   // Keep at least 20% of troops home.
   for (const u of UNIT_IDS) { const n = Math.floor((t.troops[u] ?? 0) * Math.min(share, 0.8)); if (n > 0) send[u] = n; }
+  bringSiegeEngines(t, send);
   if (countT(send) < 30) return false;
   // Estimate the odds from the visible garrison and only pick fights that look winnable.
   const margin = pers === 'raider' ? 1.15 : 1.3;
@@ -2751,7 +2758,7 @@ export function migrateGateWatchposts(s: GameState): { removed: number; refunds:
   return { removed: removedIds.size, refunds };
 }
 
-export function resolveStructureAttack(s: GameState, attacker: string, structureId: string, troops: Troops, now: number, opts?: { heroId?: string | null; deferAttackerWounds?: boolean }): StructureAttackResult | null {
+export function resolveStructureAttack(s: GameState, attacker: string, structureId: string, troops: Troops, now: number, opts?: { heroId?: string | null; deferAttackerWounds?: boolean; siegeAllies?: { owner: string; troops: Troops }[] }): StructureAttackResult | null {
   return withDefenseReports(s, structureId, attacker, troops, undefined, now, false, () => resolveStructureAttackInner(s, attacker, structureId, troops, now, opts));
 }
 import { withDefenseReports, defenseResult, rememberBurnRecipients, reportBurnedDown } from './defenseReportHooks';

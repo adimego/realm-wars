@@ -1,3 +1,4 @@
+import { castleWallDurability } from './wallDurability';
 import { normalizeExpeditionCooldowns } from './expeditions';
 import { scoutAttackMult, scoutDefenseResearchMult, SCOUT_STEALTH_DEEP_LEVEL } from './trainedScouts';
 // Gameplay for the 8 extra city buildings (Warehouse, Watchtower, Marketplace, Smithy,
@@ -602,6 +603,7 @@ export function getBuildingUpgradeEffects(s: GameState, town: Town, buildingId: 
     }
     case 'walls':
       out.push(percent('City defense bonus', wallsDefenseAt(a), wallsDefenseAt(b)));
+      out.push(num('Wall durability', castleWallDurability(a), castleWallDurability(b)));
       break;
     case 'hospital':
       out.push(num('Wounded capacity', hospitalCapAt(a, town), hospitalCapAt(b, town)));
@@ -667,6 +669,7 @@ export function getBuildingUpgradeEffects(s: GameState, town: Town, buildingId: 
       break;
     case 'siegeWorkshop': {
       out.push(percent('Siege attack', 0.04 * a, 0.04 * b));
+      out.push(percent('Wall damage', 0.04 * a, 0.04 * b));
       out.push(percent('Siege train speed', siegeTrainSpeedBonus(a), siegeTrainSpeedBonus(b)));
       const before = unitsUnlockedByHall('siegeWorkshop', a), after = unitsUnlockedByHall('siegeWorkshop', b);
       const fresh = after.filter((u) => !before.includes(u));
@@ -785,6 +788,7 @@ export function getResearchUpgradeEffects(s: GameState, town: Town, researchId: 
       break;
     case 'siegeEngineering':
       out.push(multLine('Siege engine attack (every attack)', researchUnitAttackMult(ra, 'ram'), researchUnitAttackMult(rb, 'ram')));
+      out.push(multLine('Wall damage', researchUnitAttackMult(ra, 'ram'), researchUnitAttackMult(rb, 'ram')));
       break;
     case 'tracking':
       out.push(multLine('Hunt damage', researchHuntDamageMult(ra), researchHuntDamageMult(rb)));

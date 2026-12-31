@@ -17,6 +17,7 @@ import { PERSONALITIES, WAKE_SPREAD, type Personality } from '../config/ai';
 import { STANDARD_SPEED, MAP_W, MAP_H, NODE_KINDS, NODE_NAMES, NODE_TIER_RATE, NODE_BASE_AMOUNT, NODE_GATHER_PER_MIN, NODE_RESPAWN_REAL_MIN, MONSTERS, MONSTER_POWER, BOSS_POWER_MULT, APEX_BOSSES, MONSTER_BY_KIND, monsterPool, regularLevels, tierForLevel, type MonsterTier, MONSTER_RESPAWN_REAL_MIN, BOSS_RESPAWN_REAL_MIN, MARCH, ENERGY, WOUNDED_SHARE, DEFENDER_WOUNDED_SHARE, HUNT_WOUNDED_SHARE, NEUTRAL_CAPTURE_WOUNDED_SHARE, footprintOnBlocked, spacingBetween, castleSpritesOverlap, MAP_EDGE_MARGIN, ZONE_W, ZONE_H, type MapPlaceKind } from '../config/world';
 import { freshTutorial } from './tutorial';
 import { cleanRound, productionAtLevel, cityStorageAt, upgradeTotalCost, upgradeTimeMinutes, splitByMix, RESEARCH_COST_ANCHORS, RESEARCH_TIME_ANCHORS, interpGeo, hospitalBedsAt, heroHallEnergy, UPKEEP_ECONOMY_SCALE } from '../config/progression';
+import { structureSiegeSources, structureNow, recordStructureWallHit, strikeWall, wallHitLines, wallHitDetail, bringSiegeEngines } from './wallDurability';
 import { freshCityFeatures, warehouseProtection, barracksTrainSpeedBonus, academyResearchSpeedBonus, watchtowerDefenseBonus, gearCosts, gearTierLockReason, wallsDefenseAt, wallsAttackerLossMult, siegeAttackBonus, siegeTrainSpeedBonus, unitUnlocked, unitLockText, isSiegeUnit, monumentPowerBonus, hospitalHealSpeedMult } from './city';
 export { hospitalHealSpeedMult };
 import type { GameState, Town, Res, Troops, March, MarchKind, Hero, Report, BotMind, Quest, Monster, HuntProgress, BotHero } from './types';
@@ -1774,7 +1775,10 @@ function arriveAttackInner(s: GameState, m: March, now: number) {
   const hero = marchHero(s, m.owner, m.heroId);
   const def = defenderTroops(s, town);
   const defBefore = { ...def };
-  const wallBonus = wallsDefenseAt(town.buildings.walls) + researchCityDefenseBonus(town.research) + watchtowerDefenseBonus(town);
+  // Siege engines damage the walls at the start of the battle; the Walls bonus in this battle scales with what is left.
+  const wallHit = strikeWall(s, town.id, [{ owner: m.owner, troops: m.troops, heroSiege: heroBonus(hero, s).siege }, ...(m.rallyAllies ?? []).map((j) => ({ owner: j.owner, troops: j.troops }))], now);
+  const wallIntegrity = wallHit ? wallHit.integrity : 1;
+  const wallBonus = wallsDefenseAt(town.buildings.walls) * wallIntegrity + researchCityDefenseBonus(town.research) + watchtowerDefenseBonus(town);
   const garrison = homeGarrisonBonus(s, town.owner);
   const res = fight(s, m.troops, def, heroBonus(hero, s).attack + (landmarkBuffs(s, m.owner).armyAttack + royalBuffsFor(s, m.owner).armyAttack), wallBonus + garrison.bonus + (landmarkBuffs(s, town.owner).armyDefense + royalBuffsFor(s, town.owner).armyDefense) + landmarkBuffs(s, town.owner).garrisonDefense + territoryDefenseBonus(s, town), siegeAttackBonus(home), home.research, town.research, { atk: heroBonus(hero, s), def: garrison.hero ? heroBonus(garrison.hero as Hero, s) : undefined }, t5CombatBonus(home), t5CombatBonus(town));
   // remove defender losses proportionally from garrison (relief ignored for simplicity)
@@ -1796,14 +1800,14 @@ function arriveAttackInner(s: GameState, m: March, now: number) {
       heroBattleImpact(s, hero, { side: 'attacker', mode: 'attack', troops: sentA, enemy: defBefore, research: home.research, mine: isPlayer(m.owner) }),
       heroBattleImpact(s, garrison.hero, { side: 'defender', mode: 'defense', troops: defBefore, enemy: sentA, research: town.research, scale: 0, garrisonScale: 1, mine: isPlayer(town.owner) }),
     ],
-    defense: { ...townDefenseFacts(s, town, defBefore), landmarkAttackPct: r1((landmarkBuffs(s, m.owner).armyAttack + royalBuffsFor(s, m.owner).armyAttack) * 100) },
+    defense: { ...townDefenseFacts(s, town, defBefore), wallsPct: r1(100 * wallsDefenseAt(town.buildings.walls ?? 0) * wallIntegrity), wall: wallHitDetail(wallHit), landmarkAttackPct: r1((landmarkBuffs(s, m.owner).armyAttack + royalBuffsFor(s, m.owner).armyAttack) * 100) },
   });
-  defenseResult(s, { win: res.win, ap: res.atkPower, dp: res.defPower, atkLoss: res.atkLoss, defLoss: res.defLoss, defTroops: defBefore });
+  defenseResult(s, { win: res.win, ap: res.atkPower, dp: res.defPower, atkLoss: res.atkLoss, defLoss: res.defLoss, defTroops: defBefore, wall: wallHit ?? undefined });
   recordBotCastleBattle(s, m.owner, town, res.win, troopCount(res.atkLoss) / Math.max(1, troopCount(sentA)), now);
   AH()?.onBattle(s, m.owner, town.owner, now, res.win);
   if (m.owner === 'player' && res.win) AH()?.onPlayerVictory(s, town.owner);
   if (m.owner === 'player' && res.win) noteChapterEvent(s, 'castleWins');
-  const lines = [`${townName(s, m.owner)} attacked ${town.name}.`, `Attack power ${res.atkPower} vs defense ${res.defPower}.`];
+  const lines = [`${townName(s, m.owner)} attacked ${town.name}.`, `Attack power ${res.atkPower} vs defense ${res.defPower}.`, ...wallHitLines(wallHit)];
   lines.push(...allyLines, ...(AH()?.embassyDefenseLines(s, town) ?? []));
   lines.push(...rivalHeroLines(s, m.owner, m.heroId, town.owner, garrison.hero));
   lines.push(...tacticalCounterLines(m.troops, def, isPlayer(m.owner)));
@@ -2966,8 +2970,11 @@ function arriveCaptureInner(s: GameState, m: March, now: number) {
   const hb = heroBonus(hero, s);
   const isPalace = lm.id === GRAND_PALACE_ID;
   if (isPalace) accruePoints(s, now);
+  const wallHit = strikeWall(s, lm.id, [{ owner: m.owner, troops: m.troops, heroSiege: hb.siege }, ...(m.rallyAllies ?? []).map((j) => ({ owner: j.owner, troops: j.troops }))], now);
+  const lmFort = prevOwner === null ? 0.05 : (def.watch ? 0 : 0.05);
+  const lmFortLoss = lmFort * (1 - (wallHit ? wallHit.integrity : 1));
   const ap = captureAttackPower(s, m.owner, m.troops, m.heroId, def.troops, isPalace ? palaceTowerBonus(s, m.owner, now) : 0) * (0.92 + rand(s) * 0.16);
-  const dp = landmarkDefensePower(s, lm, m.troops, isPalace && prevOwner ? palaceTowerBonus(s, prevOwner, now) : 0) * (0.92 + rand(s) * 0.16);
+  const dp = landmarkDefensePower(s, lm, m.troops, (isPalace && prevOwner ? palaceTowerBonus(s, prevOwner, now) : 0) - lmFortLoss) * (0.92 + rand(s) * 0.16);
   const win = ap > dp;
   const ratio = ap / Math.max(1, dp);
   const atkFrac = win ? clamp(0.35 / Math.max(0.2, ratio), 0.03, 0.6) : clamp(0.45 + 0.2 / Math.max(0.2, ratio), 0.45, 0.9);
@@ -3013,7 +3020,7 @@ function arriveCaptureInner(s: GameState, m: March, now: number) {
     }
     dl = { wounded: sumT(wounded), dead: dl.dead, woundedByUnit: wounded };
   }
-  defenseResult(s, { win, ap, dp, atkLoss, defLoss, defTroops: defTroopsBefore });
+  defenseResult(s, { win, ap, dp, atkLoss, defLoss, defTroops: defTroopsBefore, wall: wallHit ?? undefined });
   AH()?.onLandmarkAttack(s, m.owner, lm, prevOwner, now);
   const captureDetail = (): BattleDetail => {
     const lbA = landmarkBuffs(s, m.owner);
@@ -3034,7 +3041,8 @@ function arriveCaptureInner(s: GameState, m: March, now: number) {
         garrisonHeroPct: gD ? r1(gD.bonus * 100) : 0,
         landmarkAttackPct: r1((lbA.armyAttack + royalBuffsFor(s, m.owner).armyAttack) * 100),
         landmarkDefensePct: lbD ? r1(lbD.armyDefense * 100) : 0,
-        landmarkFortPct: prevOwner === null ? 5 : (def.watch ? 0 : 5),
+        landmarkFortPct: r1((prevOwner === null ? 5 : (def.watch ? 0 : 5)) * (wallHit ? wallHit.integrity : 1)),
+        wall: wallHitDetail(wallHit),
       },
       notes: [def.watch ? 'Defended by a small local watch.' : prevOwner === null ? 'Neutral Garrison (+5% fortification).' : 'Landmark garrison (+5% fortification).'],
     });
@@ -3043,6 +3051,7 @@ function arriveCaptureInner(s: GameState, m: March, now: number) {
   const lines: string[] = [
     `${townName(s, m.owner)} attacked ${ownerLabel(s, prevOwner)} at ${name}.`,
     `Attack power ${Math.round(ap)} vs defense ${Math.round(dp)}${def.watch ? ' (local watch)' : ''}.`,
+    ...wallHitLines(wallHit),
     ...tacticalCounterLines(m.troops, defTroopsBefore, isPlayer(m.owner)),
   ];
   if (win) {
@@ -3164,6 +3173,7 @@ function botConsiderLandmark(s: GameState, b: BotMind, now: number): boolean {
   if (s.marches.some((m) => m.owner === b.id && m.targetType === 'landmark' && m.phase === 'outbound')) return false;
   const send: Troops = {};
   for (const u of UNIT_IDS) { const c = Math.floor((t.troops[u] ?? 0) * 0.6); if (c > 0) send[u] = c; }
+  bringSiegeEngines(t, send);
   if (troopCount(send) < 12) return false;
   const heroId = botMarchHeroId(s, b.id);
   let best: Landmark | null = null, bestScore = -Infinity;
@@ -3219,8 +3229,10 @@ function arriveStrongholdInner(s: GameState, m: March, now: number) {
   const prevOwner = sh.owner;
   const hero = marchHero(s, m.owner, m.heroId);
   const hb = heroBonus(hero, s);
+  const wallHit = strikeWall(s, sh.id, [{ owner: m.owner, troops: m.troops, heroSiege: hb.siege }, ...(m.rallyAllies ?? []).map((j) => ({ owner: j.owner, troops: j.troops }))], now);
+  const shFortMult = sh.owner === null && wallHit ? (1 + 0.05 * wallHit.integrity) / 1.05 : 1;
   const ap = strongholdAttackPower(s, m.owner, m.troops, m.heroId, def.troops) * (0.92 + rand(s) * 0.16);
-  const dp = strongholdDefensePower(s, sh, kind) * (0.92 + rand(s) * 0.16);
+  const dp = strongholdDefensePower(s, sh, kind) * shFortMult * (0.92 + rand(s) * 0.16);
   const win = ap > dp;
   const ratio = ap / Math.max(1, dp);
   const atkFrac = win ? clamp(0.35 / Math.max(0.2, ratio), 0.03, 0.6) : clamp(0.45 + 0.2 / Math.max(0.2, ratio), 0.45, 0.9);
@@ -3230,12 +3242,13 @@ function arriveStrongholdInner(s: GameState, m: March, now: number) {
   const strongholdVsLord = prevOwner !== null && !def.watch;
   const share = strongholdVsLord ? WOUNDED_SHARE : clamp(NEUTRAL_CAPTURE_WOUNDED_SHARE + hb.woundReduce, 0.2, 0.9);
   const shDefWounded = strongholdVsLord ? hospitalizePooled(s, sh, prevOwner, capTroops(defLoss, sh.garrison)) : null;
-  defenseResult(s, { win, ap, dp, atkLoss, defLoss });
+  defenseResult(s, { win, ap, dp, atkLoss, defLoss, wall: wallHit ?? undefined });
   const al = applyLosses(s, home, m.troops, atkLoss, share);
   const noun = kind === 'gate' ? 'Gate' : kind === 'dock' ? 'Dock' : 'Watch-Tower';
   const lines: string[] = [
     `${townName(s, m.owner)} attacked ${holderLabelOf(s, prevOwner)} at ${sh.name}.`,
     `Attack power ${Math.round(ap)} vs defense ${Math.round(dp)}${def.watch ? ' (local watch)' : ''}.`,
+    ...wallHitLines(wallHit),
   ];
   if (shDefWounded) lines.push('Defending wounded sent to the Hospital: ' + shDefWounded.wounded + '.');
   if (win) {
@@ -3287,7 +3300,7 @@ function arriveTerritoryInner(s: GameState, m: March, now: number) {
     const combined: Troops = { ...m.troops };
     for (const j of allies) addTroops(combined, j.troops);
     const before: Troops = { ...combined };
-    const structureResult = resolveStructureAttack(s, m.owner, st.id, combined, now, { heroId: m.heroId, deferAttackerWounds: allies.length > 0 });
+    const structureResult = resolveStructureAttack(s, m.owner, st.id, combined, now, { heroId: m.heroId, deferAttackerWounds: allies.length > 0, siegeAllies: allies });
     if (allies.length) {
       const allyBefore = allies.map((j) => ({ owner: j.owner, troops: { ...j.troops } }));
       // Split survivors by contribution and send allied contingents home.
@@ -3365,6 +3378,7 @@ function botConsiderKingdom(s: GameState, b: BotMind, now: number): boolean {
   if (busy >= marchSlots(s, b.id)) return false;
   const send: Troops = {};
   for (const u of UNIT_IDS) { const c = Math.floor((t.troops[u] ?? 0) * 0.6); if (c > 0) send[u] = c; }
+  bringSiegeEngines(t, send);
   if (troopCount(send) < 12) return false;
   const heroId = botMarchHeroId(s, b.id);
   const myZone = zoneAt(t.x, t.y);
@@ -3508,7 +3522,9 @@ structureCombatHook.current = {
     const ab = allianceDecreeBuffs(s, attacker);
     const db = allianceDecreeBuffs(s, leadOwner);
     const atkBonus = hb.attack + landmarkBuffs(s, attacker).armyAttack + royalBuffsFor(s, attacker).armyAttack + ab.armyAttack;
-    const fort = st.kind === 'fortress' ? 0.15 : 0.05;
+    const wallHit = strikeWall(s, st.id, structureSiegeSources(s, attacker, atk, hb.siege), structureNow(s.lastTick));
+    recordStructureWallHit(wallHit);
+    const fort = (st.kind === 'fortress' ? 0.15 : 0.05) * (wallHit ? wallHit.integrity : 1);
     const terr = st.status === 'intact' ? TERRITORY_DEFENSE_BONUS : 0;
     const resDef = allianceStructureGarrisonDefense(s, dk);
     const defBonus = fort + terr + resDef + g.bonus + landmarkBuffs(s, leadOwner).armyDefense + landmarkBuffs(s, leadOwner).garrisonDefense + royalBuffsFor(s, leadOwner).armyDefense + db.armyDefense;

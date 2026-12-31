@@ -252,6 +252,8 @@ export interface BattleDetail {
     landmarkDefensePct: number;
     /** Landmark fortification bonus for the defenders, in percent. */
     landmarkFortPct: number;
+    /** Wall durability after siege damage in this battle (absent when no siege engines hit and the wall was intact). */
+    wall?: { kind: string; label: string; damage: number; before: number; after: number; max: number; breached: boolean };
   };
   attackerCasualties: BattleCasualtyRow[];
   defenderCasualties: BattleCasualtyRow[];

@@ -1,3 +1,4 @@
+import { strikeWall, wallHitLines, type WallHit } from './wallDurability';
 import { territoryAssaultBlock } from './territory';
 import { hospitalize, troopsDiff, sumTroops } from './wounds';
 import { powerTotals } from './power';
@@ -917,6 +918,7 @@ function fightCombined(s: GameState, leaderId: string, targetId: string, leader:
   const lines: string[] = [];
   let win = false, lossFrac = 0, captured = false, calledOff = false;
   let vsLord = false;
+  let wallHit: WallHit | null = null;
   const defWounded: Troops = {};
   const hero = marchHero(s, leaderId, heroId);
   const atkBonus = 1 + heroBonus(hero, s).attack + landmarkBuffs(s, leaderId).armyAttack + royalBuffsFor(s, leaderId).armyAttack;
@@ -936,6 +938,7 @@ function fightCombined(s: GameState, leaderId: string, targetId: string, leader:
     else {
       const def = { ...town.troops };
       const ap = armyAttackPower(combined, lt) * atkBonus * (0.92 + rand(s) * 0.16);
+      wallHit = strikeWall(s, town.id, [{ owner: leaderId, troops: leader, heroSiege: heroBonus(hero, s).siege }, ...joined.map((j) => ({ owner: j.owner, troops: j.troops }))], now);
       const dp = Math.max(1, armyDefensePower(def, town)) * (0.92 + rand(s) * 0.16);
       win = ap > dp;
       const ratio = ap / dp;
@@ -948,6 +951,7 @@ function fightCombined(s: GameState, leaderId: string, targetId: string, leader:
       rallyTownDefense = { ap, dp, defLoss, defTroops: def };
       lines.push(lordName(s, leaderId) + "'s rally struck " + town.name + '. Combined power ' + Math.round(ap) + ' vs defense ' + Math.round(dp) + '.');
       lines.push(win ? 'The rally broke the defenders.' : 'The defenders held.');
+      lines.push(...wallHitLines(wallHit));
       title = label + (win ? ' Victory: ' : ' Defeat: ') + town.name;
       if (s.multiplayer) recordPushEvent(s, () => ({ type: 'result', owner: town.owner, marchId: marchId ?? ('rally:' + now + ':' + town.id), attacker: leaderId, attackerWon: win, troops: Object.values(combined).reduce<number>((a, b) => a + (b ?? 0), 0), at: now }));
     }
@@ -956,11 +960,13 @@ function fightCombined(s: GameState, leaderId: string, targetId: string, leader:
     const d = strongholdDefenders(s, sh, kind);
     holdingBefore = copyT(d.troops);
     const ap = armyAttackPower(combined, lt) * atkBonus * (0.92 + rand(s) * 0.16);
-    const dp = strongholdDefensePower(s, sh, kind) * (0.92 + rand(s) * 0.16);
+    wallHit = strikeWall(s, sh.id, [{ owner: leaderId, troops: leader, heroSiege: heroBonus(hero, s).siege }, ...joined.map((j) => ({ owner: j.owner, troops: j.troops }))], now);
+    const dp = strongholdDefensePower(s, sh, kind) * (sh.owner === null && wallHit ? (1 + 0.05 * wallHit.integrity) / 1.05 : 1) * (0.92 + rand(s) * 0.16);
     win = ap > dp;
     const ratio = ap / dp;
     lossFrac = win ? clamp(0.35 / Math.max(0.2, ratio), 0.03, 0.6) : clamp(0.45 + 0.2 / Math.max(0.2, ratio), 0.45, 0.9);
     lines.push(lordName(s, leaderId) + "'s rally attacked " + sh.name + '. Combined power ' + Math.round(ap) + ' vs garrison ' + Math.round(dp) + '.');
+    lines.push(...wallHitLines(wallHit));
     if (win) {
       if (sh.owner !== null && !d.watch) {
         vsLord = true;
@@ -990,12 +996,14 @@ function fightCombined(s: GameState, leaderId: string, targetId: string, leader:
       const d = landmarkDefenders(lm);
       holdingBefore = copyT(d.troops);
       const ap = armyAttackPower(combined, lt) * atkBonus * (0.92 + rand(s) * 0.16);
-      const dp = Math.max(1, armyDefensePower(d.troops, lt) * 1.05) * (0.92 + rand(s) * 0.16);
+      wallHit = strikeWall(s, lm.id, [{ owner: leaderId, troops: leader, heroSiege: heroBonus(hero, s).siege }, ...joined.map((j) => ({ owner: j.owner, troops: j.troops }))], now);
+      const dp = Math.max(1, armyDefensePower(d.troops, lt) * (1 + 0.05 * (wallHit ? wallHit.integrity : 1))) * (0.92 + rand(s) * 0.16);
       win = ap > dp;
       const ratio = ap / dp;
       lossFrac = win ? clamp(0.35 / Math.max(0.2, ratio), 0.03, 0.6) : clamp(0.45 + 0.2 / Math.max(0.2, ratio), 0.45, 0.9);
       const name = landmarkDef(lm).name;
       lines.push(lordName(s, leaderId) + "'s rally attacked " + name + '. Combined power ' + Math.round(ap) + ' vs garrison ' + Math.round(dp) + '.');
+      lines.push(...wallHitLines(wallHit));
       if (win) {
         if (lm.owner !== null && !d.watch) {
           vsLord = true;

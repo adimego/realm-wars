@@ -81,6 +81,19 @@ export function BattleBreakdown({ d }: { d: BattleDetail }) {
         </div>
       )}
 
+      {df.wall && (() => {
+        const w = df.wall!;
+        const pct = w.max > 0 ? Math.max(0, Math.min(100, (w.after / w.max) * 100)) : 100;
+        return (
+          <div className="bd-wall" data-testid="battle-wall" style={{ margin: '6px 0' }}>
+            <div className="row between"><b>🧱 {w.label}</b><span>{w.damage > 0 ? 'Wall damage ' + fmtN(w.damage) + ' · ' : ''}{fmtN(w.after)} / {fmtN(w.max)} left{w.breached ? ' · Breached' : ''}</span></div>
+            <div style={{ height: 8, borderRadius: 4, background: 'rgba(0,0,0,0.35)', overflow: 'hidden', marginTop: 3 }}>
+              <div style={{ width: pct + '%', height: '100%', background: pct >= 99.5 ? '#4caf50' : pct > 40 ? '#e0a526' : '#d64545' }} />
+            </div>
+          </div>
+        );
+      })()}
+
       <div className="bd-cas-grid">
         <CasualtyTable title={'Attacker casualties · ' + d.attackerName} rows={d.attackerCasualties} />
         {!hunt && <CasualtyTable title={'Defender casualties · ' + d.defenderName} rows={d.defenderCasualties} empty="No defending troops." />}

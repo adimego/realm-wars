@@ -1,3 +1,4 @@
+import { migrateWallDurability } from './wallDurability';
 import { crossZoneBlock } from './kingdom';
 import { isAllianceKey } from './humanAlliances';
 import { attachRankingsWorld, migrateWorldRankings, refreshRankings } from './rankings';
@@ -1234,6 +1235,7 @@ export function migrateMultiplayerWorld(world: MultiplayerWorld, now = Date.now(
     migrateReportsSeen(s);
     migrateTrainedScouts(s);
     migrateCastleSieges(s);
+  migrateWallDurability(s);
     migrateOverhaul(s);
     migrateMonsterRoster(s);
     migrateHuntProgress(s);

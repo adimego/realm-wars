@@ -129,7 +129,7 @@ describe('structured battle details', () => {
     const r = detailed(s, (x) => x.title === 'Battle at ' + bot.name);
     checkDetailShape(r);
     expect(r.battleDetail!.battle).toBe('attack');
-    expect(r.battleDetail!.defense.wallsPct).toBe(8);
+    expect(r.battleDetail!.defense.wallsPct).toBe(7.3); // 4 rams deal 96 wall damage to Lv 2 Walls (1,080 durability): 8% × 91.1%
     expect(s.sieges.length).toBe(0);
 
     // A rival attacks the player: also a direct battle, defended by the player.
