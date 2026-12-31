@@ -1,3 +1,4 @@
+import { scoutAttackMult, scoutDefenseResearchMult, SCOUT_STEALTH_DEEP_LEVEL } from './trainedScouts';
 // Gameplay for the 8 extra city buildings (Warehouse, Watchtower, Marketplace, Smithy,
 // Tavern, Embassy, Siege Workshop, Hero Monument) and the upgrade-effect previews for all 18 buildings.
 // Pure TypeScript, no React.
@@ -797,6 +798,17 @@ export function getResearchUpgradeEffects(s: GameState, town: Town, researchId: 
       out.push(multLine('Scout march speed', researchScoutSpeedMult(ra), researchScoutSpeedMult(rb)));
       out.push(multLine('City defense', 1 + cityDefRes(ra), 1 + cityDefRes(rb)));
       break;
+    case 'scoutAttack':
+      out.push(multLine('Attacking scout strength', scoutAttackMult(a), scoutAttackMult(b)));
+      break;
+    case 'scoutDefense':
+      out.push(multLine('Defending scout strength', scoutDefenseResearchMult(a), scoutDefenseResearchMult(b)));
+      break;
+    case 'scoutStealth': {
+      const txt = (l: number) => 'Lv ' + l + ': ' + (l >= SCOUT_STEALTH_DEEP_LEVEL ? 'target sees only vague movement' : l >= 1 ? 'successful scouts stay unnamed' : 'normal warnings');
+      out.push({ label: 'Scout stealth', from: txt(a), to: txt(b) });
+      break;
+    }
     default:
       break;
   }
