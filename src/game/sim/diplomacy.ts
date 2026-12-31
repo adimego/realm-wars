@@ -1,3 +1,4 @@
+import { territoryAssaultBlock } from './territory';
 import { hospitalize, troopsDiff, sumTroops } from './wounds';
 // Deeper AI Alliance Diplomacy: Non-Aggression Pacts, allied joint rallies, rival Defense Coalitions
 // and counter-rallies, plus the Embassy Diplomacy feed.
@@ -691,6 +692,7 @@ function pickAlliedRallyTarget(s: GameState, leaderId: string): { id: string } |
   const cands: { id: string; score: number }[] = [];
   for (const g of gatesOf(s)) {
     if (heldBySameAlliance(s, g.owner, leaderId)) continue;
+    if (territoryAssaultBlock(s, leaderId, g.id)) continue;
     if (g.owner && napProtects(s, leaderId, g.owner)) continue;
     if (crossZoneBlock(s, leaderId, g.x, g.y, g.id)) continue;
     cands.push({ id: g.id, score: 3 + (g.owner === null ? 0.5 : 0) - dist(lt.x, lt.y, g.x, g.y) / 3000 });
@@ -1060,6 +1062,14 @@ function departBotRally(s: GameState, r: AlliedRally | CounterRally, now: number
   turnBackJoiners(s, joinRole, r.id, now);
   if (!lt) { r.phase = 'marching'; return; }
   const info = rallyTargetInfo(s, r.targetId);
+  const destination = info ?? null;
+  const blocked = destination ? (crossZoneBlock(s, r.leaderId, destination.x, destination.y, r.targetId)?.message ?? territoryAssaultBlock(s, r.leaderId, r.targetId)) : null;
+  if (blocked) {
+    addT(lt.troops, r.troops);
+    for (const j of r.joined) sendHome(s, j.owner, lt, j.troops, now, 'Rally contingent returning');
+    r.phase = 'marching'; r.marchId = null; r.troops = {}; r.joined = [];
+    return;
+  }
   const combined = copyT(r.troops);
   for (const j of r.joined) addT(combined, j.troops);
   const isTown = !!townById(s, r.targetId);

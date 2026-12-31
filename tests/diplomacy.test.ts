@@ -165,6 +165,7 @@ describe('joint rallies', () => {
     for (const b of s.bots) sleep(s, b.id);
     expect(startAlliedRally(s, 'bot1', null, T0)).toBeNull();
     const r = s.alliance!.alliedRallies![0];
+    for (const g of s.kingdom!.gates) if (g.id !== r.targetId) g.owner = 'player';
     expect(joinAlliedRally(s, r.id, { militia: 100 }, null, T0)).toBeNull();
     const m = s.marches.find((x) => x.owner === 'player' && x.allianceRole === 'alliedRallyJoin');
     expect(m).toBeTruthy();

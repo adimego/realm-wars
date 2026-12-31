@@ -103,6 +103,7 @@ describe('14,400x10,800 13-zone 3-ring overworld & strict gate routing', () => {
     // Blocked before capturing rim gate
     expect(crossZoneBlock(s, 'player', neighborSpot.x, neighborSpot.y)).not.toBeNull();
     // Open after capturing rim gate
+    giveAlliance(s);
     rimGate.owner = 'player';
     expect(crossZoneBlock(s, 'player', neighborSpot.x, neighborSpot.y)).toBeNull();
 
@@ -167,3 +168,5 @@ describe('14,400x10,800 13-zone 3-ring overworld & strict gate routing', () => {
     expect(view).not.toMatch(/personality|sleepStart|wakeOnAlert/);
   });
 });
+
+import { giveAlliance } from './rulesFixture';

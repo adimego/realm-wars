@@ -1,3 +1,6 @@
+import { isAllianceKey } from '../../game/sim/humanAlliances';
+import { structureAllianceName } from '../../game/sim/kingdom';
+import { GATE_TERRITORY_RADIUS } from '../../game/sim/territory';
 import { Application, Assets, Container, Graphics, Sprite, Text, Texture, type TextStyleOptions } from 'pixi.js';
 import type { GameState } from '../../game/sim/types';
 import {
@@ -19,7 +22,7 @@ import { dur } from '../format';
 import { ParticlePool, makeMotionTextures, mulberry, type MotionTextures } from './motion';
 import { territoryOutlines, territoryFillShapes, territoryColorOf, territorySprite, TERRITORY_HEX } from './territoryBorders';
 import { allStructures, connectivityOf, radiusOf, gateTerritoryStatus, structureById } from '../../game/sim/territory';
-import { allianceNameOf, paintedGateCenter } from '../../game/sim/kingdom';
+import { paintedGateCenter } from '../../game/sim/kingdom';
 
 export type MapTargetType = 'node' | 'monster' | 'town' | 'landmark' | 'gate' | 'tower' | 'dock' | 'territory';
 
@@ -702,7 +705,7 @@ export class WorldScene {
       if (st.status === 'ruined') { sp.alpha = 0.45; sp.tint = 0x8a8a8a; }
       else if (!conn && st.status !== 'building') sp.tint = 0xc8c8c8;
       root.addChild(sp);
-      const who = allianceNameOf(s, st.allianceKey);
+      const who = structureAllianceName(s, st.id, st.allianceKey);
       const state = st.status === 'building' ? 'Building' : st.status === 'burning' ? '🔥 Burning' : st.status === 'ruined' ? 'Burned down' : !conn ? 'Disconnected' : st.footholdUntil && st.footholdUntil > s.lastTick ? 'Foothold' : 'Connected';
       const tone: PillStyle = st.allianceKey === 'player' ? PILL.lmMine : PILL.lmRival;
       const lb = pill((st.kind === 'fortress' ? '🏰 ' : '🗼 ') + (st.kind === 'fortress' ? 'Alliance Fortress' : 'Frontier Watchpost'), tone, who + ' · ' + state, 9);
@@ -763,6 +766,23 @@ export class WorldScene {
         g.stroke({ color: 0xbdbdbd, width: 6, alpha: 0.85 });
         this.territoryLayer.addChild(g);
       }
+    }
+    // Every gate shows its own ring: alliance colour while captured, neutral grey otherwise.
+    for (const gate of gatesOf(s)) {
+      const hk = gate.owner === null ? null : allianceKeyOf(s, gate.owner);
+      const holder = isAllianceKey(s, hk) ? hk : null;
+      const col = holder ? TERRITORY_HEX[territoryColorOf(s, holder)] : 0xd0d0d0;
+      const ring = new Graphics();
+      ring.circle(gate.x, gate.y, GATE_TERRITORY_RADIUS);
+      if (holder) {
+        // Holders without a saved territory record (independent lords) still colour their captured ring.
+        if (!s.territory?.alliances.some((a) => a.allianceKey === holder)) ring.fill({ color: col, alpha: 0.11 });
+        ring.circle(gate.x, gate.y, GATE_TERRITORY_RADIUS).stroke({ color: col, width: 5, alpha: 0.9 });
+      } else {
+        ring.stroke({ color: col, width: 4, alpha: 0.75 });
+      }
+      ring.eventMode = 'none';
+      this.territoryLayer.addChild(ring);
     }
   }
 
@@ -1483,7 +1503,8 @@ function staticSig(inp: SceneInput) {
   for (const dk of docksOf(s)) out += '+d' + dk.id + ',' + dk.x + ',' + dk.y + ',' + (dk.owner ?? 'n') + ',' + dk.tariffPct;
   for (const st of allStructures(s)) out += '+T' + st.id + ',' + st.x + ',' + st.y + ',' + st.status + ',' + (st.disconnectedAt ?? '') + ',' + st.allianceKey;
   for (const g of gatesOf(s)) { const q = gateTerritoryStatus(s, g.id); out += q.touching && q.label ? 'R' : ''; }
-  void allianceKeyOf; void playerTown;
+  if (s.mpAlliances) out += JSON.stringify(s.mpAlliances.map((a) => [a.id, a.name, a.tag, a.members]));
+  void playerTown;
   return out;
 }
 

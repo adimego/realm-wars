@@ -20,6 +20,8 @@ function fresh() {
 }
 function march(s: GameState, owner: string, target: { id: string; x: number; y: number }, kind: March['kind'], targetType: March['targetType'], troops: Troops, extra: Partial<March> = {}): March {
   const home = town(s, owner);
+  // These tests measure battle wounds; start the attacker in the target zone.
+  if (zoneAt(home.x, home.y) !== zoneAt(target.x, target.y)) { home.x = target.x; home.y = target.y; }
   const m: March = {
     id: 'wound-test-' + (s.nextId++), owner, kind, phase: 'outbound', fromTownId: home.id, targetId: target.id, targetType,
     sx: home.x, sy: home.y, tx: target.x, ty: target.y, departAt: s.lastTick, arriveAt: s.lastTick + 100, troops, heroId: null,

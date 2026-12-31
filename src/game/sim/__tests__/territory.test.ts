@@ -1,3 +1,4 @@
+import { gateTerritoryNodes } from '../territory';
 import { seedLegacyRivalAlliances } from '../../../../tests/legacyAlliances';
 import { describe, it, expect } from 'vitest';
 import {
@@ -274,15 +275,14 @@ describe('territory: connectivity, gates & footholds', () => {
     // a gate within reach is allowed
     const near = gates.find((g) => isTerritoryTouchingTarget(s, 'player', g.x, g.y));
     if (near) expect(territoryAssaultBlock(s, 'player', near.id)).toBeNull();
-    // alliances without territory are not gated
-    // Unallied bot lords keep the original rules.
-    expect(territoryAssaultBlock(s, 'nobody', far.id)).toBeNull();
+    // Lords without an alliance cannot assault gates.
+    expect(territoryAssaultBlock(s, 'nobody', far.id)).toMatch(/alliance/);
     // A solo player (no alliance founded) can no longer assault gates or landmarks.
     if (!s.alliance?.founded) expect(territoryAssaultBlock(s, 'player', far.id)).toMatch(/alliance/);
     else expect(territoryAssaultBlock(s, 'player', far.id)).not.toBeNull();
   });
 
-  it('spawns a free foothold watchpost on the far side when an alliance captures a gate', () => {
+  it('claims the gate territory ring without spawning a watchpost when an alliance captures a gate', () => {
     const s = withPlayerAlliance();
     const a = allianceTerritory(s, 'player')!;
     const fort = a.structures.find((x) => x.kind === 'fortress')!;
@@ -292,15 +292,10 @@ describe('territory: connectivity, gates & footholds', () => {
     g.owner = 'player';
     g.capturedAt = T0 + 2;
     processTerritory(s, T0 + 10);
-    const fh = a.structures.find((x) => x.linkedGateId === g.id);
-    expect(fh).toBeTruthy();
-    expect(a.structures.length).toBe(before + 1);
-    const farZone = g.a === fort.zone ? g.b : g.a;
-    expect(fh!.zone).toBe(farZone);
-    expect(Math.hypot(fh!.x - g.x, fh!.y - g.y)).toBeGreaterThan(150);
-    expect(fh!.footholdUntil).toBeGreaterThan(T0);
-    expect(connectivityOf(s, 'player').connected.has(fh!.id)).toBe(true);
-    expect(watchpostCount(s, 'player', T0 + 10)).toBe(a.structures.filter((x) => x.kind === 'watchpost' && x.id !== fh!.id).length);
+    expect(a.structures.some((x) => x.linkedGateId === g.id)).toBe(false);
+    expect(a.structures.length).toBe(before);
+    expect(gateTerritoryNodes(s, 'player').some((x) => x.gateRing?.id === g.id)).toBe(true);
+    expect(watchpostCount(s, 'player', T0 + 10)).toBe(a.structures.filter((x) => x.kind === 'watchpost').length);
     expect(a.breaches.some((b) => b.gateId === g.id)).toBe(true);
     void onGateCaptured;
   });
@@ -379,14 +374,15 @@ describe('territory: relocation & bots', () => {
     const fort = a.structures.find((x) => x.kind === 'fortress')!;
     processTerritory(s, T0 + 1);
     const g = gatesOf(s).filter((x) => x.a === fort.zone || x.b === fort.zone)[0];
+    connectHoldings(s, 'player', [g]);
     g.owner = 'player';
     processTerritory(s, T0 + 10);
-    const fh = a.structures.find((x) => x.linkedGateId === g.id)!;
+    const farZone = a.breaches.find((b) => b.gateId === g.id)!.zone;
     playerTown(s).lastRelocatedAt = T0;
     let spot: { x: number; y: number } | null = null;
-    for (let r = 40; r < 440 && !spot; r += 5) for (let i = 0; i < 180 && !spot; i++) {
-      const x = Math.round(fh.x + Math.cos(i / 180 * Math.PI * 2) * r), y = Math.round(fh.y + Math.sin(i / 180 * Math.PI * 2) * r);
-      if (Math.hypot(x - fh.x, y - fh.y) <= radiusOf(fh) && canRelocateTo(s, 'player', x, y, T0 + 20).ok) spot = { x, y };
+    for (let r = 340; r <= 510 && !spot; r += 5) for (let i = 0; i < 180 && !spot; i++) {
+      const x = Math.round(g.x + Math.cos(i / 180 * Math.PI * 2) * r), y = Math.round(g.y + Math.sin(i / 180 * Math.PI * 2) * r);
+      if (zoneAt(x, y) === farZone && canRelocateTo(s, 'player', x, y, T0 + 20).ok) spot = { x, y };
     }
     expect(spot).toBeTruthy();
     expect(relocateTown(s, 'player', spot!.x, spot!.y, T0 + 20).ok).toBe(true);
@@ -440,3 +436,5 @@ describe('territory: rendering & secrets', () => {
     void seedAllianceTerritory;
   });
 });
+
+import { connectHoldings } from '../../../../tests/rulesFixture';

@@ -8,6 +8,7 @@ import { maskZoneAt, maskBytes, maskBlockedAt, MASK_W, MASK_H, MASK_CELL } from 
 import { computeMarchPath, pathLength, pointAlongPath, type PathGate } from './pathing';
 import { UNIT_IDS, UNITS } from '../config/units';
 import type { GameState, Troops, Landmark, LandmarkKey, Report, BotMind, Town } from './types';
+import { humanAllianceKeyOf, humanAllianceByKey, isAllianceKey } from './humanAlliances';
 import { landmarksOf, LANDMARK_BY_ID, NEUTRAL_GARRISON } from './landmarks';
 
 const MIN = 60_000;
@@ -260,7 +261,9 @@ export function allianceKeyOf(s: GameState, owner: string | null | undefined): s
   if (owner === 'player') return 'player';
   if (s.alliance?.members.includes(owner)) return 'player';
   const ai = s.kingdom?.aiAlliances.find((a) => a.members.includes(owner));
-  return ai ? ai.id : owner;
+  if (ai) return ai.id;
+  if (s.multiplayer) return humanAllianceKeyOf(s, owner) ?? owner;
+  return owner;
 }
 
 export function allianceNameOf(s: GameState, key: string | null): string {
@@ -269,18 +272,31 @@ export function allianceNameOf(s: GameState, key: string | null): string {
     const a = s.alliance;
     return a?.founded ? '[' + a.tag + '] ' + a.name : 'Your Realm';
   }
-  const ai = s.kingdom?.aiAlliances.find((a) => a.id === key);
+  const ai = s.kingdom?.aiAlliances.find((a) => a.id === key) ?? humanAllianceByKey(s, key);
   if (ai) return '[' + ai.tag + '] ' + ai.name;
   return s.towns.find((t) => t.owner === key)?.name ?? 'A rival lord';
 }
 
 /** Holder label for a gate / tower / landmark from the player's point of view. */
+/** Label of the alliance that owns a territory structure, even when a legacy structure retains its builder's key. */
+export function structureAllianceName(s: GameState, id: string, fallbackKey: string): string {
+  const parent = s.territory?.alliances.find((a) => a.structures.some((st) => st.id === id));
+  const key = parent?.allianceKey ?? fallbackKey;
+  if (s.multiplayer && key.startsWith('mpa_') && !humanAllianceByKey(s, key)) return 'Disbanded alliance';
+  if (key === 'player' || isAllianceKey(s, key)) return allianceNameOf(s, key);
+  if (s.multiplayer && key.startsWith('mp:')) {
+    const ownerKey = allianceKeyOf(s, key);
+    if (isAllianceKey(s, ownerKey)) return allianceNameOf(s, ownerKey);
+  }
+  return s.towns.some((t) => t.owner === key) ? 'Independent alliance' : allianceNameOf(s, key);
+}
+
 export function holderLabelOf(s: GameState, owner: string | null): string {
   if (owner === null) return 'Neutral';
   const key = allianceKeyOf(s, owner);
   if (owner === 'player') return 'You';
   if (key === 'player') return 'Ally · ' + (s.towns.find((t) => t.owner === owner)?.name ?? 'Ally');
-  const ai = s.kingdom?.aiAlliances.find((a) => a.id === key);
+  const ai = s.kingdom?.aiAlliances.find((a) => a.id === key) ?? humanAllianceByKey(s, key);
   const lord = s.towns.find((t) => t.owner === owner)?.name ?? 'Rival';
   return ai ? '[' + ai.tag + '] ' + lord : lord;
 }
@@ -292,6 +308,11 @@ export function heldBySameAlliance(s: GameState, holder: string | null, owner: s
 // ---------- cross-zone movement ----------
 export interface GateBlock { message: string; gateId: string; gateName: string }
 
+/** Only an alliance that controls a gate may pass through it. Individual lords have no personal passage rights. */
+export function canPassGate(s: GameState, g: Gate, owner: string): boolean {
+  return isAllianceKey(s, allianceKeyOf(s, owner)) && heldBySameAlliance(s, g.owner, owner);
+}
+
 const touches = (g: Gate, z: number) => g.a === z || g.b === z;
 const otherSide = (g: Gate, z: number) => (g.a === z ? g.b : g.a);
 
@@ -302,7 +323,7 @@ export function reachableZones(s: GameState, owner: string, from: number): Set<n
   while (queue.length) {
     const z = queue.shift()!;
     for (const g of gatesOf(s)) {
-      if (!touches(g, z) || !heldBySameAlliance(s, g.owner, owner)) continue;
+      if (!touches(g, z) || !canPassGate(s, g, owner)) continue;
       const o = otherSide(g, z);
       if (!seen.has(o)) { seen.add(o); queue.push(o); }
     }
@@ -330,7 +351,7 @@ function neededGate(s: GameState, owner: string, fromZones: Set<number>, targets
     let cur = t;
     while (!fromZones.has(cur)) { const p = prev.get(cur)!; chain.push(p.g); cur = p.z; }
     chain.reverse();
-    return chain.find((g) => !heldBySameAlliance(s, g.owner, owner)) ?? chain[0] ?? null;
+    return chain.find((g) => !canPassGate(s, g, owner)) ?? chain[0] ?? null;
   }
   return null;
 }
@@ -351,12 +372,14 @@ export function crossZoneBlock(s: GameState, owner: string, tx: number, ty: numb
     if (reach.has(gate.a) || reach.has(gate.b)) return null;
     const need = neededGate(s, owner, reach, [gate.a, gate.b]);
     if (!need) return null;
+    if (!isAllianceKey(s, allianceKeyOf(s, owner))) return { gateId: need.id, gateName: need.name, message: 'Join or found an alliance to pass through ' + need.name + ' and reach ' + gate.name + '.' };
     return { gateId: need.id, gateName: need.name, message: 'Your alliance must capture ' + need.name + ' before your troops can reach ' + gate.name + '.' };
   }
   const to = zoneAt(tx, ty);
   if (reach.has(to)) return null;
   const need = neededGate(s, owner, reach, [to]);
   if (!need) return null;
+  if (!isAllianceKey(s, allianceKeyOf(s, owner))) return { gateId: need.id, gateName: need.name, message: zoneLabel(to) + ' is closed to your troops: join or found an alliance that controls ' + need.name + ' first.' };
   return { gateId: need.id, gateName: need.name, message: zoneLabel(to) + ' is closed to your troops: your alliance must capture ' + need.name + ' first.' };
 }
 
@@ -367,7 +390,7 @@ export function computeMarchPathForState(
 ): { x: number; y: number }[] {
   const gs: PathGate[] = gatesOf(s).map((g) => ({
     id: g.id, a: g.a, b: g.b, x: g.x, y: g.y,
-    passable: allowClosed || heldBySameAlliance(s, g.owner, owner),
+    passable: allowClosed || canPassGate(s, g, owner),
   }));
   const targetGateId = targetId && gateById(s, targetId) ? targetId : undefined;
   return computeMarchPath(sx, sy, tx, ty, gs, targetGateId, allowClosed);
@@ -1578,6 +1601,8 @@ export function recallStrongholdGarrison(s: GameState, owner: string, id: string
 export function scoutStronghold(s: GameState, id: string): string | null {
   const f = strongholdById(s, id);
   if (!f) return 'Not found.';
+  const block = crossZoneBlock(s, 'player', f.sh.x, f.sh.y, id);
+  if (block) return block.message;
   f.sh.scouted = true;
   return null;
 }

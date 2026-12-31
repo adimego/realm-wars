@@ -131,6 +131,7 @@ describe('royal buffs wired into the simulation', () => {
 
   it('speeds up construction, research, training, healing and marches', () => {
     const s = game('player');
+    connectHoldings(s, giveAlliance(s), [grandPalace(s)!]);
     const p = playerTown(s);
     p.buildings.castle = 6; p.buildings.academy = 3; p.buildings.barracks = 3; p.buildings.hospital = 2;
     p.resources = { food: 1e6, wood: 1e6, stone: 1e6, gold: 1e6 };
@@ -176,6 +177,7 @@ describe('royal buffs wired into the simulation', () => {
   it('boosts resource production in the tick', () => {
     const run = (titled: boolean) => {
       const s = game('player');
+      connectHoldings(s, giveAlliance(s), [grandPalace(s)!]);
       const p = playerTown(s);
       p.buildings.farm = 3;
       p.buildings.lumber = 3;
@@ -232,3 +234,5 @@ describe('AI monarch and saves', () => {
     expect(again.kingdom!.royal!.reigns.length).toBe(1);
   });
 });
+
+import { giveAlliance, connectHoldings } from './rulesFixture';

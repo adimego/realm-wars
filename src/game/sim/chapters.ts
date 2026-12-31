@@ -56,7 +56,7 @@ export const CHAPTER_OBJECTIVES: ChapterObjective[] = [
 
   { id: 'c3_fortress', chapter: 3, title: 'Alliance Fortress', desc: 'Place your Alliance Fortress.', goal: 1, reward: R(15, { wood: 1500, stone: 1000 }) },
   { id: 'c3_watchpost', chapter: 3, title: 'Frontier Watchpost', desc: 'Build a Frontier Watchpost.', goal: 1, reward: R(15, { wood: 1200, stone: 900 }) },
-  { id: 'c3_link', chapter: 3, title: 'Toward the Pass', desc: 'Extend connected territory to within 120 px of a gate or landmark.', goal: 1, reward: R(20, { gold: 400 }) },
+  { id: 'c3_link', chapter: 3, title: 'Toward the Pass', desc: 'Extend connected territory to a gate or landmark.', goal: 1, reward: R(20, { gold: 400 }) },
 
   { id: 'c4_gate_link', chapter: 4, title: 'Reach the Gate', desc: 'Connect your territory to a mountain pass gate.', goal: 1, reward: R(20, { stone: 1500 }) },
   { id: 'c4_gate', chapter: 4, title: 'Breach the Gate', desc: 'Capture a mountain pass gate (you or your alliance).', goal: 1, reward: R(30, { gold: 800 }, 100) },

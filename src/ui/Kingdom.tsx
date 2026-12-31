@@ -1,4 +1,4 @@
-import { territoryAssaultBlock } from '../game/sim/territory';
+import { territoryAssaultBlock, holdingBenefitStatus } from '../game/sim/territory';
 import { HolderLinks, type ProfileNav } from './Profiles';
 import { useState } from 'react';
 import { useScoutSender } from './ScoutContext';
@@ -244,7 +244,7 @@ export function StrongholdPanel({ s, now, id, close, act, onShowGate, nav }: { s
             <span className={'pill holder-' + own}>Holder: {sh.owner !== null && nav ? <HolderLinks s={s} owner={sh.owner} nav={nav} /> : holderLabelOf(s, sh.owner)}</span>
             {gate && <span className="pill">{zoneById(gate.a).name} ↔ {zoneById(gate.b).name}</span>}
           </div>
-          <div className="card lm-buff">{gate ? <><b>Passage:</b> only members of the alliance holding this gate may march troops between {zoneById(gate.a).name} and {zoneById(gate.b).name}.</> : dock ? <><b>Cross-zone trade only (no armies):</b> Marketplace trades and allied aid crossing into {zoneById(dock.zoneId).name} route through this Dock and pay its tariff into the holding alliance&apos;s treasury.</> : <><b>Siege bonus:</b> each Watch-Tower held by an alliance grants +6% Palace Attack & Defense during the Sunday Siege Day.</>}</div>
+          <div className="card lm-buff">{gate ? <><b>Passage:</b> only members of the alliance holding this gate may march troops between {zoneById(gate.a).name} and {zoneById(gate.b).name}. Capturing this gate claims the territory ring around it, which links the holder's territory like a Watchpost. To attack it, your connected territory must touch that ring.</> : dock ? <><b>Cross-zone trade only (no armies):</b> Marketplace trades and allied aid crossing into {zoneById(dock.zoneId).name} route through this Dock and pay its tariff into the holding alliance&apos;s treasury.</> : <><b>Siege bonus:</b> each Watch-Tower held by an alliance grants +6% Palace Attack & Defense during the Sunday Siege Day.</>}</div>
           {dock && (
             <div className="card">
               <div className="row between" style={{ fontSize: 12, marginBottom: 4 }}>
@@ -288,7 +288,11 @@ export function StrongholdPanel({ s, now, id, close, act, onShowGate, nav }: { s
           )}
           {lock && <div className="card gate-block">🛡️ {lock}</div>}
           {gate && (() => { const ts = gateTerritoryStatus(s, gate.id); return ts.label ? <div className={'card ' + (ts.touching ? 'lm-buff' : 'gate-block')}>{ts.touching ? '⚑ ' : '🗺️ '}{ts.label}</div> : null; })()}
-          {dock && !mine && !allied && (() => { const why = territoryAssaultBlock(s, 'player', dock.id); return <div className={'card ' + (why ? 'gate-block' : 'lm-buff')}>{why ? '🗺️ ' + why : '⚑ Dock Connected — Ready to Assault'}</div>; })()}
+          {dock && <div className="card lm-buff" title="Anyone in this zone can attack this Dock without connecting Watchposts. Other zones require gates controlled by your alliance.">
+            {!mine && !allied && !block && <div>⚑ Ready to Assault</div>}
+            {holdingBenefitStatus(s, dock) && <div><b>{holdingBenefitStatus(s, dock)}</b></div>}
+            <div className="muted" style={{ fontSize: 12 }}>Any lord in this zone can attack this Dock; attacks from other zones require open gates. Tariffs reach the alliance treasury only while the holding alliance's territory connects to it.</div>
+          </div>}
           {block && <GateBlockNotice s={s} x={sh.x} y={sh.y} targetId={sh.id} onShowGate={onShowGate} />}
           <div className="card">
             {hidden ? (
@@ -332,7 +336,7 @@ export function StrongholdPanel({ s, now, id, close, act, onShowGate, nav }: { s
           <p className="muted">Travel time: about {dur(travel)} · March slots {s.marches.filter((m) => m.owner === 'player' && m.phase !== 'returning').length}/{marchSlots(s, 'player')}</p>
           {!mine && !allied && !lock && !block && <RallyLauncher s={s} targetId={sh.id} troops={chosen} heroId={hero} act={act} onLaunched={close} />}
           <div className="row target-actions">
-            {!mine && !allied && <button className="btn red" disabled={!!lock || !!block} onClick={send}>⚔️ {sh.owner === null ? 'Capture' : 'Attack'}</button>}
+            {!mine && !allied && <button className="btn red" disabled={!!lock || !!block || !!territoryAssaultBlock(s, 'player', sh.id)} onClick={send}>⚔️ {sh.owner === null ? 'Capture' : 'Attack'}</button>}
             {(mine || allied) && <button className="btn blue" onClick={send}>🛡️ Reinforce</button>}
             {mine && <button className="btn gold" disabled={stationed === 0} onClick={() => act((st, t) => recallStronghold(st, 'player', sh.id, t), 'Garrison recalled — heading home', { type: 'game_action', action: 'recall_stronghold', args: [sh.id] })}>Recall Garrison</button>}
           </div>

@@ -1,3 +1,4 @@
+import { gateTerritoryNodes } from '../src/game/sim/territory';
 
 import { describe, it, expect } from 'vitest';
 import { seedLegacyRivalAlliances } from './legacyAlliances';
@@ -161,11 +162,14 @@ describe('hard alliance borders', () => {
 
     const gate = { ...structuredClone(gatesOf(s)[0]), id: 'test_gate', x: X - 250, y: Y + 175, a: zoneAt(X, Y), b: zoneAt(X, Y), owner: 'player' };
     gatesOf(s).push(gate);
-    expect(structuresLink(s, a, b)).toBe(true);
+    const ring = gateTerritoryNodes(s, 'player').find((n) => n.gateRing?.id === gate.id)!;
+    expect(structuresLink(s, a, ring)).toBe(true);
+    expect(structuresLink(s, ring, b)).toBe(true);
+    expect(connectedStructures(s, 'player').map((q) => q.id)).toContain(b.id);
     processTerritory(s, T0 + 5000);
     expect(b.disconnectedAt).toBeNull();
 
-    gate.owner = null;
+    gate.owner = s.kingdom!.aiAlliances.find((q) => q.id === rival)!.members[0];
     processTerritory(s, T0 + 6000);
     expect(b.disconnectedAt).toBe(T0 + 6000);
     processTerritory(s, T0 + 6000 + gameMinMs(s, DISCONNECT_CRUMBLE_GAME_MIN));

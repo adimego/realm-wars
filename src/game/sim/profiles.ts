@@ -4,6 +4,7 @@
 import type { GameState, Town } from './types';
 import { allianceOf, isAlly, standingOf, embassyLevel } from './alliances';
 import { allianceKeyOf, zoneAt, zoneLabel } from './kingdom';
+import { humanAllianceByKey } from './humanAlliances';
 import { landmarkDef } from './landmarks';
 import { royalTitleOf, reigningMonarch, ROYAL_TITLE_BY_ID } from './royal';
 import { activePactWith, rivalAllianceRows } from './diplomacy';
@@ -144,14 +145,14 @@ export function allianceRefOf(s: GameState, owner: string): ProfileAllianceRef |
     if (!a.founded) return null;
     return { key, name: a.name, tag: a.tag, label: '[' + a.tag + '] ' + a.name, color: allianceColor(key) };
   }
-  const ai = s.kingdom?.aiAlliances.find((x) => x.id === key);
+  const ai = s.kingdom?.aiAlliances.find((x) => x.id === key) ?? humanAllianceByKey(s, key);
   if (!ai) return null;
   return { key, name: ai.name, tag: ai.tag, label: '[' + ai.tag + '] ' + ai.name, color: allianceColor(key) };
 }
 
 /** Where clicking an alliance key (from diplomacy rows) should lead: alliance profile, or the lone lord's player profile. */
 export function profileRefForKey(s: GameState, key: string): ProfileRef {
-  if (key === 'player' || s.kingdom?.aiAlliances.some((a) => a.id === key)) return { kind: 'alliance', key };
+  if (key === 'player' || s.kingdom?.aiAlliances.some((a) => a.id === key) || humanAllianceByKey(s, key)) return { kind: 'alliance', key };
   return { kind: 'player', owner: key };
 }
 
@@ -208,14 +209,14 @@ export function playerProfile(s: GameState, owner: string, now: number): PlayerP
 
 function membersForKey(s: GameState, key: string): string[] {
   if (key === 'player') return ['player', ...(s.alliance?.members ?? [])].filter((id) => !!townOfOwner(s, id));
-  const ai = s.kingdom?.aiAlliances.find((a) => a.id === key);
+  const ai = s.kingdom?.aiAlliances.find((a) => a.id === key) ?? humanAllianceByKey(s, key);
   if (ai) return ai.members.filter((id) => { const t = townOfOwner(s, id); return !!t && t.owner === id && !isAlly(s, id); });
   return townOfOwner(s, key) ? [key] : [];
 }
 
 export function allianceProfile(s: GameState, key: string, now: number): AllianceProfileVM | null {
   const mine = key === 'player';
-  const ai = s.kingdom?.aiAlliances.find((a) => a.id === key);
+  const ai = s.kingdom?.aiAlliances.find((a) => a.id === key) ?? humanAllianceByKey(s, key);
   const lone = !mine && !ai ? townOfOwner(s, key) : undefined;
   if (!mine && !ai && !lone) return null;
   if (lone && isAlly(s, key)) return allianceProfile(s, 'player', now);
@@ -237,6 +238,7 @@ export function allianceProfile(s: GameState, key: string, now: number): Allianc
   });
   let leaderId: string | null = null;
   if (mine && rows.some((r) => r.owner === 'player')) leaderId = 'player';
+  else if (humanAllianceByKey(s, key)) leaderId = humanAllianceByKey(s, key)!.leader;
   else {
     const sorted = [...rows].sort((x, y) => y.castleLevel - x.castleLevel || y.power - x.power || x.name.localeCompare(y.name));
     leaderId = sorted[0]?.owner ?? null;

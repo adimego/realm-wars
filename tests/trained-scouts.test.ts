@@ -61,6 +61,10 @@ describe('intel tier from survival', () => {
 function solo() {
   const s = newGame(T0, 11);
   migrateTrainedScouts(s);
+  // Scout mechanics below use a target in the player's own zone.
+  const p = playerTown(s);
+  const target = s.towns.find((t) => t.owner !== 'player')!;
+  target.x = p.x; target.y = p.y;
   return s;
 }
 
@@ -182,6 +186,7 @@ describe('multiplayer actions and projection', () => {
     const w = realm();
     humanTown(w, 'alice')!.scouts = 12;
     const bob = humanTown(w, 'bob')!;
+    bob.x = humanTown(w, 'alice')!.x; bob.y = humanTown(w, 'alice')!.y;
     expect(applyPlayerCommand(w, 'alice', { type: 'send_scout', targetId: bob.id, count: 7 }).ok).toBe(true);
     const m = w.state.marches.find((x) => x.kind === 'scout')!;
     expect(m.scouts).toBe(7);

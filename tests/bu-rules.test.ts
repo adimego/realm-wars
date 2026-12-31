@@ -1,0 +1,484 @@
+import { describe, it, expect } from 'vitest';
+import {
+  newGame, tick, startMarch, validateMarch, playerTown, createAlliance, zoneAt, gatesOf, crossZoneBlock,
+  allianceKeyOf, landmarksOf,
+} from '../src/game/sim/engine';
+import type { GameState, MarchKind, Town } from '../src/game/sim/types';
+import {
+  bootstrapTerritory, allianceTerritory, processTerritory, onGateCaptured, gateTerritoryNodes, connectedTerritoryNodes,
+  territoryOwnerAt, territorySampler, inObjectiveNeutralRing, isConnected, wouldConnect, territoryAssaultBlock,
+  holdingBenefitStatus, migrateGateWatchposts, GATE_TERRITORY_RADIUS, WATCHPOST_RADIUS, allStructures,
+  type TerritoryStructure,
+} from '../src/game/sim/territory';
+import { landmarkBuffs, landmarkTreasuryIncomePerHour } from '../src/game/sim/landmarks';
+import { collectDockTariff, docksOf } from '../src/game/sim/trade';
+import { sendScout } from '../src/game/sim/scout';
+import { launchRally, rallyTargetInfo, allianceOf } from '../src/game/sim/alliances';
+import { loadGame, saveGame, type StorageLike } from '../src/game/save/save';
+import { playerProfile } from '../src/game/sim/profiles';
+import { structureAllianceName, zoneBounds } from '../src/game/sim/kingdom';
+import {
+  createMultiplayerWorld, joinMultiplayerWorld, applyPlayerCommand, projectStateForPlayer,
+  deserializeMultiplayerWorld, serializeMultiplayerWorld, migrateMultiplayerWorld, tickMultiplayerWorld,
+} from '../src/game/sim/multiplayer';
+import { territoryOutlines } from '../src/ui/pixi/territoryBorders';
+
+const T0 = new Date(2026, 11, 25, 12, 0, 0).getTime();
+let seq = 0;
+
+function solo(allied = false): GameState {
+  const s = newGame(T0, 5);
+  s.tutorial.active = false;
+  for (const t of s.towns) { t.troops = { militia: 5000, archer: 500 }; t.scouts = 20; }
+  for (const g of gatesOf(s)) g.owner = null;
+  if (allied) found(s);
+  bootstrapTerritory(s, s.lastTick);
+  s.territory!.alliances = s.territory!.alliances.filter((a) => a.allianceKey === 'player');
+  for (const a of s.territory!.alliances) a.structures = [];
+  return s;
+}
+function found(s: GameState) {
+  const p = playerTown(s);
+  p.buildings.embassy = 2;
+  p.buildings.castle = 6;
+  expect(createAlliance(s, 'Rules Alliance', 'RUL', s.lastTick)).toBeNull();
+  bootstrapTerritory(s, s.lastTick);
+}
+function post(s: GameState, key: string, kind: 'fortress' | 'watchpost', x: number, y: number): TerritoryStructure {
+  let a = allianceTerritory(s, key);
+  if (!a) {
+    s.territory ??= { version: 2, alliances: [] } as any;
+    s.territory.alliances.push({ allianceKey: key, treasury: { wood: 0, stone: 0, gold: 0 }, structures: [], incomeAt: s.lastTick, breaches: [] });
+    a = allianceTerritory(s, key)!;
+  }
+  const st: TerritoryStructure = {
+    id: 'rules_' + (++seq), allianceKey: key, kind, x, y, zone: zoneAt(x, y), status: 'intact',
+    buildStartedAt: 0, buildEndsAt: 0, builders: [], garrison: {}, garrisonBy: [], burnEndsAt: null, burnStartedAt: null,
+    disconnectedAt: null, footholdUntil: null, linkedGateId: null, cost: { wood: 0, stone: 0, gold: 0 }, placedAt: 0,
+  };
+  a.structures.push(st);
+  return st;
+}
+/** A point in the given zone at exactly d from the gate. */
+function side(s: GameState, gateId: string, zone: number, d: number): { x: number; y: number } {
+  const g = gatesOf(s).find((x) => x.id === gateId)!;
+  const b = zoneBounds(zone);
+  const cx = (b.x0 + b.x1) / 2, cy = (b.y0 + b.y1) / 2;
+  const base = Math.atan2(cy - g.y, cx - g.x);
+  for (let i = 0; i < 180; i++) {
+    const off = (i % 2 ? 1 : -1) * Math.ceil(i / 2) * Math.PI / 90;
+    const x = g.x + Math.cos(base + off) * d, y = g.y + Math.sin(base + off) * d;
+    if (zoneAt(x, y) === zone) return { x, y };
+  }
+  throw new Error('no point');
+}
+function at(s: GameState, key: string, kind: 'fortress' | 'watchpost', gateId: string, zone: number, d: number) {
+  const p = side(s, gateId, zone, d);
+  return post(s, key, kind, p.x, p.y);
+}
+function homeGate(s: GameState) {
+  const z = zoneAt(playerTown(s).x, playerTown(s).y);
+  const g = gatesOf(s).find((x) => x.a === z || x.b === z)!;
+  return { g, home: z, far: g.a === z ? g.b : g.a };
+}
+function botAlliance(s: GameState, bot: Town, id = 'ai_rules') {
+  s.kingdom!.aiAlliances.push({ id, name: 'Bot League', tag: 'BOT', members: [bot.owner], organic: true });
+  return id;
+}
+const march = (s: GameState, owner: string, kind: MarchKind, targetId: string) =>
+  validateMarch(s, owner, { kind, targetId, troops: { militia: 10 }, heroId: null });
+function mem(): StorageLike {
+  const m = new Map<string, string>();
+  return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => void m.set(k, v), removeItem: (k) => void m.delete(k) };
+}
+function multi() {
+  const w = createMultiplayerWorld(9, T0);
+  for (const id of ['a', 'b', 'c', 'd']) {
+    joinMultiplayerWorld(w, { userId: id, lordName: id.toUpperCase() });
+    const t = w.state.towns.find((q) => q.id === w.players[id].townId)!;
+    t.buildings.castle = 6; t.buildings.embassy = 2;
+    t.troops = { militia: 5000, archer: 500 }; t.scouts = 20;
+  }
+  expect(applyPlayerCommand(w, 'a', { type: 'create_alliance', name: 'First League', tag: 'FST' }).ok).toBe(true);
+  expect(applyPlayerCommand(w, 'c', { type: 'create_alliance', name: 'Second League', tag: 'SEC' }).ok).toBe(true);
+  const al = w.alliances.find((x) => x.members.includes('a'))!;
+  expect(applyPlayerCommand(w, 'b', { type: 'join_alliance', allianceId: al.id }).ok).toBe(true);
+  projectStateForPlayer(w, 'd');
+  bootstrapTerritory(w.state, w.state.lastTick);
+  return { w, al };
+}
+function mpView(w: ReturnType<typeof createMultiplayerWorld>, viewer: string, subject: string) {
+  const v = projectStateForPlayer(w, viewer);
+  const t = v.towns.find((q) => q.id === w.players[subject].townId)!;
+  return { v, t, profile: playerProfile(v, t.owner, v.lastTick)! };
+}
+
+describe('multiplayer alliance membership persists', () => {
+  it('shows every human alliance and labels structures with the alliance for every viewer, including offline members', () => {
+    const { w, al } = multi();
+    const owner = w.players.a.ownerKey;
+    const town = w.state.towns.find((t) => t.id === w.players.a.townId)!;
+    let group = allianceTerritory(w.state, al.id);
+    if (!group) { post(w.state, al.id, 'fortress', town.x + 250, town.y); group = allianceTerritory(w.state, al.id)!; }
+    group.structures = [];
+    const fort = post(w.state, al.id, 'fortress', town.x + 250, town.y);
+    const wp = post(w.state, al.id, 'watchpost', town.x + 250, town.y + 450);
+    fort.allianceKey = owner; wp.allianceKey = owner;
+
+    tickMultiplayerWorld(w, 3600);
+    expect(w.players.a.allianceId).toBe(al.id);
+    expect(w.players.b.allianceId).toBe(al.id);
+    for (const viewer of ['a', 'c', 'd']) {
+      const { v, profile } = mpView(w, viewer, 'b');
+      expect(profile.alliance?.name).toBe('First League');
+      const f = allStructures(v).find((x) => x.id === fort.id)!;
+      const p = allStructures(v).find((x) => x.id === wp.id)!;
+      expect(structureAllianceName(v, f.id, f.allianceKey)).toBe('[FST] First League');
+      expect(structureAllianceName(v, p.id, p.allianceKey)).toBe('[FST] First League');
+      expect(isConnected(v, p)).toBe(true);
+    }
+    const restored = deserializeMultiplayerWorld(serializeMultiplayerWorld(w));
+    migrateMultiplayerWorld(restored, restored.state.lastTick);
+    expect(mpView(restored, 'd', 'a').profile.alliance?.name).toBe('First League');
+    expect(mpView(restored, 'a', 'c').profile.alliance?.name).toBe('Second League');
+    expect(mpView(restored, 'a', 'd').profile.alliance).toBeNull();
+  });
+
+  it('repairs one-sided membership records once, without rejoining lords who left', () => {
+    const { w, al } = multi();
+    w.players.b.allianceId = null;
+    const second = w.alliances.find((x) => x.members.includes('c'))!;
+    second.members = [];
+    expect(applyPlayerCommand(w, 'd', { type: 'join_alliance', allianceId: al.id }).ok).toBe(true);
+    expect(applyPlayerCommand(w, 'd', { type: 'leave_alliance' }).ok).toBe(true);
+    migrateMultiplayerWorld(w, w.state.lastTick);
+    expect(w.players.b.allianceId).toBe(al.id);
+    expect(second.members).toContain('c');
+    expect(w.players.d.allianceId).toBeNull();
+    const snapshot = JSON.stringify({ alliances: w.alliances.map((a) => [a.id, a.members, a.leaderId]), players: Object.values(w.players).map((p) => p.allianceId) });
+    migrateMultiplayerWorld(w, w.state.lastTick);
+    expect(JSON.stringify({ alliances: w.alliances.map((a) => [a.id, a.members, a.leaderId]), players: Object.values(w.players).map((p) => p.allianceId) })).toBe(snapshot);
+  });
+
+  it('never places automatic Fortresses for other human alliances', () => {
+    const { w } = multi();
+    for (const a of w.state.territory!.alliances) if (w.alliances.some((al) => al.id === a.allianceKey)) a.structures = [];
+    projectStateForPlayer(w, 'd');
+    bootstrapTerritory(w.state, w.state.lastTick);
+    for (const a of w.state.territory!.alliances) if (a.allianceKey.startsWith('mpa_') || a.allianceKey === 'player') {
+      expect(a.structures.filter((st) => st.kind === 'fortress')).toHaveLength(0);
+    }
+  });
+});
+
+describe('alliance-less lords obey gates', () => {
+  for (const who of ['player', 'bot'] as const) {
+    it('blocks ' + who + ' attacks, reinforcement, gathering and scouting across a personally held gate', () => {
+      const s = solo();
+      const actor = who === 'player' ? playerTown(s) : s.towns.find((t) => t.owner !== 'player')!;
+      const z = zoneAt(actor.x, actor.y);
+      const g = gatesOf(s).find((x) => x.a === z || x.b === z)!;
+      const far = g.a === z ? g.b : g.a;
+      g.owner = actor.owner;
+      for (const other of gatesOf(s)) if (other.a === z || other.b === z) other.owner = actor.owner;
+      const enemy = s.towns.find((t) => t !== actor && t.owner !== 'player' && zoneAt(t.x, t.y) === far)!;
+      const target = enemy ?? s.towns.find((t) => t !== actor && t.owner !== actor.owner)!;
+      const p = side(s, g.id, far, 200);
+      const local = s.towns.find((t) => t !== actor && t.owner !== 'player' && zoneAt(t.x, t.y) === z);
+      const node = s.nodes.find((n) => n.respawnAt === null)!;
+      node.x = p.x; node.y = p.y;
+      target.x = p.x; target.y = p.y;
+      const ownGate = gatesOf(s).find((x) => (x.a === far || x.b === far) && x.a !== z && x.b !== z)!;
+      ownGate.owner = actor.owner;
+
+      expect(march(s, actor.owner, 'attack', target.id)).toMatch(/alliance|closed|gate/i);
+      expect(march(s, actor.owner, 'gather', node.id)).toMatch(/alliance|closed|gate/i);
+      expect(march(s, actor.owner, 'scout', target.id)).toMatch(/alliance|closed|gate/i);
+      expect(march(s, actor.owner, 'reinforce', ownGate.id)).toMatch(/alliance|closed|gate/i);
+      expect(startMarch(s, actor.owner, { kind: 'attack', targetId: target.id, troops: { militia: 10 }, heroId: null }, s.lastTick)).toBeTruthy();
+      if (local) expect(crossZoneBlock(s, actor.owner, local.x, local.y)).toBeNull();
+
+      if (who === 'player') {
+        expect(sendScout(s, target.id, s.lastTick)).toMatch(/alliance|closed|gate/i);
+        found(s);
+        expect(crossZoneBlock(s, 'player', p.x, p.y)).toBeNull();
+        expect(march(s, 'player', 'gather', node.id)).toBeNull();
+      } else {
+        botAlliance(s, actor);
+        expect(crossZoneBlock(s, actor.owner, p.x, p.y)).toBeNull();
+        expect(march(s, actor.owner, 'gather', node.id)).toBeNull();
+      }
+    });
+  }
+
+  it('turns back a march when its lord loses alliance access in transit', () => {
+    const s = solo(true);
+    const { g, far } = homeGate(s);
+    g.owner = 'player';
+    const p = side(s, g.id, far, 200);
+    const node = s.nodes.find((n) => n.respawnAt === null)!;
+    node.x = p.x; node.y = p.y;
+    expect(startMarch(s, 'player', { kind: 'gather', targetId: node.id, troops: { militia: 10 }, heroId: null }, s.lastTick)).toBeNull();
+    const m = s.marches.find((x) => x.owner === 'player')!;
+    g.owner = null;
+    tick(s, m.arriveAt + 1);
+    expect(m.phase === 'returning' || !s.marches.includes(m)).toBe(true);
+    expect(node.gathererMarchId ?? null).not.toBe(m.id);
+  });
+
+  it('cancels a rally whose route closes before departure and returns its troops', () => {
+    const s = solo(true);
+    const { g, far } = homeGate(s);
+    g.owner = 'player';
+    const p = side(s, g.id, far, 200);
+    const target = s.towns.find((t) => t.owner !== 'player')!;
+    target.x = p.x; target.y = p.y;
+    const ally = s.towns.find((t) => t.owner !== 'player' && t !== target && zoneAt(t.x, t.y) === zoneAt(playerTown(s).x, playerTown(s).y))!;
+    allianceOf(s).members.push(ally.owner);
+    const hero = s.heroes.find((h) => h.unlocked)!;
+    expect(rallyTargetInfo(s, target.id)?.ok).toBe(true);
+    g.owner = null;
+    expect(rallyTargetInfo(s, target.id)?.ok).toBe(false);
+    g.owner = 'player';
+    const err = launchRally(s, target.id, { militia: 100 }, hero.id, 5, s.lastTick);
+    if (err) throw new Error(err);
+    const r = allianceOf(s).rallies![0];
+    g.owner = null;
+    const before = playerTown(s).troops.militia ?? 0;
+    tick(s, r.departsAt + 1);
+    expect(s.marches.some((m) => m.owner === 'player' && m.targetId === target.id)).toBe(false);
+    expect(playerTown(s).troops.militia ?? 0).toBeGreaterThanOrEqual(before);
+  });
+
+  it('rejects alliance-less cross-zone marches and scouts on the multiplayer server', () => {
+    const { w } = multi();
+    const s = w.state;
+    const d = w.players.d;
+    const t = s.towns.find((q) => q.id === d.townId)!;
+    const z = zoneAt(t.x, t.y);
+    const g = gatesOf(s).find((x) => x.a === z || x.b === z)!;
+    for (const gate of gatesOf(s)) gate.owner = d.ownerKey;
+    const p = side(s, g.id, g.a === z ? g.b : g.a, 200);
+    const node = s.nodes.find((n) => n.respawnAt === null)!;
+    node.x = p.x; node.y = p.y;
+    const target = s.towns.find((q) => q.owner !== d.ownerKey && q.owner.startsWith('bot')) ?? s.towns.find((q) => q.id === w.players.c.townId)!;
+    target.x = p.x; target.y = p.y;
+    const gather = applyPlayerCommand(w, 'd', { type: 'send_march', kind: 'gather', targetId: node.id, troops: { militia: 10 } });
+    expect(gather.ok).toBe(false);
+    if (!gather.ok) expect(gather.error).toMatch(/join or found an alliance/i);
+    const scout = applyPlayerCommand(w, 'd', { type: 'send_scout', targetId: target.id });
+    expect(scout.ok).toBe(false);
+    if (!scout.ok) expect(scout.error).toMatch(/join or found an alliance/i);
+  });
+});
+
+describe('Shrines and Docks', () => {
+  it('lets alliance-less humans and bots attack every landmark tier and Dock in their zone, but not across closed gates', () => {
+    for (const who of ['player', 'bot']) {
+      const s = solo();
+      const actor = who === 'player' ? playerTown(s) : s.towns.find((t) => t.owner !== 'player')!;
+      const targets = [...landmarksOf(s), ...docksOf(s)];
+      expect(docksOf(s).length).toBeGreaterThan(0);
+      for (const target of targets) {
+        target.owner = null;
+        const p = target === landmarksOf(s).find((l) => l.id === 'lm_citadel') ? null : target;
+        const zone = zoneAt(target.x, target.y);
+        const near = s.towns.find((t) => zoneAt(t.x, t.y) === zone && t !== actor);
+        actor.x = p ? target.x + 300 : (near?.x ?? target.x + 300);
+        actor.y = p ? target.y : (near?.y ?? target.y);
+        if (zoneAt(actor.x, actor.y) !== zone) { actor.x = target.x; actor.y = target.y; }
+        const err = march(s, actor.owner, 'capture', target.id);
+        if (target.id !== 'lm_citadel') expect(err, target.id).toBeNull();
+        else expect(territoryAssaultBlock(s, actor.owner, target.id)).toBeNull();
+
+        const g = gatesOf(s).find((x) => x.a === zone || x.b === zone)!;
+        const outside = side(s, g.id, g.a === zone ? g.b : g.a, 200);
+        actor.x = outside.x; actor.y = outside.y;
+        expect(march(s, actor.owner, 'capture', target.id), target.id + ' cross-zone').toBeTruthy();
+      }
+    }
+  });
+
+  it('pays alliance income, tariffs and bonuses only while connected; alliance-less holders keep ownership without benefits', () => {
+    const s = solo(true);
+    const lm = landmarksOf(s).find((l) => l.id !== 'lm_citadel')!;
+    const dock = docksOf(s).find((d) => d.zoneId === zoneAt(lm.x, lm.y))!;
+    lm.owner = 'player'; dock.owner = 'player';
+    const zero = { wood: 0, stone: 0, gold: 0 };
+    const noBuff = landmarkBuffs(s, 'player');
+    expect(Object.values(noBuff).every((v) => !v)).toBe(true);
+    expect(landmarkTreasuryIncomePerHour(s, 'player', allianceKeyOf)).toEqual(zero);
+    expect(holdingBenefitStatus(s, lm)).toBe('Disconnected · no treasury income');
+
+    const lf = post(s, 'player', 'fortress', lm.x + 250, lm.y);
+    const a = allianceTerritory(s, 'player')!;
+    expect(landmarkTreasuryIncomePerHour(s, 'player', allianceKeyOf).gold + landmarkTreasuryIncomePerHour(s, 'player', allianceKeyOf).wood).toBeGreaterThan(0);
+    expect(Object.values(landmarkBuffs(s, 'player')).some((v) => !!v)).toBe(true);
+
+    const before = a.treasury.wood;
+    collectDockTariff(s, dock, 'wood', 100, 1000, dock.zoneId, dock.zoneId, s.lastTick);
+    // Connect the Dock through a separate fortress position.
+    if (holdingBenefitStatus(s, dock) !== 'Connected · alliance benefits active') expect(a.treasury.wood).toBe(before);
+    lf.x = dock.x + 200; lf.y = dock.y; lf.zone = zoneAt(lf.x, lf.y);
+    const connectedBefore = a.treasury.wood;
+    collectDockTariff(s, dock, 'wood', 100, 1000, dock.zoneId, dock.zoneId, s.lastTick);
+    expect(a.treasury.wood).toBeGreaterThan(connectedBefore);
+
+    const bot = s.towns.find((t) => t.owner !== 'player')!;
+    lm.owner = bot.owner; dock.owner = bot.owner;
+    expect(landmarkTreasuryIncomePerHour(s, bot.owner, allianceKeyOf)).toEqual(zero);
+    expect(Object.values(landmarkBuffs(s, bot.owner)).every((v) => !v)).toBe(true);
+    expect(holdingBenefitStatus(s, lm)).toBe('No alliance · no treasury income');
+    const gold = JSON.stringify(s.territory!.alliances.map((x) => x.treasury));
+    collectDockTariff(s, dock, 'wood', 100, 1000, dock.zoneId, dock.zoneId, s.lastTick);
+    expect(JSON.stringify(s.territory!.alliances.map((x) => x.treasury))).toBe(gold);
+    expect(lm.owner).toBe(bot.owner);
+  });
+});
+
+describe('captured gates are territory nodes', () => {
+  it('claims a Watchpost-sized ring without creating a structure, links across it, and loses it with the gate', () => {
+    const s = solo(true);
+    const { g, home, far } = homeGate(s);
+    expect(GATE_TERRITORY_RADIUS).toBe(WATCHPOST_RADIUS);
+    const left = at(s, 'player', 'fortress', g.id, home, 500);
+    const right = at(s, 'player', 'watchpost', g.id, far, 500);
+    const n1 = side(s, g.id, home, 100), n2 = side(s, g.id, far, 100);
+    s.territory!.gateRingsV1 = true;
+    processTerritory(s, s.lastTick);
+    expect(territoryOwnerAt(s, n1.x, n1.y)).toBeNull();
+    expect(inObjectiveNeutralRing(s, n1.x, n1.y)).toBe(true);
+    expect(isConnected(s, right)).toBe(false);
+
+    const count = allStructures(s).length;
+    g.owner = 'player';
+    processTerritory(s, s.lastTick);
+    expect(allStructures(s).length).toBe(count);
+    expect(onGateCaptured(s, g, s.lastTick)).toBeNull();
+    expect(allStructures(s).length).toBe(count);
+    expect(territoryOwnerAt(s, n1.x, n1.y)).toBe('player');
+    expect(territoryOwnerAt(s, n2.x, n2.y)).toBe('player');
+    expect(connectedTerritoryNodes(s, 'player').some((n) => n.gateRing?.id === g.id)).toBe(true);
+    expect(isConnected(s, left)).toBe(true);
+    expect(isConnected(s, right)).toBe(true);
+    const beyond = side(s, g.id, far, 540);
+    expect(wouldConnect(s, 'player', beyond.x, beyond.y)).toBe(true);
+
+    const idx = s.territory!.alliances.findIndex((a) => a.allianceKey === 'player');
+    expect(territorySampler(s)(n2.x, n2.y)).toBe(idx * 2);
+    expect(territoryOutlines(s).some((o) => (o as any).allianceKey === 'player' || (o as any).key === 'player')).toBe(true);
+    expect(JSON.stringify(s.territory)).not.toContain('gate-ring:');
+
+    const bot = s.towns.find((t) => t.owner !== 'player')!;
+    const enemy = botAlliance(s, bot);
+    at(s, enemy, 'fortress', g.id, far, 1000);
+    g.owner = bot.owner;
+    expect(territoryOwnerAt(s, n2.x, n2.y)).toBe(enemy);
+    expect(isConnected(s, right)).toBe(false);
+    expect(gateTerritoryNodes(s, 'player')).toHaveLength(0);
+    g.owner = null;
+    expect(territoryOwnerAt(s, n2.x, n2.y)).toBeNull();
+    expect(inObjectiveNeutralRing(s, n2.x, n2.y)).toBe(true);
+  });
+
+  it('allows humans and bots to attack neutral and enemy gates only when their territory touches the ring', () => {
+    for (const who of ['player', 'bot']) {
+      const s = solo(true);
+      const { g, home, far } = homeGate(s);
+      const bots = s.towns.filter((t) => t.owner !== 'player');
+      const attacker = who === 'player' ? playerTown(s) : bots[0];
+      const key = who === 'player' ? 'player' : botAlliance(s, attacker);
+      const holder = bots[1];
+      botAlliance(s, holder, 'ai_holder');
+      const pos = side(s, g.id, home, 100);
+      attacker.x = pos.x; attacker.y = pos.y;
+      const f = at(s, key, 'fortress', g.id, home, 710);
+      for (const owner of [null, holder.owner]) {
+        g.owner = owner;
+        expect(territoryAssaultBlock(s, attacker.owner, g.id)).toMatch(/touch this gate/);
+        expect(march(s, attacker.owner, 'capture', g.id)).toMatch(/touch this gate/);
+        const close = side(s, g.id, home, 690);
+        f.x = close.x; f.y = close.y; f.zone = home;
+        expect(territoryAssaultBlock(s, attacker.owner, g.id)).toBeNull();
+        expect(march(s, attacker.owner, 'capture', g.id)).toBeNull();
+        const back = side(s, g.id, home, 710);
+        f.x = back.x; f.y = back.y; f.zone = home;
+      }
+    }
+    const s = solo();
+    const { g } = homeGate(s);
+    expect(march(s, 'player', 'capture', g.id)).toMatch(/Join or found/);
+  });
+
+  function legacy(s: GameState, key: string) {
+    const { g, home, far } = homeGate(s);
+    g.owner = 'player';
+    const fort = at(s, key, 'fortress', g.id, home, 500);
+    const fh = at(s, key, 'watchpost', g.id, far, 210);
+    fh.linkedGateId = g.id;
+    fh.cost = { wood: 2000, stone: 1000, gold: 400 };
+    fh.garrison = { militia: 30 };
+    fh.garrisonBy = [{ owner: 'player', troops: { militia: 30 } }];
+    let prev = fh;
+    for (const d of [650, 1100]) {
+      const n = at(s, key, 'watchpost', g.id, far, d);
+      prev = n;
+    }
+    delete s.territory!.gateRingsV1;
+    return { g, fort, fh, farPost: prev };
+  }
+
+  it('migrates Solo saves once, refunding half the cost, returning troops and preserving connectivity', () => {
+    const s = solo(true);
+    const { g, fort, fh, farPost } = legacy(s, 'player');
+    const a = allianceTerritory(s, 'player')!;
+    a.treasury = { wood: 0, stone: 0, gold: 0 };
+    const troops = playerTown(s).troops.militia ?? 0;
+    const migration = migrateGateWatchposts(structuredClone(s));
+    expect(migration).toEqual({ removed: 1, refunds: { player: { wood: 1000, stone: 500, gold: 200 } } });
+
+    const storage = mem();
+    saveGame(storage, s);
+    const loaded = loadGame(storage, s.lastTick).state;
+    expect(allStructures(loaded).some((st) => st.id === fh.id)).toBe(false);
+    const kept = allStructures(loaded).find((st) => st.id === farPost.id)!;
+    expect(allStructures(loaded).some((st) => st.preservedGateLinks?.includes(g.id))).toBe(true);
+    expect(isConnected(loaded, kept)).toBe(true);
+    expect(isConnected(loaded, allStructures(loaded).find((st) => st.id === fort.id)!)).toBe(true);
+    expect(playerTown(loaded).troops.militia ?? 0).toBeGreaterThanOrEqual(troops + 30);
+    const treasury = { ...allianceTerritory(loaded, 'player')!.treasury };
+    saveGame(storage, loaded);
+    const again = loadGame(storage, loaded.lastTick).state;
+    expect(allianceTerritory(again, 'player')!.treasury).toEqual(treasury);
+    gatesOf(again).find((x) => x.id === g.id)!.owner = null;
+    expect(isConnected(again, allStructures(again).find((st) => st.id === farPost.id)!)).toBe(false);
+  });
+
+  it('removes legacy gate Watchposts from multiplayer worlds without touching ordinary Watchposts', () => {
+    const { w, al } = multi();
+    const s = w.state;
+    bootstrapTerritory(s, s.lastTick);
+    const g = gatesOf(s)[0];
+    g.owner = w.players.a.ownerKey;
+    // Clear existing territory of this alliance.
+    const existing = allianceTerritory(s, al.id);
+    if (existing) existing.structures = [];
+    at(s, al.id, 'fortress', g.id, g.a, 500);
+    const fh = at(s, al.id, 'watchpost', g.id, g.b, 210);
+    fh.linkedGateId = g.id;
+    at(s, al.id, 'watchpost', g.id, g.b, 650);
+    const normal = at(s, al.id, 'watchpost', g.id, g.b, 1100);
+    delete s.territory!.gateRingsV1;
+    const before = { ...allianceTerritory(s, al.id)!.treasury };
+    migrateMultiplayerWorld(w, s.lastTick);
+    const a = allianceTerritory(w.state, al.id)!;
+    expect(a.structures.some((st) => st.id === fh.id)).toBe(false);
+    expect(a.structures.some((st) => st.id === normal.id)).toBe(true);
+    expect(isConnected(w.state, a.structures.find((st) => st.id === normal.id)!)).toBe(true);
+    expect(a.treasury.wood - before.wood).toBe(1500);
+    const after = { ...a.treasury };
+    const restored = deserializeMultiplayerWorld(serializeMultiplayerWorld(w));
+    migrateMultiplayerWorld(restored, restored.state.lastTick);
+    expect(allianceTerritory(restored.state, al.id)!.treasury).toEqual(after);
+  });
+});

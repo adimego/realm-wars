@@ -241,6 +241,8 @@ describe('realm-wide landmark buffs', () => {
       march: marchSpeed(s, 'player', { militia: 10 }, undefined),
       gold: gearCosts(s, 2).gold,
     };
+    giveAlliance(s);
+    connectHoldings(s, 'player', s.landmarks!.filter((l) => ['harvest','forge','valor','wisdom','citadel'].includes(l.key)));
     const hold = (key: string) => { s.landmarks!.find((l) => l.key === key)!.owner = 'player'; };
     hold('harvest'); hold('forge'); hold('valor'); hold('wisdom'); hold('citadel');
     const b = landmarkBuffs(s, 'player');
@@ -269,6 +271,7 @@ describe('realm-wide landmark buffs', () => {
     const s3 = structuredClone(s2);
     s3.landmarks!.find((l) => l.key === 'valor')!.owner = 'player';
     s3.landmarks!.find((l) => l.key === 'wisdom')!.owner = 'player';
+    connectHoldings(s3, giveAlliance(s3), s3.landmarks!.filter((l) => ['valor','wisdom'].includes(l.key)));
     const p3 = playerTown(s3);
     p3.trainQueue = []; p3.researchQueue = [];
     trainTroops(s3, 'player', 'militia', 10, s3.lastTick);
@@ -279,6 +282,7 @@ describe('realm-wide landmark buffs', () => {
     // production: compare resource gain over an hour with and without Harvest
     const a = newGame(T0, 3); const c = newGame(T0, 3);
     c.landmarks!.find((l) => l.key === 'harvest')!.owner = 'player';
+    connectHoldings(c, giveAlliance(c), c.landmarks!.filter((l) => l.key === 'harvest'));
     for (const g of [a, c]) { const t = playerTown(g); t.resources = { food: 0, wood: 0, stone: 0, gold: 0 }; t.troops = {}; }
     tick(a, T0 + 30 * MIN); tick(c, T0 + 30 * MIN);
     expect(playerTown(c).resources.food).toBeGreaterThan(playerTown(a).resources.food * 1.1);
@@ -288,6 +292,7 @@ describe('realm-wide landmark buffs', () => {
     const s = newGame(T0, 3);
     const bot = s.bots[0].id;
     s.landmarks!.find((l) => l.key === 'fury')!.owner = bot;
+    connectHoldings(s, giveAlliance(s, bot), s.landmarks!.filter((l) => l.key === 'fury'));
     expect(landmarkBuffs(s, bot).armyAttack).toBeCloseTo(0.10);
     expect(landmarkBuffs(s, 'player').armyAttack).toBe(0);
   });
@@ -337,7 +342,10 @@ describe('rival bot landmark activity', () => {
     expect(text).not.toMatch(/sleepStart|sleepEnd|personality|wakeOnAlert|nextLoginAt/);
     const lm = s.landmarks![0];
     lm.owner = s.bots[0].id;
+    playerTown(s).x = lm.x + 300; playerTown(s).y = lm.y;
     scoutLandmark(s, lm.id);
     expect(lm.scouted).toBe(true);
   });
 });
+
+import { giveAlliance, connectHoldings } from './rulesFixture';

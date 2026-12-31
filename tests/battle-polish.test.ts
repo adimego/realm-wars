@@ -170,6 +170,7 @@ describe('structured battle details', () => {
     diploOf(s, 'bot1').trust = 80;
     expect(inviteToAlliance(s, 'bot1', T0)).toBeNull();
     const target = townOf(s, 'bot6')!;
+    target.x = playerTown(s).x; target.y = playerTown(s).y;
     target.troops = { militia: 20 };
     expect(launchRally(s, target.id, { militia: 300, archer: 100 }, 'warrior', 2, T0)).toBeNull();
     advanceUntil(s, () => s.reports.some((r) => r.title.startsWith('Rally Battle at')), 15_000, 3000);

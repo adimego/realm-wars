@@ -1,3 +1,5 @@
+import { holdingBenefitsActive } from './territory';
+import { humanAllianceByKey } from './humanAlliances';
 // Player Marketplace (open listings with escrow, tax, price band, daily limits, delivery)
 // and alliance-owned Docks for cross-zone trade tariffs.
 // Pure TypeScript, no React. Must not import engine.ts (engine imports this module).
@@ -230,7 +232,7 @@ function ownerTag(s: GameState, owner: string): string | undefined {
   const key = allianceKeyOf(s, owner);
   if (!key) return undefined;
   if (key === 'player') return s.alliance?.tag || undefined;
-  const ai = s.kingdom?.aiAlliances.find((a) => a.id === key);
+  const ai = s.kingdom?.aiAlliances.find((a) => a.id === key) ?? humanAllianceByKey(s, key);
   return ai?.tag || undefined;
 }
 
@@ -279,7 +281,7 @@ export function collectDockTariff(
   const { treasuryRes, amount } = toTreasuryTariff(res, tariffAmount);
   if (dock.owner !== null) {
     const key = allianceKeyOf(s, dock.owner);
-    if (key) {
+    if (key && holdingBenefitsActive(s, dock.owner, dock.x, dock.y)) {
       let a = allianceTerritory(s, key);
       if (!a) { bootstrapTerritory(s, now); a = allianceTerritory(s, key); }
       if (a) {

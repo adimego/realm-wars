@@ -1,3 +1,4 @@
+import { isAllianceKey } from './humanAlliances';
 import { invalidateHoldingIntel } from './intelInvalidation';
 import { recordPushEvent } from './pushShared';
 import { pathLength, pointAlongPath } from './pathing';
@@ -1099,8 +1100,8 @@ export function validateMarch(s: GameState, owner: string, req: MarchRequest): s
   const lock = palaceLockReason(s, req.targetId, s.lastTick);
   if (lock && req.kind !== 'scout') return lock;
   const xb = crossZoneBlock(s, owner, tp.x, tp.y, req.targetId);
-  // Scouts slip through closed passes to gather intel.
-  if (xb && req.kind !== 'scout') return xb.message;
+  // Allied scouts retain their ability to slip through closed passes; lords without an alliance must obey the gates.
+  if (xb && (req.kind !== 'scout' || !isAllianceKey(s, allianceKeyOf(s, owner)))) return xb.message;
   // Territory structures are not towns: only a town target can be the attacker's own castle.
   if (req.kind === 'attack' && tp.type === 'town' && townById(s, req.targetId)?.owner === owner) return 'You cannot attack your own castle.';
   const allyErr = AH()?.validate(s, owner, req.kind, req.targetId);
@@ -1459,6 +1460,21 @@ function onArrive(s: GameState, m: March, now: number) {
     s.marches = s.marches.filter((x) => x.id !== m.id);
     botMarchReturned(s, m, now);
     return;
+  }
+  if (m.phase === 'outbound' && s.kingdom && townById(s, m.fromTownId)) {
+    // Recheck marches dispatched before this rule, and marches whose alliance or gate control changed in transit.
+    const block = crossZoneBlock(s, m.owner, m.tx, m.ty, m.targetId);
+    if (block && (m.kind !== 'scout' || !isAllianceKey(s, allianceKeyOf(s, m.owner)))) {
+      for (const j of m.rallyAllies ?? []) {
+        const home = townOf(s, j.owner);
+        if (home) addTroops(home.troops, j.troops);
+      }
+      m.rallyAllies = undefined;
+      m.label = 'Turned back by a closed gate';
+      if (isPlayer(m.owner)) report(s, 'info', 'March turned back', [block.message, 'Your troops are returning home.'], now);
+      beginReturn(s, m, m.sx, m.sy, now);
+      return;
+    }
   }
   if (m.kind === 'scout' && m.phase === 'outbound' && resolveScoutArrival(s, m, now)) return;
   if (AH()?.onArrive(s, m, now)) return;
@@ -3073,6 +3089,8 @@ export function recallLandmarkGarrison(s: GameState, owner: string, landmarkId: 
 export function scoutLandmark(s: GameState, landmarkId: string): string | null {
   const lm = landmarkById(s, landmarkId);
   if (!lm) return 'Landmark not found.';
+  const block = crossZoneBlock(s, 'player', lm.x, lm.y, lm.id);
+  if (block) return block.message;
   lm.scouted = true;
   return null;
 }
@@ -3345,7 +3363,7 @@ function botConsiderKingdom(s: GameState, b: BotMind, now: number): boolean {
   }
   const allowed = cands.filter((c) => {
       const o = strongholdById(s, c.id)?.sh.owner ?? landmarksOf(s).find((l) => l.id === c.id)?.owner ?? null;
-      return (AH()?.allowsBotTarget(s, b.id, o) ?? true) && (!s.trade?.docks?.some((d) => d.id === c.id) || !territoryAssaultBlock(s, b.id, c.id));
+      return (AH()?.allowsBotTarget(s, b.id, o) ?? true) && !territoryAssaultBlock(s, b.id, c.id);
     });
     cands.length = 0;
     cands.push(...allowed);

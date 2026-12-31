@@ -152,6 +152,7 @@ describe('12 alliance-controlled gates (3-tier progression)', () => {
     expect(crossZoneBlock(s, 'player', home.x, home.y, home.id)).toBeNull();
 
     // capture the border gate: the Middle Zone opens, but the Promised Land still needs its centered gate
+    giveAlliance(s);
     nb.owner = 'player';
     expect(reachableZones(s, 'player', hz).has(mz)).toBe(true);
     expect(crossZoneBlock(s, 'player', west.x, west.y, west.id)).toBeNull();
@@ -175,6 +176,7 @@ describe('12 alliance-controlled gates (3-tier progression)', () => {
     p.x = Math.round((mid10.x0 + mid10.x1) / 2); p.y = Math.round((mid10.y0 + mid10.y1) / 2);
     const target = s.nodes.find((n) => n.respawnAt === null && zoneAt(n.x, n.y) === PROMISED_LAND)!;
     expect(crossZoneBlock(s, 'player', target.x, target.y, target.id)!.gateId).toBe('gate_p10');
+    giveAlliance(s);
     gatesOf(s).find((g) => g.id === 'gate_p10')!.owner = 'player';
     expect(crossZoneBlock(s, 'player', target.x, target.y, target.id)).toBeNull();
   });
@@ -427,3 +429,5 @@ describe('Grand Palace plaza spawn clearance', () => {
     expect(palace.y).toBe(py);
   });
 });
+
+import { giveAlliance, connectHoldings } from './rulesFixture';

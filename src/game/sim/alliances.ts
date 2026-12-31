@@ -1,3 +1,4 @@
+import { territoryAssaultBlock } from './territory';
 import { botJoinCastleRally, botWithdrawFromHumanRally } from './botTactics';
 import { joinHumanRallyAfterScout } from './diplomacy';
 import { hospitalize, troopsDiff, sumTroops, mergeTroops, capTroops } from './wounds';
@@ -537,7 +538,8 @@ export function rallyTargetInfo(s: GameState, targetId: string): { type: RallyTa
   if (town) {
     if (town.owner === 'player') return { type: 'town', name: town.name, x: town.x, y: town.y, ok: false, why: 'You cannot rally against your own castle.' };
     if (isAlly(s, town.owner)) return { type: 'town', name: town.name, x: town.x, y: town.y, ok: false, why: 'That lord is your ally.' };
-    return { type: 'town', name: town.name, x: town.x, y: town.y, ok: true, why: null };
+    const block = crossZoneBlock(s, 'player', town.x, town.y, town.id);
+    return { type: 'town', name: town.name, x: town.x, y: town.y, ok: !block, why: block?.message ?? null };
   }
   const lm = landmarksOf(s).find((l) => l.id === targetId);
   if (lm) {
@@ -573,6 +575,8 @@ export function rallyTargetInfo(s: GameState, targetId: string): { type: RallyTa
   }
   const mon = s.monsters.find((x) => x.id === targetId);
   if (mon) {
+    const block = crossZoneBlock(s, 'player', mon.x, mon.y, mon.id);
+    if (block) return { type: 'monster', name: mon.name + ' Lv ' + mon.level, x: mon.x, y: mon.y, ok: false, why: block.message };
     const ok = mon.alive && (mon.level >= RALLY_MIN_MONSTER_LEVEL || mon.boss);
     return { type: 'monster', name: mon.name + ' Lv ' + mon.level, x: mon.x, y: mon.y, ok, why: ok ? null : !mon.alive ? 'That monster is gone.' : 'Rallies can hunt monsters of Lv ' + RALLY_MIN_MONSTER_LEVEL + '+.' };
   }
@@ -747,6 +751,17 @@ function departRally(s: GameState, r: Rally, now: number) {
     addT(p.troops, r.troops);
     for (const j of r.joined) sendTroopsHomeMarch(s, j.owner, p, j.troops, now, 'Rally contingent returning');
     allianceOf(s).rallies = allianceOf(s).rallies.filter((x) => x.id !== r.id);
+    return;
+  }
+  const gateBlock = crossZoneBlock(s, 'player', info.x, info.y, r.targetId)
+    ? crossZoneBlock(s, 'player', info.x, info.y, r.targetId)!.message
+    : (info.type === 'landmark' || info.type === 'dock' || info.type === 'gate') ? territoryAssaultBlock(s, 'player', r.targetId) : null;
+  if (gateBlock) {
+    addT(p.troops, r.troops);
+    refundRallyEnergy(s, r);
+    for (const j of r.joined) sendTroopsHomeMarch(s, j.owner, p, j.troops, now, 'Rally contingent returning');
+    allianceOf(s).rallies = allianceOf(s).rallies.filter((x) => x.id !== r.id);
+    report(s, 'info', 'Rally cancelled', [gateBlock], now);
     return;
   }
   if (townById(s, r.targetId)) {

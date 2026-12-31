@@ -1,3 +1,4 @@
+import { zoneAt } from '../src/game/sim/kingdom';
 import { describe, it, expect } from 'vitest';
 import { createECDH, randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -37,6 +38,11 @@ function attack(w: MultiplayerWorld, victim: string, opts: { attacker?: string; 
   const bot = w.state.bots[0];
   const owner = opts.attacker ? w.players[opts.attacker].ownerKey : bot.id;
   const from = w.state.towns.find((x) => x.owner === owner)!;
+  // Notification tests use a legal same-zone attack.
+  if (zoneAt(from.x, from.y) !== zoneAt(t.x, t.y)) {
+    if (!opts.attacker) { t.x = from.x; t.y = from.y; }
+    else { from.x = t.x; from.y = t.y; }
+  }
   const m: March = {
     id: 'push-test-' + (++seq), owner, kind: opts.kind ?? 'attack', phase: 'outbound', fromTownId: from.id,
     targetId: t.id, targetType: 'town', sx: from.x, sy: from.y, tx: t.x, ty: t.y,
@@ -44,6 +50,7 @@ function attack(w: MultiplayerWorld, victim: string, opts: { attacker?: string; 
     troops: { militia: opts.count ?? 73 }, heroId: null, cargo: { food: 0, wood: 0, stone: 0, gold: 0 },
     gatherStartAt: null, gatherDoneAt: null, label: 'Attack',
   };
+  m.tx = t.x; m.ty = t.y;
   w.state.marches.push(m);
   return m;
 }
@@ -133,6 +140,7 @@ describe('multiplayer push notifications', () => {
       const { w, collect, step } = setup(['carol']);
       town(w, 'bob').troops = { militia: 10, scoutRider: 3 };
       town(w, 'carol').buildings.watchtower = level;
+      town(w, 'bob').x = town(w, 'carol').x; town(w, 'bob').y = town(w, 'carol').y;
       expect(applyPlayerCommand(w, 'bob', { type: 'send_scout', targetId: town(w, 'carol').id })).toEqual({ ok: true });
       expect(collect()).toEqual([]);
       const m = w.state.marches.find((x) => x.kind === 'scout')!;

@@ -30,7 +30,7 @@ describe('Territory v2 and trade integration', () => {
       expect(T.territoryAssaultBlock(s, 'player', d.id)).toBeNull();
       expect(T.previewReaches(s, fort.x, fort.y).some((r) => r.id === d.id && r.kind === 'dock')).toBe(true);
       fort.x = d.x + 2000;
-      expect(T.territoryAssaultBlock(s, 'player', d.id)).toMatch(/connected territory must reach this dock/);
+      expect(T.territoryAssaultBlock(s, 'player', d.id)).toBeNull();
       fort.x = d.x; fort.y = d.y + 700;
       expect(T.canPlaceWatchpost(s, 'player', d.x, d.y, NOW).ok).toBe(false);
     }
@@ -57,6 +57,7 @@ describe('Territory v2 and trade integration', () => {
     const shrine = E.landmarksOf(s).find((l) => E.landmarkDef(l).tier === 'shrine')!;
     shrine.owner = null;
     a.research = { treasury_income: 0 };
+    connectHoldings(s, 'player', [shrine, E.docksOf(s)[0]]);
     const base0 = T.treasuryIncomePerHour(s, 'player');
     shrine.owner = 'player';
     const base1 = T.treasuryIncomePerHour(s, 'player');
@@ -159,3 +160,5 @@ describe('Outer Dock routing and shoreline migration', () => {
     expect(p.troops.militia).toBe(troops + 7);
   });
 });
+
+import { giveAlliance, connectHoldings } from './rulesFixture';

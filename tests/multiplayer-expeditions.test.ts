@@ -165,6 +165,7 @@ describe('multiplayer Hero Expeditions', () => {
     expect(heroBusy(projectStateForPlayer(w, 'bob'), 'player', 'warrior')).toBe(true);
     expect(heroBusy(w.state, w.players.bob.ownerKey, 'warrior')).toBe(true);
     expect(heroBusy(projectStateForPlayer(w, 'alice'), 'player', 'warrior')).toBe(false);
+    humanTown(w, 'alice')!.x = humanTown(w, 'bob')!.x; humanTown(w, 'alice')!.y = humanTown(w, 'bob')!.y;
     const march = send(w, 'bob', { type: 'send_march', kind: 'attack', targetId: w.players.alice.townId, troops: { militia: 10 }, heroId: 'warrior' });
     expect(march).toEqual({ ok: false, error: 'That hero is already marching.' });
     w.players.bob.heroes.find((h) => h.id === 'ranger')!.unlocked = true;

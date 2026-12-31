@@ -1,3 +1,5 @@
+import { isAllianceKey } from './humanAlliances';
+import { crossZoneBlock } from './kingdom';
 // Scouting: fast scout marches to rival castles, gates, watch-towers, landmarks and the Grand Palace,
 // producing structured, Watchtower-tiered Scout Reports. Never reads or reveals secret bot behaviour.
 import { UNITS, UNIT_IDS, type UnitId } from '../config/units';
@@ -179,6 +181,10 @@ export function scoutBlockReason(s: GameState, targetId: string): string | null 
     if (st.allianceKey === allianceKeyOf(s, 'player')) return 'This is your alliance\'s structure. Station scouts there instead.';
     if (st.status === 'building') return 'This structure is still under construction.';
     if (st.status === 'ruined') return 'This Fortress has burned down.';
+  }
+  if (!isAllianceKey(s, allianceKeyOf(s, 'player'))) {
+    const block = crossZoneBlock(s, 'player', f.x, f.y, targetId);
+    if (block) return block.message;
   }
   if (homeScouts(playerTown(s)) <= 0) return 'You have no scouts. Train scouts at the Watchtower.';
   return null;

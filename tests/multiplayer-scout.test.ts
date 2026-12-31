@@ -45,6 +45,13 @@ const town = (w: MultiplayerWorld, id: string) => humanTown(w, id)!;
 const reports = (w: MultiplayerWorld, id: string): ScoutReport[] => projectStateForPlayer(w, id).reports.filter(isScoutReport);
 
 function send(w: MultiplayerWorld, from: string, targetId: string) {
+  // These tests cover scouting reports and privacy; place the scouter in the target's zone.
+  const fromTown = town(w, from);
+  const target = [...w.state.towns, ...w.state.kingdom!.gates, ...(w.state.landmarks ?? [])].find((x) => x.id === targetId);
+  if (target && zoneAt(fromTown.x, fromTown.y) !== zoneAt(target.x, target.y)) {
+    fromTown.x = target.x; fromTown.y = target.y + 250;
+    if (zoneAt(fromTown.x, fromTown.y) !== zoneAt(target.x, target.y)) fromTown.y = target.y;
+  }
   const res = cmd(w, from, { type: 'send_scout', targetId });
   expect(res).toEqual({ ok: true });
   return w.state.marches.filter((m) => m.owner === w.players[from].ownerKey && m.kind === 'scout' && m.phase === 'outbound').at(-1)!;
@@ -210,6 +217,7 @@ describe('multiplayer scouting', () => {
   it('returns without intel when the target castle relocates, including across a save and reload', () => {
     const w = realm();
     const carol = town(w, 'carol');
+    town(w, 'bob').x = carol.x; town(w, 'bob').y = carol.y;
     const original = { x: carol.x, y: carol.y };
     const m = send(w, 'bob', carol.id);
     let seed = 1;
@@ -255,6 +263,7 @@ describe('multiplayer scouting', () => {
     // A rival bot captures the landmark while another lord's view may be bound on the server.
     const bot2 = w.state.bots[1].id;
     const botTown = w.state.towns.find((x) => x.owner === bot2)!;
+    botTown.x = lm.x; botTown.y = lm.y;
     const capture: March = {
       id: 'test_capture', owner: bot2, kind: 'capture', phase: 'outbound', fromTownId: botTown.id,
       targetId: lm.id, targetType: 'landmark', sx: botTown.x, sy: botTown.y, tx: lm.x, ty: lm.y,
@@ -269,6 +278,7 @@ describe('multiplayer scouting', () => {
     expect(w.players.bob.scouted).toContain(gate.id);
 
     // The same bot captures the gate, clearing it for every lord.
+    botTown.x = gate.x; botTown.y = gate.y;
     gate.owner = null;
     gate.garrison = {};
     w.state.marches.push({ ...structuredClone(capture), id: 'test_capture_gate', phase: 'outbound', targetId: gate.id, targetType: 'gate',
@@ -288,6 +298,7 @@ describe('multiplayer scouting', () => {
     const p = s.towns.find((t) => t.owner === 'player')!;
     p.troops = { militia: 10 };
     const other = s.towns.find((t) => t.owner !== 'player')!;
+    other.x = p.x; other.y = p.y;
     expect(sendScout(s, other.id, T0)).toBeNull();
     const sm = s.marches.find((m) => m.kind === 'scout')!;
     expect(sm.troops).toEqual({});

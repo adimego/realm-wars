@@ -128,6 +128,7 @@ describe('Part 1: castle rallies', () => {
     p.troops = { militia: 5000, ram: 30, catapult: 10 };
     for (const h of s.heroes) h.unlocked = true;
     const target = s.towns.find((t) => t.owner !== 'player' && t.owner !== 'bot1')!;
+    target.x = p.x; target.y = p.y;
     target.troops = { militia: 10, spearman: 10 };
     target.resources = { food: 20000, wood: 20000, stone: 20000, gold: 20000 };
     expect(launchRally(s, target.id, { militia: 3000, ram: 20 }, 'warrior', 2, s.lastTick)).toBeNull();
@@ -156,6 +157,7 @@ describe('Part 1: castle rallies', () => {
     p.troops = { militia: 5000 };
     for (const h of s.heroes) h.unlocked = true;
     const target = s.towns.find((t) => t.owner !== 'player' && t.owner !== 'bot1')!;
+    target.x = p.x; target.y = p.y;
     target.troops = { militia: 10 };
     target.buildings.warehouse = 10;
     target.resources = { food: 100, wood: 100, stone: 100, gold: 100 };
@@ -227,15 +229,16 @@ describe('Part 3: rule fixes', () => {
     found(s, ['bot1']);
     const lm = s.landmarks!.find((l) => l.key === 'fury')!;
     lm.owner = 'bot1';
+    connectHoldings(s, 'player', [lm]);
     expect(landmarkBuffs(s, 'player').armyAttack).toBeCloseTo(landmarkBuffs(s, 'bot1').armyAttack);
     expect(landmarkBuffs(s, 'player').armyAttack).toBeGreaterThan(0);
   });
 
-  it('solo players cannot assault gates or landmarks before founding an alliance', () => {
+  it('solo players cannot assault gates before founding an alliance, but can assault landmarks', () => {
     const s = fresh(3);
     expect(s.alliance?.founded ?? false).toBe(false);
     expect(territoryAssaultBlock(s, 'player', s.kingdom!.gates[0].id)).toMatch(/alliance/i);
-    expect(territoryAssaultBlock(s, 'player', s.landmarks![0].id)).toMatch(/alliance/i);
+    expect(territoryAssaultBlock(s, 'player', s.landmarks![0].id)).toBeNull();
   });
 });
 
@@ -299,3 +302,5 @@ describe('Part 5: hero expeditions', () => {
     expect(startExpedition(s, 3, 'warrior', { militia: 50 }, T0)).toMatch(/Clear Stage 2/);
   });
 });
+
+import { connectHoldings } from './rulesFixture';

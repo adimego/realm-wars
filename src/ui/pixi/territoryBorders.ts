@@ -1,3 +1,5 @@
+import { gateTerritoryNodes } from '../../game/sim/territory';
+import { allianceKeyOf } from '../../game/sim/kingdom';
 // Territory border geometry: one smooth partition of the map shared by all alliances,
 // clipped to passable open land so borders hug mountains, rivers and barriers.
 import type { GameState } from '../../game/sim/types';
@@ -169,6 +171,7 @@ const cache = new WeakMap<GameState, { ts: object; version: object; gates: strin
 
 function gateSig(s: GameState): string {
   let sig = '';
+  for (const g of s.kingdom?.gates ?? []) sig += g.id + ':' + (g.owner ? allianceKeyOf(s, g.owner) : '') + ',';
   for (const a of s.territory?.alliances ?? []) {
     sig += a.allianceKey + ':';
     const c = connectivityOf(s, a.allianceKey).connected;
@@ -185,7 +188,7 @@ export function territoryOutlines(s: GameState): AllianceOutline[] {
   const gates = gateSig(s);
   const hit = cache.get(s);
   if (hit && hit.ts === ts && hit.version === version && hit.gates === gates) return hit.value;
-  const live = ts.alliances.flatMap((a) => a.structures.filter(projects));
+  const live = [...ts.alliances.flatMap((a) => a.structures.filter(projects)), ...gateTerritoryNodes(s)];
   const loops = partition(live, ts.alliances.length * 2, territorySampler(s));
   const value: AllianceOutline[] = ts.alliances.map((a, i) => ({
     key: a.allianceKey,

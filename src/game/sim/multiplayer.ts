@@ -1,3 +1,5 @@
+import { crossZoneBlock } from './kingdom';
+import { isAllianceKey } from './humanAlliances';
 // Multi-human simulation foundation for the persistent Multiplayer Realm (Step 1).
 //
 // The shared world is an ordinary GameState run by the same pure engine as Solo mode. The engine is written around one
@@ -11,7 +13,7 @@ import { ENERGY, MAP_SPACING } from '../config/world';
 import { heroHallEnergy } from '../config/progression';
 import type { GameState, Town, Hero, Quest, Report, HuntProgress, CityFeatures, TutorialState, MarchKind, Troops, BotMind } from './types';
 import type { AllianceState } from './allianceTypes';
-import { migrateTerritoryV2, type AllianceTerritory } from './territory';
+import { migrateTerritoryV2, migrateGateWatchposts, type AllianceTerritory } from './territory';
 import { cleanupAutoSeededTerritory } from './mpTerritoryCleanup';
 import {
   newGame, tick, upgradeBuilding, trainTroops, startResearch, startMarch, claimQuest,
@@ -37,6 +39,7 @@ import { startExpedition, normalizeExpeditionCooldowns } from './expeditions';
 import { parseExpeditionCommand, type ExpeditionCommand } from './expeditionCommand';
 import { ensureBotOffers } from './diplomacy';
 import { attachScoutWorld, mpScoutBlock, tierLimitedIntel } from './multiplayerScout';
+import { attachHumanAlliances, publicHumanAlliances } from './humanAlliances';
 import { heldBySameAlliance } from './kingdom';
 import type { PlayerPush, PushCategory, PushDevice } from './pushShared';
 import { humanAllyRalliesFor } from './mpAlliance';
@@ -243,6 +246,7 @@ function unbind(w: MultiplayerWorld): void {
 function bind(w: MultiplayerWorld, userId: string | null): void {
   const s = w.state;
   attachScoutWorld(w, { switchTo: (id) => { unbind(w); bind(w, id); } });
+  attachHumanAlliances(w);
   if (boundId(w) === userId && s.towns.some((t) => t.owner === 'player')) return;
   unbind(w);
   if (userId === null) {
@@ -322,6 +326,15 @@ function stabilizeTerritoryKeys(w: MultiplayerWorld): void {
     else a.allianceKey = key;
   }
   w.state.territory!.alliances = list.filter((a) => !(a as { merged?: boolean }).merged);
+  normalizeStructureKeys(w);
+}
+
+/** Structures belong to the alliance territory that contains them, not to the lord who happened to build them. */
+function normalizeStructureKeys(w: MultiplayerWorld): void {
+  for (const a of w.state.territory?.alliances ?? []) {
+    if (a.allianceKey !== 'player' && !w.alliances.some((al) => al.id === a.allianceKey) && !userOfOwnerKey(w, a.allianceKey)) continue;
+    for (const st of a.structures) if (st.allianceKey !== a.allianceKey) st.allianceKey = a.allianceKey;
+  }
 }
 
 function mergeTerritory(into: AllianceTerritory, from: AllianceTerritory): void {
@@ -346,6 +359,10 @@ function mergeTerritory(into: AllianceTerritory, from: AllianceTerritory): void 
 
 /** Bound layout: the bound lord's alliance territory is keyed 'player', as the Solo engine expects. */
 function bindTerritoryKeys(w: MultiplayerWorld, userId: string | null): void {
+  try { bindOwnTerritoryKeys(w, userId); } finally { normalizeStructureKeys(w); }
+}
+
+function bindOwnTerritoryKeys(w: MultiplayerWorld, userId: string | null): void {
   const list = w.state.territory?.alliances;
   if (!list || userId === null || !w.players[userId]) return;
   const key = stableTerritoryKey(w, userId);
@@ -750,6 +767,12 @@ function syncAllianceView(world: MultiplayerWorld, userId: string, s: GameState)
   a.founded = true; a.name = shared.name; a.tag = shared.tag;
 }
 
+/** Authoritative destination lookup for server-side march, scout and rally validation. */
+function serverMarchTarget(s: GameState, id: string): { x: number; y: number } | undefined {
+  return [...s.towns, ...s.nodes, ...s.monsters, ...gatesOf(s), ...towersOf(s), ...landmarksOf(s),
+    ...(s.trade?.docks ?? []), ...(s.territory?.alliances.flatMap((a) => a.structures) ?? [])].find((x) => x.id === id);
+}
+
 export const PALACE_PREVIEW_DISABLED = 'Starting or advancing the Sunday Siege manually is only available in Solo mode.';
 
 /** Solo debug controls, including common naming variants, are never accepted by the shared realm. */
@@ -803,7 +826,11 @@ function applyPlayerCommandInner(world: MultiplayerWorld, userId: string, comman
         if (world.players[userId] && targetId === rec.townId) return fail('You cannot scout your own holding.');
         const count = command.count;
         if (count !== undefined && (typeof count !== 'number' || !Number.isSafeInteger(count) || count <= 0 || count > 10_000)) return fail('Invalid scout count.');
-        return withPlayer(world, userId, (s) => fromErr(sendScout(s, targetId, now, undefined, count)));
+        return withPlayer(world, userId, (s) => {
+          const facts = scoutTargetFacts(s, targetId);
+          const block = facts && !isAllianceKey(s, 'player') ? crossZoneBlock(s, 'player', facts.x, facts.y, targetId) : null;
+          return block ? fail(block.message) : fromErr(sendScout(s, targetId, now, undefined, count));
+        });
       }
       case 'share_scout_report': {
         const al = rec.allianceId ? world.alliances.find((x) => x.id === rec.allianceId) : undefined;
@@ -837,6 +864,9 @@ function applyPlayerCommandInner(world: MultiplayerWorld, userId: string, comman
             if (blocked) return fail(blocked);
             return fromErr(sendScout(s, command.targetId, now));
           }
+          const destination = serverMarchTarget(s, command.targetId);
+          const block = destination ? crossZoneBlock(s, 'player', destination.x, destination.y, command.targetId) : null;
+          if (block) return fail(block.message);
           return fromErr(startMarch(s, 'player', req, now));
         });
       }
@@ -938,7 +968,15 @@ function applyPlayerCommandInner(world: MultiplayerWorld, userId: string, comman
           const wantTag = String(parsed.command.args[1] ?? '').replace(/[^a-zA-Z]/g, '').toUpperCase();
           if (world.alliances.some((x) => x !== shared && x.tag === wantTag)) return fail('That alliance tag is already taken.');
         }
-        const result = withPlayer(world, userId, (s) => fromErr(runGameAction(s, parsed.command, s.lastTick, ctx)));
+        const result = withPlayer(world, userId, (s) => {
+          if (parsed.command.action === 'launch_rally' || parsed.command.action === 'station_scouts') {
+            const targetId = String(parsed.command.args[0] ?? '');
+            const destination = serverMarchTarget(s, targetId);
+            const block = destination ? crossZoneBlock(s, 'player', destination.x, destination.y, targetId) : null;
+            if (block && (parsed.command.action === 'launch_rally' || !isAllianceKey(s, 'player'))) return fail(block.message);
+          }
+          return fromErr(runGameAction(s, parsed.command, s.lastTick, ctx));
+        });
         if (result.ok && parsed.command.action === 'rename_alliance' && shared) {
           const a = rec.alliance;
           if (a) {
@@ -1000,6 +1038,12 @@ export function projectStateForPlayer(world: MultiplayerWorld, userId: string): 
       const viewer = world.players[userId];
       const sharedAlliance = viewer.allianceId ? world.alliances.find((x) => x.id === viewer.allianceId && x.members.includes(userId)) : undefined;
       view.mpAllianceId = sharedAlliance?.id ?? null;
+      view.mpAlliances = publicHumanAlliances(world);
+      for (const a of view.territory?.alliances ?? []) {
+        if (a.allianceKey === 'player' || world.alliances.some((al) => al.id === a.allianceKey)) {
+          for (const st of a.structures) st.allianceKey = a.allianceKey;
+        }
+      }
       view.mpIsAllianceLeader = !sharedAlliance || sharedAlliance.leaderId === userId;
       view.mpTownId = viewer.townId;
       // Rival-held gates, towers and landmarks reveal their garrison only to lords who scouted them.
@@ -1076,9 +1120,62 @@ export function serializeMultiplayerWorld(world: MultiplayerWorld): string {
  * Safely migrate a restored multiplayer snapshot through the same schema migrations solo saves use,
  * and top up per-zone gathering nodes and monsters if current game config targets increased.
  */
+/**
+ * Repair one-sided alliance membership records. Both sides were written when a lord joined; never move a lord
+ * out of a valid alliance and never restore someone from orphaned structures alone (they may have left on purpose).
+ */
+export function migrateMultiplayerMembership(world: MultiplayerWorld): { restored: string[]; structures: number } {
+  unbind(world);
+  attachHumanAlliances(world);
+  const restored: string[] = [];
+  const valid = (uid: string, id: string | null | undefined) => {
+    const al = id ? world.alliances.find((a) => a.id === id) : undefined;
+    return !!al && al.members.includes(uid);
+  };
+  for (const [uid, rec] of Object.entries(world.players)) {
+    if (!valid(uid, rec.allianceId)) {
+      const own = rec.allianceId ? world.alliances.find((a) => a.id === rec.allianceId) : undefined;
+      const listed = world.alliances.filter((a) => a.members.includes(uid));
+      const target = own ?? (listed.length === 1 ? listed[0] : undefined);
+      if (target) {
+        rec.allianceId = target.id;
+        if (!target.members.includes(uid)) target.members.push(uid);
+        restored.push(uid);
+      }
+    }
+    const shared = sharedAllianceOf(world, uid);
+    if (shared && rec.alliance && (!rec.alliance.founded || rec.alliance.name !== shared.name || rec.alliance.tag !== shared.tag)) {
+      rec.alliance.founded = true; rec.alliance.name = shared.name; rec.alliance.tag = shared.tag;
+    }
+  }
+  for (const al of world.alliances) {
+    if (!al.members.includes(al.leaderId) || !world.players[al.leaderId]) {
+      const next = al.members.find((uid) => world.players[uid] && world.players[uid].allianceId === al.id);
+      if (next) al.leaderId = next;
+    }
+  }
+  let structures = 0;
+  for (const a of world.state.territory?.alliances ?? []) {
+    if (world.alliances.some((al) => al.id === a.allianceKey)) {
+      structures += a.structures.filter((st) => st.allianceKey !== a.allianceKey).length;
+    }
+    // Preserve recorded gate control across the old individual-holder representation; these are not new captures.
+    for (const g of world.state.kingdom?.gates ?? []) {
+      const prev = a.gateHolders?.[g.id];
+      if (!prev || !g.owner || prev !== g.owner) continue;
+      const uid = userOfOwnerKey(world, g.owner);
+      const al = uid ? sharedAllianceOf(world, uid) : undefined;
+      if (al) a.gateHolders![g.id] = al.id;
+    }
+  }
+  stabilizeTerritoryKeys(world);
+  return { restored, structures };
+}
+
 export function migrateMultiplayerWorld(world: MultiplayerWorld, now = Date.now()): { addedNodes: number; addedMonsters: number } {
   let topped = { addedNodes: 0, addedMonsters: 0 };
   unbind(world);
+  migrateMultiplayerMembership(world);
   clearHumanVassalage(world);
   if (!world.mpTerritoryCleanupV1) {
     stabilizeTerritoryKeys(world);
@@ -1115,6 +1212,9 @@ export function migrateMultiplayerWorld(world: MultiplayerWorld, now = Date.now(
   } finally {
     unbind(world);
   }
+
+  migrateGateWatchposts(world.state);
+  if (world.state.territory) world.state.territory.gateRingsV1 = true;
 
   // 2. Ensure every human player's private data has current schema fields.
   for (const userId of Object.keys(world.players)) {
@@ -1161,6 +1261,7 @@ export function deserializeMultiplayerWorld(json: string): MultiplayerWorld {
   if (raw.mpTerritoryCleanupV1) w.mpTerritoryCleanupV1 = true;
   if (raw.push && typeof raw.push === 'object') w.push = raw.push;
   w.state.multiplayer = true;
+  attachHumanAlliances(w);
   for (const rec of Object.values(w.players)) {
     if (!rec.chapters || rec.chapters.version !== 1) rec.chapters = freshChapters();
   }

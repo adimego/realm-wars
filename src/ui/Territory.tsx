@@ -1,6 +1,7 @@
+import { structureAllianceName } from '../game/sim/kingdom';
 import { useState } from 'react';
 import type { GameState, Troops } from '../game/sim/types';
-import { playerTown, heroBusy, allianceKeyOf, allianceNameOf, startMarch, zoneLabel, zoneAt } from '../game/sim/engine';
+import { playerTown, heroBusy, allianceKeyOf, startMarch, zoneLabel, zoneAt } from '../game/sim/engine';
 import {
   structureById, isConnected, donateToTreasury, sendBuilders, extinguishStructure, demolishStructure, rebuildFortress,
   recallStructureGarrison, watchpostCost, fortressRebuildCost, territorySummaryFor, canPlaceWatchpost, canPlaceFortress,
@@ -46,7 +47,7 @@ export function TerritoryPanel({ s, now, id, close, act, onRelocateHere }: { s: 
         </div>
         <div className="panel-body">
           <div className="mon-meta row">
-            <span className="pill">{allianceNameOf(s, st.allianceKey)}</span>
+            <span className="pill">{structureAllianceName(s, st.id, st.allianceKey)}</span>
             <span className="pill">{zoneLabel(zoneAt(st.x, st.y))}</span>
             <span className={'pill ' + (st.status === 'burning' ? 'holder-rival' : '')}>
               {st.status === 'building' ? 'Under construction' : st.status === 'burning' ? '🔥 Burning' : st.status === 'ruined' ? 'Burned down' : conn ? 'Connected' : 'Disconnected'}
@@ -186,7 +187,7 @@ export function TerritorySection({ s, now, act, focusMap, onPlace }: { s: GameSt
           </div>
         );
       })()}
-      <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>Extend connected territory up to a gate or landmark to assault it.</div>
+      <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>Extend connected territory to a gate's ring to assault that gate. Shrines and Docks in your zone can be attacked directly; connect your territory to earn their income and bonuses.</div>
     </div>
   );
 }

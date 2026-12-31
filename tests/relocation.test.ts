@@ -58,6 +58,7 @@ describe('castle relocation', () => {
 
   it('rejects a Middle Zone until the alliance holds the connecting outer gate, then allows it', () => {
     const s = newGame(FRI, 12);
+    giveAlliance(s);
     const p = playerTown(s);
     const z = zoneAt(p.x, p.y);
     const { mid, gate } = adjacentMiddle(s, z);
@@ -76,6 +77,7 @@ describe('castle relocation', () => {
 
   it('allows The Promised Land only once the alliance holds a Promised Land gate', () => {
     const s = newGame(FRI, 13);
+    giveAlliance(s);
     const p = playerTown(s);
     for (const g of gatesOf(s)) g.owner = null;
     for (const g of gatesOf(s)) if (g.kind === 'border') g.owner = 'player';
@@ -95,6 +97,7 @@ describe('castle relocation', () => {
 
   it('rejects water, the Grand Palace plaza, map edges and overlaps with other objects', () => {
     const s = newGame(FRI, 14);
+    giveAlliance(s);
     for (const g of gatesOf(s)) g.owner = 'player';
     expect(canRelocateTo(s, 'player', GRAND_PALACE_CENTER.x + 380, GRAND_PALACE_CENTER.y + 200, FRI).ok).toBe(false);
     expect(canRelocateTo(s, 'player', GRAND_PALACE_CENTER.x, GRAND_PALACE_CENTER.y, FRI).ok).toBe(false);
@@ -157,6 +160,7 @@ describe('castle relocation', () => {
     // no gate held: never stages
     expect(botConsiderRelocation(s, bot.id, FRI, () => 0)).toBe(false);
     const { mid, gate } = adjacentMiddle(s, z);
+    giveAlliance(s, bot.id);
     gate.owner = bot.id;
     expect(forwardZonesFor(s, bot.id)).toContain(mid);
     // modest chance: a high roll declines
@@ -177,3 +181,5 @@ describe('castle relocation', () => {
     expect(s.reports.some((r) => r.title === 'Castle relocated')).toBe(false);
   });
 });
+
+import { giveAlliance } from './rulesFixture';

@@ -1,3 +1,4 @@
+import { holdingBenefitsActive, holdingBenefitStatus } from '../game/sim/territory';
 import { useState } from 'react';
 import type { GameState } from '../game/sim/types';
 import {
@@ -66,7 +67,7 @@ export function AllianceTradeTab({ s, now, act, isLeader = true, focusMap }: All
         {titheMult !== 1 && <div className="muted" style={{ fontSize: 11, marginTop: 6 }}>Includes +{Math.round((titheMult - 1) * 100)}% from Guild Tithes. Dock tariffs are not affected.</div>}
         {heldLandmarks.length === 0 ? (
           <p className="muted" style={{ fontSize: 12, marginTop: 6 }}>
-            Capture Shrines, Sanctums, or the Sovereign Citadel to generate hourly resources for your Alliance Treasury.
+            Capture Shrines, Sanctums, or the Sovereign Citadel and connect them to your alliance territory to generate hourly resources for your Alliance Treasury.
           </p>
         ) : (
           <div style={{ marginTop: 8, display: 'flex', flexDirection: 'column', gap: 6 }}>
@@ -79,7 +80,7 @@ export function AllianceTradeTab({ s, now, act, isLeader = true, focusMap }: All
                     <span>{def.icon} <b>{def.name}</b></span>{' '}
                     <span className="pill" style={{ fontSize: 10 }}>{LANDMARK_TIER_NAMES[def.tier]}</span>
                     <div className="muted" style={{ fontSize: 11 }}>
-                      +{fmt(inc.wood)} wood · +{fmt(inc.stone)} stone · +{fmt(inc.gold)} gold / hr
+                      {holdingBenefitsActive(s, lm.owner, lm.x, lm.y) ? <>+{fmt(inc.wood)} wood · +{fmt(inc.stone)} stone · +{fmt(inc.gold)} gold / hr</> : holdingBenefitStatus(s, lm)}
                     </div>
                   </div>
                   {focusMap && (
@@ -105,7 +106,7 @@ export function AllianceTradeTab({ s, now, act, isLeader = true, focusMap }: All
         </div>
         {heldDocks.length === 0 ? (
           <p className="muted" style={{ fontSize: 12 }}>
-            Your alliance does not hold any Docks yet. Capture a zone&apos;s Dock on the World Map to collect tariffs (0–10%) on cross-zone trades.
+            Your alliance does not hold any Docks yet. Attack any Dock in your zone without connecting Watchposts. Connect your alliance territory to a captured Dock to collect tariffs (0–10%) on cross-zone trades.
           </p>
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -128,6 +129,7 @@ export function AllianceTradeTab({ s, now, act, isLeader = true, focusMap }: All
                       )}
                     </div>
                   </div>
+                  <div className="muted" style={{ fontSize: 11, marginTop: 3 }}>{holdingBenefitStatus(s, dk)}</div>
                   <div className="muted" style={{ fontSize: 11, marginTop: 3 }}>
                     24h volume: <b>{fmt(dk.recentVolume)}</b> · Collected: {fmt(dk.tariffTotal.wood)}w / {fmt(dk.tariffTotal.stone)}s / {fmt(dk.tariffTotal.gold)}g
                   </div>

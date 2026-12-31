@@ -32,6 +32,7 @@ describe('Shrine income', () => {
     expect(shrine && sanctum && citadel).toBeTruthy();
 
     shrine.owner = 'player';
+    connectHoldings(s, 'player', [shrine, sanctum, citadel]);
     const inc1 = landmarkTreasuryIncomePerHour(s, 'player');
     expect(inc1).toEqual(landmarkTreasuryIncome(shrine));
     const total1 = treasuryIncomePerHour(s, 'player');
@@ -66,6 +67,11 @@ describe('Shrine income', () => {
     expect(created.ok).toBe(true);
     const shrine = landmarksOf(w.state).find((l) => landmarkDef(l).tier === 'shrine')!;
     shrine.owner = w.players['u1'].ownerKey;
+    connectHoldings(w.state, w.players['u1'].allianceId!, [shrine]);
+    const structureIncome = allianceTerritory(w.state, w.players['u1'].allianceId!)!.structures.reduce((o, st) => {
+      const inc = st.kind === 'fortress' ? INCOME_FORTRESS : INCOME_WATCHPOST;
+      o.wood += inc.wood; o.gold += inc.gold; return o;
+    }, { wood: 0, gold: 0 });
 
     const view = projectStateForPlayer(w, 'u1');
     const inc = treasuryIncomePerHour(view, 'player');
@@ -76,8 +82,8 @@ describe('Shrine income', () => {
     const before = { ...allianceTerritory(projectStateForPlayer(w, 'u1'), 'player')!.treasury };
     tickMultiplayerWorld(w, 60); // 1 real minute -> 1/60th of hourly income
     const after = allianceTerritory(projectStateForPlayer(w, 'u1'), 'player')!.treasury;
-    expect(after.wood - before.wood).toBeCloseTo(LANDMARK_TREASURY_INCOME.shrine.wood / 60, 0);
-    expect(after.gold - before.gold).toBeCloseTo(LANDMARK_TREASURY_INCOME.shrine.gold / 60, 0);
+    expect(after.wood - before.wood).toBeCloseTo((LANDMARK_TREASURY_INCOME.shrine.wood + structureIncome.wood) / 60, 0);
+    expect(after.gold - before.gold).toBeCloseTo((LANDMARK_TREASURY_INCOME.shrine.gold + structureIncome.gold) / 60, 0);
   });
 });
 
@@ -287,6 +293,7 @@ describe('Docks: cross-zone routing, tariffs, capture, allied aid and MP leader 
 
     // 2. Player alliance captures botDock and sets tariff to 8% -> tariff goes into alliance treasury
     botDock.owner = 'player';
+    connectHoldings(s, 'player', [botDock]);
     expect(setDockTariff(s, 'player', botDock.id, 11, t0)).toMatch(/between 0% and 10%/);
     expect(setDockTariff(s, 'player', botDock.id, 8, t0)).toBeNull();
     expect(botDock.tariffPct).toBe(8);
@@ -320,7 +327,7 @@ describe('Docks: cross-zone routing, tariffs, capture, allied aid and MP leader 
     const dk = dockInZone(s, zoneAt(p.x, p.y))!;
     expect(strongholdById(s, dk.id)?.kind).toBe('dock');
 
-    expect(startMarch(s, 'player', { kind: 'capture', targetId: dk.id, troops: { militia: 300, spearman: 150, archer: 150 }, heroId: null }, t0)).toMatch(/alliance/i);
+    expect(territoryAssaultBlock(s, 'player', dk.id)).toBeNull(); // anyone in the same zone may attack a Dock
     p.buildings.castle = 10; p.buildings.embassy = 10;
     expect(createAlliance(s, 'Sea Guild', 'SEA', t0)).toBeNull();
     bootstrapTerritory(s, t0);
@@ -331,7 +338,7 @@ describe('Docks: cross-zone routing, tariffs, capture, allied aid and MP leader 
     fort.id = 'af_dock_test';
     al.structures = [fort];
     if (Math.hypot(fort.x - dk.x, fort.y - dk.y) > FORTRESS_RADIUS + TARGET_ATTACH_RANGE) {
-      expect(territoryAssaultBlock(s, 'player', dk.id)).toMatch(/connected territory/);
+      expect(territoryAssaultBlock(s, 'player', dk.id)).toBeNull();
     }
     fort.x = dk.x; fort.y = dk.y; fort.zone = dk.zoneId;
     expect(startMarch(s, 'player', { kind: 'capture', targetId: dk.id, troops: { militia: 300, spearman: 150, archer: 150 }, heroId: null }, t0)).toBeNull();
@@ -410,3 +417,6 @@ describe('Save migration for Marketplace and Docks', () => {
     expect(humanTown(restored, 'u1')!.buildings.castle).toBe(7);
   });
 });
+
+import { INCOME_FORTRESS, INCOME_WATCHPOST } from '../src/game/sim/territory';
+import { giveAlliance, connectHoldings } from './rulesFixture';

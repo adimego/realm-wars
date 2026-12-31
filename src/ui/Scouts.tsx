@@ -1,3 +1,4 @@
+import { structureAllianceName } from '../game/sim/kingdom';
 import { useState } from 'react';
 import type { GameState } from '../game/sim/types';
 import { playerTown } from '../game/sim/engine';
@@ -7,7 +8,6 @@ import {
 } from '../game/sim/trainedScouts';
 import { sendScout, scoutIntelTier, stationScouts, recallStationedScouts, scoutBlockReason } from '../game/sim/scout';
 import { structureById } from '../game/sim/territory';
-import { allianceNameOf } from '../game/sim/kingdom';
 import { allianceKeyOf } from '../game/sim/engine';
 import { rlvl } from '../game/config/research';
 import { structureScouts } from '../game/sim/trainedScouts';
@@ -80,7 +80,7 @@ export function ScoutPicker({ s, targetId, message, close, act }: { s: GameState
   const block = scoutBlockReason(s, targetId);
   const st = structureById(s, targetId);
   const name = s.towns.find((t) => t.id === targetId)?.name
-    ?? (st ? allianceNameOf(s, st.allianceKey) + (st.kind === 'fortress' ? ' Alliance Fortress' : ' Frontier Watchpost') : undefined)
+    ?? (st ? structureAllianceName(s, st.id, st.allianceKey) + (st.kind === 'fortress' ? ' Alliance Fortress' : ' Frontier Watchpost') : undefined)
     ?? s.landmarks?.find((l) => l.id === targetId)?.id
     ?? [...(s.kingdom?.gates ?? []), ...(s.kingdom?.towers ?? [])].find((g) => g.id === targetId)?.name
     ?? 'target';

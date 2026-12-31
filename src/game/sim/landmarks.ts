@@ -121,6 +121,12 @@ export function troopsAttackPower(t: Troops): number {
 /** Set by the kingdom module: alliance key of a lord (palace buffs are shared by the alliance). */
 export let palaceAlliance: ((s: GameState, owner: string) => string | null) | null = null;
 export function setPalaceAlliance(fn: (s: GameState, owner: string) => string | null) { palaceAlliance = fn; }
+let benefitCheck: ((s: GameState, owner: string | null, x: number, y: number) => boolean) | null = null;
+export function setLandmarkBenefitCheck(fn: typeof benefitCheck): void { benefitCheck = fn; }
+export function landmarkBenefitActive(s: GameState, lm: Landmark): boolean {
+  return lm.owner !== null && (!benefitCheck || benefitCheck(s, lm.owner, lm.x, lm.y));
+}
+
 export function landmarkBuffs(s: GameState, owner: string): LandmarkBuffs {
   const out = noBuffs();
   for (const lm of landmarksOf(s)) {
@@ -133,6 +139,7 @@ export function landmarkBuffs(s: GameState, owner: string): LandmarkBuffs {
       if (lm.owner === null) continue;
       if (lm.owner !== owner && !(palaceAlliance && palaceAlliance(s, lm.owner) !== null && palaceAlliance(s, lm.owner) === palaceAlliance(s, owner))) continue;
     }
+    if (!landmarkBenefitActive(s, lm)) continue;
     const b = landmarkDef(lm).buffs;
     for (const k of Object.keys(b) as (keyof LandmarkBuffs)[]) out[k] += b[k] ?? 0;
   }
@@ -162,6 +169,7 @@ export function landmarkTreasuryIncomePerHour(
 ): LandmarkTreasuryIncome {
   const out: LandmarkTreasuryIncome = { wood: 0, stone: 0, gold: 0 };
   for (const lm of heldLandmarksByAlliance(s, allianceKey, keyOf)) {
+    if (!landmarkBenefitActive(s, lm)) continue;
     const inc = landmarkTreasuryIncome(lm);
     out.wood += inc.wood;
     out.stone += inc.stone;
