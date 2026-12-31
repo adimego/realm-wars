@@ -1,6 +1,6 @@
 import type { GameState } from '../sim/types';
 import { playerTown } from '../sim/engine';
-import { loadGame, saveGame, serialize, SAVE_KEY, type StorageLike } from './save';
+import { loadGame, saveGame, serialize, deserialize, SAVE_KEY, type StorageLike } from './save';
 import type { CloudBackend, CloudSaveRow, CloudSession, CloudUser } from './supabase';
 
 /** Remembers which account this device's local save was last reconciled with. */
@@ -45,6 +45,8 @@ export interface CloudSaveOptions {
   isOnline?: () => boolean;
   syncDelayMs?: number;
   redirectTo?: () => string;
+  /** False while the Solo game has not been loaded yet (start menu shown first). */
+  isSoloLoaded?: () => boolean;
 }
 
 interface CloudLink { userId: string; lastSyncedAt: number | null; cloudUpdatedAt: string | null }
@@ -83,6 +85,24 @@ export function isUntouchedStarter(s: GameState): boolean {
 export function summarizeState(s: GameState, savedAt: number | null): SaveSummary {
   const p = playerTown(s);
   return { lordName: p?.name ?? 'My Castle', castleLevel: p?.buildings.castle ?? 1, savedAt };
+}
+
+/** The stored JSON text of a cloud save_data payload (stored as an object or as text). */
+function rawSaveOf(saveData: unknown): string | null {
+  if (typeof saveData === 'string') return saveData;
+  if (saveData && typeof saveData === 'object') return JSON.stringify(saveData);
+  return null;
+}
+
+/** This device's stored Solo save, parsed but not migrated or simulated; null if there is none or it is unreadable. */
+function readStoredLocal(storage: StorageLike): { state: GameState } | null {
+  try {
+    const raw = storage.getItem(SAVE_KEY);
+    const s = raw ? deserialize(raw) : null;
+    return s ? { state: s } : null;
+  } catch {
+    return null;
+  }
 }
 
 /** Parse + migrate a cloud save_data payload through the same pipeline as a local load. */
@@ -246,17 +266,34 @@ export class CloudSaveManager {
       return;
     }
     const now = this.now();
-    const local = this.o.getState();
+    // Before the Solo game is loaded, judge this device's save from its stored form (no simulation).
+    const soloLoaded = this.o.isSoloLoaded ? this.o.isSoloLoaded() : true;
+    const stored = soloLoaded ? null : readStoredLocal(this.o.storage);
+    const local = soloLoaded ? this.o.getState() : stored?.state ?? null;
+    const localIsStarter = !soloLoaded && !stored ? true : isUntouchedStarter(local!);
+    const localSummary = (st: GameState | null): SaveSummary =>
+      st ? summarizeState(st, st.lastTick ?? null) : { lordName: 'My Castle', castleLevel: 1, savedAt: null };
     if (!row) {
       this.writeLink({ userId: user.id, lastSyncedAt: null, cloudUpdatedAt: null });
       const ok = await this.push('Uploaded this device\'s game to your cloud save.');
       if (ok) this.o.notify?.('☁️ No cloud save yet — your current game was uploaded.');
       return;
     }
-    const cloudState = parseCloudSave(row.save_data, now);
-    const cloudInfo = this.rowSummary(row, cloudState);
+    const cloudRaw = rawSaveOf(row.save_data);
+    const cloudReadable = cloudRaw !== null && deserialize(cloudRaw) !== null;
+    // Simulate the cloud save only when it will be applied or its progress has to be judged.
+    let cloudParsed: GameState | null | undefined;
+    const cloudState = (): GameState | null => {
+      if (cloudParsed === undefined) cloudParsed = cloudReadable ? parseCloudSave(row!.save_data, now) : null;
+      return cloudParsed;
+    };
+    const cloudInfo: SaveSummary = {
+      lordName: row.lord_name || (cloudRaw ? deserialize(cloudRaw)?.towns.find((t) => t.owner === 'player')?.name : '') || 'My Castle',
+      castleLevel: row.castle_level ?? (cloudRaw ? deserialize(cloudRaw)?.towns.find((t) => t.owner === 'player')?.buildings.castle : 0) ?? 1,
+      savedAt: row.updated_at && Number.isFinite(Date.parse(row.updated_at)) ? Date.parse(row.updated_at) : null,
+    };
     this.set({ cloudInfo });
-    if (!cloudState) {
+    if (!cloudReadable) {
       // Unreadable cloud save: never overwrite it automatically.
       this.writeLink({ userId: user.id, lastSyncedAt: null, cloudUpdatedAt: row.updated_at ?? null });
       this.set({ status: 'error', error: 'Your cloud save could not be read. Use "Save to Cloud Now" to replace it with this device\'s game.' });
@@ -266,12 +303,12 @@ export class CloudSaveManager {
     if (linked) {
       // Same account as last time on this device.
       const cloudChangedElsewhere = !!this.link?.cloudUpdatedAt && !!row.updated_at && row.updated_at !== this.link.cloudUpdatedAt;
-      if (cloudChangedElsewhere && !isUntouchedStarter(local)) {
-        this.set({ conflict: { local: summarizeState(local, local.lastTick ?? null), cloud: cloudInfo }, status: 'idle' });
+      if (cloudChangedElsewhere && !localIsStarter) {
+        this.set({ conflict: { local: localSummary(local), cloud: cloudInfo }, status: 'idle' });
         return;
       }
-      if (cloudChangedElsewhere || isUntouchedStarter(local)) {
-        this.applyCloud(cloudState, row);
+      if (cloudChangedElsewhere || localIsStarter) {
+        this.applyCloud(cloudState(), row, cloudRaw);
         return;
       }
       this.writeLink({ userId: user.id, lastSyncedAt: this.link?.lastSyncedAt ?? null, cloudUpdatedAt: row.updated_at ?? null });
@@ -280,20 +317,36 @@ export class CloudSaveManager {
       return;
     }
     // Fresh sign-in on this device.
-    if (isUntouchedStarter(local)) {
-      this.applyCloud(cloudState, row);
+    if (localIsStarter) {
+      this.applyCloud(cloudState(), row, cloudRaw);
       this.o.notify?.('☁️ Cloud save loaded.');
       return;
     }
-    if (isUntouchedStarter(cloudState)) {
+    if (isUntouchedStarter(deserialize(cloudRaw!)!)) {
       this.writeLink({ userId: user.id, lastSyncedAt: null, cloudUpdatedAt: row.updated_at ?? null });
       await this.push('Saved this device\'s game to the cloud.');
       return;
     }
-    this.set({ conflict: { local: summarizeState(local, local.lastTick ?? null), cloud: cloudInfo }, status: 'idle' });
+    this.set({ conflict: { local: localSummary(local), cloud: cloudInfo }, status: 'idle' });
   }
 
-  private applyCloud(state: GameState, row: CloudSaveRow | null) {
+  private applyCloud(state: GameState | null, row: CloudSaveRow | null, rawCloud?: string | null) {
+    if (!state && rawCloud && this.o.isSoloLoaded && !this.o.isSoloLoaded()) {
+      // The Solo game is not loaded yet: keep the cloud save as stored; entering Solo Kingdom loads,
+      // migrates and catches it up exactly as loading this cloud save would.
+      try { this.o.storage.setItem(SAVE_KEY, rawCloud); } catch { /* storage unavailable */ }
+      const user0 = this.snap.user;
+      if (user0) this.writeLink({ userId: user0.id, lastSyncedAt: this.now(), cloudUpdatedAt: row?.updated_at ?? null });
+      this.dirty = false;
+      this.clearTimer();
+      this.set({ status: 'saved', lastSyncedAt: this.now(), conflict: null, message: 'Cloud save loaded.' });
+      return;
+    }
+    if (!state) state = rawCloud ? parseCloudSave(rawCloud, this.now()) : null;
+    if (!state) {
+      this.set({ status: 'error', error: 'Your cloud save could not be read. Use "Save to Cloud Now" to replace it with this device\'s game.' });
+      return;
+    }
     this.o.applyState(state);
     try { saveGame(this.o.storage, state); } catch { /* ignore */ }
     const user = this.snap.user;

@@ -3,6 +3,7 @@ import type { RankingView } from '../sim/rankings';
 import type { PushSummary } from '../sim/pushShared';
 import type { AllianceChatMessage, CommandResult, PlayerCommand } from '../sim/multiplayer';
 import type { PublicAllianceSummary, ServerMessage } from '../../../server/protocol';
+import { applyDelta, deltaPayloadOf, type Delta } from './stateDelta';
 
 export type MpStatus = 'idle' | 'connecting' | 'connected' | 'reconnecting' | 'disconnected' | 'error';
 
@@ -37,6 +38,9 @@ export class MultiplayerClient {
   private pending = new Map<string, { resolve: (r: CommandResult) => void; timer: ReturnType<typeof setTimeout> }>();
   private reqSeq = 1;
   private snap: MpSnapshot;
+  /** The last full-or-reconstructed state message payload and its sequence number (delta updates). */
+  private lastPayload: Record<string, unknown> | null = null;
+  private lastSeq = 0;
 
   constructor(opts: MpClientOptions) {
     this.opts = opts;
@@ -135,10 +139,13 @@ export class MultiplayerClient {
 
     ws.onopen = () => {
       if (this.closed || this.ws !== ws) return;
+      this.lastPayload = null;
+      this.lastSeq = 0;
       ws.send(JSON.stringify({
         type: 'auth',
         token,
         lordName: this.opts.lordName,
+        deltas: true,
       }));
     };
 
@@ -149,6 +156,21 @@ export class MultiplayerClient {
         msg = JSON.parse(String(ev.data)) as ServerMessage;
       } catch {
         return;
+      }
+      const framed = msg as unknown as { type: string; seq?: number; base?: number; d?: Delta };
+      if (framed.type === 'delta') {
+        // Apply only if this delta follows the state we currently hold; otherwise reconnect for a full state.
+        if (!this.lastPayload || framed.base !== this.lastSeq || !framed.d) {
+          try { ws.close(4000, 'State resync'); } catch { /* ignore */ }
+          return;
+        }
+        const next = applyDelta(this.lastPayload, framed.d) as Record<string, unknown>;
+        this.lastPayload = next;
+        this.lastSeq = framed.seq ?? this.lastSeq + 1;
+        msg = { type: 'state', ...next } as unknown as ServerMessage;
+      } else if (msg.type === 'state') {
+        this.lastPayload = deltaPayloadOf(msg as unknown as Record<string, unknown>);
+        this.lastSeq = framed.seq ?? 0;
       }
       if (msg.type === 'welcome') {
         this.retryDelayMs = 1000;

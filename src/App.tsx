@@ -14,7 +14,7 @@ import { TrainingArena } from './ui/TrainingArena';
 import { TrialsPanel } from './ui/TrialsPanel';
 import { heroTraining } from './game/sim/heroTraining';
 import './index.css';
-import { loadGame, saveGame, clearSave } from './game/save/save';
+import { loadGame, saveGame, clearSave, menuPlaceholderState } from './game/save/save';
 import { CloudSaveManager } from './game/save/cloudSave';
 import { getCloudBackend, emailRedirectUrl } from './game/save/supabase';
 import { AccountButton, AccountModal } from './ui/AccountModal';
@@ -105,9 +105,23 @@ export default function App() {
   const [mode, setMode] = useState<'menu' | 'solo' | 'multiplayer'>('menu');
   const modeRef = useRef<'menu' | 'solo' | 'multiplayer'>('menu');
   modeRef.current = mode;
-  const [soloState, setSoloState] = useState<GameState>(() => loadGame(localStorage, Date.now()).state);
+  // The Solo game is loaded (and its offline time caught up) only when it is needed: when the player
+  // enters Solo Kingdom, or when cloud sync has to compare or upload it. The start menu shows first.
+  const [soloState, setSoloState] = useState<GameState>(menuPlaceholderState);
   const soloStateRef = useRef(soloState);
   soloStateRef.current = soloState;
+  const soloLoadedRef = useRef(false);
+  const soloLoadedAtRef = useRef(0);
+  const ensureSoloLoaded = (): GameState => {
+    if (!soloLoadedRef.current) {
+      soloLoadedRef.current = true;
+      const loaded = loadGame(localStorage, Date.now()).state;
+      soloLoadedAtRef.current = Date.now();
+      soloStateRef.current = loaded;
+      setSoloState(loaded);
+    }
+    return soloStateRef.current;
+  };
   const [mpSnap, setMpSnap] = useState<MpSnapshot | null>(null);
   const mpClientRef = useRef<MultiplayerClient | null>(null);
   const [renameInput, setRenameInput] = useState('');
@@ -135,8 +149,9 @@ export default function App() {
     cloudRef.current = new CloudSaveManager({
       backend: getCloudBackend(),
       storage: localStorage,
-      getState: () => soloStateRef.current,
-      applyState: (st) => { soloStateRef.current = st; setSoloState(st); },
+      getState: () => ensureSoloLoaded(),
+      applyState: (st) => { soloLoadedRef.current = true; soloLoadedAtRef.current = Date.now(); soloStateRef.current = st; setSoloState(st); },
+      isSoloLoaded: () => soloLoadedRef.current,
       notify: (msg) => notifyRef.current(msg),
       redirectTo: emailRedirectUrl,
     });
@@ -408,7 +423,9 @@ export default function App() {
         manager={cloud}
         enterSolo={() => {
           const t = Date.now();
-          tick(soloStateRef.current, t);
+          ensureSoloLoaded();
+          // A game loaded moments ago is already caught up to now.
+          if (t - soloLoadedAtRef.current > 1000) tick(soloStateRef.current, t);
           setNow(t);
           setMode('solo'); modeRef.current = 'solo';
         }}
@@ -644,7 +661,7 @@ export default function App() {
             {!isMp && <PalacePreviewSettings s={state} now={now} act={act} multiplayer={isMp} />}
             {!isMp && (
               <div className="row">
-                <button className="btn red" onClick={() => { if (confirm('Start a new realm? Your current progress will be lost.')) { clearSave(localStorage); const fresh = loadGame(localStorage, Date.now()).state; soloStateRef.current = fresh; setSoloState(fresh); cloud.markDirty(); setScreen('city'); setPanel(null); } }}>New Game</button>
+                <button className="btn red" onClick={() => { if (confirm('Start a new realm? Your current progress will be lost.')) { clearSave(localStorage); const fresh = loadGame(localStorage, Date.now()).state; soloLoadedRef.current = true; soloStateRef.current = fresh; setSoloState(fresh); cloud.markDirty(); setScreen('city'); setPanel(null); } }}>New Game</button>
               </div>
             )}
             </SettingsTabs>

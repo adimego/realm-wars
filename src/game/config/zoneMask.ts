@@ -69,3 +69,33 @@ export function playableLandRatio(): number {
   for (let i = 0; i < d.length; i++) if ((d[i] & 0x80) === 0) open++;
   return open / d.length;
 }
+
+// ---------- Fast footprint checks ----------
+// Summed-area table of blocked cells, built once from the static mask. Lets a rectangular block of
+// cells be tested with four reads instead of visiting every cell.
+let blockedSat: Int32Array | null = null;
+function sat(): Int32Array {
+  if (blockedSat) return blockedSat;
+  const d = data();
+  const t = new Int32Array((MASK_W + 1) * (MASK_H + 1));
+  for (let y = 0; y < MASK_H; y++) {
+    let row = 0;
+    for (let x = 0; x < MASK_W; x++) {
+      row += (d[y * MASK_W + x] & 0x80) !== 0 ? 1 : 0;
+      t[(y + 1) * (MASK_W + 1) + x + 1] = t[y * (MASK_W + 1) + x + 1] + row;
+    }
+  }
+  blockedSat = t;
+  return t;
+}
+
+/** True if any cell in the inclusive cell rectangle is blocked terrain (rectangle must be inside the mask). */
+export function maskRectBlocked(cx0: number, cy0: number, cx1: number, cy1: number): boolean {
+  const t = sat();
+  const S = MASK_W + 1;
+  return t[(cy1 + 1) * S + cx1 + 1] - t[cy0 * S + cx1 + 1] - t[(cy1 + 1) * S + cx0] + t[cy0 * S + cx0] > 0;
+}
+
+/** Cell column / row of a map coordinate, clamped to the mask (same as the single-point lookup). */
+export function maskCellX(x: number): number { return Math.max(0, Math.min(MASK_W - 1, Math.floor(x / MASK_CELL))); }
+export function maskCellY(y: number): number { return Math.max(0, Math.min(MASK_H - 1, Math.floor(y / MASK_CELL))); }

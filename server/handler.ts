@@ -19,6 +19,7 @@ import { sharedAllianceSize } from '../src/game/sim/mpReinforce';
 import { PushDetector, playerPush, setPushPreference, subscribePush, unsubscribePush } from '../src/game/sim/pushNotifications';
 import { defaultPushPreferences, type PushSummary } from '../src/game/sim/pushShared';
 import type { TokenVerifier, WorldStore } from './store';
+import { deltaPayloadOf, diffValue } from '../src/game/net/stateDelta';
 
 export interface ClientSocket {
   send(data: string): void;
@@ -36,6 +37,12 @@ interface ConnState {
   authTimer: ReturnType<typeof setTimeout> | null;
   dirty: boolean;
   hidden?: boolean;
+  /** Client asked for delta updates. */
+  deltas?: boolean;
+  /** Sequence number of the last state (full or delta) sent on this connection. */
+  seq?: number;
+  /** The payload of the last state sent, as JSON, for computing the next delta. */
+  lastPayload?: string;
   rankingsSent?: RankingSnapshot;
   rankingsViewerAlliance?: string | null;
 }
@@ -243,7 +250,12 @@ export class MultiplayerRealmServer {
     const msg = parsed.message;
 
     if (msg.type === 'presence') {
-      if (conn.userId) conn.hidden = !msg.visible;
+      if (conn.userId) {
+        const wasHidden = !!conn.hidden;
+        conn.hidden = !msg.visible;
+        // A tab that becomes visible again gets the latest state straight away.
+        if (wasHidden && !conn.hidden && conn.dirty) this.pushStateTo(conn);
+      }
       return;
     }
 
@@ -263,6 +275,9 @@ export class MultiplayerRealmServer {
       }
       if (conn.authTimer) { clearTimeout(conn.authTimer); conn.authTimer = null; }
       conn.userId = verified.userId;
+      conn.deltas = msg.deltas === true;
+      conn.seq = 0;
+      conn.lastPayload = undefined;
       conn.rankingsSent = undefined;
       const fallbackName = verified.email ? verified.email.split('@')[0] : undefined;
       const firstPlayer = isMultiplayerWorldPaused(this.world);
@@ -335,8 +350,10 @@ export class MultiplayerRealmServer {
     }));
   }
 
-  private pushStateTo(conn: ConnState): void {
+  private pushStateTo(conn: ConnState, force = false): void {
     if (!conn.userId || conn.socket.readyState !== WS_OPEN) return;
+    // Hidden tabs get no state updates; the newest state is sent when the tab is visible again.
+    if (conn.hidden && !force) { conn.dirty = true; return; }
     const projected = projectStateForPlayer(this.world, conn.userId);
     const chat = allianceChatFor(this.world, conn.userId);
     conn.dirty = false;
@@ -348,16 +365,48 @@ export class MultiplayerRealmServer {
       conn.rankingsSent = snapshot;
       conn.rankingsViewerAlliance = viewerAlliance;
     }
-    this.send(conn.socket, {
+    const full = {
       ...(rankings ? { rankings } : {}),
-      type: 'state',
+      type: 'state' as const,
       state: projected,
       allianceChat: chat,
       alliances: this.publicAlliances(),
       onlineCount: this.onlineUserCount(),
       serverTime: this.now(),
       push: this.pushSummary(conn.userId),
-    });
+    };
+    if (!conn.deltas) {
+      this.send(conn.socket, full);
+      return;
+    }
+    const payload = deltaPayloadOf(full as unknown as Record<string, unknown>);
+    const json = JSON.stringify(payload);
+    const seq = (conn.seq ?? 0) + 1;
+    if (conn.lastPayload !== undefined && conn.seq) {
+      const prev = JSON.parse(conn.lastPayload) as Record<string, unknown>;
+      // Rankings are only included when they changed; keep the previous ones otherwise.
+      if (payload.rankings === undefined && prev.rankings !== undefined) payload.rankings = prev.rankings;
+      const d = diffValue(prev, payload);
+      const deltaJson = JSON.stringify({ type: 'delta', seq, base: conn.seq, d: d ?? { t: 'o' }, serverTime: full.serverTime });
+      if (deltaJson.length < json.length) {
+        conn.seq = seq;
+        conn.lastPayload = JSON.stringify(payload);
+        this.sendRaw(conn.socket, deltaJson);
+        return;
+      }
+    }
+    conn.seq = seq;
+    conn.lastPayload = json;
+    this.sendRaw(conn.socket, '{"type":"state","seq":' + seq + ',' + json.slice(1));
+  }
+
+  private sendRaw(socket: ClientSocket, text: string): void {
+    if (socket.readyState !== WS_OPEN) return;
+    try {
+      socket.send(text);
+    } catch {
+      /* ignore write-after-close */
+    }
   }
 
   private broadcastStates(): void {
