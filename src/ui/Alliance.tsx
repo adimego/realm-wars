@@ -106,7 +106,7 @@ export function RallyCards({ s, now, act, focusMap }: { s: GameState; now: numbe
 export function AllianceEmbassy({ s, now, act, focusMap, openAlliance }: { s: GameState; now: number; act: Act; focusMap?: FocusMap; openAlliance?: (sub?: 'members' | 'rallies' | 'diplomacy', rallyId?: string | null) => void }) {
   const a = allianceOf(s);
   const lvl = embassyLevel(s);
-  const slots = embassyAllySlots(lvl);
+  const slots = embassyAllySlots(lvl, s);
   const [name, setName] = useState(a.name);
   const [tag, setTag] = useState(a.tag);
   const [editing, setEditing] = useState(false);

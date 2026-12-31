@@ -179,7 +179,7 @@ export function TerritorySection({ s, now, act, focusMap, onPlace }: { s: GameSt
               {damaged.length === 0 ? <div className="muted" style={{ fontSize: 12 }}>🧯 Emergency Repair: no structures are burning or burned down.</div> : damaged.map((st) => (
                 <div className="row between" key={st.id} style={{ marginTop: 3 }}>
                   <span>🔥 {nameOf(st)} · {st.status === 'ruined' ? 'burned down' : 'burning'}</span>
-                  <button type="button" className="btn small" onClick={() => act((x, t) => emergencyRepair(x, 'player', st.id, t), '🧯 Emergency Repair complete', { type: 'game_action', action: 'emergency_repair', args: [st.id] })}>🧯 Repair ({tres(emergencyRepairCost(st))})</button>
+                  <button type="button" className="btn small" onClick={() => act((x, t) => emergencyRepair(x, 'player', st.id, t), '🧯 Emergency Repair complete', { type: 'game_action', action: 'emergency_repair', args: [st.id] })}>🧯 Repair ({tres(emergencyRepairCost(st, s))})</button>
                 </div>
               ))}
             </div>

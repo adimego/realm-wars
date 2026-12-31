@@ -17,8 +17,11 @@ import { dur, fmt } from './format';
 import { LordLink, AllianceLink, type ProfileNav } from './Profiles';
 import { allianceKeyOf } from '../game/sim/kingdom';
 import { TerritorySection } from './Territory';
+import { AllianceResearchSection } from './AllianceResearch';
+import { activeAllianceResearch } from '../game/sim/territory';
 
-export type AllianceSubTab = 'members' | 'territory' | 'rallies' | 'diplomacy';
+// TRADE_TAB_SLOT: add 'trade' here when merging bu-trade
+export type AllianceSubTab = 'members' | 'territory' | 'research' | 'rallies' | 'diplomacy';
 
 /** Alliance features open at Castle Lv 5 (when the Embassy can be built), or earlier if already built/founded. */
 export function allianceUnlocked(s: GameState): boolean {
@@ -88,18 +91,23 @@ export function AllianceScreen(props: AllianceScreenProps) {
   }
   const rallyBadge = allianceRalliesBadge(s, props.now);
   const diploBadge = allianceDiplomacyBadge(s);
+  const activeRes = activeAllianceResearch(s, 'player');
   return (
     <div className="list-screen alliance-screen">
       <div className="alliance-subtabs" role="tablist" aria-label="Alliance sections">
-        {([['members', '👥 Members'], ['territory', '🗺️ Territory'], ['rallies', '⚔️ Rallies'], ['diplomacy', '🕊️ Diplomacy']] as [AllianceSubTab, string][]).map(([id, label]) => (
+        {/* TRADE_TAB_SLOT: add ['trade', '⚖️ Trade'] here at merge with bu-trade */}
+        {([['members', '👥 Members'], ['territory', '🗺️ Territory'], ['research', '🔬 Research'], ['rallies', '⚔️ Rallies'], ['diplomacy', '🕊️ Diplomacy']] as [AllianceSubTab, string][]).map(([id, label]) => (
           <button key={id} role="tab" aria-selected={sub === id} className={'alliance-subtab' + (sub === id ? ' active' : '')} onClick={() => setSub(id)}>
-            {label}{id === 'rallies' && rallyBadge > 0 && <span className="badge report-badge subtab-badge" aria-label={rallyBadge + ' rallies'}>{rallyBadge}</span>}
+            {label}{id === 'research' && activeRes && <span className="badge report-badge subtab-badge" aria-label="active research">1</span>}
+            {id === 'rallies' && rallyBadge > 0 && <span className="badge report-badge subtab-badge" aria-label={rallyBadge + ' rallies'}>{rallyBadge}</span>}
             {id === 'diplomacy' && diploBadge > 0 && <span className="badge report-badge subtab-badge" aria-label={diploBadge + ' pending offers'}>{diploBadge}</span>}
           </button>
         ))}
       </div>
       {sub === 'members' && <MembersTab {...props} />}
       {sub === 'territory' && <TerritoryTab {...props} />}
+      {sub === 'research' && <ResearchTab {...props} />}
+      {/* TRADE_TAB_SLOT: render Trade tab content here at merge with bu-trade */}
       {sub === 'rallies' && <RalliesTab {...props} />}
       {sub === 'diplomacy' && <DiplomacyTab {...props} />}
     </div>
@@ -117,7 +125,7 @@ function lordPower(s: GameState, owner: string): number {
 function MembersTab({ s, now, act, focusMap, reinforce, nav }: AllianceScreenProps) {
   const a = allianceOf(s);
   const lvl = embassyLevel(s);
-  const slots = embassyAllySlots(lvl);
+  const slots = embassyAllySlots(lvl, s);
   const roster = diplomacyRoster(s, now);
   const allies = roster.filter((r) => r.allied);
   const p = playerTown(s);
@@ -323,6 +331,11 @@ function RalliesTab({ s, now, act, focusMap, focusRallyId, browseTargets, nav }:
 function TerritoryTab({ s, now, act, focusMap, onPlaceTerritory, setSub }: AllianceScreenProps) {
   if (!s.alliance?.founded) return <p className="muted">🗺️ Found your alliance in the <button className="btn small" onClick={() => setSub('members')}>👥 Members</button> tab to claim Alliance Territory and use the Alliance Treasury.</p>;
   return <TerritorySection s={s} now={now} act={act} focusMap={(x, y, id) => focusMap(x, y, id ?? null)} onPlace={onPlaceTerritory ?? (() => {})} />;
+}
+
+function ResearchTab({ s, now, act, setSub }: AllianceScreenProps) {
+  if (!s.alliance?.founded) return <p className="muted">🔬 Found your alliance in the <button className="btn small" onClick={() => setSub('members')}>👥 Members</button> tab to start Alliance Research.</p>;
+  return <AllianceResearchSection s={s} now={now} act={act} isLeader={true} onGoTerritory={() => setSub('territory')} />;
 }
 
 function DiplomacyTab({ s, now, act, focusMap, nav }: AllianceScreenProps) {

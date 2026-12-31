@@ -1,19 +1,29 @@
 import { TerritorySection } from './Territory';
+import { AllianceResearchSection } from './AllianceResearch';
 import { RallyCards, AllianceAlertsList, type Act } from './Alliance';
 import { DiplomacyPanel } from './Diplomacy';
+import { allianceRalliesBadge, allianceDiplomacyBadge } from './AllianceScreen';
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { scoutLines, type ScoutIntel } from '../game/sim/scout';
 import { dur } from './format';
+import type { GameState } from '../game/sim/types';
+import type { AllianceChatMessage, CommandResult, PlayerCommand } from '../game/sim/multiplayer';
+import type { PublicAllianceSummary } from '../../server/protocol';
+import { diplomacyFeed } from '../game/sim/diplomacy';
+import { playerTown } from '../game/sim/engine';
+import { allianceMemberMax } from '../game/config/alliance';
+import { activeAllianceResearch } from '../game/sim/territory';
 
 type ScoutJump = (x: number, y: number, id: string | null, open: boolean) => void;
+
+// TRADE_TAB_SLOT: add 'trade' tab content via renderTradeTab when merging bu-trade
+export type MpAllianceSubTab = 'members' | 'territory' | 'research' | 'diplomacy' | 'rallies' | 'chat' | 'trade';
 
 function SharedScoutMessage({ c, now, jump, renderReport }: {
   c: AllianceChatMessage;
   now: number;
   jump?: ScoutJump;
   renderReport?: (intel: ScoutIntel, jump: ScoutJump) => ReactNode;
-  act?: Act;
-  onPlaceTerritory?: (kind: 'fortress' | 'watchpost') => void;
 }) {
   const [open, setOpen] = useState(false);
   const intel = c.scout!.intel;
@@ -33,11 +43,6 @@ function SharedScoutMessage({ c, now, jump, renderReport }: {
     </div>
   );
 }
-import type { GameState } from '../game/sim/types';
-import type { AllianceChatMessage, CommandResult, PlayerCommand } from '../game/sim/multiplayer';
-import type { PublicAllianceSummary } from '../../server/protocol';
-import { diplomacyFeed } from '../game/sim/diplomacy';
-import { playerTown } from '../game/sim/engine';
 
 export function MultiplayerAlliancePanel({
   s,
@@ -49,6 +54,7 @@ export function MultiplayerAlliancePanel({
   renderReport,
   act,
   onPlaceTerritory,
+  renderTradeTab,
 }: {
   s: GameState;
   alliances: PublicAllianceSummary[];
@@ -59,18 +65,27 @@ export function MultiplayerAlliancePanel({
   renderReport?: (intel: ScoutIntel, jump: ScoutJump) => ReactNode;
   act?: Act;
   onPlaceTerritory?: (kind: 'fortress' | 'watchpost') => void;
+  /** TRADE_TAB_SLOT: wired by bu-trade at merge to render Marketplace & Docks inside the Trade tab. */
+  renderTradeTab?: () => ReactNode;
 }) {
+  const [sub, setSub] = useState<MpAllianceSubTab>('members');
   const [name, setName] = useState('');
   const [tag, setTag] = useState('');
   const [msg, setMsg] = useState('');
   const [createError, setCreateError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
+
   const a = s.alliance;
   const founded = !!a?.founded;
   const feed = diplomacyFeed(s);
   const buildings = playerTown(s)?.buildings;
   const castle = buildings?.castle ?? 0;
   const embassy = buildings?.embassy ?? 0;
+  const maxMembers = allianceMemberMax(s, 'player');
+  const isLeader = s.mpIsAllianceLeader ?? true;
+  const activeRes = activeAllianceResearch(s, 'player');
+  const rBadge = allianceRalliesBadge(s, now);
+  const dBadge = allianceDiplomacyBadge(s);
   const requirement = embassy >= 1 ? null : castle < 5
     ? 'Upgrade your Castle to Lv 5 (now Lv ' + castle + '), then build an Embassy to found an alliance.'
     : 'Build an Embassy (Lv 1) in your City to found an alliance.';
@@ -102,147 +117,215 @@ export function MultiplayerAlliancePanel({
     setMsg('');
   };
 
+  const focusMap = jump ? (x: number, y: number, id?: string | null) => jump(x, y, id ?? null, false) : undefined;
+
   return (
     <div className="list-screen alliance-screen mp-alliance-screen">
-    <div className="screen-pad" style={{ maxWidth: 760, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 14 }}>
-      <div className="card">
-        <h2 style={{ margin: '0 0 6px' }}>🤝 Multiplayer Alliances</h2>
-        <p className="muted" style={{ margin: 0 }}>
-          Form or join an alliance with other human lords in the live realm. Up to 5 lords per alliance.
-        </p>
-      </div>
-
-      {founded ? (
-        <>
-          <div className="card">
-            <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
-              <div>
-                <h3 style={{ margin: 0 }}>[{a!.tag}] {a!.name}</h3>
-                <div className="muted" style={{ fontSize: 13 }}>
-                  Members: {1 + (a!.members?.length ?? 0)} / 5
-                </div>
-              </div>
-              <button
-                type="button"
-                className="btn small red"
-                onClick={() => sendCommand({ type: 'leave_alliance' }, 'Left alliance.')}
-              >
-                Leave Alliance
-              </button>
-            </div>
-            <div style={{ marginTop: 10, display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-              {s.towns
-                .filter((t) => t.owner === 'player' || (a!.members ?? []).includes(t.owner))
-                .map((t) => (
-                  <span key={t.id} className="pill" style={{ padding: '4px 10px', borderRadius: 999, background: 'rgba(255,255,255,0.08)', fontSize: 13 }}>
-                    🏰 {t.name} (Lv {t.buildings.castle})
-                  </span>
-                ))}
-            </div>
-          </div>
-
-          {act && <RallyCards s={s} now={now} act={act} />}
-          {act && <AllianceAlertsList s={s} now={now} act={act} focusMap={jump ? (x, y, id) => jump(x, y, id ?? null, false) : undefined} />}
-          {act && onPlaceTerritory && <TerritorySection s={s} now={now} act={act} focusMap={(x, y, id) => jump?.(x, y, id ?? null, false)} onPlace={onPlaceTerritory} />}
-          {act && <DiplomacyPanel s={s} now={now} act={act} />}
-          <div className="card">
-            <h3 style={{ margin: '0 0 8px' }}>💬 Alliance Chat</h3>
-            <div style={{ maxHeight: chat.some((c) => c.scout) ? 520 : 220, overflowY: 'auto', WebkitOverflowScrolling: 'touch', touchAction: 'pan-y', display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 10, padding: '6px 0' }}>
-              {chat.length === 0 ? (
-                <div className="muted">No messages yet. Say hello to your allies!</div>
-              ) : (
-                chat.map((c) => (
-                  c.scout ? <SharedScoutMessage key={c.id} c={c} now={now} jump={jump} renderReport={renderReport} /> : <div key={c.id} style={{ fontSize: 13 }}>
-                    <b>{c.lordName}:</b> {c.text}
+      <div className="screen-pad" style={{ maxWidth: 760, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 12 }}>
+        {founded ? (
+          <>
+            <div className="card" style={{ paddingBottom: 10 }}>
+              <div className="row between" style={{ alignItems: 'center', gap: 8 }}>
+                <div>
+                  <h2 style={{ margin: 0, fontSize: 18 }}>🤝 [{a!.tag}] {a!.name}</h2>
+                  <div className="muted" style={{ fontSize: 12.5 }}>
+                    Members: {1 + (a!.members?.length ?? 0)} / {maxMembers}{isLeader ? ' · Leader' : ''}
                   </div>
-                ))
+                </div>
+                <button
+                  type="button"
+                  className="btn small red"
+                  onClick={() => sendCommand({ type: 'leave_alliance' }, 'Left alliance.')}
+                >
+                  Leave
+                </button>
+              </div>
+            </div>
+
+            <div className="alliance-subtabs" role="tablist" aria-label="Alliance sections">
+              <button type="button" role="tab" aria-selected={sub === 'members'} className={'alliance-subtab' + (sub === 'members' ? ' active' : '')} onClick={() => setSub('members')}>
+                👥 Members
+              </button>
+              <button type="button" role="tab" aria-selected={sub === 'territory'} className={'alliance-subtab' + (sub === 'territory' ? ' active' : '')} onClick={() => setSub('territory')}>
+                🗺️ Territory
+              </button>
+              <button type="button" role="tab" aria-selected={sub === 'research'} className={'alliance-subtab' + (sub === 'research' ? ' active' : '')} onClick={() => setSub('research')}>
+                🔬 Research{activeRes ? <span className="badge report-badge subtab-badge" aria-label="active research">1</span> : null}
+              </button>
+              <button type="button" role="tab" aria-selected={sub === 'diplomacy'} className={'alliance-subtab' + (sub === 'diplomacy' ? ' active' : '')} onClick={() => setSub('diplomacy')}>
+                🕊️ Diplomacy{dBadge > 0 ? <span className="badge report-badge subtab-badge" aria-label={dBadge + ' pending offers'}>{dBadge}</span> : null}
+              </button>
+              <button type="button" role="tab" aria-selected={sub === 'rallies'} className={'alliance-subtab' + (sub === 'rallies' ? ' active' : '')} onClick={() => setSub('rallies')}>
+                ⚔️ Rallies{rBadge > 0 ? <span className="badge report-badge subtab-badge" aria-label={rBadge + ' rallies'}>{rBadge}</span> : null}
+              </button>
+              <button type="button" role="tab" aria-selected={sub === 'chat'} className={'alliance-subtab' + (sub === 'chat' ? ' active' : '')} onClick={() => setSub('chat')}>
+                💬 Chat{chat.length > 0 ? <span className="badge report-badge subtab-badge" aria-label={chat.length + ' messages'}>{chat.length}</span> : null}
+              </button>
+              {/* TRADE_TAB_SLOT: wire Trade tab button here at merge with bu-trade */}
+              {renderTradeTab && (
+                <button type="button" role="tab" aria-selected={sub === 'trade'} className={'alliance-subtab' + (sub === 'trade' ? ' active' : '')} onClick={() => setSub('trade')}>
+                  ⚖️ Trade
+                </button>
               )}
             </div>
-            <form onSubmit={onChat} className="row" style={{ gap: 8 }}>
-              <input
-                type="text"
-                value={msg}
-                onChange={(e) => setMsg(e.target.value)}
-                placeholder="Write a message to your alliance..."
-                maxLength={240}
-                style={{ flex: 1 }}
-              />
-              <button type="submit" className="btn small gold">Send</button>
-            </form>
-          </div>
-        </>
-      ) : (
-        <>
-          <div className="card">
-            <h3 style={{ margin: '0 0 8px' }}>Found a New Alliance</h3>
-            <p className="muted" style={{ fontSize: 13, marginTop: 0 }}>
-              Requires Castle Lv 5 and an Embassy Lv 1+.
-            </p>
-            {requirement && <p role="status" style={{ margin: '0 0 8px', fontWeight: 700 }}>{requirement}</p>}
-            <form onSubmit={onCreate} className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
-              <input
-                type="text"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="Alliance name"
-                maxLength={24}
-                style={{ flex: '1 1 180px' }}
-              />
-              <input
-                type="text"
-                value={tag}
-                onChange={(e) => setTag(e.target.value.replace(/[^a-zA-Z]/g, '').toUpperCase().slice(0, 3))}
-                placeholder="TAG"
-                aria-label="Alliance tag (3 letters)"
-                maxLength={3}
-                style={{ width: 90 }}
-              />
-              <button type="submit" className="btn gold" disabled={!!requirement || creating}>{creating ? 'Founding…' : 'Found Alliance'}</button>
-            </form>
-            {createError && <p role="alert" style={{ color: '#a32020', margin: '8px 0 0', fontWeight: 700 }}>{createError}</p>}
-          </div>
 
-          <div className="card">
-            <h3 style={{ margin: '0 0 8px' }}>Player Alliances ({alliances.length})</h3>
-            {alliances.length === 0 ? (
-              <div className="muted">No player alliances have been founded yet.</div>
-            ) : (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                {alliances.map((al) => (
-                  <div key={al.id} className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
-                    <div>
-                      <b>[{al.tag}] {al.name}</b>{' '}
-                      <span className="muted">({al.memberCount}/{al.maxMembers} lords)</span>
-                    </div>
-                    <button
-                      type="button"
-                      className="btn small"
-                      disabled={al.memberCount >= al.maxMembers}
-                      onClick={() => sendCommand({ type: 'join_alliance', allianceId: al.id }, 'Joined ' + al.name + '!')}
-                    >
-                      {al.memberCount >= al.maxMembers ? 'Full' : 'Join'}
-                    </button>
+            {sub === 'members' && (
+              <>
+                <div className="card">
+                  <h3 style={{ margin: '0 0 8px' }}>👥 Alliance Roster ({1 + (a!.members?.length ?? 0)} / {maxMembers})</h3>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                    {s.towns
+                      .filter((t) => t.owner === 'player' || (a!.members ?? []).includes(t.owner))
+                      .map((t) => (
+                        <span key={t.id} className="pill" style={{ padding: '4px 10px', borderRadius: 999, background: 'rgba(122,74,18,0.12)', fontSize: 13 }}>
+                          🏰 {t.name} (Lv {t.buildings.castle})
+                        </span>
+                      ))}
                   </div>
-                ))}
+                  <div className="muted" style={{ fontSize: 12, marginTop: 8 }}>
+                    Research Alliance Roster in the Research tab to raise member capacity up to 10.
+                  </div>
+                </div>
+                {act && <AllianceAlertsList s={s} now={now} act={act} focusMap={focusMap} />}
+                {feed.length > 0 && (
+                  <div className="card">
+                    <h3 style={{ margin: '0 0 6px' }}>📜 Recent Activity</h3>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                      {feed.slice(0, 8).map((f) => (
+                        <div key={f.id} style={{ fontSize: 12.5 }}>{f.text}</div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </>
+            )}
+
+            {sub === 'territory' && (
+              act && onPlaceTerritory
+                ? <TerritorySection s={s} now={now} act={act} focusMap={(x, y, id) => jump?.(x, y, id ?? null, false)} onPlace={onPlaceTerritory} />
+                : <div className="card"><p className="muted" style={{ margin: 0 }}>Territory controls are unavailable right now.</p></div>
+            )}
+
+            {sub === 'research' && (
+              <AllianceResearchSection s={s} now={now} act={act} isLeader={isLeader} onGoTerritory={() => setSub('territory')} />
+            )}
+
+            {sub === 'diplomacy' && (
+              act
+                ? <DiplomacyPanel s={s} now={now} act={act} focusMap={focusMap} hideRallies />
+                : <div className="card"><p className="muted" style={{ margin: 0 }}>Diplomacy controls are unavailable right now.</p></div>
+            )}
+
+            {sub === 'rallies' && (
+              <>
+                {act && <RallyCards s={s} now={now} act={act} />}
+                {act && <AllianceAlertsList s={s} now={now} act={act} focusMap={focusMap} />}
+                {rBadge === 0 && (
+                  <div className="card">
+                    <p className="muted" style={{ margin: 0 }}>⚔️ No active rallies right now. Tap a rival castle, gate, landmark, or structure on the map to launch a rally.</p>
+                  </div>
+                )}
+              </>
+            )}
+
+            {sub === 'chat' && (
+              <div className="card">
+                <h3 style={{ margin: '0 0 8px' }}>💬 Alliance Chat</h3>
+                <div style={{ maxHeight: chat.some((c) => c.scout) ? 520 : 320, overflowY: 'auto', WebkitOverflowScrolling: 'touch', touchAction: 'pan-y', display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 10, padding: '6px 0' }}>
+                  {chat.length === 0 ? (
+                    <div className="muted">No messages yet. Say hello to your allies!</div>
+                  ) : (
+                    chat.map((c) => (
+                      c.scout ? <SharedScoutMessage key={c.id} c={c} now={now} jump={jump} renderReport={renderReport} /> : <div key={c.id} style={{ fontSize: 13 }}>
+                        <b>{c.lordName}:</b> {c.text}
+                      </div>
+                    ))
+                  )}
+                </div>
+                <form onSubmit={onChat} className="row" style={{ gap: 8 }}>
+                  <input
+                    type="text"
+                    value={msg}
+                    onChange={(e) => setMsg(e.target.value)}
+                    placeholder="Write a message to your alliance..."
+                    maxLength={240}
+                    style={{ flex: 1 }}
+                  />
+                  <button type="submit" className="btn small gold">Send</button>
+                </form>
               </div>
             )}
-          </div>
-        </>
-      )}
 
-      {feed.length > 0 && (
-        <div className="card">
-          <h3 style={{ margin: '0 0 8px' }}>📯 Realm Diplomacy Feed</h3>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 6, overflowWrap: 'anywhere' }}>
-            {feed.slice(0, 20).map((f) => (
-              <div key={f.id} style={{ fontSize: 13 }} className="muted">
-                {f.text}
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-    </div>
+            {/* TRADE_TAB_SLOT: rendered when wired with bu-trade */}
+            {sub === 'trade' && renderTradeTab && renderTradeTab()}
+          </>
+        ) : (
+          <>
+            <div className="card">
+              <h2 style={{ margin: '0 0 6px' }}>🤝 Multiplayer Alliances</h2>
+              <p className="muted" style={{ margin: 0 }}>
+                Form or join an alliance with other human lords in the live realm. Starts at 5 lords and scales up to 10 with Alliance Research.
+              </p>
+            </div>
+
+            <div className="card">
+              <h3 style={{ margin: '0 0 8px' }}>Found a New Alliance</h3>
+              <p className="muted" style={{ fontSize: 13, marginTop: 0 }}>
+                Requires Castle Lv 5 and an Embassy Lv 1+.
+              </p>
+              {requirement && <p role="status" style={{ margin: '0 0 8px', fontWeight: 700 }}>{requirement}</p>}
+              <form onSubmit={onCreate} className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+                <input
+                  type="text"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="Alliance name"
+                  maxLength={24}
+                  style={{ flex: '1 1 180px' }}
+                />
+                <input
+                  type="text"
+                  value={tag}
+                  onChange={(e) => setTag(e.target.value.toUpperCase())}
+                  placeholder="TAG (3 letters)"
+                  maxLength={3}
+                  style={{ width: 110 }}
+                />
+                <button type="submit" className="btn small gold" disabled={creating || !!requirement}>
+                  {creating ? 'Founding…' : 'Found Alliance'}
+                </button>
+              </form>
+              {createError && <p role="alert" style={{ margin: '8px 0 0', color: '#a8281c', fontWeight: 700 }}>{createError}</p>}
+            </div>
+
+            <div className="card">
+              <h3 style={{ margin: '0 0 8px' }}>Realm Alliances ({alliances.length})</h3>
+              {alliances.length === 0 ? (
+                <div className="muted">No human alliances founded yet. Be the first!</div>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  {alliances.map((al) => (
+                    <div key={al.id} className="row between" style={{ alignItems: 'center', gap: 8 }}>
+                      <div>
+                        <b>[{al.tag}] {al.name}</b>{' '}
+                        <span className="muted">({al.memberCount}/{al.maxMembers} lords)</span>
+                      </div>
+                      <button
+                        type="button"
+                        className="btn small blue"
+                        disabled={al.memberCount >= al.maxMembers}
+                        onClick={() => sendCommand({ type: 'join_alliance', allianceId: al.id }, 'Joined alliance!')}
+                      >
+                        {al.memberCount >= al.maxMembers ? 'Full' : 'Join'}
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </>
+        )}
+      </div>
     </div>
   );
 }
