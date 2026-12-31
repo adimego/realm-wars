@@ -1,11 +1,13 @@
-import { gateTerritoryNodes } from '../../game/sim/territory';
+import { gateTerritoryNodes, territoryExtent, gateTerritoryVisibleAt, OBJECTIVE_NEUTRAL_RADIUS } from '../../game/sim/territory';
+import { gateShape, copyGateShape } from '../../game/sim/gateShape';
+import { zoneAt, type Gate } from '../../game/sim/kingdom';
 import { allianceKeyOf } from '../../game/sim/kingdom';
 // Territory border geometry: one smooth partition of the map shared by all alliances,
 // clipped to passable open land so borders hug mountains, rivers and barriers.
 import type { GameState } from '../../game/sim/types';
 import { maskBlockedAt } from '../../game/config/zoneMask';
 import { MAP_W, MAP_H } from '../../game/config/world';
-import { radiusOf, projects, connectivityOf, territorySampler, territoryVersion, previewStructure, type StructureKind, type TerritoryStructure } from '../../game/sim/territory';
+import { projects, connectivityOf, territorySampler, territoryVersion, previewStructure, type StructureKind, type TerritoryStructure } from '../../game/sim/territory';
 
 export const TERRITORY_CELL = 32;
 const C = TERRITORY_CELL;
@@ -32,11 +34,11 @@ export function loopArea(lp: number[]): number {
 }
 
 /** Build a shared partition with marching triangles. Neighbouring regions use exactly the same boundary points. */
-function partition(structs: TerritoryStructure[], labelCount: number, sample: (x: number, y: number) => number): number[][][] {
+function partition(structs: TerritoryStructure[], labelCount: number, sample: (x: number, y: number) => number, clipTerrain = true): number[][][] {
   const active = new Uint8Array(GW * GH);
   const cells: number[] = [];
   for (const st of structs) {
-    const r = radiusOf(st);
+    const r = territoryExtent(st);
     const x0 = Math.max(0, Math.floor((st.x - r) / C) - 1), x1 = Math.min(GW - 1, Math.floor((st.x + r) / C) + 1);
     const y0 = Math.max(0, Math.floor((st.y - r) / C) - 1), y1 = Math.min(GH - 1, Math.floor((st.y + r) / C) + 1);
     for (let cy = y0; cy <= y1; cy++) for (let cx = x0; cx <= x1; cx++) {
@@ -46,7 +48,7 @@ function partition(structs: TerritoryStructure[], labelCount: number, sample: (x
   }
 
   const labels = new Int16Array(N).fill(-2);
-  const at = (x: number, y: number) => (maskBlockedAt(x, y) ? -1 : sample(x, y));
+  const at = (x: number, y: number) => (clipTerrain && maskBlockedAt(x, y) ? -1 : sample(x, y));
   const lab = (v: number): number => {
     if (labels[v] === -2) labels[v] = at(vx(v), vy(v));
     return labels[v];
@@ -197,6 +199,30 @@ export function territoryOutlines(s: GameState): AllianceOutline[] {
   }));
   cache.set(s, { ts, version, gates, value });
   return value;
+}
+
+const gateContourCache = new Map<string, { shape: object; loops: number[][] }>();
+
+/** One gate's contour, traced with the same marching triangles as alliance territory borders. */
+export function gateTerritoryOutline(s: GameState, gate: Gate): number[][] {
+  territoryVersion(s);
+  const shape = gateShape(gate);
+  const objectives = [...(s.landmarks ?? []), ...(s.trade?.docks ?? [])]
+    .filter((o) => Math.hypot(o.x - gate.x, o.y - gate.y) <= shape.extent + OBJECTIVE_NEUTRAL_RADIUS)
+    .map((o) => o.x + ',' + o.y).join(';');
+  const key = gate.x + ',' + gate.y + ',' + gate.a + ',' + gate.b + '|' + objectives;
+  const hit = gateContourCache.get(key);
+  if (hit && hit.shape === shape) return hit.loops;
+  const st: TerritoryStructure = {
+    ...previewStructure(allianceKeyOf(s, 'player') ?? 'player', 'watchpost', gate.x, gate.y),
+    x: gate.x, y: gate.y, zone: zoneAt(gate.x, gate.y),
+    gateRing: { id: gate.id, a: gate.a, b: gate.b },
+  };
+  copyGateShape(gate, st);
+  const loops = partition([st], 1, (x, y) => gateTerritoryVisibleAt(s, gate, x, y) ? 0 : -1, false)[0];
+  if (gateContourCache.size > 80) gateContourCache.clear();
+  gateContourCache.set(key, { shape, loops });
+  return loops;
 }
 
 const previewCache = new WeakMap<GameState, { key: string; version: object; value: number[][] }>();

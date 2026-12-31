@@ -24,6 +24,10 @@ function setup() {
   return { s, seller, buyer };
 }
 
+function giveAlliance(s: ReturnType<typeof setup>['s'], owner: string) {
+  s.kingdom!.aiAlliances.push({ id: 'trade_' + owner, name: 'Trade ' + owner, tag: 'TRD', members: [owner], organic: true });
+}
+
 function place(t: { x: number; y: number }, p: { x: number; y: number }) { t.x = p.x; t.y = p.y; }
 
 function list(s: E.GameState | any, seller: string, offer: E.ResKey = 'wood', amount = 600, ask: E.ResKey = 'food', askAmount?: number) {
@@ -35,6 +39,7 @@ function list(s: E.GameState | any, seller: string, offer: E.ResKey = 'wood', am
 describe('Trade routes v2', () => {
   it('uses a tariff-free land route when land is faster', () => {
     const { s, seller, buyer } = setup();
+    giveAlliance(s, seller.owner);
     const g = s.kingdom!.gates.find((x) => x.a === 4 && x.b === 10)!;
     // Find open points on opposite sides of one gate, close to it.
     let left: { x: number; y: number } | undefined, right: typeof left;
@@ -107,6 +112,9 @@ describe('Trade routes v2', () => {
     expect(fallback.dockTariff).toBe(18);
 
     // An open land route needs no Dock and pays no fallback fee.
+    buyer.buildings.embassy = 2;
+    buyer.buildings.castle = 6;
+    expect(E.createAlliance(s, 'Trade Alliance', 'TRD', s.lastTick)).toBeNull();
     for (const g of s.kingdom!.gates) g.owner = 'player';
     const land = E.previewMarketPurchase(s, 'player', l);
     expect(land.routeKind).toBe('land');

@@ -1,6 +1,5 @@
 import { isAllianceKey } from '../../game/sim/humanAlliances';
 import { structureAllianceName } from '../../game/sim/kingdom';
-import { GATE_TERRITORY_RADIUS } from '../../game/sim/territory';
 import { Application, Assets, Container, Graphics, Sprite, Text, Texture, type TextStyleOptions } from 'pixi.js';
 import type { GameState } from '../../game/sim/types';
 import {
@@ -20,7 +19,7 @@ import { pathLength, pointAlongPath } from '../../game/sim/pathing';
 import { asset, NODE_ART, LANDMARK_ART, monsterArt, castleTierArt, marchArt, STRONGHOLD_ART, DOCK_ART } from '../assets';
 import { dur } from '../format';
 import { ParticlePool, makeMotionTextures, mulberry, type MotionTextures } from './motion';
-import { territoryOutlines, territoryFillShapes, territoryColorOf, territorySprite, TERRITORY_HEX } from './territoryBorders';
+import { gateTerritoryOutline, territoryOutlines, territoryFillShapes, territoryColorOf, territorySprite, TERRITORY_HEX } from './territoryBorders';
 import { allStructures, connectivityOf, radiusOf, gateTerritoryStatus, structureById } from '../../game/sim/territory';
 import { paintedGateCenter } from '../../game/sim/kingdom';
 
@@ -773,13 +772,17 @@ export class WorldScene {
       const holder = isAllianceKey(s, hk) ? hk : null;
       const col = holder ? TERRITORY_HEX[territoryColorOf(s, holder)] : 0xd0d0d0;
       const ring = new Graphics();
-      ring.circle(gate.x, gate.y, GATE_TERRITORY_RADIUS);
+      const loops = gateTerritoryOutline(s, gate);
+      for (const lp of loops) ring.poly(lp, true);
       if (holder) {
         // Holders without a saved territory record (independent lords) still colour their captured ring.
-        if (!s.territory?.alliances.some((a) => a.allianceKey === holder)) ring.fill({ color: col, alpha: 0.11 });
-        ring.circle(gate.x, gate.y, GATE_TERRITORY_RADIUS).stroke({ color: col, width: 5, alpha: 0.9 });
+        if (!s.territory?.alliances.some((a) => a.allianceKey === holder)) fillTerritory(ring, loops, col, 0.11);
+        for (const lp of loops) ring.poly(lp, true);
+        ring.stroke({ color: col, width: 5, alpha: 0.9, join: 'round', cap: 'round' });
       } else {
-        ring.stroke({ color: col, width: 4, alpha: 0.75 });
+        fillTerritory(ring, loops, col, 0.06);
+        for (const lp of loops) ring.poly(lp, true);
+        ring.stroke({ color: col, width: 4, alpha: 0.75, join: 'round', cap: 'round' });
       }
       ring.eventMode = 'none';
       this.territoryLayer.addChild(ring);

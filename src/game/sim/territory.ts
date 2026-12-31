@@ -1,3 +1,4 @@
+import { gateShape, gateShapeDistance, insideGateShape, circleToGateShape, gateShapesDistance, adaptGateShape, copyGateShape } from './gateShape';
 import { setLandmarkBenefitCheck } from './landmarks';
 import { hospitalize, sumTroops } from './wounds';
 // Hybrid Alliance Fortress & Frontier Watchposts territory system.
@@ -29,7 +30,7 @@ const HOUR = 60 * MIN;
 // ---------- constants (approved design — territory rework v2) ----------
 export const FORTRESS_RADIUS = 400;
 export const WATCHPOST_RADIUS = 300;
-/** Captured and uncaptured gates project a ring the size of a Watchpost, across both sides of the pass. */
+/** Radius of the former circular gate ring. The inner core keeps its previous ownership priority; shapes now have two lobes. */
 export const GATE_TERRITORY_RADIUS = WATCHPOST_RADIUS;
 /** Legacy v1 radii used only for grandfathered links on pre-v2 structures. */
 export const LEGACY_FORTRESS_RADIUS = 560;
@@ -110,6 +111,8 @@ export interface TerritoryStructure {
   gateRing?: { id: string; a: number; b: number };
   /** Saved links preserving territory that previously depended on removed gate footholds. */
   preservedGateLinks?: string[];
+  /** Structure existed before gate lobes; keeps its land and its former circular gate links. */
+  beforeGateLobes?: boolean;
   /** Treasury cost paid (for the burn-down refund). */
   cost: Treasury;
   placedAt: number;
@@ -167,6 +170,8 @@ export interface TerritoryState {
   autoSeedCleanupV1?: boolean;
   /** Legacy gate-created Watchposts have been converted into gate territory rings. */
   gateRingsV1?: boolean;
+  /** Existing territory was preserved when gate rings became two-lobed shapes. */
+  gateLobesV1?: boolean;
 }
 
 declare module './types' {
@@ -260,7 +265,7 @@ export function migrateTerritoryV2(s: GameState): { grandfathered: number } {
 
 export function territoryState(s: GameState): TerritoryState {
   if (!s.territory || (s.territory.version !== 1 && s.territory.version !== 2) || !Array.isArray(s.territory.alliances)) {
-    s.territory = { version: 2, alliances: [] };
+    s.territory = { version: 2, alliances: [], gateLobesV1: true };
   } else if (s.territory.version < 2) {
     migrateTerritoryV2(s);
   }
@@ -453,7 +458,57 @@ function gateFieldSig(s: GameState): string {
   return sig;
 }
 
+/** Extent used for spatial lookups; normal structures remain circular. */
+export function territoryExtent(st: TerritoryStructure): number {
+  return st.gateRing ? Math.max(300, gateShape(st).extent) : radiusOf(st);
+}
+
+function territoryDistance(st: TerritoryStructure, x: number, y: number): number {
+  return st.gateRing ? gateShapeDistance(st, x, y) : dist(st.x, st.y, x, y) - radiusOf(st);
+}
+
+function territoryStructuresGap(a: TerritoryStructure, b: TerritoryStructure): number {
+  if (a.gateRing && b.gateRing) return gateShapesDistance(a, b);
+  if (a.gateRing) return circleToGateShape(a, b.x, b.y, radiusOf(b), b.zone);
+  if (b.gateRing) return circleToGateShape(b, a.x, a.y, radiusOf(a), a.zone);
+  return dist(a.x, a.y, b.x, b.y) - radiusOf(a) - radiusOf(b);
+}
+
+const syncedShapes = new WeakMap<GameState, { gates: Gate[]; sig: string }>();
+
+function syncGateShapes(s: GameState): void {
+  const objectives = [...landmarksOf(s), ...(s.trade?.docks ?? [])];
+  for (const g of gatesOf(s)) adaptGateShape(g, objectives, OBJECTIVE_NEUTRAL_RADIUS);
+  syncedShapes.set(s, { gates: [...gatesOf(s)], sig: gateFieldSig(s) + objectivesSig(s) });
+}
+
+function ensureGateShapes(s: GameState): void {
+  const prev = syncedShapes.get(s);
+  const gates = gatesOf(s);
+  if (prev && prev.gates.length === gates.length && prev.gates.every((g, i) => g === gates[i]) &&
+      prev.sig === gateFieldSig(s) + objectivesSig(s)) return;
+  syncGateShapes(s);
+}
+
+function objectivesSig(s: GameState): string {
+  let sig = dockSigOf(s) + '|';
+  for (const l of landmarksOf(s)) sig += l.x + ',' + l.y + ';';
+  return sig;
+}
+
+/** Preserve structures built before the circular gate rings were reshaped. */
+export function migrateGateLobes(s: GameState): void {
+  const ts = s.territory;
+  if (!ts || ts.gateLobesV1) return;
+  ts.gateLobesV1 = true;
+  for (const a of ts.alliances) for (const st of a.structures) {
+    if (gatesOf(s).some((g) => dist(st.x, st.y, g.x, g.y) < 1900)) st.beforeGateLobes = true;
+  }
+  fields.delete(s);
+}
+
 export function gateTerritoryNodes(s: GameState, key?: string): TerritoryStructure[] {
+  ensureGateShapes(s);
   const out: TerritoryStructure[] = [];
   for (const g of gatesOf(s)) {
     if (g.owner === null) continue;
@@ -465,17 +520,19 @@ export function gateTerritoryNodes(s: GameState, key?: string): TerritoryStructu
       burnEndsAt: null, burnStartedAt: null, disconnectedAt: null, footholdUntil: null, linkedGateId: null,
       cost: zeroT(), placedAt: g.capturedAt ?? 0, gateRing: { id: g.id, a: g.a, b: g.b },
     });
+    copyGateShape(g, out[out.length - 1]);
   }
   return out;
 }
 
 function fieldOf(s: GameState): Field {
   if (s.territory && s.territory.version < 2) migrateTerritoryV2(s);
+  if (s.territory && !s.territory.gateLobesV1) migrateGateLobes(s);
   const old = fields.get(s);
   const alliances = s.territory?.alliances;
   const gateSig = gateFieldSig(s);
   if (old) {
-    let i = 0, same = old.gateSig === gateSig && old.allianceCount === (alliances?.length ?? 0) && old.dockSig === dockSigOf(s);
+    let i = 0, same = old.gateSig === gateSig && old.allianceCount === (alliances?.length ?? 0) && old.dockSig === objectivesSig(s);
     if (same && alliances) {
       outer: for (const a of alliances) {
         for (const st of a.structures) {
@@ -491,8 +548,9 @@ function fieldOf(s: GameState): Field {
   const objectives: { x: number; y: number }[] = [];
   for (const l of landmarksOf(s)) objectives.push({ x: l.x, y: l.y });
   for (const d of s.trade?.docks ?? []) objectives.push({ x: d.x, y: d.y });
+  ensureGateShapes(s);
   const gateRings: Claim[] = gateTerritoryNodes(s).map((st) => ({ st, key: st.allianceKey, rank: 0 }));
-  const f: Field = { gateSig, gateRings, dockSig: dockSigOf(s), snaps: [], allianceCount: alliances?.length ?? 0, claims: [], buckets: [], objectives, multi: false, links: new Map(), conn: new Map(), present: new Set() };
+  const f: Field = { gateSig, gateRings, dockSig: objectivesSig(s), snaps: [], allianceCount: alliances?.length ?? 0, claims: [], buckets: [], objectives, multi: false, links: new Map(), conn: new Map(), present: new Set() };
   let first: string | null = null;
   for (const a of alliances ?? []) {
     for (const st of a.structures) {
@@ -514,7 +572,7 @@ function fieldOf(s: GameState): Field {
   f.buckets = new Array(BW * BH);
   f.claims.forEach((c, i) => {
     c.rank = i;
-    const r = radiusOf(c.st);
+    const r = territoryExtent(c.st);
     const x0 = Math.max(0, Math.floor((c.st.x - r) / BUCKET)), x1 = Math.min(BW - 1, Math.floor((c.st.x + r) / BUCKET));
     const y0 = Math.max(0, Math.floor((c.st.y - r) / BUCKET)), y1 = Math.min(BH - 1, Math.floor((c.st.y + r) / BUCKET));
     for (let by = y0; by <= y1; by++) for (let bx = x0; bx <= x1; bx++) {
@@ -538,7 +596,7 @@ function claimsAt(f: Field, x: number, y: number): Claim[] {
 
 function covers(st: TerritoryStructure, x: number, y: number, zone: number): boolean {
   if (st.gateRing) {
-    if (zone !== st.gateRing.a && zone !== st.gateRing.b) return false;
+    return insideGateShape(st, x, y, zone);
   } else if (st.zone !== undefined && st.zone !== zone) return false;
   const dx = st.x - x, dy = st.y - y, r = radiusOf(st);
   return dx * dx + dy * dy <= r * r;
@@ -554,23 +612,15 @@ export function inObjectiveNeutralRing(s: GameState, x: number, y: number): bool
   return !gateClaimAt(f, x, y) && inFieldNeutralRing(f, x, y);
 }
 
-function gateClaimAt(f: Field, x: number, y: number): Claim | null {
-  for (const c of f.gateRings) {
-    const dx = c.st.x - x, dy = c.st.y - y;
-    if (dx * dx + dy * dy <= GATE_TERRITORY_RADIUS * GATE_TERRITORY_RADIUS) {
-      const z = zoneAt(x, y);
-      if (z === c.st.gateRing!.a || z === c.st.gateRing!.b) return c;
-    }
-  }
-  return null;
+/** Visible extent of one gate's own ring, excluding landmarks' and Docks' neutral rings and territory preserved for others. */
+export function gateTerritoryVisibleAt(s: GameState, g: Gate, x: number, y: number): boolean {
+  const f = fieldOf(s);
+  if (!insideGateShape(g, x, y, zoneAt(x, y))) return false;
+  if (!outerGateArea(g, x, y)) return true;
+  return !objectiveRingAt(f, x, y);
 }
 
-function inFieldNeutralRing(f: Field, x: number, y: number): boolean {
-  const gr2 = GATE_TERRITORY_RADIUS * GATE_TERRITORY_RADIUS;
-  if (f.neutralGates) for (const g of f.neutralGates) {
-    const dx = g.x - x, dy = g.y - y;
-    if (dx * dx + dy * dy < gr2) return true;
-  }
+function objectiveRingAt(f: Field, x: number, y: number): boolean {
   const r2 = OBJECTIVE_NEUTRAL_RADIUS * OBJECTIVE_NEUTRAL_RADIUS;
   for (let i = 0; i < f.objectives.length; i++) {
     const o = f.objectives[i];
@@ -580,10 +630,69 @@ function inFieldNeutralRing(f: Field, x: number, y: number): boolean {
   return false;
 }
 
+function normalCovers(st: TerritoryStructure, x: number, y: number, zone: number): boolean {
+  if (st.gateRing) return false;
+  if (st.zone !== undefined && st.zone !== zone) return false;
+  const dx = st.x - x, dy = st.y - y;
+  const r = st.kind === 'fortress' ? FORTRESS_RADIUS : WATCHPOST_RADIUS;
+  return dx * dx + dy * dy <= r * r;
+}
+
+function outerGateArea(g: { x: number; y: number }, x: number, y: number): boolean {
+  return (g.x - x) ** 2 + (g.y - y) ** 2 > GATE_TERRITORY_RADIUS * GATE_TERRITORY_RADIUS;
+}
+
+/** Lobes leave earlier rival territory intact rather than cutting through it. */
+function preservedUnderGate(f: Field, gate: Claim, x: number, y: number, zone: number): boolean {
+  const list = claimsAt(f, x, y);
+  for (let i = 0; i < list.length; i++) {
+    const c = list[i];
+    if (c.key === gate.key || !normalCovers(c.st, x, y, zone)) continue;
+    if (c.st.beforeGateLobes || (c.st.placedAt || 0) < (gate.st.placedAt || 0)) return true;
+  }
+  return false;
+}
+
+function gateClaimAt(f: Field, x: number, y: number): Claim | null {
+  for (const c of f.gateRings) {
+    const dx = c.st.x - x, dy = c.st.y - y;
+    const extent = territoryExtent(c.st);
+    if (dx * dx + dy * dy <= extent * extent) {
+      const z = zoneAt(x, y);
+      if (!insideGateShape(c.st, x, y, z)) continue;
+      if (outerGateArea(c.st, x, y) && (objectiveRingAt(f, x, y) || preservedUnderGate(f, c, x, y, z))) continue;
+      return c;
+    }
+  }
+  return null;
+}
+
+function inFieldNeutralRing(f: Field, x: number, y: number, extra?: TerritoryStructure): boolean {
+  if (objectiveRingAt(f, x, y)) return true;
+  if (f.neutralGates) for (const g of f.neutralGates) {
+    const dx = g.x - x, dy = g.y - y;
+    const extent = gateShape(g).extent;
+    if (dx * dx + dy * dy > extent * extent) continue;
+    const z = zoneAt(x, y);
+    if (!insideGateShape(g, x, y, z)) continue;
+    if (!outerGateArea(g, x, y)) return true;
+    // The extended neutral lobe does not erase territory already projected by alliances.
+    const list = claimsAt(f, x, y);
+    let occupied = !!extra && normalCovers(extra, x, y, z);
+    for (let i = 0; i < list.length && !occupied; i++) occupied = normalCovers(list[i].st, x, y, z);
+    if (!occupied) return true;
+  }
+  return false;
+}
+
 function winnerAt(f: Field, x: number, y: number, extra?: TerritoryStructure): Claim | null {
   const gate = gateClaimAt(f, x, y);
   if (gate) return gate;
-  if (inFieldNeutralRing(f, x, y)) return null;
+  if (inFieldNeutralRing(f, x, y, extra)) return null;
+  return normalWinnerAt(f, x, y, extra);
+}
+
+function normalWinnerAt(f: Field, x: number, y: number, extra?: TerritoryStructure): Claim | null {
   const list = claimsAt(f, x, y);
   if (!list.length && !extra) return null;
   const zone = zoneAt(x, y);
@@ -673,8 +782,8 @@ function rivalSeparates(f: Field, a: TerritoryStructure, b: TerritoryStructure, 
   let relevant = false;
   for (const c of f.claims) {
     if (c.key === key) continue;
-    const rr = radiusOf(c.st);
-    if (dist(c.st.x, c.st.y, a.x, a.y) <= radiusOf(a) + rr || dist(c.st.x, c.st.y, b.x, b.y) <= radiusOf(b) + rr) { relevant = true; break; }
+    const rr = territoryExtent(c.st);
+    if (dist(c.st.x, c.st.y, a.x, a.y) <= territoryExtent(a) + rr || dist(c.st.x, c.st.y, b.x, b.y) <= territoryExtent(b) + rr) { relevant = true; break; }
   }
   if (!relevant) return false;
 
@@ -693,10 +802,10 @@ function rivalSeparates(f: Field, a: TerritoryStructure, b: TerritoryStructure, 
 
   // The straight line is blocked; keep the link if friendly land still offers a way around.
   const G = 40;
-  const minX = Math.floor((Math.min(a.x - radiusOf(a), b.x - radiusOf(b))) / G) * G;
-  const minY = Math.floor((Math.min(a.y - radiusOf(a), b.y - radiusOf(b))) / G) * G;
-  const maxX = Math.max(a.x + radiusOf(a), b.x + radiusOf(b));
-  const maxY = Math.max(a.y + radiusOf(a), b.y + radiusOf(b));
+  const minX = Math.floor((Math.min(a.x - territoryExtent(a), b.x - territoryExtent(b))) / G) * G;
+  const minY = Math.floor((Math.min(a.y - territoryExtent(a), b.y - territoryExtent(b))) / G) * G;
+  const maxX = Math.max(a.x + territoryExtent(a), b.x + territoryExtent(b));
+  const maxY = Math.max(a.y + territoryExtent(a), b.y + territoryExtent(b));
   const w = Math.ceil((maxX - minX) / G) + 1;
   const h = Math.ceil((maxY - minY) / G) + 1;
   const state = new Int8Array(w * h); // 0 unknown, 1 open, -1 closed
@@ -705,7 +814,8 @@ function rivalSeparates(f: Field, a: TerritoryStructure, b: TerritoryStructure, 
   const open = (i: number): boolean => {
     if (state[i] !== 0) return state[i] === 1;
     const x = minX + (i % w) * G, y = minY + Math.floor(i / w) * G;
-    const inside = (x - a.x) ** 2 + (y - a.y) ** 2 <= ra2 || (x - b.x) ** 2 + (y - b.y) ** 2 <= rb2;
+    const inside = (a.gateRing ? territoryDistance(a, x, y) <= 0 : (x - a.x) ** 2 + (y - a.y) ** 2 <= ra2)
+      || (b.gateRing ? territoryDistance(b, x, y) <= 0 : (x - b.x) ** 2 + (y - b.y) ** 2 <= rb2);
     let ok = false;
     if (inside) {
       const win = winnerAt(f, x, y, extra);
@@ -754,9 +864,13 @@ function linkWith(s: GameState, a: TerritoryStructure, b: TerritoryStructure, ex
     const d = dist(a.x, a.y, b.x, b.y);
     if (a.gateRing && b.preservedGateLinks?.includes(a.gateRing.id)) return true;
     if (b.gateRing && a.preservedGateLinks?.includes(b.gateRing.id)) return true;
-    if (d > radiusOf(a) + radiusOf(b) - LINK_OVERLAP) {
-      if (!((a.legacyLink || b.legacyLink) && d <= radiusOf(a) + radiusOf(b))) return false;
-    }
+    const gap = d > territoryExtent(a) + territoryExtent(b) ? Infinity : territoryStructuresGap(a, b);
+    const legacy = a.legacyLink || b.legacyLink;
+    const linked = gap <= -LINK_OVERLAP || (legacy && gap <= 0);
+    const grandfathered = !(a.gateRing && b.gateRing) && ((a.gateRing && b.beforeGateLobes) || (b.gateRing && a.beforeGateLobes));
+    const other = a.gateRing ? b : a;
+    const keepPrevious = grandfathered && d <= GATE_TERRITORY_RADIUS + radiusOf(other) - (legacy ? 0 : LINK_OVERLAP);
+    if (!linked && !keepPrevious) return false;
     if (!a.gateRing && a.zone !== b.gateRing!.a && a.zone !== b.gateRing!.b) return false;
     if (!b.gateRing && b.zone !== a.gateRing!.a && b.zone !== a.gateRing!.b) return false;
     return !rivalSeparates(fieldOf(s), a, b, extra);
@@ -862,7 +976,7 @@ export function inOwnerTerritory(s: GameState, owner: string, x: number, y: numb
 /** Distance from the alliance's connected territory edge to a point (negative = inside). Infinity if no connected territory. */
 export function territoryGapTo(s: GameState, key: string, x: number, y: number): number {
   let best = Infinity;
-  for (const st of connectedTerritoryNodes(s, key)) best = Math.min(best, dist(st.x, st.y, x, y) - radiusOf(st));
+  for (const st of connectedTerritoryNodes(s, key)) best = Math.min(best, territoryDistance(st, x, y));
   return best;
 }
 
@@ -876,7 +990,7 @@ export function isTerritoryTouchingTarget(s: GameState, key: string | null, x: n
   const f = fieldOf(s);
   for (const st of connectedTerritoryNodes(s, key)) {
     const d = dist(st.x, st.y, x, y);
-    if (d > radiusOf(st) + TARGET_ATTACH_RANGE) continue;
+    if (st.gateRing ? gateShapeDistance(st, x, y) > TARGET_ATTACH_RANGE : d > radiusOf(st) + TARGET_ATTACH_RANGE) continue;
     // Check approach from the structure to the outer edge of the objective's neutral ring.
     const edgeDist = Math.min(d, OBJECTIVE_NEUTRAL_RADIUS + 8);
     const stopFrac = d > 0 ? Math.max(0, (d - edgeDist) / d) : 0;
@@ -897,7 +1011,8 @@ export function isTerritoryTouchingGate(s: GameState, key: string | null, g: Gat
   for (const st of connectedTerritoryNodes(s, key)) {
     if (st.gateRing?.id === g.id) continue;
     if (!st.gateRing && st.zone !== g.a && st.zone !== g.b) continue;
-    if (dist(st.x, st.y, g.x, g.y) <= radiusOf(st) + GATE_TERRITORY_RADIUS) return true;
+    const gap = st.gateRing ? gateShapesDistance(st, g) : circleToGateShape(g, st.x, st.y, radiusOf(st), st.zone);
+    if (gap <= 0) return true;
   }
   return false;
 }
@@ -1022,7 +1137,9 @@ export function nearestConnected(s: GameState, key: string, x: number, y: number
 /** Gates / landmarks a prospective Watchpost at (x, y) would bring within assault range. */
 export function previewReaches(s: GameState, x: number, y: number): { id: string; name: string; kind: 'gate' | 'landmark' | 'dock' }[] {
   const out: { id: string; name: string; kind: 'gate' | 'landmark' | 'dock' }[] = [];
-  for (const g of gatesOf(s)) if (dist(g.x, g.y, x, y) <= WATCHPOST_RADIUS + GATE_TERRITORY_RADIUS) out.push({ id: g.id, name: g.name, kind: 'gate' });
+  fieldOf(s);
+  const zone = zoneAt(x, y);
+  for (const g of gatesOf(s)) if (circleToGateShape(g, x, y, WATCHPOST_RADIUS, zone) <= 0) out.push({ id: g.id, name: g.name, kind: 'gate' });
   for (const l of landmarksOf(s)) if (dist(l.x, l.y, x, y) - WATCHPOST_RADIUS <= TARGET_ATTACH_RANGE) out.push({ id: l.id, name: l.id, kind: 'landmark' });
   for (const d of s.trade?.docks ?? []) if (dist(d.x, d.y, x, y) - WATCHPOST_RADIUS <= TARGET_ATTACH_RANGE) out.push({ id: d.id, name: d.name, kind: 'dock' });
   return out;
@@ -2025,6 +2142,16 @@ function expansionCandidates(s: GameState, key: string, tx: number, ty: number):
       }
     }
   }
+  for (const c of connectedTerritoryNodes(s, key)) {
+    if (!c.gateRing) continue;
+    for (const side of gateShape(c).sides) {
+      for (const [along, across] of [[0, 0], [0, 200], [0, -200], [250, 0], [250, 220], [250, -220], [450, 0]]) {
+        const ux = Math.cos(side.angle), uy = Math.sin(side.angle);
+        const x = Math.round(side.x + ux * along - uy * across), y = Math.round(side.y + uy * along + ux * across);
+        out.push({ p: { x, y }, score: dist(x, y, tx, ty) });
+      }
+    }
+  }
   out.sort((p, q) => p.score - q.score);
   return out.map((o) => o.p);
 }
@@ -2074,7 +2201,7 @@ function aiExpand(s: GameState, key: string, now: number): boolean {
       if (!canPay(a.treasury, c0)) return false;
       const actor0 = membersOfKey(s, key).find((m) => isBotLord(s, m));
       if (!actor0) return false;
-      for (const p of assaultAnchorCandidates(target.x, target.y, connectedStructures(s, key))) {
+      for (const p of assaultAnchorCandidates(target.x, target.y, connectedStructures(s, key), s)) {
         if (!canPlaceWatchpost(s, actor0, p.x, p.y, now).ok) continue;
         if (placeWatchpost(s, actor0, p.x, p.y, now) !== null) continue;
         const placed = a.structures[a.structures.length - 1];
@@ -2123,7 +2250,7 @@ function closerAssaultTarget(s: GameState, key: string): Point | null {
 }
 
 /** Spots just outside an objective's clearance that would put a Watchpost within local assault range. */
-function assaultAnchorCandidates(tx: number, ty: number, conn: TerritoryStructure[]): Point[] {
+function assaultAnchorCandidates(tx: number, ty: number, conn: TerritoryStructure[], s?: GameState): Point[] {
   const out: { p: Point; d: number }[] = [];
   for (const r of [215, 240, 270, 300, 330, 355]) {
     for (let i = 0; i < 24; i++) {
@@ -2132,6 +2259,18 @@ function assaultAnchorCandidates(tx: number, ty: number, conn: TerritoryStructur
       let d = Infinity;
       for (const st of conn) d = Math.min(d, dist(st.x, st.y, p.x, p.y));
       out.push({ p, d });
+    }
+  }
+  const gate = s ? gatesOf(s).find((g) => g.x === tx && g.y === ty) : undefined;
+  if (gate) {
+    for (const side of gateShape(gate).sides) {
+      for (const r of [0, 180, 360, 500]) for (let i = 0; i < (r === 0 ? 1 : 12); i++) {
+        const ang = i * Math.PI / 6;
+        const p = { x: Math.round(side.x + Math.cos(ang) * r), y: Math.round(side.y + Math.sin(ang) * r) };
+        let d = Infinity;
+        for (const st of conn) d = Math.min(d, dist(st.x, st.y, p.x, p.y));
+        out.push({ p, d });
+      }
     }
   }
   out.sort((a, b) => a.d - b.d);
@@ -2159,7 +2298,7 @@ function tryAssaultAnchor(s: GameState, key: string, target: Point, now: number)
   if (!canPay(a.treasury, c0)) return false;
   const actor0 = membersOfKey(s, key).find((m) => isBotLord(s, m));
   if (!actor0) return false;
-  for (const p of assaultAnchorCandidates(target.x, target.y, connectedStructures(s, key))) {
+  for (const p of assaultAnchorCandidates(target.x, target.y, connectedStructures(s, key), s)) {
     if (!canPlaceWatchpost(s, actor0, p.x, p.y, now).ok) continue;
     if (placeWatchpost(s, actor0, p.x, p.y, now) !== null) continue;
     const placed = a.structures[a.structures.length - 1];

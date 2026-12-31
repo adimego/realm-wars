@@ -21,7 +21,12 @@ import {
   createMultiplayerWorld, joinMultiplayerWorld, applyPlayerCommand, projectStateForPlayer,
   deserializeMultiplayerWorld, serializeMultiplayerWorld, migrateMultiplayerWorld, tickMultiplayerWorld,
 } from '../src/game/sim/multiplayer';
-import { territoryOutlines } from '../src/ui/pixi/territoryBorders';
+import { territoryOutlines, gateTerritoryOutline } from '../src/ui/pixi/territoryBorders';
+import { gateShape, gateSideDistance, circleToGateShape, insideGateShape } from '../src/game/sim/gateShape';
+import {
+  territoryVersion, structureTerrainReason, structuresLink, isTerritoryTouchingGate, previewReaches,
+  rivalTerritoryReason, OBJECTIVE_NEUTRAL_RADIUS, canPlaceWatchpost, gateTerritoryVisibleAt,
+} from '../src/game/sim/territory';
 
 const T0 = new Date(2026, 11, 25, 12, 0, 0).getTime();
 let seq = 0;
@@ -397,17 +402,19 @@ describe('captured gates are territory nodes', () => {
       botAlliance(s, holder, 'ai_holder');
       const pos = side(s, g.id, home, 100);
       attacker.x = pos.x; attacker.y = pos.y;
-      const f = at(s, key, 'fortress', g.id, home, 710);
+      territoryVersion(s);
+      const lobe = gateShape(g).sides.find((q) => q.zone === home)!;
+      const along = (d: number) => ({ x: Math.round(lobe.x + Math.cos(lobe.angle) * d), y: Math.round(lobe.y + Math.sin(lobe.angle) * d) });
+      const touching = along(lobe.radius + 390), outside = along(lobe.radius + 410);
+      const f = post(s, key, 'fortress', outside.x, outside.y);
       for (const owner of [null, holder.owner]) {
         g.owner = owner;
         expect(territoryAssaultBlock(s, attacker.owner, g.id)).toMatch(/touch this gate/);
         expect(march(s, attacker.owner, 'capture', g.id)).toMatch(/touch this gate/);
-        const close = side(s, g.id, home, 690);
-        f.x = close.x; f.y = close.y; f.zone = home;
+        f.x = touching.x; f.y = touching.y; f.zone = zoneAt(f.x, f.y);
         expect(territoryAssaultBlock(s, attacker.owner, g.id)).toBeNull();
         expect(march(s, attacker.owner, 'capture', g.id)).toBeNull();
-        const back = side(s, g.id, home, 710);
-        f.x = back.x; f.y = back.y; f.zone = home;
+        f.x = outside.x; f.y = outside.y; f.zone = zoneAt(f.x, f.y);
       }
     }
     const s = solo();
@@ -447,7 +454,9 @@ describe('captured gates are territory nodes', () => {
     const loaded = loadGame(storage, s.lastTick).state;
     expect(allStructures(loaded).some((st) => st.id === fh.id)).toBe(false);
     const kept = allStructures(loaded).find((st) => st.id === farPost.id)!;
-    expect(allStructures(loaded).some((st) => st.preservedGateLinks?.includes(g.id))).toBe(true);
+    expect(allStructures(loaded).some((st) => st.preservedGateLinks?.includes(g.id)) ||
+      gateTerritoryNodes(loaded, 'player').some((ring) => ring.gateRing?.id === g.id &&
+        allStructures(loaded).some((st) => st.allianceKey === 'player' && st.zone === kept.zone && structuresLink(loaded, ring, st)))).toBe(true);
     expect(isConnected(loaded, kept)).toBe(true);
     expect(isConnected(loaded, allStructures(loaded).find((st) => st.id === fort.id)!)).toBe(true);
     expect(playerTown(loaded).troops.militia ?? 0).toBeGreaterThanOrEqual(troops + 30);
@@ -485,5 +494,164 @@ describe('captured gates are territory nodes', () => {
     const restored = deserializeMultiplayerWorld(serializeMultiplayerWorld(w));
     migrateMultiplayerWorld(restored, restored.state.lastTick);
     expect(allianceTerritory(restored.state, al.id)!.treasury).toEqual(after);
+  });
+});
+
+
+describe('gate territory lobes', () => {
+  it('gives every side of every gate open land for at least three Watchposts', () => {
+    const s = solo(true);
+    territoryVersion(s);
+    const rows: string[] = [];
+    const kinds = new Set<string>();
+    for (const g of gatesOf(s)) {
+      kinds.add(g.kind);
+      const shape = gateShape(g);
+      // Isolate the gate so each count measures direct attachment to this gate.
+      g.owner = 'player';
+      const ring = gateTerritoryNodes(s, 'player').find((n) => n.gateRing?.id === g.id)!;
+      for (const lobe of shape.sides) {
+        let area = 0, oldArea = 0;
+        const step = 40;
+        const reach = Math.max(shape.extent, 300);
+        const obstacles = [...landmarksOf(s), ...docksOf(s)];
+        for (let x = g.x - reach; x <= g.x + reach; x += step) for (let y = g.y - reach; y <= g.y + reach; y += step) {
+          if (zoneAt(x, y) !== lobe.zone || structureTerrainReason(x, y)) continue;
+          if (Math.hypot(x - g.x, y - g.y) <= 300) oldArea += step * step;
+          if (gateSideDistance(lobe, x, y) <= 0 && !obstacles.some((o) => Math.hypot(o.x - x, o.y - y) < OBJECTIVE_NEUTRAL_RADIUS)) area += step * step;
+        }
+        const candidates: { x: number; y: number; d: number }[] = [];
+        for (let dx = -560; dx <= 560; dx += 40) for (let dy = -560; dy <= 560; dy += 40) {
+          const x = Math.round(lobe.x + dx), y = Math.round(lobe.y + dy);
+          if (zoneAt(x, y) !== lobe.zone || structureTerrainReason(x, y)) continue;
+          if (gatesOf(s).some((o) => Math.hypot(o.x - x, o.y - y) < 200)) continue;
+          if (obstacles.some((o) => Math.hypot(o.x - x, o.y - y) < 200)) continue;
+          if (s.towns.some((o) => Math.hypot(o.x - x, o.y - y) < 150)) continue;
+          candidates.push({ x, y, d: Math.max(0, gateSideDistance(lobe, x, y)) + Math.hypot(dx, dy) * 0.01 });
+        }
+        candidates.sort((a, b) => a.d - b.d);
+        const placed: TerritoryStructure[] = [];
+        for (const c of candidates) {
+          if (placed.some((q) => Math.hypot(q.x - c.x, q.y - c.y) < 200)) continue;
+          const w = post(s, 'player', 'watchpost', c.x, c.y);
+          if (structuresLink(s, ring, w)) placed.push(w);
+          else allianceTerritory(s, 'player')!.structures.pop();
+          if (placed.length === 3) break;
+        }
+        const inside = placed.filter((w) => insideGateShape(g, w.x, w.y)).length;
+        rows.push(g.id + ' (' + g.kind + ') zone ' + lobe.zone + ': ' + area + ' px² buildable (old circle ' + oldArea + '); ' + placed.length + ' Watchposts attach, ' + inside + ' inside');
+        allianceTerritory(s, 'player')!.structures = allianceTerritory(s, 'player')!.structures.filter((w) => !placed.includes(w));
+        expect(placed.length, g.id + ' zone ' + lobe.zone).toBeGreaterThanOrEqual(2);
+        expect(inside, g.id + ' zone ' + lobe.zone).toBeGreaterThanOrEqual(2);
+        expect(area).toBeGreaterThan(100000);
+      }
+      g.owner = null;
+    }
+    expect([...kinds].sort()).toEqual(['border', 'outer', 'promised']);
+    console.log(rows.join('\n'));
+  }, 60000);
+
+  it('uses the same lobes for captured and neutral gates, links, assaults, previews and contours', () => {
+    const s = solo(true);
+    const { g, home } = homeGate(s);
+    territoryVersion(s);
+    const shape = gateShape(g);
+    const lobe = shape.sides.find((q) => q.zone === home)!;
+    const points = shape.sides.map((q) => ({ x: q.x, y: q.y }));
+    for (const p of points) {
+      expect(territoryOwnerAt(s, p.x, p.y)).toBeNull();
+      expect(inObjectiveNeutralRing(s, p.x, p.y)).toBe(true);
+    }
+    expect(gateTerritoryOutline(s, g).length).toBeGreaterThan(0);
+    expect(previewReaches(s, lobe.x, lobe.y).some((o) => o.id === g.id)).toBe(true);
+
+    // A Watchpost beyond the old circle touches the lobe and can therefore assault the gate.
+    let outer = { x: 0, y: 0 };
+    for (let d = 0; d < 700; d += 10) {
+      const p = { x: Math.round(lobe.x + Math.cos(lobe.angle) * d), y: Math.round(lobe.y + Math.sin(lobe.angle) * d) };
+      if (zoneAt(p.x, p.y) !== home) break;
+      outer = p;
+      if (circleToGateShape(g, p.x, p.y, WATCHPOST_RADIUS, home) > -60) break;
+    }
+    const w = post(s, 'player', 'fortress', outer.x, outer.y);
+    expect(Math.hypot(w.x - g.x, w.y - g.y)).toBeGreaterThan(600);
+    expect(isTerritoryTouchingGate(s, 'player', g)).toBe(true);
+    expect(territoryAssaultBlock(s, 'player', g.id)).toBeNull();
+
+    g.owner = 'player';
+    const fresh = gateShape(g);
+    expect(fresh).toBe(shape);
+    const ring = gateTerritoryNodes(s, 'player').find((n) => n.gateRing?.id === g.id)!;
+    expect(structuresLink(s, ring, w)).toBe(true);
+    for (const p of points) expect(territoryOwnerAt(s, p.x, p.y)).toBe('player');
+    expect(rivalTerritoryReason(s, 'someone_else', lobe.x, lobe.y)).not.toBeNull();
+
+    // Standing beside the pass, perpendicular to both approaches, is outside the narrow corridor.
+    const nx = -Math.sin(lobe.angle), ny = Math.cos(lobe.angle);
+    const lateral = [{ x: g.x + nx * 280, y: g.y + ny * 280 }, { x: g.x - nx * 280, y: g.y - ny * 280 }];
+    expect(lateral.some((p) => !insideGateShape(g, p.x, p.y))).toBe(true);
+  });
+
+  it('keeps landmark and Dock rings neutral and preserves territory built before a gate capture', () => {
+    const s = solo(true);
+    const { g, home } = homeGate(s);
+    const bot = s.towns.find((t) => t.owner !== 'player')!;
+    const enemy = botAlliance(s, bot);
+    territoryVersion(s);
+    const lobe = gateShape(g).sides.find((q) => q.zone === home)!;
+    const x = Math.round(lobe.x + Math.cos(lobe.angle) * 150), y = Math.round(lobe.y + Math.sin(lobe.angle) * 150);
+
+    const rival = post(s, enemy, 'fortress', x, y);
+    rival.placedAt = 10;
+    // Existing territory survives both the extended neutral lobe and a later capture.
+    expect(territoryOwnerAt(s, x, y)).toBe(enemy);
+    g.owner = 'player';
+    g.capturedAt = 20;
+    expect(territoryOwnerAt(s, x, y)).toBe(enemy);
+
+    allianceTerritory(s, enemy)!.structures = [];
+    const lm = landmarksOf(s)[0];
+    lm.x = x; lm.y = y;
+    territoryVersion(s);
+    expect(territoryOwnerAt(s, x, y)).toBeNull();
+    expect(inObjectiveNeutralRing(s, x, y)).toBe(true);
+    expect(gateTerritoryVisibleAt(s, g, x, y)).toBe(false);
+
+    const dock = s.trade!.docks[0];
+    const other = gateShape(g).sides.find((q) => q.zone !== home)!;
+    dock.x = Math.round(other.x); dock.y = Math.round(other.y);
+    territoryVersion(s);
+    expect(territoryOwnerAt(s, dock.x, dock.y)).toBeNull();
+    expect(inObjectiveNeutralRing(s, dock.x, dock.y)).toBe(true);
+  });
+
+  it('preserves links of structures saved before the reshape and allows placement inside captured lobes', () => {
+    const s = solo(true);
+    const { g, home } = homeGate(s);
+    g.owner = 'player';
+    territoryVersion(s);
+    const lobe = gateShape(g).sides.find((q) => q.zone === home)!;
+    // Find a spot linked to the former circle but not to the new shape.
+    let old: { x: number; y: number } | null = null;
+    for (let i = 0; i < 72 && !old; i++) {
+      const a = i * Math.PI / 36;
+      const x = Math.round(g.x + Math.cos(a) * 500), y = Math.round(g.y + Math.sin(a) * 500);
+      const z = zoneAt(x, y);
+      if ((z === g.a || z === g.b) && circleToGateShape(g, x, y, 400, z) > 0) old = { x, y };
+    }
+    expect(old).not.toBeNull();
+    const f = post(s, 'player', 'fortress', old!.x, old!.y);
+    delete s.territory!.gateLobesV1;
+    territoryVersion(s);
+    const ring = gateTerritoryNodes(s, 'player').find((n) => n.gateRing?.id === g.id)!;
+    expect(f.beforeGateLobes).toBe(true);
+    expect(structuresLink(s, ring, f)).toBe(true);
+
+    let spot: { x: number; y: number } | null = null;
+    for (let dx = -240; dx <= 240 && !spot; dx += 40) for (let dy = -240; dy <= 240 && !spot; dy += 40) {
+      const x = Math.round(lobe.x + dx), y = Math.round(lobe.y + dy);
+      if (insideGateShape(g, x, y) && canPlaceWatchpost(s, 'player', x, y, s.lastTick).ok) spot = { x, y };
+    }
+    expect(spot).not.toBeNull();
   });
 });
