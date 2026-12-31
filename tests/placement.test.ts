@@ -4,6 +4,7 @@ import { newGame, tick, sanitizeMapPlacement, MIN } from '../src/game/sim/engine
 import { loadGame, saveGame, serialize, SAVE_KEY, type StorageLike } from '../src/game/save/save';
 import { isWaterAt, footprintInWater, castleSpritesOverlap, footprintOnBlocked, terrainAt, TERRAIN_ROCK, TERRAIN_TREE, minSpacing, spacingBetween, MAP_SPACING, type MapPlaceKind } from '../src/game/config/world';
 import type { GameState } from '../src/game/sim/types';
+import { relocationCastleBounds, relocationNodeBounds, relocationMonsterBounds, relocationBoundsBlock } from '../src/game/sim/relocationClearance';
 
 const T0 = new Date(2026, 5, 1, 12, 0, 0).getTime();
 const SEEDS = [1, 2, 3, 7, 42, 99, 123, 777, 2026, 31337, 55555, 987654];
@@ -17,7 +18,7 @@ function entities(s: GameState): Ent[] {
   ];
 }
 
-function problems(s: GameState): string[] {
+function problems(s: GameState, saved = false): string[] {
   const out: string[] = [];
   const es = entities(s);
   for (const e of es) {
@@ -30,6 +31,16 @@ function problems(s: GameState): string[] {
     // Relocation lets castles stand closer than their initial spacing, as long as the sprites do not overlap.
     if (es[i].kind === 'castle' && es[j].kind === 'castle') {
       if (castleSpritesOverlap(es[i].x, es[i].y, es[j].x, es[j].y)) out.push(`${es[i].label} <-> ${es[j].label} sprites overlap (dist ${d.toFixed(1)})`);
+      continue;
+    }
+    // A saved castle may have relocated beside a node or monster without overlapping its sprite or click target.
+    if (saved && ((es[i].kind === 'castle' && es[j].res) || (es[j].kind === 'castle' && es[i].res))) {
+      const c = es[i].kind === 'castle' ? es[i] : es[j];
+      const o = es[i].kind === 'castle' ? es[j] : es[i];
+      const t = s.towns.find((x) => x.id === c.id)!;
+      const n = o.label.startsWith('node ') ? s.nodes.find((x) => x.id === o.id) : undefined;
+      const rb = n ? relocationNodeBounds(n) : relocationMonsterBounds(s.monsters.find((x) => x.id === o.id)!);
+      if (relocationBoundsBlock(relocationCastleBounds(s, t), t.x, t.y, rb, o.x, o.y)) out.push(es[i].label + ' <-> ' + es[j].label + ' sprites overlap (dist ' + d.toFixed(1) + ')');
       continue;
     }
     const need = spacingBetween(es[i].kind, es[j].kind, !!es[i].res, !!es[j].res);
@@ -105,7 +116,7 @@ describe('world map placement', () => {
       const st = memStorage();
       saveGame(st, s);
       const loaded = loadGame(st, T0 + MIN).state;
-      expect(problems(loaded), 'seed ' + seed).toEqual([]);
+      expect(problems(loaded, true), 'seed ' + seed).toEqual([]);
       // idempotent: loading again moves nothing
       const before = loaded.towns.map((t) => [t.x, t.y]).concat(loaded.nodes.map((n) => [n.x, n.y]), loaded.monsters.map((m) => [m.x, m.y]));
       expect(sanitizeMapPlacement(loaded)).toBe(0);
@@ -144,7 +155,7 @@ describe('world map placement', () => {
       const st = memStorage();
       saveGame(st, s);
       const loaded = loadGame(st, T0 + MIN).state;
-      expect(problems(loaded), 'seed ' + seed).toEqual([]);
+      expect(problems(loaded, true), 'seed ' + seed).toEqual([]);
       const before = loaded.towns.map((t) => [t.x, t.y]).concat(loaded.nodes.map((n) => [n.x, n.y]), loaded.monsters.map((m) => [m.x, m.y]));
       expect(sanitizeMapPlacement(loaded)).toBe(0);
       const after = loaded.towns.map((t) => [t.x, t.y]).concat(loaded.nodes.map((n) => [n.x, n.y]), loaded.monsters.map((m) => [m.x, m.y]));
