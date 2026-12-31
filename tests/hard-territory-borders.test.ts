@@ -21,7 +21,7 @@ function setup() {
   p.buildings.embassy = 10;
   p.buildings.castle = Math.max(p.buildings.castle, 8);
   expect(createAlliance(s, 'Border Alliance', 'BRD', T0)).toBeNull();
-  s.territory = { version: 1, alliances: [] };
+  s.territory = { version: 2, alliances: [] };
   for (const g of gatesOf(s)) g.owner = null;
   const rival = s.kingdom!.aiAlliances[0].id;
     s.kingdom!.aiAlliances = s.kingdom!.aiAlliances.slice(0, 2);
@@ -59,8 +59,8 @@ function inside(loops: number[][], x: number, y: number): boolean {
 describe('hard alliance borders', () => {
   it('gives every spot one owner, with a slight edge for Fortresses and stable ties', () => {
     const { s, rival, add } = setup();
-    add('player', 'watchpost', -400, 0, 'a');
-    add(rival, 'watchpost', 400, 0, 'b');
+    add('player', 'watchpost', -250, 0, 'a');
+    add(rival, 'watchpost', 250, 0, 'b');
     expect(territoryOwnerAt(s, X - 1, Y)).toBe('player');
     expect(territoryOwnerAt(s, X + 1, Y)).toBe(rival);
     expect(territoryOwnerAt(s, X, Y)).toBe('player');
@@ -78,8 +78,8 @@ describe('hard alliance borders', () => {
 
   it('applies gathering, marching and defence bonuses only on the owning side', () => {
     const { s, rival, add, actor } = setup();
-    add('player', 'fortress', -400);
-    add(rival, 'fortress', 400);
+    add('player', 'fortress', -300);
+    add(rival, 'fortress', 300);
     expect(allianceKeyOf(s, actor)).toBe(rival);
     expect(territoryGatherMult(s, 'player', { x: X - 100, y: Y })).toBeCloseTo(1.15);
     expect(territoryGatherMult(s, 'player', { x: X + 100, y: Y })).toBeCloseTo(1);
@@ -93,7 +93,7 @@ describe('hard alliance borders', () => {
   it('blocks new structures inside rival land, lets border builds push the line, and never blocks rebuilding', () => {
     const { s, rival, add, actor } = setup();
     add(rival, 'fortress', 0);
-    const mine = add('player', 'fortress', -1050);
+    const mine = add('player', 'fortress', -850);
     expect(structureTerrainReason(X - 100, Y)).toBeNull();
 
     const blocked = canPlaceWatchpost(s, 'player', X - 100, Y, T0);
@@ -110,15 +110,15 @@ describe('hard alliance borders', () => {
     const rivalActorResult = canPlaceFortress(s, actor, X, Y);
     expect(rivalActorResult.ok).toBe(false);
 
-    expect(territoryOwnerAt(s, X - 480, Y)).toBe(rival);
-    expect(canPlaceWatchpost(s, 'player', X - 650, Y, T0)).toEqual({ ok: true });
-    add('player', 'watchpost', -650);
-    expect(territoryOwnerAt(s, X - 480, Y)).toBe('player');
+    expect(territoryOwnerAt(s, X - 340, Y)).toBe(rival);
+    expect(canPlaceWatchpost(s, 'player', X - 450, Y, T0)).toEqual({ ok: true });
+    add('player', 'watchpost', -450);
+    expect(territoryOwnerAt(s, X - 340, Y)).toBe('player');
 
     mine.status = 'ruined';
     s.territory!.alliances.find((a) => a.allianceKey === 'player')!.structures =
       s.territory!.alliances.find((a) => a.allianceKey === 'player')!.structures.filter((st) => st === mine);
-    add(rival, 'watchpost', -850);
+    add(rival, 'watchpost', -680);
     expect(territoryOwnerAt(s, mine.x, mine.y)).toBe(rival);
     s.territory!.alliances.find((a) => a.allianceKey === 'player')!.treasury.wood = 1e7;
     expect(rebuildFortress(s, 'player', T0)).toBeNull();
@@ -145,12 +145,12 @@ describe('hard alliance borders', () => {
 
   it('cuts links through rival land without oscillating, starts the one-hour crumble, and preserves held-gate links', () => {
     const { s, rival, add } = setup();
-    const a = add('player', 'fortress', -800);
-    const b = add('player', 'watchpost', 100);
+    const a = add('player', 'fortress', -550);
+    const b = add('player', 'watchpost', 50);
     expect(structuresLink(s, a, b)).toBe(true);
     expect(connectedStructures(s, 'player').map((q) => q.id)).toContain(b.id);
 
-    for (const dy of [-800, -400, 0, 400, 800]) add(rival, dy === 0 ? 'fortress' : 'watchpost', -350, dy);
+    for (const dy of [-600, -300, 0, 300, 600]) add(rival, dy === 0 ? 'fortress' : 'watchpost', -250, dy);
     expect(structuresLink(s, a, b)).toBe(false);
     expect(structuresLink(s, b, a)).toBe(false);
     for (let i = 0; i < 3; i++) {
@@ -159,7 +159,7 @@ describe('hard alliance borders', () => {
       expect(connectedStructures(s, 'player').map((q) => q.id)).toEqual([a.id]);
     }
 
-    const gate = { ...structuredClone(gatesOf(s)[0]), id: 'test_gate', x: X - 350, y: Y, a: zoneAt(X, Y), b: zoneAt(X, Y), owner: 'player' };
+    const gate = { ...structuredClone(gatesOf(s)[0]), id: 'test_gate', x: X - 250, y: Y + 175, a: zoneAt(X, Y), b: zoneAt(X, Y), owner: 'player' };
     gatesOf(s).push(gate);
     expect(structuresLink(s, a, b)).toBe(true);
     processTerritory(s, T0 + 5000);
@@ -174,8 +174,8 @@ describe('hard alliance borders', () => {
 
   it('keeps a link when friendly land still goes around a small rival patch', () => {
     const { s, rival, add } = setup();
-    const a = add('player', 'fortress', -450);
-    const b = add('player', 'watchpost', 450);
+    const a = add('player', 'fortress', -300);
+    const b = add('player', 'watchpost', 300);
     // Rival is off the far side and does not separate the two.
     add(rival, 'watchpost', 0, -1000);
     expect(structuresLink(s, a, b)).toBe(true);
@@ -183,11 +183,10 @@ describe('hard alliance borders', () => {
 
   it('lets every alliance within reach contest gates and landmarks', () => {
     const { s, rival, add } = setup();
-    add('player', 'fortress', -450);
-    add(rival, 'fortress', 450);
-    const tx = X + 100;
-    expect(territoryOwnerAt(s, tx, Y)).toBe(rival);
-    expect(territoryGapTo(s, 'player', tx, Y)).toBeLessThanOrEqual(120);
+    add('player', 'fortress', -350);
+    add(rival, 'fortress', 350);
+    const tx = X;
+    expect(territoryGapTo(s, 'player', tx, Y)).toBeLessThanOrEqual(60);
     expect(isTerritoryTouchingTarget(s, 'player', tx, Y)).toBe(true);
     expect(isTerritoryTouchingTarget(s, rival, tx, Y)).toBe(true);
   });
@@ -214,8 +213,8 @@ describe('hard alliance borders', () => {
 
   it('draws smooth shared borders that agree with the simulation, and previews new borders', () => {
     const { s, rival, add } = setup();
-    add('player', 'fortress', -400);
-    add(rival, 'fortress', 400, 80);
+    add('player', 'fortress', -300);
+    add(rival, 'fortress', 300, 60);
     const out = territoryOutlines(s);
     expect(territoryOutlines(s)).toBe(out);
     const mine = out.find((o) => o.key === 'player')!.connected.loops;

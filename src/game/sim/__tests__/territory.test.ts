@@ -122,35 +122,35 @@ describe('territory: bootstrap & structures', () => {
   });
 
   it('uses the approved radii and link overlap rule', () => {
-    expect(FORTRESS_RADIUS).toBe(560);
-    expect(WATCHPOST_RADIUS).toBe(460);
+    expect(FORTRESS_RADIUS).toBe(400);
+    expect(WATCHPOST_RADIUS).toBe(300);
     const mk = (x: number, kind: 'fortress' | 'watchpost') => ({ x, y: 0, kind, allianceKey: 'k' } as TerritoryStructure);
     const s = fresh();
     // Temporarily ignore gate links by checking pure distances away from gates.
-    const a = mk(0, 'watchpost'), b = mk(460 + 460 - 80, 'watchpost');
+    const a = mk(0, 'watchpost'), b = mk(300 + 300 - 50, 'watchpost');
     a.y = b.y = -5000; // off map: no gates nearby
     expect(structuresLink(s, a, b)).toBe(true);
     b.x += 1;
     expect(structuresLink(s, a, b)).toBe(false);
-    expect(radiusOf({ kind: 'fortress' })).toBe(560);
+    expect(radiusOf({ kind: 'fortress' })).toBe(400);
   });
 });
 
 describe('territory: placement, cap & treasury', () => {
-  it('scales the watchpost cap from 3 up to 12', () => {
+  it('scales the watchpost cap from 6 up to 18 (28 with research)', () => {
     const s = withPlayerAlliance();
     const p = playerTown(s);
     p.buildings.embassy = 0;
     s.alliance!.members = [];
     const base = watchpostCap(s, 'player');
-    expect(base).toBe(3 + Math.min(2, (s.landmarks ?? []).filter((l) => l.owner && allianceKeyOf(s, l.owner) === 'player').length));
+    expect(base).toBe(6 + Math.min(2, (s.landmarks ?? []).filter((l) => l.owner && allianceKeyOf(s, l.owner) === 'player').length));
     p.buildings.embassy = 20;
     expect(watchpostCap(s, 'player')).toBe(base + 4);
     s.alliance!.members = s.bots.slice(0, 4).map((b) => b.id);
-    expect(watchpostCap(s, 'player')).toBe(Math.min(12, base + 4 + 2));
+    expect(watchpostCap(s, 'player')).toBe(Math.min(18, base + 4 + 2));
     s.alliance!.members = s.bots.map((b) => b.id);
     p.buildings.embassy = 25;
-    expect(watchpostCap(s, 'player')).toBeLessThanOrEqual(12);
+    expect(watchpostCap(s, 'player')).toBeLessThanOrEqual(18);
   });
 
   it('charges escalating treasury costs and build times', () => {
@@ -158,8 +158,8 @@ describe('territory: placement, cap & treasury', () => {
     const key = rivalKey(s);
     const c1 = watchpostCost(s, key);
     const n = allianceTerritory(s, key)!.structures.filter((x) => x.kind === 'watchpost').length;
-    expect(c1.wood).toBe(Math.round(6000 * Math.pow(1.35, n)));
-    expect(watchpostBuildMs(s, key)).toBe(gameMinMs(s, Math.min(1500, 800 + 100 * n)));
+    expect(c1.wood).toBe(Math.round(3000 * Math.pow(1.14, n)));
+    expect(watchpostBuildMs(s, key)).toBe(gameMinMs(s, Math.min(1000, 500 + 50 * n)));
   });
 
   it('places a watchpost paid from the treasury, rejects bad spots, and enforces the cap', () => {
@@ -222,7 +222,7 @@ describe('territory: placement, cap & treasury', () => {
     expect(a.treasury.wood).toBe(w0 + 1000);
     const inc = treasuryIncomePerHour(s, 'player');
     const conn = connectedStructures(s, 'player');
-    expect(inc.wood).toBeGreaterThanOrEqual(300 + 150 * (conn.length - 1));
+    expect(inc.wood).toBeGreaterThanOrEqual(300 + 100 * (conn.length - 1));
     const w1 = a.treasury.wood;
     processTerritory(s, T0 + 60 * MIN);
     expect(a.treasury.wood).toBeGreaterThan(w1 + inc.wood * 0.9);

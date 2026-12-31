@@ -1123,7 +1123,7 @@ export function startMarch(s: GameState, owner: string, req: MarchRequest, now: 
   const path = computeMarchPathForState(s, owner, town.x, town.y, tp.x, tp.y, req.targetId, req.kind === 'scout');
   const m: March = {
     id: uid(s, 'x'), owner, kind: req.kind, phase: 'outbound', fromTownId: town.id, targetId: req.targetId, targetType: tp.type,
-    sx: town.x, sy: town.y, tx: tp.x, ty: tp.y, path, departAt: now, arriveAt: now + (trainedScouts !== undefined ? scoutTravelMs(s, owner, pathLength(path)) : travelMs(s, owner, pathLength(path), troops, hero, req.kind)) / territoryMarchMult(s, owner, town.x, town.y, tp.x, tp.y),
+    sx: town.x, sy: town.y, tx: tp.x, ty: tp.y, path, departAt: now, arriveAt: now + (trainedScouts !== undefined ? scoutTravelMs(s, owner, pathLength(path)) : travelMs(s, owner, pathLength(path), troops, hero, req.kind)) / (territoryMarchMult(s, owner, town.x, town.y, tp.x, tp.y) * (tp.type === 'territory' && req.kind === 'reinforce' && structureById(s, req.targetId)?.status === 'burning' ? allianceFireResponseSpeed(s, allianceKeyOf(s, owner)) : 1)),
     troops, heroId: req.heroId, cargo: zeroRes(), gatherStartAt: null, gatherDoneAt: null, label: '',
     ...(trainedScouts !== undefined ? { scouts: trainedScouts, scoutsSent: trainedScouts, ...(req.scoutStation ? { scoutStation: true } : {}) } : {}),
   };
@@ -3344,6 +3344,7 @@ import { royalBuffsFor, syncRoyal, botConsiderRoyal } from './royal';
 import {
   territoryAssaultBlock, territoryGatherMult, territoryMarchMult, territoryDefenseBonus, processTerritory, territoryNextEvent,
   structureById, resolveStructureAttack, reinforceStructure, botConsiderTerritory, structureCombatHook, membersOfKey, allianceDecreeBuffs, TERRITORY_DEFENSE_BONUS,
+  allianceStructureGarrisonDefense, allianceFireResponseSpeed,
 } from './territory';
 
 // Install alliance hooks once the engine module is fully initialised.
@@ -3426,7 +3427,8 @@ structureCombatHook.current = {
     const atkBonus = hb.attack + landmarkBuffs(s, attacker).armyAttack + royalBuffsFor(s, attacker).armyAttack + ab.armyAttack;
     const fort = st.kind === 'fortress' ? 0.15 : 0.05;
     const terr = st.status === 'intact' ? TERRITORY_DEFENSE_BONUS : 0;
-    const defBonus = fort + terr + g.bonus + landmarkBuffs(s, leadOwner).armyDefense + landmarkBuffs(s, leadOwner).garrisonDefense + royalBuffsFor(s, leadOwner).armyDefense + db.armyDefense;
+    const resDef = allianceStructureGarrisonDefense(s, dk);
+    const defBonus = fort + terr + resDef + g.bonus + landmarkBuffs(s, leadOwner).armyDefense + landmarkBuffs(s, leadOwner).garrisonDefense + royalBuffsFor(s, leadOwner).armyDefense + db.armyDefense;
     const res = fight(s, atk, def, atkBonus, defBonus, siegeAttackBonus(home), home?.research, lead?.research, { atk: hb, def: g.hero ? heroBonus(g.hero as Hero, s) : undefined }, t5CombatBonus(home), t5CombatBonus(lead));
     return { win: res.win, atkLoss: res.atkLoss, defLoss: res.defLoss, atkPower: res.atkPower, defPower: res.defPower };
   },

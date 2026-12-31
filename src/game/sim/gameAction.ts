@@ -20,8 +20,9 @@ import { trainScouts, cancelScoutTraining } from './trainedScouts';
 import { joinAlliedRally, respondNapProposal, proposeNap, breakNap, withdrawNapProposal } from './diplomacy';
 import {
   placeFortress, placeWatchpost, sendBuilders, extinguishStructure, rebuildFortress, recallStructureGarrison, demolishStructure,
-  donateToTreasury, proclaimAllianceDecree, emergencyRepair,
+  donateToTreasury, proclaimAllianceDecree, emergencyRepair, startAllianceResearch,
 } from './territory';
+import type { AllianceResearchId } from '../config/allianceResearch';
 import { claimMonarchChest } from './kingdom';
 import { revokeRoyalTitle, assignRoyalTitle, activateRoyalDecree, type RoyalTitleId, type RoyalDecreeId } from './royal';
 import { startMarch, heroBusy } from './engine';
@@ -63,6 +64,7 @@ export const GAME_ACTIONS: Record<string, Spec[]> = {
   donate_treasury: ['tres'],
   alliance_decree: ['decree'],
   emergency_repair: ['id'],
+  start_alliance_research: ['id'],
   // Stage 6: gates and landmarks
   recall_landmark_garrison: ['id'],
   recall_stronghold: ['id'],
@@ -164,7 +166,7 @@ export interface GameActionContext {
   inSharedAlliance: boolean;
 }
 
-const LEADER_ONLY = new Set(['rename_alliance', 'dismiss_ally', 'alliance_decree', 'demolish_structure']);
+const LEADER_ONLY = new Set(['rename_alliance', 'dismiss_ally', 'alliance_decree', 'demolish_structure', 'start_alliance_research']);
 
 /** Runs a validated action on `s` with the acting lord bound as 'player'. Returns an error string or null. */
 export function runGameAction(s: GameState, cmd: GameActionCommand, now: number, ctx: GameActionContext): string | null {
@@ -208,6 +210,7 @@ export function runGameAction(s: GameState, cmd: GameActionCommand, now: number,
     case 'donate_treasury': return donateToTreasury(s, 'player', a[0] as unknown as { wood?: number; stone?: number; gold?: number }, now);
     case 'alliance_decree': return proclaimAllianceDecree(s, 'player', S(0) as 'war' | 'harvest', now);
     case 'emergency_repair': return emergencyRepair(s, 'player', S(0), now);
+    case 'start_alliance_research': return startAllianceResearch(s, 'player', S(0) as AllianceResearchId, now, { isLeader: !ctx.inSharedAlliance || ctx.isLeader });
     case 'recall_landmark_garrison': return recallLandmarkGarrison(s, 'player', S(0), now);
     case 'recall_stronghold': return recallStronghold(s, 'player', S(0), now);
     case 'launch_rally': return launchRally(s, S(0), a[1] as unknown as Troops, a[2] as unknown as HeroId | null, a[3] as unknown as number, now);

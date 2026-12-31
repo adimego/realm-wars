@@ -210,7 +210,7 @@ export function inviteBlockReason(s: GameState, botId: string): string | null {
   if (embassyLevel(s) < 1) return 'Construct the Embassy first.';
   if (!a.founded) return 'Found your alliance first.';
   if (a.members.includes(botId)) return 'Already an ally.';
-  const slots = embassyAllySlots(embassyLevel(s));
+  const slots = embassyAllySlots(embassyLevel(s), s);
   if (a.members.length >= slots) return 'Your alliance is full (' + (slots + 1) + ' lords, leader included).';
   const st = standingOf(diploOf(s, botId).trust);
   if (st !== 'Friendly') return st === 'Hostile' ? 'This lord is Hostile. Send gifts to build trust.' : 'This lord is Neutral. Build trust to Friendly first.';

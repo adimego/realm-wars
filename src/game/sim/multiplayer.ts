@@ -329,6 +329,18 @@ function mergeTerritory(into: AllianceTerritory, from: AllianceTerritory): void 
   into.treasury = into.treasury ?? { wood: 0, stone: 0, gold: 0 };
   for (const k of ['wood', 'stone', 'gold'] as const) into.treasury[k] += from.treasury?.[k] ?? 0;
   into.breaches = [...(into.breaches ?? []), ...(from.breaches ?? [])];
+  if (from.research) {
+    into.research = into.research ?? {};
+    for (const [k, v] of Object.entries(from.research) as [keyof NonNullable<AllianceTerritory['research']>, number][]) {
+      into.research[k] = Math.max(into.research[k] ?? 0, v ?? 0);
+    }
+  }
+  if (!into.activeResearch && from.activeResearch) into.activeResearch = from.activeResearch;
+  if (from.researchFeed?.length) {
+    const merged = [...(into.researchFeed ?? []), ...from.researchFeed];
+    merged.sort((a, b) => b.at - a.at);
+    into.researchFeed = merged.slice(0, 20);
+  }
   (from as { merged?: boolean }).merged = true;
 }
 
@@ -987,6 +999,7 @@ export function projectStateForPlayer(world: MultiplayerWorld, userId: string): 
       const viewer = world.players[userId];
       const sharedAlliance = viewer.allianceId ? world.alliances.find((x) => x.id === viewer.allianceId && x.members.includes(userId)) : undefined;
       view.mpAllianceId = sharedAlliance?.id ?? null;
+      view.mpIsAllianceLeader = !sharedAlliance || sharedAlliance.leaderId === userId;
       view.mpTownId = viewer.townId;
       // Rival-held gates, towers and landmarks reveal their garrison only to lords who scouted them.
       const holdLandmarks = view.landmarks ?? [];
@@ -1027,6 +1040,8 @@ export function projectStateForPlayer(world: MultiplayerWorld, userId: string): 
       delete m.scouts; delete m.scoutsSent; delete m.scoutsLost; delete m.scoutFailed;
     }
     for (const al of view.territory?.alliances ?? []) {
+      delete al.aiNextAt;
+      delete al.aiResearchNextAt;
       if (al.allianceKey === 'player') continue;
       for (const st of al.structures) { const x = st as typeof st & { scouts?: number; scoutsBy?: unknown }; delete x.scouts; delete x.scoutsBy; }
     }

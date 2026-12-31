@@ -351,6 +351,8 @@ export interface GameState {
   multiplayer?: boolean;
   /** Multiplayer projection only: the viewer's shared player alliance. Never stored. */
   mpAllianceId?: string | null;
+  /** Multiplayer projection only: whether the viewer leads their shared player alliance. Never stored. */
+  mpIsAllianceLeader?: boolean;
   /** Multiplayer projection only: the viewer's stable castle id. Never stored. */
   mpTownId?: string;
   /** 9-zone kingdom: gates, Palace Watch-Towers, rival AI alliances and the Grand Palace event (absent in older saves). */

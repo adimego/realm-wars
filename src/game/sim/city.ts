@@ -394,9 +394,9 @@ export const ALLIANCE_MAX_MEMBERS = allianceMemberMax();
 export const ALLIANCE_MAX_ALLIES = ALLIANCE_MAX_MEMBERS - 1;
 
 /** Allied lord slots by Embassy level: 1 at Lv 1, +1 at Lv 5, 10 and 15, capped at 4 (5 members including you). */
-export function embassyAllySlots(level: number): number {
+export function embassyAllySlots(level: number, s?: unknown): number {
   if (level <= 0) return 0;
-  return Math.max(0, allianceMemberMax() - 1);
+  return Math.max(0, allianceMemberMax(s, 'player') - 1);
 }
 
 // ======================= Siege Workshop =======================
