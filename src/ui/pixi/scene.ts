@@ -11,7 +11,7 @@ import { MAP_W, MAP_H, NODE_NAMES } from '../../game/config/world';
 import { ZONES, zoneCenter } from '../../game/sim/kingdom';
 import { pathLength, pointAlongPath } from '../../game/sim/pathing';
 
-import { asset, NODE_ART, LANDMARK_ART, monsterArt, castleTierArt, marchArt, STRONGHOLD_ART } from '../assets';
+import { asset, NODE_ART, LANDMARK_ART, monsterArt, castleTierArt, marchArt, STRONGHOLD_ART, DOCK_ART } from '../assets';
 import { dur } from '../format';
 import { ParticlePool, makeMotionTextures, mulberry, type MotionTextures } from './motion';
 import { territoryOutlines, territoryFillShapes, territoryColorOf, territorySprite, TERRITORY_HEX } from './territoryBorders';
@@ -552,7 +552,7 @@ export class WorldScene {
       this.hits.push(hit);
       this.add({ id: t.id, root, label: lb, x: t.x, y: t.y, pad: 200, hit, ringR: Math.max(w, h) * 0.7, objKind: 'tower', anim: tAnim }, t.y);
     }
-    // Trade Docks (placeholder harbour sprite in landmark style)
+    // Trade Docks (shared Solo and Multiplayer map)
     for (const dk of docksOf(s)) {
       const tone = ownerTone(s, dk.owner);
       const tariff = effectiveDockTariffPct(dk);
@@ -561,25 +561,46 @@ export class WorldScene {
       const ps = pillSize(lb);
       const root = new Container(); root.position.set(dk.x, dk.y);
       const haloCol = tone === 'mine' ? 0x468ce6 : tone === 'ally' ? 0x3cc8b4 : tone === 'rival' ? 0xeb5a46 : 0xfad670;
-      const halo = this.shadow(96, 38, haloCol, 0.85); halo.y = 14;
-      const sh = this.shadow(78, 30, 0x162432, 0.55); sh.y = 12;
-      const g = new Graphics();
-      // Water basin
-      g.ellipse(0, 10, 36, 15).fill({ color: 0x2a6f97, alpha: 0.92 }).stroke({ color: 0x89c2d9, width: 1.5, alpha: 0.8 });
-      // Wooden pier planks
-      g.roundRect(-24, -6, 48, 16, 4).fill({ color: 0x8c5a32 }).stroke({ color: 0x4a2c12, width: 1.5 });
-      for (const px of [-14, -4, 6, 16]) g.moveTo(px, -6).lineTo(px, 10).stroke({ color: 0x5c381b, width: 1 });
-      // Harbor post & crane/warehouse roof
-      g.roundRect(-16, -26, 22, 20, 3).fill({ color: 0xb88b5a }).stroke({ color: 0x4a2c12, width: 1.5 });
-      g.poly([-20, -26, -5, -38, 10, -26]).fill({ color: 0x7c3428 }).stroke({ color: 0x3d1912, width: 1.5 });
-      // Mooring bollard & golden harbour lantern
-      g.roundRect(14, -18, 5, 16, 2).fill({ color: 0x4a2c12 });
-      g.circle(16.5, -20, 4).fill({ color: 0xffd166 }).stroke({ color: 0x8c5a32, width: 1 });
-      root.addChild(halo, sh, g);
-      lb.position.set(dk.x, dk.y + 18 + ps.h / 2);
-      const hit: Hit = { id: dk.id, type: 'dock', x0: dk.x - Math.max(48, ps.w * 0.55), x1: dk.x + Math.max(48, ps.w * 0.55), y0: dk.y - 44, y1: lb.y + ps.h / 2 + 4, depth: dk.y };
+      let hit: Hit;
+      let anim: ObjAnim | undefined;
+      let ringR = 60;
+      const tex = this.texture(DOCK_ART);
+      if (tex !== Texture.EMPTY) {
+        const w = 88;
+        const sp = this.sprite(DOCK_ART, w);
+        const h = sp.height;
+        const base = -0.78 * (h + 2 + ps.h) + h;
+        sp.anchor.set(0.5, 1);
+        sp.y = base;
+        const halo = this.shadow(128, 46, haloCol, 0.9); halo.y = base + 6;
+        const sh = this.shadow(128 * 0.8, 46 * 0.8, 0x222a04, 0.5); sh.y = base + 4;
+        root.addChild(halo, sh, sp);
+        anim = { kind: 'landmark', halo, baseA: halo.alpha, phase: hashPhase(dk.id) };
+        lb.position.set(dk.x, dk.y + base + 2 + ps.h / 2);
+        hit = { id: dk.id, type: 'dock', x0: dk.x - Math.max(w, ps.w) * 0.55, x1: dk.x + Math.max(w, ps.w) * 0.55, y0: dk.y + base - h - 4, y1: lb.y + ps.h / 2 + 2, depth: dk.y };
+        ringR = Math.max(w, h) * 0.8;
+      } else {
+        // Preserve a recognizable, clickable Dock if the painted texture fails to load.
+        const halo = this.shadow(96, 38, haloCol, 0.85); halo.y = 14;
+        const sh = this.shadow(78, 30, 0x162432, 0.55); sh.y = 12;
+        const g = new Graphics();
+        // Water basin
+        g.ellipse(0, 10, 36, 15).fill({ color: 0x2a6f97, alpha: 0.92 }).stroke({ color: 0x89c2d9, width: 1.5, alpha: 0.8 });
+        // Wooden pier planks
+        g.roundRect(-24, -6, 48, 16, 4).fill({ color: 0x8c5a32 }).stroke({ color: 0x4a2c12, width: 1.5 });
+        for (const px of [-14, -4, 6, 16]) g.moveTo(px, -6).lineTo(px, 10).stroke({ color: 0x5c381b, width: 1 });
+        // Harbor post & crane/warehouse roof
+        g.roundRect(-16, -26, 22, 20, 3).fill({ color: 0xb88b5a }).stroke({ color: 0x4a2c12, width: 1.5 });
+        g.poly([-20, -26, -5, -38, 10, -26]).fill({ color: 0x7c3428 }).stroke({ color: 0x3d1912, width: 1.5 });
+        // Mooring bollard & golden harbour lantern
+        g.roundRect(14, -18, 5, 16, 2).fill({ color: 0x4a2c12 });
+        g.circle(16.5, -20, 4).fill({ color: 0xffd166 }).stroke({ color: 0x8c5a32, width: 1 });
+        root.addChild(halo, sh, g);
+        lb.position.set(dk.x, dk.y + 18 + ps.h / 2);
+        hit = { id: dk.id, type: 'dock', x0: dk.x - Math.max(48, ps.w * 0.55), x1: dk.x + Math.max(48, ps.w * 0.55), y0: dk.y - 44, y1: lb.y + ps.h / 2 + 4, depth: dk.y };
+      }
       this.hits.push(hit);
-      this.add({ id: dk.id, root, label: lb, x: dk.x, y: dk.y, pad: 190, hit, ringR: 60, objKind: 'dock' }, dk.y);
+      this.add({ id: dk.id, root, label: lb, x: dk.x, y: dk.y, pad: 260, hit, ringR, objKind: 'dock', anim }, dk.y);
     }
 
     // Alliance Fortresses & Frontier Watchposts
