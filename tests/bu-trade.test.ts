@@ -352,3 +352,44 @@ describe('Docks: cross-zone routing, tariffs, capture, allied aid and MP leader 
     expect(dk.tariffPct).toBe(9);
   });
 });
+
+
+import { migrateTrade } from '../src/game/sim/engine';
+import { serializeMultiplayerWorld, deserializeMultiplayerWorld, migrateMultiplayerWorld } from '../src/game/sim/multiplayer';
+
+describe('Save migration for Marketplace and Docks', () => {
+  it('adds empty market state and 13 Dock sites to an older Solo save without resetting progress', () => {
+    const t0 = 1_700_000_000_000;
+    const s = newGame(t0, 404);
+    s.towns[0].buildings.castle = 9;
+    s.towns[0].resources.gold = 1234;
+    delete s.trade;
+
+    expect(migrateTrade(s, t0)).toBe(true);
+    expect(s.trade).toBeTruthy();
+    expect(s.trade!.listings).toEqual([]);
+    expect(s.trade!.deliveries).toEqual([]);
+    expect(s.trade!.docks.length).toBe(13);
+    expect(s.towns[0].buildings.castle).toBe(9);
+    expect(s.towns[0].resources.gold).toBe(1234);
+    // Idempotent second run
+    expect(migrateTrade(s, t0)).toBe(false);
+  });
+
+  it('migrates an older Multiplayer world snapshot cleanly without resetting players or alliances', () => {
+    const t0 = 1_700_000_000_000;
+    const w = createMultiplayerWorld(505, t0);
+    joinMultiplayerWorld(w, { userId: 'u1', lordName: 'Veteran', now: t0 });
+    humanTown(w, 'u1')!.buildings.castle = 7;
+    delete w.state.trade;
+
+    const json = serializeMultiplayerWorld(w);
+    const restored = deserializeMultiplayerWorld(json);
+    migrateMultiplayerWorld(restored, t0);
+
+    expect(restored.state.trade).toBeTruthy();
+    expect(restored.state.trade!.listings).toEqual([]);
+    expect(restored.state.trade!.docks.length).toBe(13);
+    expect(humanTown(restored, 'u1')!.buildings.castle).toBe(7);
+  });
+});
