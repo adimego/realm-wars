@@ -456,13 +456,33 @@ function dockSigOf(s: GameState): string {
 }
 
 function gateFieldSig(s: GameState): string {
-  let sig = '';
-  for (const g of gatesOf(s)) {
-    const k = g.owner === null ? null : allianceKeyOf(s, g.owner);
-    sig += g.id + ',' + g.x + ',' + g.y + ',' + (isAllianceKey(s, k) ? k : '') + ';';
+  const gates = gatesOf(s);
+  let c = gateSigCache.get(s);
+  if (!c) {
+    c = { ids: [], xs: [], ys: [], holders: [], sig: '' };
+    gateSigCache.set(s, c);
   }
-  return sig;
+  let changed = c.ids.length !== gates.length || !c.ready;
+  for (let i = 0; i < gates.length; i++) {
+    const g = gates[i];
+    const k = g.owner === null ? null : allianceKeyOf(s, g.owner);
+    const holder = isAllianceKey(s, k) ? k : '';
+    if (c.ids[i] !== g.id || c.xs[i] !== g.x || c.ys[i] !== g.y || c.holders[i] !== holder) {
+      changed = true;
+      c.ids[i] = g.id; c.xs[i] = g.x; c.ys[i] = g.y; c.holders[i] = holder;
+    }
+  }
+  if (changed) {
+    c.ids.length = gates.length; c.xs.length = gates.length; c.ys.length = gates.length; c.holders.length = gates.length;
+    let sig = '';
+    for (let i = 0; i < gates.length; i++) sig += c.ids[i] + ',' + c.xs[i] + ',' + c.ys[i] + ',' + c.holders[i] + ';';
+    c.sig = sig;
+    c.ready = true;
+  }
+  return c.sig;
 }
+type GateSigCache = { ids: string[]; xs: number[]; ys: number[]; holders: (string | null)[]; sig: string; ready?: boolean };
+const gateSigCache = new WeakMap<GameState, GateSigCache>();
 
 /** Extent used for spatial lookups; normal structures remain circular. */
 export function territoryExtent(st: TerritoryStructure): number {

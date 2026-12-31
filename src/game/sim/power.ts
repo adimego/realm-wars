@@ -183,6 +183,10 @@ function collectTroops(s: GameState, count: Counter, weight: UnitWeight): Map<st
       add('mp:__host__', expeditionTroops(w.host.city?.expedition, count));
     }
   }
+  if (s.botGrowth) for (const id in s.botGrowth) {
+    const ex = s.botGrowth[id].expedition;
+    if (ex) add(id, count(ex.troops));
+  }
   return out;
 }
 

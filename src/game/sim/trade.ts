@@ -808,7 +808,9 @@ export function botConsiderTrade(s: GameState, botId: string, now: number) {
   const nextAt = ts.botNextAt[botId] ?? 0;
   if (now < nextAt) return;
   // Irregular human-like cadence: 40 to 110 real minutes between market visits (occasional use)
-  ts.botNextAt[botId] = now + (40 + Math.floor(tradeRand(s) * 70)) * MIN;
+  const drive = s.botGrowth?.[botId]?.drive;
+  const marketScale = drive === 'ambitious' ? 0.7 : drive === 'steady' ? 0.85 : 1;
+  ts.botNextAt[botId] = now + (40 + Math.floor(tradeRand(s) * 70)) * MIN * marketScale;
 
   const cap = capOf(t);
   // Find surplus (>55% of cap) and scarce (<35% of cap) resources
