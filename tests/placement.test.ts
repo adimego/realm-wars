@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { inPlayerZone } from './homezone';
 import { newGame, tick, sanitizeMapPlacement, MIN } from '../src/game/sim/engine';
 import { loadGame, saveGame, serialize, SAVE_KEY, type StorageLike } from '../src/game/save/save';
-import { isWaterAt, footprintInWater, footprintOnBlocked, terrainAt, TERRAIN_ROCK, TERRAIN_TREE, minSpacing, spacingBetween, MAP_SPACING, type MapPlaceKind } from '../src/game/config/world';
+import { isWaterAt, footprintInWater, castleSpritesOverlap, footprintOnBlocked, terrainAt, TERRAIN_ROCK, TERRAIN_TREE, minSpacing, spacingBetween, MAP_SPACING, type MapPlaceKind } from '../src/game/config/world';
 import type { GameState } from '../src/game/sim/types';
 
 const T0 = new Date(2026, 5, 1, 12, 0, 0).getTime();
@@ -27,6 +27,11 @@ function problems(s: GameState): string[] {
   }
   for (let i = 0; i < es.length; i++) for (let j = i + 1; j < es.length; j++) {
     const d = Math.hypot(es[i].x - es[j].x, es[i].y - es[j].y);
+    // Relocation lets castles stand closer than their initial spacing, as long as the sprites do not overlap.
+    if (es[i].kind === 'castle' && es[j].kind === 'castle') {
+      if (castleSpritesOverlap(es[i].x, es[i].y, es[j].x, es[j].y)) out.push(`${es[i].label} <-> ${es[j].label} sprites overlap (dist ${d.toFixed(1)})`);
+      continue;
+    }
     const need = spacingBetween(es[i].kind, es[j].kind, !!es[i].res, !!es[j].res);
     if (d < need - 1e-6) out.push(`${es[i].label} <-> ${es[j].label} dist ${d.toFixed(1)} < ${need}`);
   }

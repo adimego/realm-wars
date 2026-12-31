@@ -241,9 +241,9 @@ export function botConsiderRelocation(s: GameState, owner: string, now: number, 
   if (!s.kingdom) return false;
   if (relocationBlockReason(s, owner, now)) return false;
   let zones = forwardZonesFor(s, owner);
-  if (!zones.length) return false;
   const key = allianceKeyOf(s, owner);
   const territorial = !!key && !!allianceTerritory(s, key);
+  if (!zones.length) return botConsiderLocalRelocation(s, owner, now, rng, key, territorial);
   if (territorial) {
     // Synced staging: only move forward into zones where the alliance already has connected territory.
     zones = zones.filter((z) => connectedStructures(s, key!).some((st) => st.zone === z));
@@ -255,6 +255,43 @@ export function botConsiderRelocation(s: GameState, owner: string, now: number, 
     if (spot) return relocateTown(s, owner, spot.x, spot.y, now).ok;
   }
   return false;
+}
+
+/**
+ * Rare local move: an awake bot whose castle sits outside its alliance's connected territory sometimes moves
+ * inside it, or (without territory) toward a cluster of resource nodes in its own zone. Same rules and cooldowns
+ * as the player, plus its own long cooldown so bots rarely relocate.
+ */
+function botConsiderLocalRelocation(s: GameState, owner: string, now: number, rng: () => number, key: string | null, territorial: boolean): boolean {
+  const t = s.towns.find((o) => o.owner === owner);
+  if (!t) return false;
+  const mem = t as Town & { botRelocCheckAt?: number };
+  if ((mem.botRelocCheckAt ?? 0) > now) return false;
+  mem.botRelocCheckAt = now + (10 + rng() * 14) * 60 * MIN;
+  if (rng() >= 0.35) return false;
+  if (typeof t.lastRelocatedAt === 'number' && now - t.lastRelocatedAt < 20 * 60 * MIN) return false;
+  const zone = zoneAt(t.x, t.y);
+  if (territorial && key) {
+    if (inConnectedTerritory(s, key, t.x, t.y)) return false;
+    const spot = findTerritorySpot(s, owner, zone, key, now, rng);
+    if (!spot) return false;
+    return relocateTown(s, owner, spot.x, spot.y, now).ok;
+  }
+  const nodes = s.nodes.filter((n) => n.respawnAt === null && zoneAt(n.x, n.y) === zone);
+  if (nodes.length < 3) return false;
+  const near = (x: number, y: number) => nodes.filter((n) => Math.hypot(n.x - x, n.y - y) < 700).length;
+  const here = near(t.x, t.y);
+  if (here >= 3) return false;
+  let best: { x: number; y: number } | null = null, bn = here + 1;
+  for (let i = 0; i < 12; i++) {
+    const c = nodes[Math.floor(rng() * nodes.length)];
+    const spot = openSpotNear(s, c.x + (rng() - 0.5) * 300, c.y + (rng() - 0.5) * 300, 'castle', zone);
+    if (zoneAt(spot.x, spot.y) !== zone) continue;
+    if (!canRelocateTo(s, owner, spot.x, spot.y, now).ok) continue;
+    const k = near(spot.x, spot.y);
+    if (k > bn) { bn = k; best = spot; }
+  }
+  return best ? relocateTown(s, owner, best.x, best.y, now).ok : false;
 }
 
 /** Open land inside the alliance's connected territory in `zone`, preferring spots near its structures. */

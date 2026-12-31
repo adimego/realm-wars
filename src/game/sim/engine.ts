@@ -41,6 +41,7 @@ import { setPalaceAlliance } from './landmarks';
 setPalaceAlliance(allianceKeyOf);
 export * from './landmarks';
 import { ensureTrade, processTrade, tradeNextEvent, botConsiderTrade } from './trade';
+import { weightedPick, botBuildingWeight, botResearchWeight, botPickGatherNode, botPickMonster } from './botBrain';
 export * from './trade';
 export * from './heroesGear';
 export * from './alliances';
@@ -1107,9 +1108,16 @@ export function validateMarch(s: GameState, owner: string, req: MarchRequest): s
   return null;
 }
 
+/** Test-only counters (disabled in play). */
+export const botDiag = { enabled: false, attempts: 0, blocked: 0 };
+
 export function startMarch(s: GameState, owner: string, req: MarchRequest, now: number): string | null {
   now = Math.max(now, s.lastTick);
   const err = validateMarch(s, owner, req);
+  if (botDiag.enabled && owner !== 'player' && !owner.startsWith('mp:')) {
+    botDiag.attempts++;
+    if (err) botDiag.blocked++;
+  }
   if (err) return err;
   const town = townOf(s, owner)!;
   const tp = targetPos(s, req.kind, req.targetId)!;
@@ -2246,7 +2254,10 @@ function botAct(s: GameState, b: BotMind, now: number) {
       const castleCost = t.buildings.castle < BUILDINGS.castle.maxLevel ? buildingCost('castle', t.buildings.castle + 1) : null;
       const wantsWarehouse = !wantsEmbassy && affordable.includes('warehouse') && (t.buildings.warehouse ?? 0) < t.buildings.castle
         && RES_KEYS.some((k) => t.resources[k] >= botCap * 0.9 || (castleCost !== null && castleCost[k] > botCap));
-      upgradeBuilding(s, b.id, wantsEmbassy ? 'embassy' : wantsWarehouse ? 'warehouse' : affordable.includes('castle') && rand(s) < 0.3 ? 'castle' : pick(s, affordable), now);
+      // Otherwise choose by need and personality (storage pressure, wounds, trade, military) instead of at random.
+      const chosen = wantsEmbassy ? 'embassy' : wantsWarehouse ? 'warehouse'
+        : weightedPick(affordable, (id) => botBuildingWeight(t, id, b.personality, botCap) * (id === 'castle' ? 1.2 : 1), rand(s));
+      upgradeBuilding(s, b.id, chosen, now);
     }
   }
   // train
@@ -2269,7 +2280,7 @@ function botAct(s: GameState, b: BotMind, now: number) {
   // research
   if ((t.researchQueue.length === 0 || !t.researchNext) && rand(s) < 0.3) {
     const opts = RESEARCH_IDS.filter((r) => researchLockReason(t, r) === null && canAfford(t.resources, researchCost(r, (t.research[r] ?? 0) + 1)));
-    if (opts.length) startResearch(s, b.id, pick(s, opts), now);
+    if (opts.length) startResearch(s, b.id, weightedPick(opts, (r) => botResearchWeight(t, r, b.personality, storageCap(t)), rand(s)), now);
   }
   // marches: gather / hunt / raid
   const busy = s.marches.filter((m) => m.owner === b.id && m.phase !== 'returning').length + s.sieges.filter((g) => g.attacker === b.id).length;
@@ -2281,21 +2292,26 @@ function botAct(s: GameState, b: BotMind, now: number) {
     // A bot that was recently attacked may consider revenge, using the same scouting rules.
     if (action !== 'raid' && action !== 'siege' && b.war?.revenge && b.war.revenge.until > now && now - s.createdAt >= 120 * MIN && rand(s) < 0.4) action = 'raid';
     if (action === 'farm') {
-      const nodes = s.nodes.filter((n) => n.respawnAt === null && !n.gathererMarchId && dist(n.x, n.y, t.x, t.y) < 1100);
-      if (nodes.length) {
-        const n = pick(s, nodes);
+      const n = botPickGatherNode(s, b.id, t, s.nodes, storageCap(t), b.personality, rand(s), dist);
+      if (n) {
         const send: Troops = {};
         for (const u of UNIT_IDS) { const c = Math.floor((t.troops[u] ?? 0) * 0.35); if (c > 0 && UNITS[u].siege === 0) send[u] = c; }
         if (troopCount(send) > 0) startMarch(s, b.id, { kind: 'gather', targetId: n.id, troops: send, heroId: null }, now);
       }
     } else if (action === 'hunt') {
       // Skip monsters another lord's hunt is already marching toward.
-      const mons = s.monsters.filter((m) => m.alive && !m.boss && dist(m.x, m.y, t.x, t.y) < 900 && !monsterHasInboundHunt(s, m.id));
-      if (mons.length) {
-        const m = pick(s, mons);
-        const send: Troops = {};
-        for (const u of UNIT_IDS) { const c = Math.floor((t.troops[u] ?? 0) * 0.5); if (c > 0) send[u] = c; }
-        if (troopCount(send) > 0) startMarch(s, b.id, { kind: 'hunt', targetId: m.id, troops: send, heroId: botMarchHeroId(s, b.id) }, now);
+      const send: Troops = {};
+      for (const u of UNIT_IDS) { const c = Math.floor((t.troops[u] ?? 0) * 0.5); if (c > 0) send[u] = c; }
+      const heroId = botMarchHeroId(s, b.id);
+      const m = troopCount(send) > 0 ? botPickMonster(s, b.id, t, s.monsters, () => huntBasePower(s, b.id, send, heroId), rand(s), dist, (id) => monsterHasInboundHunt(s, id)) : null;
+      if (m) startMarch(s, b.id, { kind: 'hunt', targetId: m.id, troops: send, heroId }, now);
+      else {
+        const n = botPickGatherNode(s, b.id, t, s.nodes, storageCap(t), b.personality, rand(s), dist);
+        if (n) {
+          const g: Troops = {};
+          for (const u of UNIT_IDS) { const c = Math.floor((t.troops[u] ?? 0) * 0.35); if (c > 0 && UNITS[u].siege === 0) g[u] = c; }
+          if (troopCount(g) > 0) startMarch(s, b.id, { kind: 'gather', targetId: n.id, troops: g, heroId: null }, now);
+        }
       }
     } else {
       // raid a rival (player or other bot); only once the world is older than 2 hours to give the player time
@@ -2311,22 +2327,15 @@ function botPeacefulFallback(s: GameState, b: BotMind, now: number) {
   if (!t) return;
   const hero = botMarchHeroId(s, b.id);
   if (hero && rand(s) < 0.5) {
-    const mons = s.monsters.filter((m) => m.alive && !m.boss && dist(m.x, m.y, t.x, t.y) < 900 && !monsterHasInboundHunt(s, m.id));
-    if (mons.length) {
-      const m = pick(s, mons);
-      const send = pickArmy(t.troops, Math.floor(troopCount(t.troops) * 0.5));
-      if (troopCount(send) > 0 && huntBasePower(s, b.id, send, hero) >= m.power * 1.2) {
+    const send = pickArmy(t.troops, Math.floor(troopCount(t.troops) * 0.5));
+    const m = troopCount(send) > 0 ? botPickMonster(s, b.id, t, s.monsters, () => huntBasePower(s, b.id, send, hero), rand(s), dist, (id) => monsterHasInboundHunt(s, id)) : null;
+    if (m) {
+      if (huntBasePower(s, b.id, send, hero) >= m.power * 1.2) {
         if (startMarch(s, b.id, { kind: 'hunt', targetId: m.id, troops: send, heroId: hero }, now) === null) return;
       }
     }
   }
-  let node: GameState['nodes'][number] | undefined;
-  let best = 1100;
-  for (const n of s.nodes) {
-    if (n.respawnAt !== null || n.gathererMarchId) continue;
-    const d = dist(n.x, n.y, t.x, t.y);
-    if (d < best) { best = d; node = n; }
-  }
+  const node = botPickGatherNode(s, b.id, t, s.nodes, storageCap(t), b.personality, rand(s), dist) ?? undefined;
   if (node) {
     const send: Troops = {};
     for (const u of UNIT_IDS) { const c = Math.floor((t.troops[u] ?? 0) * 0.35); if (c > 0 && UNITS[u].siege === 0) send[u] = c; }
@@ -3423,6 +3432,7 @@ export function migrateOverhaul(s: GameState): boolean {
 // ---------- full combat for alliance territory structures ----------
 structureCombatHook.current = {
   startMarch: (s, owner, req, now) => startMarch(s, owner, req, now),
+  validate: (s, owner, req) => validateMarch(s, owner, req),
   fight(s, attacker, st, atk, def, heroId) {
     const home = townOf(s, attacker);
     const hero = marchHero(s, attacker, heroId as HeroId | null);

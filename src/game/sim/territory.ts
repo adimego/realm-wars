@@ -1104,6 +1104,8 @@ export interface StructureCombat {
   personality: (s: GameState, botId: string) => string | null;
   /** Normal march start, including validation and closed gates. Supplied by the engine. */
   startMarch?: (s: GameState, owner: string, req: { kind: 'attack' | 'reinforce'; targetId: string; troops: Troops; heroId: null }, now: number) => string | null;
+  /** Normal march validation (routes, closed gates, slots). Supplied by the engine. */
+  validate?: (s: GameState, owner: string, req: { kind: 'attack' | 'reinforce'; targetId: string; troops: Troops; heroId: null }) => string | null;
 }
 export const structureCombatHook: { current: StructureCombat | null } = { current: null };
 
@@ -1651,10 +1653,45 @@ function botConsiderAllianceResearch(s: GameState, a: AllianceTerritory, actor: 
     }
   }
   if (!candidates.length) return;
-  // Prefer lower-level techs for balanced growth with a touch of randomness.
-  candidates.sort((x, y) => ((a.research?.[x] ?? 0) - (a.research?.[y] ?? 0)) || (trand(s) - 0.5));
-  const pick = candidates[0];
+  const pick = chooseAllianceResearch(s, a, candidates);
   startAllianceResearch(s, actor, pick, now, { isLeader: true });
+}
+
+/** Pick the alliance tech that suits the alliance's situation; lower levels stay preferred for balance. */
+export function chooseAllianceResearch(s: GameState, a: AllianceTerritory, candidates: AllianceResearchId[]): AllianceResearchId {
+  const posts = a.structures.filter((x) => x.kind === 'watchpost').length;
+  const atCap = posts >= watchpostCap(s, a.allianceKey);
+  const damaged = a.structures.some((x) => x.status === 'burning' || x.status === 'ruined' || x.disconnectedAt);
+  const threatened = a.structures.some((x) => s.marches.some((m) => m.targetId === x.id && m.kind === 'attack' && m.phase === 'outbound'));
+  const building = a.structures.some((x) => x.status === 'building');
+  const zones = allianceAccessibleZones(s, a.allianceKey);
+  let frontier = false;
+  for (const g of gatesOf(s)) {
+    if (g.owner !== null && allianceKeyOf(s, g.owner) === a.allianceKey) continue;
+    if ((zones.has(g.a) || zones.has(g.b)) && !isTerritoryTouchingTarget(s, a.allianceKey, g.x, g.y)) { frontier = true; break; }
+  }
+  const weight = (id: AllianceResearchId): number => {
+    let w = 1 / (1 + (a.research?.[id] ?? 0) * 0.5);
+    if (id === 'watchpost_slots') w *= atCap && frontier ? 4 : frontier ? 1.8 : 0.6;
+    if (id === 'build_speed') w *= building || frontier ? 1.8 : 1;
+    if (id === 'repair_mastery') w *= damaged ? 3 : 0.9;
+    if (id === 'garrison_defense') w *= threatened || damaged ? 2.5 : 1;
+    if (id === 'treasury_income') w *= frontier || damaged ? 1 : 1.6;
+    return w;
+  };
+  let total = 0;
+  for (const id of candidates) total += weight(id);
+  let roll = trand(s) * total;
+  for (const id of candidates) { roll -= weight(id); if (roll <= 0) return id; }
+  return candidates[candidates.length - 1];
+}
+
+const isHumanMember = (id: string) => id === 'player' || id.startsWith('mp:');
+/** True for alliances led by or containing a human lord (Solo player or any Multiplayer human). */
+export function isHumanAllianceKey(s: GameState, key: string): boolean {
+  if (key === 'player' || key.startsWith('mp:')) return true;
+  if ((s.kingdom?.aiAlliances ?? []).some((ai) => ai.id === key)) return false;
+  return membersOfKey(s, key).some(isHumanMember) || s.towns.some((t) => t.owner === key && isHumanMember(t.owner));
 }
 
 export function processTerritory(s: GameState, now: number) {
@@ -1691,8 +1728,9 @@ export function botConsiderTerritory(s: GameState, botId: string, now: number) {
   aiTreasurySink(s, key, botId, now);
   aiBuilders(s, key, now);
   if (aiDefend(s, key, now)) return;
-  if (key !== 'player' && aiAttackTerritory(s, key, botId, now)) return;
-  if (key !== 'player') { botConsiderAllianceResearch(s, a, botId, now); aiExpand(s, key, now); }
+  const humanLed = isHumanAllianceKey(s, key);
+  if (!humanLed && aiAttackTerritory(s, key, botId, now)) return;
+  if (!humanLed) { botConsiderAllianceResearch(s, a, botId, now); aiExpand(s, key, now); }
   else {
     const fort = a.structures.find((x) => x.kind === 'fortress');
     if (fort?.status === 'ruined') rebuildFortress(s, botId, now);
@@ -1808,12 +1846,14 @@ export function bootstrapTerritory(s: GameState, now: number): number {
 function aiDonate(s: GameState, key: string, now: number) {
   const a = allianceTerritory(s, key);
   if (!a) return;
+  const modest = isHumanAllianceKey(s, key);
   for (const id of membersOfKey(s, key)) {
     if (!isBotLord(s, id)) continue;
     const t = s.towns.find((x) => x.owner === id);
     if (!t) continue;
     const give: Treasury = { wood: 0, stone: 0, gold: 0 };
-    for (const k of TK) { const spare = t.resources[k] - 4000; if (spare > 1500) give[k] = Math.floor(spare * 0.15); }
+    // Bot members of a human alliance donate only modestly from their own surplus.
+    for (const k of TK) { const spare = t.resources[k] - 4000; if (spare > 1500) give[k] = Math.floor(spare * (modest ? 0.06 : 0.15)); }
     if (TK.some((k) => give[k] > 0)) donateToTreasury(s, id, give, now);
   }
 }
@@ -1823,8 +1863,10 @@ function aiDefend(s: GameState, key: string, now: number): boolean {
   if (!a) return false;
   let acted = false;
   for (const st of a.structures) {
-    if (st.status !== 'burning' && !(projects(st) && countT(st.garrison) < 20)) continue;
-    if (st.status !== 'burning' && trand(s) > 0.25) continue;
+    const threatened = projects(st) && s.marches.some((m) => m.targetId === st.id && m.kind === 'attack' && m.phase === 'outbound' && structureById(s, st.id)!.allianceKey !== allianceKeyOf(s, m.owner));
+    if (st.status !== 'burning' && !threatened && !(projects(st) && countT(st.garrison) < 20)) continue;
+    if (st.status !== 'burning' && !threatened && trand(s) > 0.25) continue;
+    if (threatened && st.status !== 'burning' && countT(st.garrison) >= 150) continue;
     for (const id of membersOfKey(s, key)) {
       if (!isBotLord(s, id)) continue;
       const t = s.towns.find((x) => x.owner === id);
@@ -1891,6 +1933,28 @@ function aiExpand(s: GameState, key: string, now: number): boolean {
       }
     }
   }
+  if (!target) {
+    // Territory already reaches its objectives from afar, but the local-assault rule needs a post close to the
+    // objective's neutral ring. Add one closer post toward a gate or Dock the alliance wants.
+    target = closerAssaultTarget(s, key);
+    if (target) {
+      if (watchpostCount(s, key, now) >= watchpostCap(s, key)) return false;
+      const c0 = watchpostCost(s, key);
+      if (!canPay(a.treasury, c0)) return false;
+      const actor0 = membersOfKey(s, key).find((m) => isBotLord(s, m));
+      if (!actor0) return false;
+      for (const p of assaultAnchorCandidates(target.x, target.y, connectedStructures(s, key))) {
+        if (!canPlaceWatchpost(s, actor0, p.x, p.y, now).ok) continue;
+        if (placeWatchpost(s, actor0, p.x, p.y, now) !== null) continue;
+        const placed = a.structures[a.structures.length - 1];
+        // Keep it only if it actually opens the assault; otherwise it wasted treasury.
+        if (placed && anchorOpens(s, key, target, placed)) return true;
+        if (placed) a.structures.pop();
+        if (placed) { a.treasury.wood += c0.wood; a.treasury.stone += c0.stone; a.treasury.gold += c0.gold; }
+      }
+      return false;
+    }
+  }
   if (!target) return false;
   if (watchpostCount(s, key, now) >= watchpostCap(s, key)) return false;
   const cost = watchpostCost(s, key);
@@ -1902,6 +1966,51 @@ function aiExpand(s: GameState, key: string, now: number): boolean {
     return placeWatchpost(s, actor, p.x, p.y, now) === null;
   }
   return false;
+}
+
+/**
+ * A gate or Dock bordering the alliance's reachable zones that its territory comes near but cannot yet assault
+ * under the local rule (needs a connected post within radius + TARGET_ATTACH_RANGE).
+ */
+function closerAssaultTarget(s: GameState, key: string): Point | null {
+  const zones = allianceAccessibleZones(s, key);
+  const conn = connectedStructures(s, key);
+  if (!conn.length) return null;
+  let best: Point | null = null, bd = Infinity;
+  const consider = (x: number, y: number, owner: string | null) => {
+    if (owner !== null && allianceKeyOf(s, owner) === key) return;
+    if (isTerritoryTouchingTarget(s, key, x, y)) return;
+    let near = Infinity;
+    for (const st of conn) near = Math.min(near, dist(st.x, st.y, x, y));
+    // Only when a post is already in the neighbourhood; otherwise normal expansion walks toward it.
+    if (near > 1100 || near >= bd) return;
+    bd = near; best = { x, y };
+  };
+  for (const g of gatesOf(s)) if (zones.has(g.a) || zones.has(g.b)) consider(g.x, g.y, g.owner);
+  for (const d of s.trade?.docks ?? []) if (zones.has(zoneAt(d.x, d.y))) consider(d.x, d.y, d.owner);
+  return best;
+}
+
+/** Spots just outside an objective's clearance that would put a Watchpost within local assault range. */
+function assaultAnchorCandidates(tx: number, ty: number, conn: TerritoryStructure[]): Point[] {
+  const out: { p: Point; d: number }[] = [];
+  for (const r of [215, 240, 270, 300, 330, 355]) {
+    for (let i = 0; i < 24; i++) {
+      const ang = (i / 24) * Math.PI * 2;
+      const p = { x: Math.round(tx + Math.cos(ang) * r), y: Math.round(ty + Math.sin(ang) * r) };
+      let d = Infinity;
+      for (const st of conn) d = Math.min(d, dist(st.x, st.y, p.x, p.y));
+      out.push({ p, d });
+    }
+  }
+  out.sort((a, b) => a.d - b.d);
+  return out.map((o) => o.p);
+}
+
+function anchorOpens(s: GameState, key: string, target: Point, placed: TerritoryStructure): boolean {
+  void placed;
+  refreshConnectivity(s, allianceTerritory(s, key)!, s.lastTick);
+  return isTerritoryTouchingTarget(s, key, target.x, target.y);
 }
 
 /** Rival attack on an enemy structure: used by tests and future rally hooks. */
@@ -1944,6 +2053,11 @@ function startBotStructureMarch(s: GameState, owner: string, kind: 'attack' | 'r
 }
 const botAwake = (s: GameState, id: string, now: number) => structureCombatHook.current?.awake(s, id, now) ?? true;
 const botPersonality = (s: GameState, id: string) => structureCombatHook.current?.personality(s, id) ?? null;
+/** Would an attack march be accepted right now (route, gates, slots)? Checked without sending. */
+function startProbe(s: GameState, owner: string, targetId: string, troops: Troops): string | null {
+  const v = structureCombatHook.current?.validate;
+  return v ? v(s, owner, { kind: 'attack', targetId, troops, heroId: null }) : null;
+}
 
 /** Allied bots send builders to friendly structures under construction while they are awake. */
 function aiBuilders(s: GameState, key: string, now: number) {
@@ -1977,6 +2091,13 @@ function aiTreasurySink(s: GameState, key: string, botId: string, now: number) {
   }
 }
 
+const tpow = (t: Troops, side: 'attack' | 'defense') => UNIT_IDS.reduce((a, u) => a + (t[u] ?? 0) * (side === 'attack' ? UNITS[u].attack : UNITS[u].defense), 0);
+
+/** Rough attack/defense ratio for a structure assault. */
+export function botStructureOdds(send: Troops, st: TerritoryStructure): number {
+  return tpow(send, 'attack') / Math.max(1, tpow(structureDefenders(st).troops, 'defense'));
+}
+
 /** Enemy structures a rival alliance may strike: exposed posts first (burning, frontier watchposts, disconnected links). */
 function enemyStructureTargets(s: GameState, key: string, from: Point): { st: TerritoryStructure; score: number }[] {
   const out: { st: TerritoryStructure; score: number }[] = [];
@@ -1984,10 +2105,14 @@ function enemyStructureTargets(s: GameState, key: string, from: Point): { st: Te
     if (other.allianceKey === key) continue;
     for (const st of other.structures) {
       if (!projects(st)) continue;
+      // Already burning: piling on adds nothing, so leave it alone.
+      if (st.status === 'burning') continue;
+      // Another army from this alliance is already on its way there.
+      if (s.marches.some((m) => m.targetId === st.id && m.kind === 'attack' && m.phase === 'outbound' && allianceKeyOf(s, m.owner) === key)) continue;
       const d = dist(from.x, from.y, st.x, st.y);
       if (d > 4200) continue;
       let score = 2 - d / 3000;
-      if (st.status === 'burning') score += 1.5;
+      if (st.kind === 'fortress') score += 0.6;
       if (st.kind === 'watchpost') score += 0.8;
       if (st.disconnectedAt) score += 0.6;
       if (countT(st.garrison) < 20) score += 0.5;
@@ -2010,12 +2135,18 @@ function aiAttackTerritory(s: GameState, key: string, botId: string, now: number
   if (s.marches.some((m) => m.owner === botId && m.targetType === 'territory' && m.phase === 'outbound')) return false;
   const targets = enemyStructureTargets(s, key, t);
   if (!targets.length) return false;
-  const pick = targets[Math.floor(trand(s) * Math.min(3, targets.length))];
-  const st = pick.st;
   const share = pers === 'raider' || pers === 'claimant' ? 0.6 : 0.45;
   const send: Troops = {};
-  for (const u of UNIT_IDS) { const n = Math.floor((t.troops[u] ?? 0) * share); if (n > 0) send[u] = n; }
+  // Keep at least 20% of troops home.
+  for (const u of UNIT_IDS) { const n = Math.floor((t.troops[u] ?? 0) * Math.min(share, 0.8)); if (n > 0) send[u] = n; }
   if (countT(send) < 30) return false;
+  // Estimate the odds from the visible garrison and only pick fights that look winnable.
+  const margin = pers === 'raider' ? 1.15 : 1.3;
+  const viable = targets.slice(0, 5).filter((c) => botStructureOdds(send, c.st) >= margin
+    && startProbe(s, botId, c.st.id, send) === null);
+  if (!viable.length) return false;
+  const pick = viable[Math.floor(trand(s) * Math.min(3, viable.length))];
+  const st = pick.st;
   if (!startBotStructureMarch(s, botId, 'attack', st.id, send, now)) return false;
   const march = [...s.marches].reverse().find((m) => m.owner === botId && m.targetId === st.id && m.kind === 'attack');
   if (!march) return false;
@@ -2036,7 +2167,7 @@ function aiAttackTerritory(s: GameState, key: string, botId: string, now: number
       break;
     }
   }
-  s.marches.push(march);
+  // startMarch already added this march; pushing it again duplicated the army.
   territoryWarStats(s).attacks++;
   if (st.allianceKey === 'player') {
     treport(s, 'Enemy army marching on your ' + (st.kind === 'fortress' ? 'Alliance Fortress' : 'Frontier Watchpost'), [allianceNameOf(s, key) + ' sent ' + (march.rallyAllies ? 'a rally' : 'an army') + ' against your ' + (st.kind === 'fortress' ? 'Alliance Fortress' : 'Frontier Watchpost') + '. Reinforce it!'], now);

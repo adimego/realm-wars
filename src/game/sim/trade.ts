@@ -715,8 +715,8 @@ export function botConsiderTrade(s: GameState, botId: string, now: number) {
   ts.botNextAt ??= {};
   const nextAt = ts.botNextAt[botId] ?? 0;
   if (now < nextAt) return;
-  // Irregular human-like cadence: 25 to 65 real minutes between market visits
-  ts.botNextAt[botId] = now + (25 + Math.floor(tradeRand(s) * 40)) * MIN;
+  // Irregular human-like cadence: 40 to 110 real minutes between market visits (occasional use)
+  ts.botNextAt[botId] = now + (40 + Math.floor(tradeRand(s) * 70)) * MIN;
 
   const cap = capOf(t);
   // Find surplus (>55% of cap) and scarce (<35% of cap) resources
@@ -730,8 +730,10 @@ export function botConsiderTrade(s: GameState, botId: string, now: number) {
       if (l.seller === botId || l.offerRes !== poorest) return false;
       if (t.resources[l.askRes] < l.askAmount + 120) return false;
       const band = marketPriceBand(l.offerRes, l.offerAmount, l.askRes);
-      // Bots only buy at reasonable prices (<= +15% of fair) — never overpay to feed humans
-      return l.askAmount <= Math.ceil(band.fair * 1.15);
+      // Bots only buy at reasonable prices (<= +15% of fair) — never overpay to feed humans.
+      // Human listings get a tighter bar so a bot never pays a premium into a player's hands.
+      const humanSeller = l.seller === 'player' || l.seller.startsWith('mp:');
+      return l.askAmount <= Math.ceil(band.fair * (humanSeller ? 1.05 : 1.15));
     });
     if (candidates.length > 0 && tradeRand(s) < 0.45) {
       const pick = candidates[Math.floor(tradeRand(s) * candidates.length)];
@@ -747,8 +749,8 @@ export function botConsiderTrade(s: GameState, botId: string, now: number) {
       const offer = Math.max(MARKET_MIN_AMOUNT, Math.floor(rawOffer / 25) * 25);
       if (offer >= MARKET_MIN_AMOUNT && t.resources[richest] >= offer + 100) {
         const band = marketPriceBand(richest, offer, poorest);
-        // Sensible market price: between 92% and 112% of fair value (never dumps cheaply)
-        const mult = 0.92 + tradeRand(s) * 0.20;
+        // Sensible market price: between 95% and 112% of fair value (never dumps cheaply, never gifts)
+        const mult = 0.95 + tradeRand(s) * 0.17;
         const ask = Math.max(band.min, Math.min(band.max, Math.round(band.fair * mult)));
         postMarketListing(s, botId, richest, offer, poorest, ask, now);
       }

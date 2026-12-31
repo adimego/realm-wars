@@ -11,11 +11,11 @@ import {
 import { heroStatBonuses, homeGarrisonBonus } from './heroesGear';
 import { landmarkBuffs } from './landmarks';
 import { royalBuffsFor } from './royal';
-import { territoryDefenseBonus } from './territory';
+import { territoryDefenseBonus, allianceTerritory } from './territory';
 import { allianceKeyOf, reachableZones, zoneAt, crossZoneBlock } from './kingdom';
 import { siegeAttackBonus, wallsDefenseAt, warehouseProtection, watchtowerDefenseBonus, WATCH_INTEL_LEVELS } from './city';
 import { scoutIntelTier, fightScouts, warnTarget, finishScout, scoutTargetFacts, type ScoutOutcome } from './scout';
-import { homeScouts, migrateTrainedScouts, scoutCapacity, trainScouts, scoutTrainBlock, scoutTrainCost } from './trainedScouts';
+import { homeScouts, migrateTrainedScouts, scoutCapacity, trainScouts, scoutTrainBlock, scoutTrainCost, structureScouts } from './trainedScouts';
 import { addHumanReport, humanByOwner, privateAlliance, sameMpAlliance, scoutWorld, stableOwner } from './multiplayerScout';
 import { recordPushEvent } from './pushShared';
 
@@ -199,7 +199,32 @@ export function botManageScouts(s: GameState, b: BotMind, now: number): void {
   const affordable = Math.floor(Math.min(home.resources.food / c.food, home.resources.wood / c.wood, home.resources.gold / c.gold) * 0.3);
   const n = Math.min(need, affordable, cap - homeScouts(home));
   if (n <= 0 || scoutTrainBlock(s, b.id, n)) return;
-  trainScouts(s, b.id, n, now);
+  trainScouts(s, b.id, n, now);  botStationScouts(s, b, now);
+}
+
+/**
+ * Careful bots station a few spare scouts at their alliance's Fortress (or a frontier Watchpost) to help
+ * defend it against enemy scouts. Only on the bot's own turn, only from its own surplus.
+ */
+function botStationScouts(s: GameState, b: BotMind, now: number): void {
+  const home = townOf(s, b.id);
+  if (!home || !s.territory) return;
+  if (b.personality !== 'castellan' && b.personality !== 'steward') return;
+  const key = allianceKeyOf(s, b.id);
+  const a = key ? allianceTerritory(s, key) : undefined;
+  if (!a) return;
+  const spare = homeScouts(home) - Math.max(6, Math.floor(scoutCapacity(home.buildings.watchtower ?? 0) * 0.4));
+  if (spare < 3) return;
+  if (s.marches.some((m) => m.owner === b.id && m.scoutStation)) return;
+  const posts = a.structures.filter((st) => st.status === 'intact' || st.status === 'burning');
+  const target = posts.find((st) => st.kind === 'fortress') ?? posts[0];
+  if (!target) return;
+  const there = structureScouts(target).scouts ?? 0;
+  if (there >= 6) return;
+  const n = Math.min(spare, 4, 6 - there);
+  if (n <= 0) return;
+  startMarch(s, b.id, { kind: 'scout', targetId: target.id, troops: {}, heroId: null, scouts: n, scoutStation: true }, now);
+  void now;
 }
 
 /** Send one fast troop as a real scout march, unless this castle was scouted recently by any bot. */
