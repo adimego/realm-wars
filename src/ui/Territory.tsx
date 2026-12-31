@@ -14,6 +14,7 @@ import { RallyLauncher } from './Alliance';
 import { dur, fmt } from './format';
 import { territorySprite, territoryColorOf } from './pixi/territoryBorders';
 import { asset } from './assets';
+import { StructureScoutsCard } from './Scouts';
 
 const nameOf = (st: TerritoryStructure) => (st.kind === 'fortress' ? 'Alliance Fortress' : 'Frontier Watchpost');
 const tres = (t: { wood: number; stone: number; gold: number }) => fmt(Math.round(t.wood)) + ' wood · ' + fmt(Math.round(t.stone)) + ' stone · ' + fmt(Math.round(t.gold)) + ' gold';
@@ -57,6 +58,7 @@ export function TerritoryPanel({ s, now, id, close, act, onRelocateHere }: { s: 
             {st.status === 'burning' && st.burnEndsAt !== null && <> The fire consumes it in <b>{dur(Math.max(0, st.burnEndsAt - now))}</b> unless reinforcements extinguish it.</>}
             {st.status !== 'building' && !conn && st.disconnectedAt !== null && <> Cut off from the Alliance Fortress — no bonuses, relocation or income here; it crumbles if not reconnected.</>}
           </div>
+          <StructureScoutsCard s={s} id={st.id} act={act} />
           <div className="card">
             <b>Garrison:</b> {garrison} troops{myStationed ? ' (including yours)' : ''}
             <div className="muted">{UNIT_IDS.filter((u) => (st.garrison[u] ?? 0) > 0).map((u) => st.garrison[u] + ' ' + UNITS[u].name).join(', ') || 'No troops stationed — a small local watch defends it.'}</div>
