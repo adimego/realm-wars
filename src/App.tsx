@@ -1,6 +1,7 @@
 import { holdingBenefitStatus, holdingBenefitsActive } from './game/sim/territory';
 import { marketTaxRate, marketMaxPerTrade, dailyTradeLimit, maxOpenListings } from './game/config/marketplace';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { SettingsTabs } from './ui/BuildingHelp';
 import './index.css';
 import { loadGame, saveGame, clearSave } from './game/save/save';
 import { CloudSaveManager } from './game/save/cloudSave';
@@ -34,7 +35,7 @@ import { grantChapterXp } from './game/sim/engine';
 import { bestHuntSquad, bestAttackSquad, findNearestNode, findNearestMonster, energyTiming } from './game/sim/qol';
 import {
   getBuildingUpgradeEffects, tradeResources, marketRate, marketReceive, marketTradeAmount, warehouseProtection,
-  incomingThreats, watchtowerIntelLabel, watchtowerThreatIntel, watchtowerNextIntel, WATCH_INTEL_LEVELS, barracksTrainSpeedBonus, academyResearchSpeedBonus, smithyDiscount,
+  incomingThreats, watchtowerIntelLabel, watchtowerThreatIntel, watchtowerNextIntel, barracksTrainSpeedBonus, academyResearchSpeedBonus, smithyDiscount,
   getResearchUpgradeEffects, embassyAid, embassyAidUsed, embassyAidMinutes, embassyGarrisonCap,
   unitUnlocked, unitLockText, isSiegeUnit, siegeTrainSpeedBonus, tavernRewardBonusAt, watchtowerDefenseAt,
 } from './game/sim/city';
@@ -550,6 +551,7 @@ export default function App() {
         {panel?.kind === 'speedups' && <SpeedupsModal s={state} now={now} close={() => setPanel(null)} dispatchAction={dispatchAction} />}
         {panel?.kind === 'settings' && (
           <Modal title="Settings" close={() => setPanel(null)}>
+            <SettingsTabs s={state}>
             {isMp ? (
               <>
                 <p>You are playing in the persistent <b>Multiplayer Realm</b> ({mpSnap?.onlineCount ?? 1} online). The world runs continuously on the server.</p>
@@ -600,6 +602,7 @@ export default function App() {
                 <button className="btn red" onClick={() => { if (confirm('Start a new realm? Your current progress will be lost.')) { clearSave(localStorage); const fresh = loadGame(localStorage, Date.now()).state; soloStateRef.current = fresh; setSoloState(fresh); cloud.markDirty(); setScreen('city'); setPanel(null); } }}>New Game</button>
               </div>
             )}
+            </SettingsTabs>
           </Modal>
         )}
       </div>
@@ -731,7 +734,7 @@ const CONSTRUCT_UNLOCKS: Partial<Record<BuildingId, string>> = {
   academy: 'researching economy, military and march technologies.',
   warehouse: 'increasing storage for every resource and protecting your resources from enemy raids.',
   watchtower: 'warnings about incoming enemy marches.',
-  marketplace: 'player trading and instant system exchange at 50%.',
+  marketplace: 'trading with other lords and instant system exchange.',
   smithy: 'discounted hero gear forging.',
   tavern: 'Hero Expeditions: send a hero and troops on timed missions for XP, forging materials, resources and speedups.',
   embassy: 'Kingdom Aid and allied reinforcement capacity.',
@@ -897,7 +900,7 @@ function UpgradeEffects({ s, id, from, to }: { s: GameState; id: BuildingId; fro
           {open && (
             <span className="tip-pop" role="tooltip">
               {from === 0 ? `Constructing the ${BUILDINGS[id].name} gives:` : `Upgrading to level ${to}:`}
-              {id === 'marketplace' && <p style={{ margin: '6px 0' }}>Market tax is deducted from goods you buy and burned. It drops 0.5 percentage points per level, from 15% at level 1 to 3% at level 25. Max per trade is the largest quantity you can offer in one listing. Daily volume counts resource value, and every 5 levels adds an open listing.</p>}
+              {id === 'marketplace' && <p style={{ margin: '6px 0' }}>Market tax is deducted from goods you buy and burned. See Settings → Help for the full upgrade chart.</p>}
               <ul>{effects.map((e, i) => <li key={i}>{e.label}: {e.from} → {e.to}{e.delta ? ` (${e.delta})` : ''}</li>)}</ul>
             </span>
           )}
@@ -976,6 +979,7 @@ function BuildingPanel({ s, now, id, close, act, dispatchAction, focusMap, openA
           </div>
         )}
         <div className="panel-body">
+          {id === 'watchtower' && tab === 'action' && lvl > 0 && <p>{def.desc}</p>}
           {tab === 'upgrade' || !hasAction || lvl === 0 ? (
             <>
               <p>{def.desc}</p>
@@ -1043,7 +1047,7 @@ function WarehousePanel({ s }: { s: GameState }) {
   const safe = warehouseProtection(p);
   return (
     <>
-      <p>Your Warehouse increases how much of each resource your city can hold and keeps supplies safe from raiders. Enemy raids cannot steal the protected amount of each resource.</p>
+      <p>{BUILDINGS.warehouse.desc}</p>
       <div className="card">
         <div className="row between"><b>Total storage per resource</b><b>{fmt(storageCap(p))}</b></div>
         <div className="row between"><span className="muted">Castle storage</span><span>{fmt(storageAtLevel(p.buildings.castle))}</span></div>
@@ -1066,7 +1070,6 @@ function WatchtowerPanel({ s, now, act }: { s: GameState; now: number; act: Act 
   const lvl = p.buildings.watchtower ?? 0;
   const threats = incomingThreats(s);
   const next = watchtowerNextIntel(lvl);
-  const L = WATCH_INTEL_LEVELS;
   return (
     <>
       <p>Intel level: <b>{watchtowerIntelLabel(lvl)}</b> · Garrison defense: <b>+{+(watchtowerDefenseAt(lvl) * 100).toFixed(1)}%</b>{next && <> · Next intel: <b>{next.name}</b> at Lv {next.level}</>}</p>
@@ -1104,7 +1107,6 @@ function WatchtowerPanel({ s, now, act }: { s: GameState; now: number; act: Act 
           <div className="muted" style={{ fontSize: 12 }}>Call your allies to garrison your Embassy. Allied troops fight alongside your garrison.</div>
         </div>
       )}
-      <p className="muted">Garrison defense is +2% per level, plus extra defense at Lv 21, 23 and 25. Intel unlocks: Lv {L.alerts}: incoming alerts and arrival times · Lv {L.attacker}: attacker name · Lv {L.size}: rough army size (Small / Medium / Large / Massive) · Lv {L.heroType}: march type and leading hero · Lv {L.unitTypes}: unit types and approximate total · Lv {L.exact}: exact unit counts.</p>
     </>
   );
 }
@@ -1120,7 +1122,7 @@ function MarketplacePanel({ s, now, act }: { s: GameState; now: number; act: Act
   const receive = marketReceive(lvl, amount);
   const convertPanel = (
     <>
-      <p title="The system exchange is instant and returns 50% at every Marketplace level.">System exchange: <b>{Math.round(marketRate(lvl) * 1000) / 10}%</b> · 600 → 300 at every level</p>
+      <p title="The system exchange converts your resources instantly.">System exchange: <b>{Math.round(marketRate(lvl) * 1000) / 10}%</b> · {fmt(amount)} → {fmt(receive)}</p>
       <div className="card">
         <div className="row"><span>Give</span>{RES.map((k) => <button key={k} className={'btn small' + (give === k ? ' gold' : '')} onClick={() => { setGive(k); if (get === k) setGet(RES.find((r) => r !== k)!); }}><img src={asset(RES_ICON[k])} alt="" style={{ width: 16, verticalAlign: 'middle' }} /> {k}</button>)}</div>
         <div className="row" style={{ marginTop: 6 }}><span>Get</span>{RES.filter((k) => k !== give).map((k) => <button key={k} className={'btn small' + (get === k ? ' gold' : '')} onClick={() => setGet(k)}><img src={asset(RES_ICON[k])} alt="" style={{ width: 16, verticalAlign: 'middle' }} /> {k}</button>)}</div>
@@ -1157,7 +1159,7 @@ function SmithyPanel({ s, act }: { s: GameState; act: Act }) {
     <>
       <p>Forge discount: <b>{Math.round(smithyDiscount(p) * 100)}%</b> off gear materials and gold. <img src={asset('icons/material.png')} alt="" style={{ width: 18, verticalAlign: 'middle' }} /> Materials: <b>{s.materials}</b> · Gold: <b>{fmt(p.resources.gold)}</b></p>
       <h3 style={{ margin: '6px 0' }}>Forge &amp; Upgrade Hero Gear · 6 slots</h3>
-      <p className="muted" style={{ fontSize: 12 }}>Forge a Common piece, then Upgrade Rarity: Common → Uncommon → Rare → Epic → Legendary. Unequip pieces into the Gear Bag to swap them between heroes. Gear tiers 2–5 need Smithy Lv 5, 10, 15 and 20.</p>
+      <p className="muted" style={{ fontSize: 12 }}>Forge a Common piece, then Upgrade Rarity: Common → Uncommon → Rare → Epic → Legendary. Unequip pieces into the Gear Bag to swap them between heroes. Higher gear tiers require a more advanced Smithy.</p>
       <GearForge s={s} act={act} />
     </>
   );
@@ -1167,7 +1169,7 @@ function TavernPanel({ s, now, act }: { s: GameState; now: number; act: Act }) {
   const lvl = playerTown(s).buildings.tavern ?? 0;
   return (
     <>
-      <p>Expedition reward bonus: <b>+{Math.round(tavernRewardBonusAt(lvl) * 100)}%</b> from the Tavern (+4% per level).</p>
+      <p>Expedition reward bonus: <b>+{Math.round(tavernRewardBonusAt(lvl) * 100)}%</b> from the Tavern.</p>
       <ExpeditionPanel s={s} now={now} act={act} />
     </>
   );
@@ -1204,7 +1206,7 @@ function EmbassyPanel({ s, now, act, focusMap, openAlliance }: { s: GameState; n
       })()}
       <AllianceEmbassy s={s} now={now} act={act} focusMap={focusMap} openAlliance={openAlliance} />
       <h3 className="ally-h">🏛️ Kingdom Aid</h3>
-      <p>Kingdom Aid shaves <b>{embassyAidMinutes(lvl) + (lvl >= 25 ? 10 : 0)}m</b> off an active construction or research, once per queue item.{lvl >= 22 ? " From Lv 22 it also works on training." : ""}{lvl >= 25 ? " Lv 25 adds 10 extra minutes." : ""} Reinforcement capacity: <b>{fmt(embassyGarrisonCap(lvl))}</b> pop.</p>
+      <p>Kingdom Aid shaves <b>{embassyAidMinutes(lvl) + (lvl >= 25 ? 10 : 0)}m</b> off an active construction or research, once per queue item.{lvl >= 22 ? " It also works on training." : ""} Reinforcement capacity: <b>{fmt(embassyGarrisonCap(lvl))}</b> pop.</p>
       {rows.map(([k, label, job]) => {
         const used = embassyAidUsed(s, k);
         return (
@@ -1304,7 +1306,7 @@ function HealPanel({ s, now, dispatchAction }: { s: GameState; now: number; disp
   const job = p.healQueue[0];
   return (
     <>
-      <p>In fights between lords, 80% of the losses among defenders and allied reinforcements are wounded and 20% die; 40% of attackers' losses are wounded and 60% die. In monster hunts, 80% of losses are wounded. The Paladin saves some troops from dying in monster hunts and in captures of neutral holdings and local watches, sending up to 90% of losses to the Hospital. Wounded troops wait here for healing. Beds: <b>{hospitalCap(p)}</b>. If the Hospital is full, extra wounded are lost.</p>
+      <p>{BUILDINGS.hospital.desc} Beds: <b>{hospitalCap(p)}</b>. If the Hospital is full, extra wounded are lost.</p>
       <div className="card">
         <b>Wounded: {wounded}</b>
         <div className="muted">{UNIT_IDS.filter((u) => (p.wounded[u] ?? 0) > 0).map((u) => `${p.wounded[u]} ${UNITS[u].name}`).join(', ') || 'None'}</div>

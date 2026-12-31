@@ -1,0 +1,20 @@
+.settings-tabs { display: flex; gap: 4px; margin-bottom: 12px; padding: 0; }
+.help-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+.help-item { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 7px; text-align: left; color: var(--ink); background: rgba(255, 250, 232, .8); border: 1px solid #b98c50; border-radius: 10px; }
+.help-item img { width: 40px; height: 40px; object-fit: contain; flex: none; }
+.help-item span { display: flex; flex-direction: column; min-width: 0; line-height: 1.2; }
+.help-item small { color: #765638; font-size: 11px; margin-top: 2px; }
+.help-chart-scroll { width: 100%; max-width: 100%; max-height: 62vh; overflow: auto; overscroll-behavior-x: contain; -webkit-overflow-scrolling: touch; border: 1px solid #b98c50; border-radius: 8px; }
+.help-chart { border-collapse: separate; border-spacing: 0; width: max-content; min-width: 100%; font-size: 11px; line-height: 1.25; color: var(--ink); }
+.help-chart th, .help-chart td { padding: 5px 7px; border-bottom: 1px solid #dfc493; border-right: 1px solid #e8d2a9; text-align: left; vertical-align: top; background: #fff5dc; }
+.help-chart th { background: #ecd09b; font-weight: 800; position: sticky; top: 0; z-index: 1; min-width: 72px; max-width: 130px; }
+.help-chart td { min-width: 72px; max-width: 180px; }
+.help-chart .help-level { position: sticky; left: 0; z-index: 1; min-width: 38px; width: 38px; text-align: center; background: #f6dfae; border-right: 2px solid #b98c50; }
+.help-chart th.help-level { z-index: 2; background: #e3c184; }
+.help-chart tr.help-current td { background: #e4efc4; font-weight: 700; }
+.help-chart tr.help-current th { background: #d5e5ad; }
+.help-chart th.help-level-head { z-index: 2; }
+@media (max-width: 340px) { .help-list { grid-template-columns: 1fr; } }
+.help-cost { display: grid; grid-template-columns: auto auto; gap: 2px 8px; }
+.help-cost span { display: inline-flex; align-items: center; gap: 2px; white-space: nowrap; }
+.help-cost img { width: 14px; height: 14px; object-fit: contain; }
