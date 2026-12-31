@@ -62,7 +62,7 @@ export function parsePushSubscription(raw: unknown): Omit<PushDevice, 'addedAt'>
 export type PushGameEvent =
   | { type: 'building'; owner: string; building: string; level: number; at: number }
   | { type: 'result'; owner: string; marchId: string; attacker: string; attackerWon: boolean; troops: number; at: number }
-  | { type: 'scouting'; owner: string; id: string; scouter: string; at: number };
+  | { type: 'scouting'; owner: string; id: string; scouter: string; at: number; /** Every scout was caught; the attacker is always named. */ failed?: boolean; /** High stealth: only vague movement was noticed. */ vague?: boolean };
 
 const recorders = new WeakMap<GameState, (e: PushGameEvent) => void>();
 export function setPushRecorder(s: GameState, fn: ((e: PushGameEvent) => void) | null): void {

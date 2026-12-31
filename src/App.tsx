@@ -63,6 +63,7 @@ import { allianceRefOf } from './game/sim/profiles';
 import { AllianceScreen, allianceAttentionCount, type AllianceSubTab } from './ui/AllianceScreen';
 import { isScoutReport, type ScoutIntel } from './game/sim/scout';
 import { ScoutContext, useScoutSender, useScoutUi, friendlyScoutTarget } from './ui/ScoutContext';
+import { ScoutTrainingCard, ScoutPicker } from './ui/Scouts';
 
 type Screen = 'city' | 'map' | 'army' | 'heroes' | 'quests' | 'reports' | 'alliance';
 type Panel =
@@ -99,6 +100,7 @@ export default function App() {
   const [allianceSub, setAllianceSub] = useState<AllianceSubTab>('members');
   const [focusRallyId, setFocusRallyId] = useState<string | null>(null);
   const [panel, setPanel] = useState<Panel>(null);
+  const [scoutPick, setScoutPick] = useState<{ targetId: string; message?: string } | null>(null);
   const [reloc, setReloc] = useState<RelocateMode>({ active: false, pick: null });
   const [placeMode, setPlaceMode] = useState<PlaceMode>({ active: false, kind: 'watchpost', pick: null });
   const startPlace = (kind: 'fortress' | 'watchpost') => { setPanel(null); setReloc({ active: false, pick: null }); setScreen('map'); screenRef.current = 'map'; setPlaceMode({ active: true, kind, pick: null }); };
@@ -412,7 +414,8 @@ export default function App() {
   }
 
   return (
-    <ScoutContext.Provider value={isMp ? { dispatch: dispatchAction, share: (reportId) => sendMpCommand({ type: 'share_scout_report', reportId }, '🔭 Scout report shared with your alliance') } : null}>
+    <ScoutContext.Provider value={{ dispatch: isMp ? dispatchAction : null, share: isMp ? (reportId) => sendMpCommand({ type: 'share_scout_report', reportId }, '🔭 Scout report shared with your alliance') : null, openPicker: (targetId, message) => setScoutPick({ targetId, message }) }}>
+    {scoutPick && state && <ScoutPicker s={state} targetId={scoutPick.targetId} message={scoutPick.message} close={() => setScoutPick(null)} act={act} />}
     <div className="app">
       <div className="topbar">
         <span className="brand">Realm Wars</span>
@@ -1003,7 +1006,7 @@ function BuildingPanel({ s, now, id, close, act, dispatchAction, focusMap, openA
             : id === 'academy' ? <ResearchPanel s={s} now={now} act={act} dispatchAction={dispatchAction} />
             : id === 'herohall' ? <HeroHallPanel s={s} />
             : id === 'warehouse' ? <WarehousePanel s={s} />
-            : id === 'watchtower' ? <WatchtowerPanel s={s} now={now} act={act} />
+            : id === 'watchtower' ? <><ScoutTrainingCard s={s} now={now} act={act} /><WatchtowerPanel s={s} now={now} act={act} /></>
             : id === 'marketplace' ? <MarketplacePanel s={s} now={now} act={act} />
             : id === 'smithy' ? <SmithyPanel s={s} act={act} />
             : id === 'tavern' ? <TavernPanel s={s} now={now} act={act} />
@@ -1932,6 +1935,7 @@ function ScoutReportCard({ intel, now, act, jump, report, shared = false, s }: {
         <span className="pill">Intel tier {intel.tier}/5 · Watchtower Lv {intel.watchtowerLevel}{intel.signalScoutsLevel ? ' · Signal Scouts Lv ' + intel.signalScoutsLevel : ''}</span>
         <span className={'scout-odds odds-' + intel.odds.toLowerCase()}>{intel.odds}</span>
       </div>
+      {intel.scoutsSent !== undefined && <div className="scout-line scout-outcome">🕵️ Scouts: <b>{intel.scoutsSent}</b> sent · <b>{intel.scoutsLost ?? 0}</b> lost · <b>{intel.scoutsSurvived ?? 0}</b> survived{intel.survivalTier !== undefined && <> · survival earned tier {intel.survivalTier}{intel.maxTier !== undefined && intel.survivalTier > intel.maxTier ? ', capped at ' + intel.maxTier + ' by your Watchtower and Signal Scouts' : ''}</>}</div>}
       <div className="scout-grid">
         <div><small>Held by</small><b>{intel.holder}</b></div>
         {intel.zone && <div><small>Zone</small><b>{intel.zone}</b></div>}
@@ -1962,7 +1966,7 @@ function ScoutReportCard({ intel, now, act, jump, report, shared = false, s }: {
         {!friendly && <button className="btn small gold" onClick={rescout}>🔭 Re-Scout</button>}
         {friendly && <span className="muted">🤝 Friendly target — scouting is unavailable.</span>}
         {!shared && ctx && report && s?.mpAllianceId && (
-          <button className="btn small blue" disabled={report.sharedToAlliance === s.mpAllianceId} onClick={() => ctx.share(report.id)}>
+          <button className="btn small blue" disabled={report.sharedToAlliance === s.mpAllianceId} onClick={() => ctx.share?.(report.id)}>
             {report.sharedToAlliance === s.mpAllianceId ? '✓ Shared to Alliance' : '🤝 Share to Alliance'}
           </button>
         )}

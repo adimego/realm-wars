@@ -14,7 +14,8 @@ import { royalBuffsFor } from './royal';
 import { territoryDefenseBonus } from './territory';
 import { allianceKeyOf, reachableZones, zoneAt, crossZoneBlock } from './kingdom';
 import { siegeAttackBonus, wallsDefenseAt, warehouseProtection, watchtowerDefenseBonus, WATCH_INTEL_LEVELS } from './city';
-import { scoutIntelTier } from './scout';
+import { scoutIntelTier, fightScouts, warnTarget, finishScout, scoutTargetFacts, type ScoutOutcome } from './scout';
+import { homeScouts, migrateTrainedScouts, scoutCapacity, trainScouts, scoutTrainBlock, scoutTrainCost } from './trainedScouts';
 import { addHumanReport, humanByOwner, privateAlliance, sameMpAlliance, scoutWorld, stableOwner } from './multiplayerScout';
 import { recordPushEvent } from './pushShared';
 
@@ -170,6 +171,37 @@ export function botIntel(s: GameState, b: BotMind, target: Town, now: number): B
   return i;
 }
 
+/** How many trained scouts a bot sends: enough for a useful report, more after failed attempts, never its last few defenders. */
+export function botScoutPartySize(s: GameState, b: BotMind, target: Town): number {
+  const home = townOf(s, b.id);
+  if (!home) return 0;
+  const have = homeScouts(home);
+  const fails = b.war?.scoutFails?.[target.id] ?? 0;
+  const want = Math.min(have, 4 + 2 * (home.buildings.watchtower ?? 0) + 4 * fails + (b.personality === 'raider' ? 2 : 0));
+  const reserve = Math.floor(have * 0.25);
+  return Math.max(0, Math.min(want, have - reserve, have));
+}
+
+/** Bots train scouts like players: keep a stock for scouting and, for careful personalities, a strong home defense. */
+export function botManageScouts(s: GameState, b: BotMind, now: number): void {
+  const home = townOf(s, b.id);
+  if (!home || (home.buildings.watchtower ?? 0) < 1) return;
+  migrateTrainedScouts(s);
+  if (home.scoutQueue) return;
+  const wt = home.buildings.watchtower ?? 0;
+  const cap = scoutCapacity(wt);
+  const share = b.personality === 'castellan' ? 0.8 : b.personality === 'steward' ? 0.5 : b.personality === 'claimant' ? 0.45 : 0.35;
+  const target = Math.max(6, Math.floor(cap * share));
+  const away = s.marches.filter((m) => m.owner === b.id && m.kind === 'scout').reduce((a, m) => a + (m.scouts ?? 0), 0);
+  const need = target - homeScouts(home) - away;
+  if (need <= 0) return;
+  const c = scoutTrainCost(1);
+  const affordable = Math.floor(Math.min(home.resources.food / c.food, home.resources.wood / c.wood, home.resources.gold / c.gold) * 0.3);
+  const n = Math.min(need, affordable, cap - homeScouts(home));
+  if (n <= 0 || scoutTrainBlock(s, b.id, n)) return;
+  trainScouts(s, b.id, n, now);
+}
+
 /** Send one fast troop as a real scout march, unless this castle was scouted recently by any bot. */
 export function sendBotScout(s: GameState, b: BotMind, target: Town, now: number, purpose: 'raid' | 'rally' | 'join' = 'raid', rallyId?: string): boolean {
   const home = townOf(s, b.id);
@@ -178,9 +210,10 @@ export function sendBotScout(s: GameState, b: BotMind, target: Town, now: number
   clearFinishedPending(s, b);
   if (m.pending && purpose !== 'rally') return false;
   if (!botCanScout(s, target, now)) return false;
-  const avail = UNIT_IDS.filter((u) => (home.troops[u] ?? 0) > 0).sort((a, c) => UNITS[c].speed - UNITS[a].speed);
-  if (!avail.length) return false;
-  if (startMarch(s, b.id, { kind: 'scout', targetId: target.id, troops: { [avail[0]]: 1 }, heroId: null }, now) !== null) return false;
+  migrateTrainedScouts(s);
+  const n = botScoutPartySize(s, b, target);
+  if (n <= 0) return false;
+  if (startMarch(s, b.id, { kind: 'scout', targetId: target.id, troops: {}, heroId: null, scouts: n }, now) !== null) return false;
   const march = s.marches[s.marches.length - 1];
   setLimit(s, target.id, 'scoutAt', now);
   m.pending = { marchId: march.id, targetId: target.id, purpose, ...(rallyId ? { rallyId } : {}) };
@@ -202,8 +235,9 @@ function attackingHero(s: GameState, owner: string): HeroId | null {
 }
 
 /** Capture only what the bot's scout sees, at the precision of the bot's Watchtower. */
-function captureIntel(s: GameState, home: Town, target: Town, now: number): BotIntel {
-  const tier = scoutIntelTier(home.buildings.watchtower ?? 0, rlvl(home.research, 'signalScouts'));
+function captureIntel(s: GameState, home: Town, target: Town, now: number, outcome?: ScoutOutcome | null): BotIntel {
+  const cap = scoutIntelTier(home.buildings.watchtower ?? 0, rlvl(home.research, 'signalScouts'));
+  const tier = outcome ? Math.max(0, Math.min(cap, outcome.survivalTier)) : cap;
   const def = castleDefenders(s, target);
   const w = scoutWorld(s);
   const human = w ? humanByOwner(w, target.owner) : undefined;
@@ -280,27 +314,42 @@ export function resolveBotScout(s: GameState, m: March, now: number): boolean {
     beginReturn(s, m, m.tx, m.ty, now);
     return true;
   }
+  const facts = scoutTargetFacts(s, target.id);
+  const outcome = facts ? fightScouts(s, m, facts) : null;
+  if (outcome?.failed) {
+    m.scoutFailed = true;
+    const memory0 = mem(b);
+    memory0.scoutFails = memory0.scoutFails ?? {};
+    memory0.scoutFails[target.id] = (memory0.scoutFails[target.id] ?? 0) + 1;
+    if (facts) warnTarget(s, m, facts, outcome, now, home.name, b.id);
+    finishScout(s, m, now);
+    return true;
+  }
+  if (b.war?.scoutFails) delete b.war.scoutFails[target.id];
   const memory = mem(b);
-  const intel = captureIntel(s, home, target, now);
+  const intel = captureIntel(s, home, target, now, outcome);
   memory.intel = memory.intel.filter((i) => i.targetId !== target.id && now - i.at <= BOT_INTEL_STALE_MS);
   memory.intel.unshift(intel);
   if (memory.intel.length > 5) memory.intel.length = 5;
 
-  const known = (target.buildings.watchtower ?? 0) >= WATCH_INTEL_LEVELS.attacker;
-  const report = {
-    kind: 'info' as const, title: 'Your castle was scouted',
-    lines: [known ? 'Your castle was scouted by ' + home.name + '.' : 'Your castle was scouted by an unknown scout.'],
-  };
-  const w = scoutWorld(s);
-  const victim = w ? humanByOwner(w, target.owner) : undefined;
-  if (w && victim) {
-    recordPushEvent(s, () => ({ type: 'scouting', owner: victim.userId === w.bound ? 'player' : victim.ownerKey, id: m.id, scouter: b.id, at: now }));
-    addHumanReport(w, victim, { id: 'r' + (s.nextId++).toString(36), at: now, ...report });
-  } else if (!w && target.owner === 'player') {
-    s.reports.unshift({ id: 'r' + (s.nextId++).toString(36), at: now, ...report });
-    if (s.reports.length > 80) s.reports.length = 80;
+  if (outcome && facts) warnTarget(s, m, facts, outcome, now, home.name, b.id);
+  else {
+    const known = (target.buildings.watchtower ?? 0) >= WATCH_INTEL_LEVELS.attacker;
+    const report = {
+      kind: 'info' as const, title: 'Your castle was scouted',
+      lines: [known ? 'Your castle was scouted by ' + home.name + '.' : 'Your castle was scouted by an unknown scout.'],
+    };
+    const w = scoutWorld(s);
+    const victim = w ? humanByOwner(w, target.owner) : undefined;
+    if (w && victim) {
+      recordPushEvent(s, () => ({ type: 'scouting', owner: victim.userId === w.bound ? 'player' : victim.ownerKey, id: m.id, scouter: b.id, at: now }));
+      addHumanReport(w, victim, { id: 'r' + (s.nextId++).toString(36), at: now, ...report });
+    } else if (!w && target.owner === 'player') {
+      s.reports.unshift({ id: 'r' + (s.nextId++).toString(36), at: now, ...report });
+      if (s.reports.length > 80) s.reports.length = 80;
+    }
   }
-  beginReturn(s, m, m.tx, m.ty, now);
+  finishScout(s, m, now);
   return true;
 }
 

@@ -85,6 +85,8 @@ export interface BotWarMemory {
   avoid: { targetId: string; until: number }[];
   pending?: { marchId: string; targetId: string; purpose: 'raid' | 'rally' | 'join'; rallyId?: string; decideAt?: number };
   revenge?: { targetId: string; until: number };
+  /** Failed trained-scout attempts per target (never shown). */
+  scoutFails?: Record<string, number>;
 }
 
 export interface Hero {

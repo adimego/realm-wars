@@ -50,10 +50,10 @@ describe('every-5-levels troop tiers and T5', () => {
 });
 
 describe('Academy research to Lv 25', () => {
-  it('caps Academy, Hero Hall and all 18 techs at 25 and gates research level L behind Academy Lv L', () => {
+  it('caps Academy, Hero Hall and all 18 original techs at 25 and gates research level L behind Academy Lv L', () => {
     expect(BUILDINGS.academy.maxLevel).toBe(25);
     expect(BUILDINGS.herohall.maxLevel).toBe(25);
-    expect(RESEARCH_IDS).toHaveLength(18);
+    expect(RESEARCH_IDS).toHaveLength(21);
     const s = fresh(); const p = rich(s);
     p.buildings.academy = 24; p.research.farming = 24;
     expect(researchLockReason(p, 'farming')).toMatch(/Academy Lv 25/);

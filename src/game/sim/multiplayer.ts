@@ -23,6 +23,7 @@ import {
 } from './engine';
 import { migrateCityBuildings } from './city';
 import { migrateReportsSeen, validReportIds } from './reports';
+import { migrateTrainedScouts, seedTownScouts } from './trainedScouts';
 import { migrateTutorial, syncTutorialProgress, completedTutorial } from './tutorial';
 import { claimChapterObjective, claimChapterChest, type ChapterState } from './chapters';
 import { createAlliance, leaveAlliance, allianceOf, isAlly } from './alliances';
@@ -499,6 +500,7 @@ export function joinMultiplayerWorld(world: MultiplayerWorld, opts: { userId: st
     resources: { food: 400, wood: 400, stone: 320, gold: 160 }, troops: { militia: 40, archer: 10 }, wounded: {},
     buildQueue: [], trainQueue: [], healQueue: [], researchQueue: [], research: {}, siegeId: null,
   };
+  seedTownScouts(town);
   s.towns.push(town);
   const priv = clone(world.host);
   priv.reports = [];
@@ -704,7 +706,7 @@ export type PlayerCommand =
   | { type: 'push_test' }
   | { type: 'push_unsubscribe_all' }
   | ExpeditionCommand
-  | { type: 'send_scout'; targetId: string }
+  | { type: 'send_scout'; targetId: string; count?: number }
   | { type: 'share_scout_report'; reportId: string }
   | { type: 'recall_march'; marchId: string }
   | { type: 'heal_wounded' }
@@ -786,7 +788,9 @@ function applyPlayerCommandInner(world: MultiplayerWorld, userId: string, comman
         const targetId = command.targetId;
         if (typeof targetId !== 'string' || !targetId || targetId.length > 80) return fail('Invalid target.');
         if (world.players[userId] && targetId === rec.townId) return fail('You cannot scout your own holding.');
-        return withPlayer(world, userId, (s) => fromErr(sendScout(s, targetId, now)));
+        const count = command.count;
+        if (count !== undefined && (typeof count !== 'number' || !Number.isSafeInteger(count) || count <= 0 || count > 10_000)) return fail('Invalid scout count.');
+        return withPlayer(world, userId, (s) => fromErr(sendScout(s, targetId, now, undefined, count)));
       }
       case 'share_scout_report': {
         const al = rec.allianceId ? world.alliances.find((x) => x.id === rec.allianceId) : undefined;
@@ -950,6 +954,8 @@ function hideTownPrivate(t: Town): void {
   t.buildQueue = []; t.trainQueue = []; t.healQueue = []; t.researchQueue = [];
   t.buildNext = null; t.trainNext = null; t.researchNext = null;
   t.research = {};
+  // Scout counts are private: only the owner sees them, others learn them only through scout reports.
+  delete t.scouts; delete t.scoutQueue; delete t.scoutsSeeded;
   delete t.grandfatheredUnits;
 }
 
@@ -1013,6 +1019,17 @@ export function projectStateForPlayer(world: MultiplayerWorld, userId: string): 
         }
       }
     }
+    // Scout counts of every other city, bots included, stay private.
+    for (const t of view.towns) if (t.owner !== 'player') { delete t.scouts; delete t.scoutQueue; delete t.scoutsSeeded; }
+    // Other lords' scout parties and stationed scouts stay hidden; your alliance sees its own stationed scouts.
+    for (const m of view.marches) {
+      if (m.owner === 'player') continue;
+      delete m.scouts; delete m.scoutsSent; delete m.scoutsLost; delete m.scoutFailed;
+    }
+    for (const al of view.territory?.alliances ?? []) {
+      if (al.allianceKey === 'player') continue;
+      for (const st of al.structures) { const x = st as typeof st & { scouts?: number; scoutsBy?: unknown }; delete x.scouts; delete x.scoutsBy; }
+    }
     view.towns = view.towns.filter((t) => t.owner !== HOST_KEY);
     return view;
   });
@@ -1048,6 +1065,7 @@ export function migrateMultiplayerWorld(world: MultiplayerWorld, now = Date.now(
   try {
     const s = world.state;
     migrateReportsSeen(s);
+    migrateTrainedScouts(s);
     migrateCastleSieges(s);
     migrateOverhaul(s);
     migrateMonsterRoster(s);

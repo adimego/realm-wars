@@ -2,13 +2,16 @@
 import type { Res } from '../sim/types';
 import { UNITS, type UnitId } from './units';
 import { curveBonus, curveFrac, type CurveId } from './progression';
+import { SCOUT_ATTACK_PER_LEVEL, SCOUT_DEFENSE_PER_LEVEL, SCOUT_STEALTH_DEEP_LEVEL, SCOUT_RESEARCH_MAX } from './scoutConfig';
 
 export type ResearchId =
   // Legacy IDs kept exactly as saved by earlier versions (names/effects updated to the new tree).
   | 'farming' | 'masonry' | 'drills' | 'armor' | 'marching' | 'logistics' | 'tracking' | 'medicine'
   // New techs.
   | 'forestry' | 'architecture' | 'fletching' | 'horsemanship' | 'conscription' | 'siegeEngineering'
-  | 'trophyLooting' | 'fieldCommand' | 'fortifiedRamparts' | 'signalScouts';
+  | 'trophyLooting' | 'fieldCommand' | 'fortifiedRamparts' | 'signalScouts'
+  // Trained scouts.
+  | 'scoutAttack' | 'scoutDefense' | 'scoutStealth';
 
 export type ResearchBranch = 'economy' | 'military' | 'hunting' | 'defense';
 
@@ -59,7 +62,10 @@ export const RESEARCH: Record<ResearchId, ResearchDef> = {
   fortifiedRamparts: { id: 'fortifiedRamparts', name: 'Fortified Ramparts', desc: `City wall defense: ${span('prod')} total. The bonus grows every 5 levels.`, maxLevel: 25, academyLevel: 1, baseCost: { food: 160, wood: 200, stone: 240, gold: 60 }, baseMinutes: 25, branch: 'defense', icon: '🧱' },
   armor:     { id: 'armor', name: 'Forged Armor', desc: `Troop defense and city defense: ${span('armor')} total. The bonus grows every 5 levels.`, maxLevel: 25, academyLevel: 2, baseCost: { food: 180, wood: 120, stone: 180, gold: 60 }, baseMinutes: 25, branch: 'defense', icon: '🛡️' },
   medicine:  { id: 'medicine', name: 'Field Medicine', desc: `Hospital capacity: ${span('medcap')} total. Healing speed: ${span('medheal')} total. The bonus grows every 5 levels.`, maxLevel: 25, academyLevel: 2, baseCost: { food: 240, wood: 120, stone: 80, gold: 60 }, baseMinutes: 25, branch: 'defense', icon: '⚕️' },
-  signalScouts: { id: 'signalScouts', name: 'Signal Scouts', desc: `Scout march speed: ${span('scout')} total. City defense: ${span('armor')} total. The bonus grows every 5 levels.`, maxLevel: 25, academyLevel: 2, baseCost: { food: 180, wood: 180, stone: 100, gold: 60 }, baseMinutes: 25, branch: 'defense', prereq: { id: 'fortifiedRamparts', level: 1 }, icon: '🔭' },
+  signalScouts: { id: 'signalScouts', name: 'Signal Scouts', desc: `Scout march speed: ${span('scout')} total. City defense: ${span('armor')} total. The bonus grows every 5 levels. Level 5 raises your maximum scout intel by one tier, and level 15 by two.`, maxLevel: 25, academyLevel: 2, baseCost: { food: 180, wood: 180, stone: 100, gold: 60 }, baseMinutes: 25, branch: 'defense', prereq: { id: 'fortifiedRamparts', level: 1 }, icon: '🔭' },
+  scoutAttack: { id: 'scoutAttack', name: 'Scout Tactics', desc: '+' + Math.round(SCOUT_ATTACK_PER_LEVEL * 100) + '% attacking scout strength per level.', maxLevel: SCOUT_RESEARCH_MAX, academyLevel: 2, baseCost: { food: 160, wood: 160, stone: 80, gold: 60 }, baseMinutes: 20, branch: 'defense', prereq: { id: 'signalScouts', level: 1 }, icon: '🗡️' },
+  scoutDefense: { id: 'scoutDefense', name: 'Counter-Scouting', desc: '+' + Math.round(SCOUT_DEFENSE_PER_LEVEL * 100) + '% defending scout strength per level.', maxLevel: SCOUT_RESEARCH_MAX, academyLevel: 2, baseCost: { food: 160, wood: 140, stone: 120, gold: 60 }, baseMinutes: 20, branch: 'defense', prereq: { id: 'scoutAttack', level: 1 }, icon: '🛡️' },
+  scoutStealth: { id: 'scoutStealth', name: 'Covert Scouts', desc: 'From level 1 your successful scouts are not named to their target; from level ' + SCOUT_STEALTH_DEEP_LEVEL + ' the target only notices vague movement. A failed attempt always reveals you.', maxLevel: SCOUT_RESEARCH_MAX, academyLevel: 3, baseCost: { food: 200, wood: 180, stone: 100, gold: 90 }, baseMinutes: 25, branch: 'defense', prereq: { id: 'scoutDefense', level: 1 }, icon: '🥷' },
 };
 export const RESEARCH_IDS = Object.keys(RESEARCH) as ResearchId[];
 export const researchInBranch = (b: ResearchBranch): ResearchId[] => RESEARCH_IDS.filter((r) => RESEARCH[r].branch === b);

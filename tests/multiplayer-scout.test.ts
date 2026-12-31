@@ -81,6 +81,7 @@ describe('multiplayer scouting', () => {
     town(w, 'bob').buildings.watchtower = 25;
     const carol = town(w, 'carol');
     carol.troops = { militia: 321, archer: 87 };
+    carol.scouts = 0; // no defending scouts, so survival does not lower the tier
     carol.resources = { food: 4321, wood: 2222, stone: 1111, gold: 999 };
     const cr = w.players.carol;
     for (const h of cr.heroes) h.unlocked = false;
@@ -98,8 +99,9 @@ describe('multiplayer scouting', () => {
     });
 
     const m = send(w, 'bob', carol.id);
-    expect(m.troops).toEqual({ scoutRider: 1 });
-    expect(troopCount(town(w, 'bob').troops)).toBe(422);
+    expect(m.troops).toEqual({});
+    expect(m.scouts ?? 0).toBeGreaterThan(0);
+    expect(troopCount(town(w, 'bob').troops)).toBe(423);
     expect(w.players.bob.chapters!.counters.scouts).toBe(1);
     expect(chapterState(projectStateForPlayer(w, 'alice')).counters.scouts).toBe(0);
 
@@ -287,7 +289,9 @@ describe('multiplayer scouting', () => {
     p.troops = { militia: 10 };
     const other = s.towns.find((t) => t.owner !== 'player')!;
     expect(sendScout(s, other.id, T0)).toBeNull();
-    expect(s.marches.find((m) => m.kind === 'scout')!.troops).toEqual({ militia: 1 });
+    const sm = s.marches.find((m) => m.kind === 'scout')!;
+    expect(sm.troops).toEqual({});
+    expect(sm.scouts ?? 0).toBeGreaterThan(0);
   });
 });
 

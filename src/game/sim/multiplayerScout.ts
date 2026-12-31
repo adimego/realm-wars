@@ -188,6 +188,13 @@ export function tierLimitedIntel(i: ScoutIntel): ScoutIntel {
       .filter((g) => !!UNITS[g.unit])
       .map((g) => ({ unit: g.unit, name: UNITS[g.unit].name, count: g.count, approx: g.approx }));
   }
+  if (i.scoutsSent !== undefined) {
+    out.scoutsSent = i.scoutsSent;
+    if (i.scoutsLost !== undefined) out.scoutsLost = i.scoutsLost;
+    if (i.scoutsSurvived !== undefined) out.scoutsSurvived = i.scoutsSurvived;
+    if (i.survivalTier !== undefined) out.survivalTier = i.survivalTier;
+    if (i.maxTier !== undefined) out.maxTier = i.maxTier;
+  }
   return out;
 }
 

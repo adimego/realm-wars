@@ -5,6 +5,7 @@ import { seedAllianceTerritory } from '../sim/territory';
 import { migrateTutorial } from '../sim/tutorial';
 import { migrateCityBuildings } from '../sim/city';
 import { migrateReportsSeen } from '../sim/reports';
+import { migrateTrainedScouts } from '../sim/trainedScouts';
 import { normalizeExpeditionCooldowns } from '../sim/expeditions';
 
 export const SAVE_KEY = 'realm-wars-save-v1';
@@ -29,10 +30,12 @@ export function deserialize(raw: string): GameState | null {
 export function loadGame(storage: StorageLike, now: number): { state: GameState; offlineMs: number; fresh: boolean } {
   const raw = storage.getItem(SAVE_KEY);
   const s = raw ? deserialize(raw) : null;
-  if (!s) return { state: newGame(now), offlineMs: 0, fresh: true };
+  if (!s) { const fresh = newGame(now); migrateTrainedScouts(fresh); return { state: fresh, offlineMs: 0, fresh: true }; }
   // Saves made before the unread-report badge: existing reports count as already read.
   // Must run before the offline catch-up so reports that arrived while away show as new.
   migrateReportsSeen(s);
+  // Saves made before trained scouts: give every city a small starting scout stock.
+  migrateTrainedScouts(s);
   normalizeExpeditionCooldowns(s);
   // Saves made while individual castle sieges existed: send besieging armies home and clear siege state
   // before the offline catch-up, so no timed siege can complete.

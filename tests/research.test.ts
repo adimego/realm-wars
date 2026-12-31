@@ -1,3 +1,4 @@
+const SCOUT_BRANCH: string[] = ['scoutAttack', 'scoutDefense', 'scoutStealth'];
 import { describe, it, expect } from 'vitest';
 import {
   newGame, tick, playerTown, trainTroops, healWounded, startResearch, startMarch, buildingTimeMs,
@@ -35,7 +36,7 @@ describe('Academy research tree config', () => {
       if (d.prereq) expect(RESEARCH[d.prereq.id]).toBeTruthy();
     }
     expect(RESEARCH.fieldCommand.maxLevel).toBe(25);
-    for (const r of RESEARCH_IDS) expect(RESEARCH[r].maxLevel, r).toBe(25);
+    for (const r of RESEARCH_IDS) expect(RESEARCH[r].maxLevel, r).toBe(SCOUT_BRANCH.includes(r) ? 10 : 25);
   });
 
   it('returns non-empty before/after effects for 0→1 and 1→2 on every tech', () => {
