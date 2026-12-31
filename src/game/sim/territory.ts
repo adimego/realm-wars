@@ -866,7 +866,8 @@ function linkWith(s: GameState, a: TerritoryStructure, b: TerritoryStructure, ex
     if (b.gateRing && a.preservedGateLinks?.includes(b.gateRing.id)) return true;
     const gap = d > territoryExtent(a) + territoryExtent(b) ? Infinity : territoryStructuresGap(a, b);
     const legacy = a.legacyLink || b.legacyLink;
-    const linked = gap <= -LINK_OVERLAP || (legacy && gap <= 0);
+    // Structures must stand outside gate territory and link by touching or overlapping its edge.
+    const linked = gap <= 0;
     const grandfathered = !(a.gateRing && b.gateRing) && ((a.gateRing && b.beforeGateLobes) || (b.gateRing && a.beforeGateLobes));
     const other = a.gateRing ? b : a;
     const keepPrevious = grandfathered && d <= GATE_TERRITORY_RADIUS + radiusOf(other) - (legacy ? 0 : LINK_OVERLAP);
@@ -1072,7 +1073,21 @@ function clearOfCastles(s: GameState, x: number, y: number): boolean {
   return !s.towns.some((t) => dist(t.x, t.y, x, y) < CASTLE_STRUCTURE_CLEARANCE);
 }
 
+/** No new alliance structure may stand in any gate's corridor or lobes, whether the gate is neutral or held. */
+export function gateTerritoryPlacementReason(s: GameState, x: number, y: number): string | null {
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+  ensureGateShapes(s);
+  const rx = Math.round(x), ry = Math.round(y);
+  const z = zoneAt(x, y), rz = zoneAt(rx, ry);
+  for (const g of gatesOf(s)) {
+    if (insideGateShape(g, x, y, z) || insideGateShape(g, rx, ry, rz)) return "Can't build inside gate territory.";
+  }
+  return null;
+}
+
 function clearOfTargets(s: GameState, x: number, y: number): string | null {
+  const gateTerritory = gateTerritoryPlacementReason(s, x, y);
+  if (gateTerritory) return gateTerritory;
   for (const g of gatesOf(s)) if (dist(g.x, g.y, x, y) < GATE_STRUCTURE_CLEARANCE) return 'Too close to a gate — step slightly back from the gate\'s neutral zone.';
   for (const l of landmarksOf(s)) if (dist(l.x, l.y, x, y) < STRUCTURE_CLEARANCE) return 'Too close to a landmark — step slightly back from the landmark\'s neutral zone.';
   for (const d of s.trade?.docks ?? []) if (dist(d.x, d.y, x, y) < STRUCTURE_CLEARANCE) return 'Too close to a dock — step slightly back from the dock\'s neutral zone.';
@@ -1155,6 +1170,8 @@ export function canPlaceWatchpost(s: GameState, actor: string, x: number, y: num
   const fort = a?.structures.find((f) => f.kind === 'fortress');
   if (!a || !fort) return { ok: false, reason: 'Your alliance needs an Alliance Fortress first.' };
   if (!projects(fort)) return { ok: false, reason: fort.status === 'ruined' ? 'Your Alliance Fortress has burned down — rebuild it first.' : 'Your Alliance Fortress is still under construction.' };
+  const gateTerritory = gateTerritoryPlacementReason(s, x, y);
+  if (gateTerritory) return { ok: false, reason: gateTerritory };
   const terr = structureTerrainReason(x, y);
   if (terr) return { ok: false, reason: terr };
   const zone = zoneAt(x, y);
@@ -1176,6 +1193,8 @@ export function canPlaceFortress(s: GameState, actor: string, x: number, y: numb
   if (!key || !territoryAllianceKeys(s).includes(key)) return { ok: false, reason: 'Found an alliance to raise an Alliance Fortress.' };
   const a = allianceTerritory(s, key);
   if (a?.structures.some((f) => f.kind === 'fortress')) return { ok: false, reason: 'Your alliance already has an Alliance Fortress.' };
+  const gateTerritory = gateTerritoryPlacementReason(s, x, y);
+  if (gateTerritory) return { ok: false, reason: gateTerritory };
   const terr = structureTerrainReason(x, y);
   if (terr) return { ok: false, reason: terr };
   const clr = clearOfTargets(s, x, y);
@@ -1505,6 +1524,7 @@ function refreshConnectivity(s: GameState, a: AllianceTerritory, now: number) {
 // ---------- footholds ----------
 function spotOpen(s: GameState, x: number, y: number, zone: number): boolean {
   if (zoneAt(x, y) !== zone) return false;
+  if (gateTerritoryPlacementReason(s, x, y)) return false;
   if (structureTerrainReason(x, y)) return false;
   if (!clearOfCastles(s, x, y) || !clearOfStructures(s, x, y)) return false;
   return true;
@@ -1993,7 +2013,7 @@ function findFortressSpot(s: GameState, key: string): Point | null {
     }
   }
   const p = openSpotNear(s, leader.x + 400, leader.y, 'other', zone);
-  if (!structureTerrainReason(p.x, p.y) && !rivalTerritoryReason(s, key, p.x, p.y)) return p;
+  if (!structureTerrainReason(p.x, p.y) && !gateTerritoryPlacementReason(s, p.x, p.y) && !rivalTerritoryReason(s, key, p.x, p.y)) return p;
   for (const r of [800, 900, 1000, 1200, 1400, 1600]) {
     for (let i = 0; i < 24; i++) {
       const ang = (i / 24) * Math.PI * 2;

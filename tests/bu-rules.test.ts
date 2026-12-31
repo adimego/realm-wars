@@ -22,10 +22,10 @@ import {
   deserializeMultiplayerWorld, serializeMultiplayerWorld, migrateMultiplayerWorld, tickMultiplayerWorld,
 } from '../src/game/sim/multiplayer';
 import { territoryOutlines, gateTerritoryOutline } from '../src/ui/pixi/territoryBorders';
-import { gateShape, gateSideDistance, circleToGateShape, insideGateShape } from '../src/game/sim/gateShape';
+import { gateShape, gateLobeDistance, gateSideDistance, circleToGateShape, insideGateShape } from '../src/game/sim/gateShape';
 import {
   territoryVersion, structureTerrainReason, structuresLink, isTerritoryTouchingGate, previewReaches,
-  rivalTerritoryReason, OBJECTIVE_NEUTRAL_RADIUS, canPlaceWatchpost, gateTerritoryVisibleAt,
+  rivalTerritoryReason, OBJECTIVE_NEUTRAL_RADIUS, canPlaceWatchpost, gateTerritoryVisibleAt, gateTerritoryPlacementReason, canPlaceFortress, placeWatchpost, placeFortress, seedAllianceTerritory, territoryState, rebuildFortress,
 } from '../src/game/sim/territory';
 
 const T0 = new Date(2026, 11, 25, 12, 0, 0).getTime();
@@ -499,7 +499,7 @@ describe('captured gates are territory nodes', () => {
 
 
 describe('gate territory lobes', () => {
-  it('gives every side of every gate open land for at least three Watchposts', () => {
+  it('gives every side of every gate open land for at least two Watchposts outside its lobe', () => {
     const s = solo(true);
     territoryVersion(s);
     const rows: string[] = [];
@@ -526,9 +526,11 @@ describe('gate territory lobes', () => {
           if (gateSideDistance(lobe, x, y) <= 0 && !obstacles.some((o) => Math.hypot(o.x - x, o.y - y) < OBJECTIVE_NEUTRAL_RADIUS)) area += step * step;
         }
         const candidates: { x: number; y: number; d: number }[] = [];
-        for (let dx = -560; dx <= 560; dx += 40) for (let dy = -560; dy <= 560; dy += 40) {
+        for (let dx = -760; dx <= 760; dx += 40) for (let dy = -760; dy <= 760; dy += 40) {
           const x = Math.round(lobe.x + dx), y = Math.round(lobe.y + dy);
           if (zoneAt(x, y) !== lobe.zone || structureTerrainReason(x, y)) continue;
+          if (gateTerritoryPlacementReason(s, x, y)) continue;
+          if (circleToGateShape(g, x, y, WATCHPOST_RADIUS, lobe.zone) > 0) continue;
           if (gatesOf(s).some((o) => Math.hypot(o.x - x, o.y - y) < 200)) continue;
           if (obstacles.some((o) => Math.hypot(o.x - x, o.y - y) < 200)) continue;
           if (s.towns.some((o) => Math.hypot(o.x - x, o.y - y) < 150)) continue;
@@ -544,10 +546,10 @@ describe('gate territory lobes', () => {
           if (placed.length === 3) break;
         }
         const inside = placed.filter((w) => insideGateShape(g, w.x, w.y)).length;
-        rows.push(g.id + ' (' + g.kind + ') zone ' + lobe.zone + ': ' + area + ' px² buildable (old circle ' + oldArea + '); ' + placed.length + ' Watchposts attach, ' + inside + ' inside');
+        rows.push(g.id + ' (' + g.kind + ') zone ' + lobe.zone + ': ' + area + ' px² buildable (old circle ' + oldArea + '); ' + placed.length + ' Watchposts attach from outside, ' + inside + ' inside');
         allianceTerritory(s, 'player')!.structures = allianceTerritory(s, 'player')!.structures.filter((w) => !placed.includes(w));
         expect(placed.length, g.id + ' zone ' + lobe.zone).toBeGreaterThanOrEqual(2);
-        expect(inside, g.id + ' zone ' + lobe.zone).toBeGreaterThanOrEqual(2);
+        expect(inside, g.id + ' zone ' + lobe.zone).toBe(0);
         expect(area).toBeGreaterThan(100000);
       }
       g.owner = null;
@@ -630,7 +632,7 @@ describe('gate territory lobes', () => {
     expect(inObjectiveNeutralRing(s, dock.x, dock.y)).toBe(true);
   });
 
-  it('preserves links of structures saved before the reshape and allows placement inside captured lobes', () => {
+  it('preserves links of structures saved before the reshape and allows placement outside captured lobes', () => {
     const s = solo(true);
     const { g, home } = homeGate(s);
     g.owner = 'player';
@@ -663,10 +665,146 @@ describe('gate territory lobes', () => {
     expect(structuresLink(s, ring, f)).toBe(true);
 
     let spot: { x: number; y: number } | null = null;
-    for (let dx = -240; dx <= 240 && !spot; dx += 40) for (let dy = -240; dy <= 240 && !spot; dy += 40) {
+    for (let dx = -600; dx <= 600 && !spot; dx += 40) for (let dy = -600; dy <= 600 && !spot; dy += 40) {
       const x = Math.round(lobe.x + dx), y = Math.round(lobe.y + dy);
-      if (insideGateShape(g, x, y) && canPlaceWatchpost(s, 'player', x, y, s.lastTick).ok) spot = { x, y };
+      if (!gateTerritoryPlacementReason(s, x, y) && canPlaceWatchpost(s, 'player', x, y, s.lastTick).ok) spot = { x, y };
     }
     expect(spot).not.toBeNull();
+  });
+});
+
+describe('building inside gate territory', () => {
+  function insidePoints(s: GameState, g: ReturnType<typeof gatesOf>[number]) {
+    territoryVersion(s);
+    const out: { x: number; y: number }[] = [];
+    for (const lobe of gateShape(g).sides) {
+      // A buildable point in the lobe, and another in the narrow corridor farther than 200 px from the gate.
+      let lobeFound = false, corridorFound = false;
+      for (let d = -120; d <= 120 && !lobeFound; d += 40) for (let w = -320; w <= 320 && !lobeFound; w += 40) {
+        const x = Math.round(lobe.x + Math.cos(lobe.normal) * d - Math.sin(lobe.normal) * w);
+        const y = Math.round(lobe.y + Math.sin(lobe.normal) * d + Math.cos(lobe.normal) * w);
+        if (insideGateShape(g, x, y) && !structureTerrainReason(x, y) && Math.hypot(x - g.x, y - g.y) >= 200) {
+          out.push({ x, y }); lobeFound = true;
+        }
+      }
+      const length = Math.hypot(lobe.x - g.x, lobe.y - g.y);
+      for (let d = 80; d < length && !corridorFound; d += 10) {
+        const x = Math.round(g.x + Math.cos(lobe.angle) * d), y = Math.round(g.y + Math.sin(lobe.angle) * d);
+        if (insideGateShape(g, x, y) && gateLobeDistance(lobe, x, y) > 0) { out.push({ x, y }); corridorFound = true; }
+      }
+    }
+    return out;
+  }
+
+  it('rejects Fortresses and Watchposts in the corridor and both lobes of neutral and held gates, for players and bots', () => {
+    for (const who of ['player', 'bot']) {
+      const s = solo(true);
+      const bot = s.towns.find((t) => t.owner !== 'player')!;
+      const actor = who === 'player' ? 'player' : bot.owner;
+      const key = who === 'player' ? 'player' : botAlliance(s, bot);
+      for (const kind of ['outer', 'border', 'promised'] as const) {
+        const g = gatesOf(s).find((q) => q.kind === kind)!;
+        const points = insidePoints(s, g);
+        expect(points.length).toBe(4);
+        for (const owner of [null, actor]) {
+          g.owner = owner;
+          for (const p of points) {
+            if (!allianceTerritory(s, key)) territoryState(s).alliances.push({ allianceKey: key, treasury: { wood: 0, stone: 0, gold: 0 }, structures: [], incomeAt: s.lastTick, breaches: [] });
+            const a = allianceTerritory(s, key)!;
+            a.structures = [];
+            const before = structuredClone(a.treasury);
+            expect(canPlaceFortress(s, actor, p.x, p.y)).toEqual({ ok: false, reason: "Can't build inside gate territory." });
+            expect(placeFortress(s, actor, p.x, p.y, s.lastTick)).toBe("Can't build inside gate territory.");
+
+            post(s, key, 'fortress', Math.round(g.x + 1800), Math.round(g.y));
+            a.treasury = { wood: 100000, stone: 100000, gold: 100000 };
+            expect(canPlaceWatchpost(s, actor, p.x, p.y, s.lastTick)).toEqual({ ok: false, reason: "Can't build inside gate territory." });
+            expect(placeWatchpost(s, actor, p.x, p.y, s.lastTick)).toBe("Can't build inside gate territory.");
+            expect(a.structures).toHaveLength(1);
+            a.treasury = before;
+          }
+        }
+        g.owner = null;
+      }
+    }
+  });
+
+  it('allows a Watchpost just outside the lobe that links by touching the gate territory', () => {
+    const s = solo(true);
+    const { g, home, far } = homeGate(s);
+    g.owner = 'player';
+    territoryVersion(s);
+    const shape = gateShape(g);
+    const lobe = shape.sides.find((q) => q.zone === home)!;
+    const other = shape.sides.find((q) => q.zone === far)!;
+    // The Fortress is on the opposite side, so the new Watchpost can only connect through the gate.
+    const fort = post(s, 'player', 'fortress',
+      Math.round(other.x + Math.cos(other.normal) * (other.radius + 200)),
+      Math.round(other.y + Math.sin(other.normal) * (other.radius + 200)));
+    const ring = gateTerritoryNodes(s, 'player').find((n) => n.gateRing?.id === g.id)!;
+    expect(structuresLink(s, ring, fort)).toBe(true);
+    const a = allianceTerritory(s, 'player')!;
+    a.treasury = { wood: 100000, stone: 100000, gold: 100000 };
+    let spot: { x: number; y: number } | null = null;
+    for (let w = -320; w <= 320 && !spot; w += 40) {
+      const depth = lobe.radius + WATCHPOST_RADIUS - 15;
+      const x = Math.round(lobe.x + Math.cos(lobe.normal) * depth - Math.sin(lobe.normal) * w);
+      const y = Math.round(lobe.y + Math.sin(lobe.normal) * depth + Math.cos(lobe.normal) * w);
+      if (zoneAt(x, y) !== home || gateTerritoryPlacementReason(s, x, y)) continue;
+      const gap = circleToGateShape(g, x, y, WATCHPOST_RADIUS, home);
+      if (gap > 0 || gap <= -50) continue;
+      if (canPlaceWatchpost(s, 'player', x, y, s.lastTick).ok) spot = { x, y };
+    }
+    expect(spot).not.toBeNull();
+    expect(placeWatchpost(s, 'player', spot!.x, spot!.y, s.lastTick)).toBeNull();
+    const placed = a.structures[a.structures.length - 1];
+    placed.status = 'intact';
+    expect(insideGateShape(g, placed.x, placed.y)).toBe(false);
+    expect(structuresLink(s, gateTerritoryNodes(s, 'player').find((n) => n.gateRing?.id === g.id)!, placed)).toBe(true);
+    expect(isConnected(s, placed)).toBe(true);
+  });
+
+  it('keeps seeded bot structures out of gate territory and retains existing structures inside it', () => {
+    const s = solo(true);
+    for (const t of s.towns.filter((q) => q.owner !== 'player')) {
+      const key = botAlliance(s, t, 'seed_' + t.owner);
+      seedAllianceTerritory(s, key, s.lastTick);
+    }
+    for (const st of allStructures(s)) expect(gateTerritoryPlacementReason(s, st.x, st.y)).toBeNull();
+
+    const { g, home } = homeGate(s);
+    g.owner = 'player';
+    territoryVersion(s);
+    const lobe = gateShape(g).sides.find((q) => q.zone === home)!;
+    const a = allianceTerritory(s, 'player')!;
+    a.structures = [];
+    const fort = post(s, 'player', 'fortress', Math.round(lobe.x), Math.round(lobe.y));
+    const wp = post(s, 'player', 'watchpost', Math.round(lobe.x - Math.sin(lobe.normal) * 220), Math.round(lobe.y + Math.cos(lobe.normal) * 220));
+    processTerritory(s, s.lastTick + 1000);
+    expect(a.structures.map((st) => st.id)).toEqual([fort.id, wp.id]);
+    const storage = mem();
+    saveGame(storage, s);
+    const loaded = loadGame(storage, s.lastTick).state;
+    expect(allStructures(loaded).filter((st) => st.allianceKey === 'player').map((st) => [st.id, st.x, st.y]))
+      .toEqual([[fort.id, fort.x, fort.y], [wp.id, wp.x, wp.y]]);
+    const keptFort = allStructures(loaded).find((st) => st.id === fort.id)!;
+    keptFort.status = 'ruined';
+    allianceTerritory(loaded, 'player')!.treasury = { wood: 100000, stone: 100000, gold: 100000 };
+    expect(rebuildFortress(loaded, 'player', loaded.lastTick)).toBeNull();
+    processTerritory(loaded, loaded.lastTick + 1000);
+    expect(allStructures(loaded).some((st) => st.id === fort.id)).toBe(true);
+  });
+
+  it('enforces the same rule for Multiplayer commands', () => {
+    const { w, al } = multi();
+    const s = w.state;
+    const a = allianceTerritory(s, al.id)!;
+    a.structures = [];
+    const g = gatesOf(s)[0];
+    const p = insidePoints(s, g)[0];
+    const result = applyPlayerCommand(w, 'a', { type: 'game_action', action: 'place_structure', args: ['fortress', p.x, p.y] } as any);
+    expect(allStructures(s).some((st) => st.allianceKey === al.id)).toBe(false);
+    expect(canPlaceFortress(s, w.players.a.ownerKey, p.x, p.y).reason).toBe("Can't build inside gate territory.");
+    expect(JSON.stringify(result)).toContain("Can't build inside gate territory.");
   });
 });
