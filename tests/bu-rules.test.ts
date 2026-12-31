@@ -404,7 +404,7 @@ describe('captured gates are territory nodes', () => {
       attacker.x = pos.x; attacker.y = pos.y;
       territoryVersion(s);
       const lobe = gateShape(g).sides.find((q) => q.zone === home)!;
-      const along = (d: number) => ({ x: Math.round(lobe.x + Math.cos(lobe.angle) * d), y: Math.round(lobe.y + Math.sin(lobe.angle) * d) });
+      const along = (d: number) => ({ x: Math.round(lobe.x + Math.cos(lobe.normal) * d), y: Math.round(lobe.y + Math.sin(lobe.normal) * d) });
       const touching = along(lobe.radius + 390), outside = along(lobe.radius + 410);
       const f = post(s, key, 'fortress', outside.x, outside.y);
       for (const owner of [null, holder.owner]) {
@@ -507,6 +507,11 @@ describe('gate territory lobes', () => {
     for (const g of gatesOf(s)) {
       kinds.add(g.kind);
       const shape = gateShape(g);
+      for (const lobe of shape.sides) {
+        const ratio = lobe.halfWidth / lobe.radius;
+        expect(ratio).toBeGreaterThanOrEqual(2.5);
+        expect(ratio).toBeLessThanOrEqual(3);
+      }
       // Isolate the gate so each count measures direct attachment to this gate.
       g.owner = 'player';
       const ring = gateTerritoryNodes(s, 'player').find((n) => n.gateRing?.id === g.id)!;
@@ -633,17 +638,27 @@ describe('gate territory lobes', () => {
     const lobe = gateShape(g).sides.find((q) => q.zone === home)!;
     // Find a spot linked to the former circle but not to the new shape.
     let old: { x: number; y: number } | null = null;
-    for (let i = 0; i < 72 && !old; i++) {
-      const a = i * Math.PI / 36;
-      const x = Math.round(g.x + Math.cos(a) * 500), y = Math.round(g.y + Math.sin(a) * 500);
-      const z = zoneAt(x, y);
-      if ((z === g.a || z === g.b) && circleToGateShape(g, x, y, 400, z) > 0) old = { x, y };
+    let oldGate = g;
+    for (const candidate of [g, ...gatesOf(s).filter((q) => q !== g)]) {
+      for (let i = 0; i < 72 && !old; i++) {
+        const a = i * Math.PI / 36;
+        const x = Math.round(candidate.x + Math.cos(a) * 540), y = Math.round(candidate.y + Math.sin(a) * 540);
+        const z = zoneAt(x, y);
+        if ((z === candidate.a || z === candidate.b) && circleToGateShape(candidate, x, y, WATCHPOST_RADIUS, z) > 0) {
+          old = { x, y }; oldGate = candidate;
+        }
+      }
+      if (old) break;
     }
     expect(old).not.toBeNull();
-    const f = post(s, 'player', 'fortress', old!.x, old!.y);
+    oldGate.owner = 'player';
+    const f = post(s, 'player', 'watchpost', old!.x, old!.y);
+    // Keep a connected home base for checking a new placement in the captured lobe.
+    const base = post(s, 'player', 'fortress', Math.round(lobe.x), Math.round(lobe.y));
+    base.placedAt = 0;
     delete s.territory!.gateLobesV1;
     territoryVersion(s);
-    const ring = gateTerritoryNodes(s, 'player').find((n) => n.gateRing?.id === g.id)!;
+    const ring = gateTerritoryNodes(s, 'player').find((n) => n.gateRing?.id === oldGate.id)!;
     expect(f.beforeGateLobes).toBe(true);
     expect(structuresLink(s, ring, f)).toBe(true);
 
