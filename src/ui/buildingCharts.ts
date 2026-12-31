@@ -27,14 +27,14 @@ export const BUILDING_HOW_IT_WORKS: Partial<Record<BuildingId, string>> = {
   hospital: 'If the Hospital is full, additional wounded troops are lost.',
   academy: 'Upgrading the Academy unlocks research and lets scholars finish it faster.',
   herohall: 'Idle heroes assigned to the Training Arena gain XP each hour, and the Hall boosts all hero XP. Heroes are unlocked with Hero Medals and Apex Boss victories.',
-  walls: 'Walls strengthen the troops defending your city against enemy attacks.',
+  walls: 'Walls strengthen the troops defending your city against enemy attacks. Wall durability grows with the Walls level (600 + 180 per level + 30 per level squared). Each enemy siege engine deals fixed wall damage at the start of a battle, and the Walls defense bonus is scaled by the share of durability left, down to none when breached. Damaged walls repair themselves fully in 5 hours.',
   warehouse: 'Total storage includes your Castle; enemy raiders cannot steal protected resources.',
   watchtower: 'The Watchtower houses scouts and reveals more about enemy marches as it grows.',
   marketplace: 'Market tax is deducted from purchased goods and burned, in addition to any route tariffs; the system exchange always converts at the same rate.',
   smithy: 'The Smithy reduces the cost of forging and upgrading hero gear; higher tiers need a more advanced Smithy.',
   tavern: 'Only the Tavern sends Hero Expeditions. Higher levels add expedition slots, shorten expeditions and unlock rarer tiers.',
   embassy: 'Kingdom Aid reduces the remaining time of construction or research, and advanced Embassies also aid training.',
-  siegeWorkshop: 'Siege engines ignore troop counters and are built to break enemy structures.',
+  siegeWorkshop: 'Siege engines ignore troop counters and are built to break enemy structures. Each siege engine deals wall damage on its own: Siege Cart 16, Battering Ram 24, Catapult 48, Grand Trebuchet 112, Bombard 192 before bonuses. Each Workshop level adds +4% siege attack and +4% wall damage, and Siege Engineering research, the Siege Breaker skill and shield gear raise wall damage too. Wall damage applies at the start of the battle, even if the engines are lost, and stays until the wall repairs.',
   heroMonument: 'Hero Trials pit all your unlocked heroes together against each stage; tougher stages open as the Monument grows.',
 };
 

@@ -22,6 +22,7 @@ import { HEROES, type HeroId } from '../game/config/heroes';
 import { gateTerritoryStatus } from '../game/sim/territory';
 import { asset, STRONGHOLD_ART, gateArt } from './assets';
 import { fmt, dur } from './format';
+import { DurabilityBar } from './DurabilityBar';
 import { RallyLauncher, type Act } from './Alliance';
 import { playHorn } from './sfx';
 import { GateTariffControl } from './GateTariffControl';
@@ -246,6 +247,7 @@ export function StrongholdPanel({ s, now, id, close, act, onShowGate, nav }: { s
             <span className={'pill holder-' + own}>Holder: {sh.owner !== null && nav ? <HolderLinks s={s} owner={sh.owner} nav={nav} /> : holderLabelOf(s, sh.owner)}</span>
             {gate && <span className="pill">{zoneById(gate.a).name} ↔ {zoneById(gate.b).name}</span>}
           </div>
+          <DurabilityBar s={s} now={now} id={sh.id} />
           <div className="card lm-buff">{gate ? <><b>Passage:</b> only members of the alliance holding this gate may march troops between {zoneById(gate.a).name} and {zoneById(gate.b).name}. Capturing this gate claims the territory ring around it, which links the holder's territory like a Watchpost. To attack it, your connected territory must touch that ring.</> : dock ? <><b>Cross-zone trade only (no armies):</b> Marketplace trades and allied aid that travel by sea through this Dock pay its tariff into the holding alliance&apos;s treasury. Land deliveries pay the tariff of each held gate they pass.</> : <><b>Siege bonus:</b> each Watch-Tower held by an alliance grants +6% Palace Attack & Defense during the Sunday Siege Day.</>}</div>
           {dock && (
             <div className="card">

@@ -16,6 +16,7 @@ import { UNIT_IDS, UNITS } from '../game/config/units';
 import type { Act } from './Alliance';
 import { RallyLauncher } from './Alliance';
 import { dur, fmt } from './format';
+import { DurabilityBar } from './DurabilityBar';
 import { territorySprite, territoryColorOf } from './pixi/territoryBorders';
 import { asset } from './assets';
 import { StructureScoutsCard } from './Scouts';
@@ -61,6 +62,7 @@ export function TerritoryPanel({ s, now, id, close, act, onRelocateHere }: { s: 
             {st.status === 'burning' && st.burnEndsAt !== null && <> The fire consumes it in <b>{dur(Math.max(0, st.burnEndsAt - now))}</b> unless reinforcements extinguish it.</>}
             {st.status !== 'building' && !conn && st.disconnectedAt !== null && <> Cut off from the Alliance Fortress — no bonuses, relocation or income here; it crumbles if not reconnected.</>}
           </div>}
+          {st.status !== 'ruined' && <DurabilityBar s={s} now={now} id={st.id} />}
           <StructureScoutsCard s={s} id={st.id} act={act} />
           <div className="card">
             <b>Garrison:</b> {garrison} troops{myStationed ? ' (including yours)' : ''}

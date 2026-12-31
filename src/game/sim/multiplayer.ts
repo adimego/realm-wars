@@ -1,6 +1,7 @@
 import { hideBotGrowth } from './botGrowth';
 import { UNITS } from '../config/units';
 import { unitUnlocked, unitLockText } from './city';
+import { migrateWallDurability } from './wallDurability';
 import { crossZoneBlock } from './kingdom';
 import { isAllianceKey } from './humanAlliances';
 import { attachRankingsWorld, migrateWorldRankings, refreshRankings } from './rankings';
@@ -1260,6 +1261,7 @@ export function migrateMultiplayerWorld(world: MultiplayerWorld, now = Date.now(
     migrateReportsSeen(s);
     migrateTrainedScouts(s);
     migrateCastleSieges(s);
+  migrateWallDurability(s);
     migrateOverhaul(s);
     migrateMonsterRoster(s);
     migrateHuntProgress(s);

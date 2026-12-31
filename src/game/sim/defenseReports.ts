@@ -1,3 +1,5 @@
+import { wallHitLines, wallHitDetail } from './wallDurability';
+import type { WallHit } from './wallDurability';
 // Personal defense reports for alliance structures, reinforced cities and rallies.
 // Multiplayer delivery writes directly into each recipient's private server-side report list.
 import type { BattleDetail, GameState, Report, Town, Troops, Landmark } from './types';
@@ -46,6 +48,8 @@ interface Result {
   atkLoss: Troops; defLoss: Troops;
   defTroops?: Troops;
   rallyReport?: boolean;
+  /** Wall damage dealt by siege engines in this battle. */
+  wall?: WallHit;
 }
 interface Trace {
   s: GameState; target: Target; now: number; startId: number;
@@ -550,7 +554,7 @@ function finish(tr: Trace, defended: boolean): void {
         ...counterSwingText({ attackerAdv: a, defenderAdv: d, attackerTroops: atkTroops, defenderTroops: defTroops, playerSide: side }),
       },
       heroes: [],
-      defense: { wallsLevel: 0, wallsPct: 0, watchtowerLevel: 0, watchtowerPct: 0, researchPct: 0, alliedTroops: allied, garrisonHeroPct: 0, landmarkAttackPct: 0, landmarkDefensePct: 0, landmarkFortPct: 0 },
+      defense: { wallsLevel: 0, wallsPct: 0, watchtowerLevel: 0, watchtowerPct: 0, researchPct: 0, alliedTroops: allied, garrisonHeroPct: 0, landmarkAttackPct: 0, landmarkDefensePct: 0, landmarkFortPct: 0, wall: wallHitDetail(r.wall ?? null) },
       attackerCasualties: casualtyRows(atkTroops, r.atkLoss, atk.wounded),
       defenderCasualties: casualtyRows(defTroops, defLostTroops, def.wounded),
       notes: [status, 'Defenders: 80% of casualties are wounded and 20% die; wounded troops beyond free Hospital beds also die.'].filter(Boolean),
@@ -591,6 +595,7 @@ function finish(tr: Trace, defended: boolean): void {
         'Defenders: ' + tally(defAliveSent, defWounded, defDead) + '.',
         'Attackers lost: ' + n(atkLost) + ' troops (' + n(atkWounded) + ' wounded · ' + n(atkDead) + ' dead) out of ' + n(sumTroops(atkTroops)) + ' sent.',
         ...(status ? ['Structure: ' + status] : []),
+        ...wallHitLines(r.wall ?? null),
       ];
       removeOld(o, false);
       deliverPersonalReport(s, o, {
@@ -618,6 +623,7 @@ function finish(tr: Trace, defended: boolean): void {
         'Defenders: ' + tally(defAliveSent, defWounded, defDead) + '.',
         'Attackers lost: ' + n(atkLost) + ' troops (' + n(atkWounded) + ' wounded · ' + n(atkDead) + ' dead).',
         ...(defended && status ? ['Structure: ' + status] : []),
+        ...wallHitLines(r.wall ?? null),
       ];
       const list = reportsOf(s, o);
       if (list && dip) {

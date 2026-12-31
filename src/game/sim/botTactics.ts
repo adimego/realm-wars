@@ -1,3 +1,4 @@
+import { bringSiegeEngines } from './wallDurability';
 // SECRET bot war planning. All memory written here must stay out of client projections.
 import type { BotMind, BotIntel, BotWarMemory, GameState, March, Town, Troops, Hero } from './types';
 import type { HeroId } from '../config/heroes';
@@ -447,6 +448,9 @@ export function planBotAttack(s: GameState, b: BotMind, target: Town, i: BotInte
     else lo = mid + 1;
   }
   const troops = pickArmy(home.troops, lo);
+  // Bring the siege engines along against castle walls when the home reserve still stays intact.
+  const withSiege = bringSiegeEngines(home, { ...troops });
+  if (troopCount(withSiege) <= max) for (const u of UNIT_IDS) if (withSiege[u]) troops[u] = withSiege[u];
   const e = estimate(s, home, i, troops, heroId);
   return { target, troops, heroId, intel: i, ratio: e.ratio, defense: e.dp };
 }

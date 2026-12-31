@@ -1,3 +1,4 @@
+import { migrateWallDurability } from '../sim/wallDurability';
 import type { GameState } from '../sim/types';
 // Load through the engine so alliance hooks are initialised in the correct order.
 import { ensureBotOffers, newGame, tick, sanitizeMapPlacement, migrateMonsterRoster, migrateResearchTree, migrateHuntProgress, ensureProgressiveApexBosses, migrateMonsterRoam, migrateHeroesGear, migrateLandmarks, migrateAlliances, migrateKingdom, topUpMapResources, migrateRoyal, migrateTrade, migrateOverhaul, bootstrapTerritory, migrateCastleSieges } from '../sim/engine';
@@ -42,6 +43,7 @@ export function loadGame(storage: StorageLike, now: number): { state: GameState;
   // Saves made while individual castle sieges existed: send besieging armies home and clear siege state
   // before the offline catch-up, so no timed siege can complete.
   migrateCastleSieges(s);
+  migrateWallDurability(s);
   // Saves made before the progression & economy overhaul: rescale stockpiles and map resources once.
   migrateOverhaul(s);
   // Only solo saves made before territory existed retain the old one-time starting territory.
