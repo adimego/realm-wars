@@ -21,6 +21,7 @@ interface WorldLike {
   players: Record<string, { userId: string; ownerKey: string; allianceId: string | null; alliance?: { members?: string[] } }>;
   alliances: { id: string; name: string; tag: string; leaderId: string; members: string[] }[];
   state: GameState;
+  host?: { alliance?: unknown } | null;
 }
 const worlds = new WeakMap<GameState, WorldLike>();
 
@@ -104,4 +105,25 @@ export function isAllianceKey(s: GameState, key: string | null | undefined): boo
   if (!s.multiplayer || !key.startsWith('mpa_')) return false;
   const w = worlds.get(s);
   return w ? w.alliances.some((a) => a.id === key) : !!s.mpAlliances?.some((a) => a.id === key);
+}
+
+/** Remove cancelled rally records everywhere, so their contingents cannot be returned twice. */
+export function cancelMarchedRally(s: GameState, marchId: string): void {
+  const alliances: unknown[] = [s.alliance];
+  const w = worlds.get(s);
+  if (w) {
+    alliances.push(w.host?.alliance);
+    for (const p of Object.values(w.players)) alliances.push(p.alliance);
+  }
+  for (const raw of alliances) {
+    if (!raw) continue;
+    const a = raw as Record<string, unknown>;
+    for (const key of ['rallies', 'alliedRallies', 'counterRallies']) {
+      const list = a[key];
+      if (!Array.isArray(list)) continue;
+      for (let i = list.length - 1; i >= 0; i--) {
+        if (list[i] && list[i].phase === 'marching' && list[i].marchId === marchId) list.splice(i, 1);
+      }
+    }
+  }
 }

@@ -1149,7 +1149,8 @@ function resolveRallyInner(s: GameState, m: March, now: number) {
   for (const j of allies) {
     const back = copyT(j.troops);
     addT(back, share(j.troops), -1);
-    sendTroopsHomeMarch(s, j.owner, { x: m.tx, y: m.ty }, back, now, 'Rally contingent returning');
+    const end = m.targetType === 'gate' && m.path?.length ? m.path[m.path.length - 1] : { x: m.tx, y: m.ty };
+    sendTroopsHomeMarch(s, j.owner, { x: end.x, y: end.y }, back, now, 'Rally contingent returning');
   }
   if (r) a.rallies = a.rallies.filter((x) => x.id !== r.id);
 }

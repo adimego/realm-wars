@@ -1,4 +1,5 @@
 import { migrateWallDurability } from '../sim/wallDurability';
+import { reconcileMarchRoutes } from '../sim/engine';
 import type { GameState } from '../sim/types';
 // Load through the engine so alliance hooks are initialised in the correct order.
 import { ensureBotOffers, newGame, tick, sanitizeMapPlacement, migrateMonsterRoster, migrateResearchTree, migrateHuntProgress, ensureProgressiveApexBosses, migrateMonsterRoam, migrateHeroesGear, migrateLandmarks, migrateAlliances, migrateKingdom, topUpMapResources, migrateRoyal, migrateTrade, migrateOverhaul, bootstrapTerritory, migrateCastleSieges } from '../sim/engine';
@@ -55,6 +56,7 @@ export function loadGame(storage: StorageLike, now: number): { state: GameState;
   }
   const offlineMs = Math.max(0, now - s.lastTick);
   if (s.alliance) ensureBotOffers(s, s.lastTick);
+  reconcileMarchRoutes(s, s.lastTick);
   tick(s, now);
   // Older saves may have castles/nodes/monsters in the river or stacked together.
   // Saves made before the tiered monster roster get the new monsters and Named Apex Bosses.
@@ -96,6 +98,7 @@ export function loadGame(storage: StorageLike, now: number): { state: GameState;
   if (s.kingdom) topUpMapResources(s, now);
   // Trim offers left over from before diplomatic limits, after every other migration.
   if (s.alliance) ensureBotOffers(s, s.lastTick);
+  reconcileMarchRoutes(s, s.lastTick);
   refreshRankings(s, s.lastTick);
   return { state: s, offlineMs, fresh: false };
 }

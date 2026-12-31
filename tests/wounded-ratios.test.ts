@@ -146,6 +146,7 @@ describe('wounded ratios in fights between lords', () => {
   it('rally: each participant sends its own losses to its hospital', () => {
     const s = fresh();
     const d = enemyPair(s);
+    Object.assign(town(s, 'bot1'), { x: d.x, y: d.y });
     const m = march(s, 'player', d, 'attack', 'town', { militia: 100 }, { allianceRole: 'rally', rallyId: 'r', rallyAllies: [{ owner: 'bot1', troops: { archer: 100 } }] });
     const allyBack = s.marches.find((x) => x.owner === 'bot1' && x.phase === 'returning')!;
     const mine = 100 - (m.troops.militia ?? 0), theirs = 100 - (allyBack.troops.archer ?? 0);
@@ -244,6 +245,7 @@ describe('wounded ratios in fights between lords', () => {
   it('territory rally splits attacker wounded among participants', () => {
     const s = fresh();
     const st = structure(s, 'bot6', [{ owner: 'bot6', troops: { spearman: 300 } }]);
+    Object.assign(town(s, 'bot1'), { x: st.x, y: st.y });
     const m = march(s, 'player', st, 'attack', 'territory', { militia: 100 }, { allianceRole: 'rally', rallyId: 'rt', rallyAllies: [{ owner: 'bot1', troops: { archer: 100 } }] });
     const allyBack = s.marches.find((x) => x.owner === 'bot1' && x.phase === 'returning')!;
     expect(playerTown(s).wounded).toEqual({ militia: Math.round((100 - (m.troops.militia ?? 0)) * 0.4) });

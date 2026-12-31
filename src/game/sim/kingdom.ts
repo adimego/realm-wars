@@ -6,6 +6,7 @@ import { MAP_W, MAP_H, footprintOnBlocked, type BarrierType, minSpacing, MAP_SPA
 import { OUTER_CASTLE_LAYOUTS } from '../config/castleLayouts';
 import { maskZoneAt, maskBytes, maskBlockedAt, MASK_W, MASK_H, MASK_CELL } from '../config/zoneMask';
 import { computeMarchPath, pathLength, pointAlongPath, type PathGate } from './pathing';
+import { findArmyPath, findGateWithdrawal } from './armyPathing';
 import { UNIT_IDS, UNITS } from '../config/units';
 import type { GameState, Troops, Landmark, LandmarkKey, Report, BotMind, Town } from './types';
 import { humanAllianceKeyOf, humanAllianceByKey, isAllianceKey } from './humanAlliances';
@@ -384,16 +385,42 @@ export function crossZoneBlock(s: GameState, owner: string, tx: number, ty: numb
 }
 
 /** Compute a terrain-valid, gate-routed polyline for a march in the current kingdom state. */
+const recentPaths = new Map<string, { x: number; y: number }[] | null>();
+
+export function findMarchPathForState(
+  s: GameState, owner: string, sx: number, sy: number, tx: number, ty: number,
+  targetId?: string, returning = false,
+): { x: number; y: number }[] | null {
+  const gs: PathGate[] = gatesOf(s).map((g) => ({
+    id: g.id, a: g.a, b: g.b, x: g.x, y: g.y,
+    passable: canPassGate(s, g, owner),
+  }));
+  if (!s.kingdom || !gs.length) return computeMarchPath(sx, sy, tx, ty, gs, undefined, false);
+  const targetGateId = targetId && gateById(s, targetId) ? targetId : undefined;
+  // Validation, dispatch and travel-time calculations often request the same route.
+  const key = [sx, sy, tx, ty, returning ? '' : targetGateId ?? '', returning ? 1 : 0,
+    ...gs.map((g) => g.id + ':' + g.a + ':' + g.b + ':' + g.x + ':' + g.y + ':' + (g.passable ? 1 : 0))].join('|');
+  if (recentPaths.has(key)) {
+    const hit = recentPaths.get(key);
+    return hit ? hit.map((p) => ({ x: p.x, y: p.y })) : null;
+  }
+  let path = findArmyPath(sx, sy, tx, ty, gs, returning ? undefined : targetGateId);
+  if (!path && returning) {
+    // A stationed garrison can leave from the home-facing approach of its own gate.
+    const origin = gs.find((g) => Math.abs(g.x - sx) < 1 && Math.abs(g.y - sy) < 1);
+    if (origin) path = findGateWithdrawal(origin, { x: tx, y: ty }, gs);
+  }
+  if (recentPaths.size >= 256) recentPaths.delete(recentPaths.keys().next().value!);
+  recentPaths.set(key, path ? path.map((p) => ({ x: p.x, y: p.y })) : null);
+  return path;
+}
+
+/** Compute a march path. Returning armies obey the same gates; an impossible route is an empty path. */
 export function computeMarchPathForState(
   s: GameState, owner: string, sx: number, sy: number, tx: number, ty: number,
   targetId?: string, allowClosed = false,
 ): { x: number; y: number }[] {
-  const gs: PathGate[] = gatesOf(s).map((g) => ({
-    id: g.id, a: g.a, b: g.b, x: g.x, y: g.y,
-    passable: allowClosed || canPassGate(s, g, owner),
-  }));
-  const targetGateId = targetId && gateById(s, targetId) ? targetId : undefined;
-  return computeMarchPath(sx, sy, tx, ty, gs, targetGateId, allowClosed);
+  return findMarchPathForState(s, owner, sx, sy, tx, ty, targetId, allowClosed) ?? [];
 }
 
 // ---------- Grand Palace event ----------
