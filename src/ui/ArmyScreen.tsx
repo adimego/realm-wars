@@ -11,43 +11,42 @@ export function ArmyScreen({ s, now }: { s: GameState; now: number }) {
       <p className="muted">Every troop you own: at home, marching, stationed or reinforcing, wounded in the Hospital, and on expeditions.</p>
       {army.rows.length === 0 ? <div className="card">You have no troops yet.</div> : (
         <div className="card army-table-card">
-          <div className="muted army-scroll-hint">Swipe sideways to see all columns →</div>
           <div className="army-table-scroll" role="region" aria-label="Army troops" tabIndex={0}>
-          <table className="army-table">
-            <thead>
-              <tr>
-                <th scope="col" className="army-troop">Troop</th>
-                <th scope="col">Home</th>
-                <th scope="col">Marching</th>
-                <th scope="col">Stationed</th>
-                <th scope="col">Wounded</th>
-                <th scope="col">Expedition</th>
-                <th scope="col">Total</th>
-              </tr>
-            </thead>
-            <tbody>
-              {army.rows.map((r) => (
-                <tr key={r.unit}>
-                  <td>{UNITS[r.unit].name}</td>
-                  <td>{fmt(r.home)}</td>
-                  <td>{fmt(r.marching)}</td>
-                  <td>{fmt(r.stationed)}</td>
-                  <td>{fmt(r.wounded)}</td>
-                  <td>{fmt(r.expedition)}</td>
-                  <td><b>{fmt(r.total)}</b></td>
+            <table className="army-table" role="table">
+              <thead role="rowgroup">
+                <tr role="row">
+                  <th role="columnheader" scope="col" className="army-troop">Troop</th>
+                  <th role="columnheader" scope="col">Home</th>
+                  <th role="columnheader" scope="col">Marching</th>
+                  <th role="columnheader" scope="col">Stationed</th>
+                  <th role="columnheader" scope="col">Wounded</th>
+                  <th role="columnheader" scope="col">Expedition</th>
+                  <th role="columnheader" scope="col">Total</th>
                 </tr>
-              ))}
-              <tr>
-                <td><b>All troops</b></td>
-                <td><b>{fmt(army.totals.home)}</b></td>
-                <td><b>{fmt(army.totals.marching)}</b></td>
-                <td><b>{fmt(army.totals.stationed)}</b></td>
-                <td><b>{fmt(army.totals.wounded)}</b></td>
-                <td><b>{fmt(army.totals.expedition)}</b></td>
-                <td><b>{fmt(army.totals.total)}</b></td>
-              </tr>
-            </tbody>
-          </table>
+              </thead>
+              <tbody role="rowgroup">
+                {army.rows.map((r) => (
+                  <tr key={r.unit} role="row">
+                    <td role="cell">{UNITS[r.unit].name}</td>
+                    <td role="cell">{fmt(r.home)}</td>
+                    <td role="cell">{fmt(r.marching)}</td>
+                    <td role="cell">{fmt(r.stationed)}</td>
+                    <td role="cell">{fmt(r.wounded)}</td>
+                    <td role="cell">{fmt(r.expedition)}</td>
+                    <td role="cell"><b>{fmt(r.total)}</b></td>
+                  </tr>
+                ))}
+                <tr role="row">
+                  <td role="cell"><b>All troops</b></td>
+                  <td role="cell"><b>{fmt(army.totals.home)}</b></td>
+                  <td role="cell"><b>{fmt(army.totals.marching)}</b></td>
+                  <td role="cell"><b>{fmt(army.totals.stationed)}</b></td>
+                  <td role="cell"><b>{fmt(army.totals.wounded)}</b></td>
+                  <td role="cell"><b>{fmt(army.totals.expedition)}</b></td>
+                  <td role="cell"><b>{fmt(army.totals.total)}</b></td>
+                </tr>
+              </tbody>
+            </table>
           </div>
         </div>
       )}

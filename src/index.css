@@ -1918,15 +1918,26 @@ button.res:active { transform: translateY(1px); }
 .army-table th.army-troop, .army-table td:first-child { text-align: left; position: sticky; left: 0; z-index: 1; }
 .army-table td:first-child { white-space: normal; min-width: 76px; }
 .army-table tbody tr:last-child td { background: #f3e4bd; border-bottom: 0; }
-.army-scroll-hint { display: none; font-size: 11px; margin-bottom: 6px; }
-@media (max-width: 600px) {
-  .army-table { min-width: 480px; }
-  .army-scroll-hint { display: block; }
-  .list-screen .card.army-table-card { padding-left: 6px; padding-right: 6px; }
-}
+
 
 .scout-details { font-size: 12px; margin-top: 6px; }
 .scout-details summary { cursor: pointer; font-weight: 700; padding: 3px 0; }
 .scout-details p { margin: 6px 0; }
 .scout-tier-table { width: 100%; border-collapse: collapse; }
 .scout-tier-table th, .scout-tier-table td { text-align: left; padding: 3px 5px; border-bottom: 1px solid #e2c990; }
+
+/* On phones, show every Army value without requiring sideways scrolling. */
+@media (max-width: 600px) {
+  .army-table { display: block; min-width: 0; }
+  .army-table thead, .army-table tbody { display: block; width: 100%; }
+  .army-table tr { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  .army-table th, .army-table td { position: static; padding: 5px 2px; border-bottom: 0; min-width: 0; letter-spacing: -0.15px; }
+  .army-table th.army-troop, .army-table th:last-child { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .army-table tbody tr { border-bottom: 1px solid #e2c990; background: #fdf8ec; padding-bottom: 2px; }
+  .army-table td:first-child { grid-column: 1 / 4; grid-row: 1; padding: 7px 6px 1px; font-weight: 700; text-align: left; min-width: 0; }
+  .army-table td:last-child { grid-column: 4 / 6; grid-row: 1; padding: 7px 6px 1px; text-align: right; }
+  .army-table td:last-child::before { content: "Total "; font-weight: 400; }
+  .army-table td { white-space: normal; overflow-wrap: anywhere; }
+  .army-table tbody tr:last-child { background: #f3e4bd; border-bottom: 0; }
+  .list-screen .card.army-table-card { padding-left: 6px; padding-right: 6px; }
+}
