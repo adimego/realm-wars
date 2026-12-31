@@ -9,7 +9,7 @@ import { UNITS, UNIT_IDS } from '../config/units';
 import type { GameState, Troops, Town, Point } from './types';
 import {
   zoneAt, zoneLabel, zoneCenter, allianceKeyOf, allianceNameOf, gatesOf, reachableZones, openSpotNear,
-  type Gate, tooCloseToGate, GATE_CLEARANCE,
+  type Gate,
 } from './kingdom';
 import { landmarksOf } from './landmarks';
 import {
@@ -24,24 +24,35 @@ const MIN = 60_000;
 export const BOT_STRUCTURE_MARCH_SPEED = 90 * 1.15;
 const HOUR = 60 * MIN;
 
-// ---------- constants (approved design) ----------
-export const FORTRESS_RADIUS = 560;
-export const WATCHPOST_RADIUS = 460;
-/** Two structures link when their circles overlap by at least this many px. */
-export const LINK_OVERLAP = 80;
+// ---------- constants (approved design — territory rework v2) ----------
+export const FORTRESS_RADIUS = 400;
+export const WATCHPOST_RADIUS = 300;
+/** Legacy v1 radii used only for grandfathered links on pre-v2 structures. */
+export const LEGACY_FORTRESS_RADIUS = 560;
+export const LEGACY_WATCHPOST_RADIUS = 460;
+export const LEGACY_LINK_OVERLAP = 80;
+/** Two structures link when their circles overlap by at least this distance. */
+export const LINK_OVERLAP = 50;
 /** Connected territory must reach within this distance of a Gate / Landmark to assault it. */
-export const TARGET_ATTACH_RANGE = 120;
+export const TARGET_ATTACH_RANGE = 60;
+/** Neutral no-claim ring around every Gate and Landmark so multiple alliances can contest it. */
+export const OBJECTIVE_NEUTRAL_RADIUS = 170;
 /** Structures must stand at least this far from any gate or landmark. */
-export const STRUCTURE_CLEARANCE = 300;
-export const WATCHPOST_CAP_BASE = 3;
-export const WATCHPOST_CAP_MAX = 12;
-export const FOOTHOLD_DISTANCE = 250;
+export const GATE_STRUCTURE_CLEARANCE = 200;
+export const STRUCTURE_CLEARANCE = 200;
+export const CASTLE_STRUCTURE_CLEARANCE = 150;
+export const INTER_STRUCTURE_CLEARANCE = 140;
+export const WATCHPOST_CAP_BASE = 6;
+/** Base cap before Alliance Frontier Logistics research (up to +10 more -> 28 max). */
+export const WATCHPOST_CAP_MAX = 18;
+export const WATCHPOST_CAP_HARD_MAX = 28;
+export const FOOTHOLD_DISTANCE = 210;
 export const FORTRESS_BUILD_GAME_MIN = 1200; // 60 real min at Standard speed
-export const WATCHPOST_BUILD_GAME_MIN = 800; // 40 real min
-export const WATCHPOST_BUILD_STEP_GAME_MIN = 100; // +5 real min per existing post
-export const WATCHPOST_BUILD_CAP_GAME_MIN = 1500; // 75 real min
-export const WATCHPOST_COST_BASE = { wood: 6000, stone: 4500, gold: 1500 };
-export const WATCHPOST_COST_GROWTH = 1.35;
+export const WATCHPOST_BUILD_GAME_MIN = 500; // 25 real min
+export const WATCHPOST_BUILD_STEP_GAME_MIN = 50; // +2.5 real min per existing post
+export const WATCHPOST_BUILD_CAP_GAME_MIN = 1000; // 50 real min
+export const WATCHPOST_COST_BASE = { wood: 3000, stone: 2200, gold: 750 };
+export const WATCHPOST_COST_GROWTH = 1.14;
 export const BUILDER_CUT = 0.10;
 export const BUILDER_MAX_ALLIES = 4;
 export const BURN_WATCHPOST_GAME_MIN = 400; // 20 real min
@@ -52,7 +63,7 @@ export const GATE_BREACH_FREE_GAME_MIN = 600; // 30 real min
 export const TERRITORY_RELOCATE_COOLDOWN_GAME_MIN = 120; // 6 real min
 export const BURN_REFUND_SHARE = 0.5;
 export const INCOME_FORTRESS = { wood: 300, stone: 200, gold: 100 };
-export const INCOME_WATCHPOST = { wood: 150, stone: 100, gold: 40 };
+export const INCOME_WATCHPOST = { wood: 100, stone: 70, gold: 30 };
 export const INCOME_GATE = { wood: 100, stone: 80, gold: 40 };
 export const TERRITORY_GATHER_BONUS = 0.15;
 export const TERRITORY_MARCH_BONUS = 0.10;
@@ -85,6 +96,8 @@ export interface TerritoryStructure {
   burnStartedAt: number | null;
   /** When this completed structure lost its link to the Fortress (null while connected). */
   disconnectedAt: number | null;
+  /** Grandfathered v1 structure: keeps its link distance to other pre-v2 structures so migration never disconnects existing territory. */
+  legacyLink?: boolean;
   /** Foothold Watchposts are exempt from the cap until this time. */
   footholdUntil: number | null;
   /** Gate this foothold is linked across. */
@@ -140,7 +153,7 @@ export interface AllianceTerritory {
 }
 
 export interface TerritoryState {
-  version: 1;
+  version: 1 | 2;
   alliances: AllianceTerritory[];
   /** One-time multiplayer cleanup of automatically placed human alliance territory. */
   autoSeedCleanupV1?: boolean;
@@ -191,8 +204,56 @@ export function projects(st: TerritoryStructure): boolean {
   return st.status === 'intact' || st.status === 'burning';
 }
 
+function legacyRadiusOf(st: { kind: StructureKind }): number {
+  return st.kind === 'fortress' ? LEGACY_FORTRESS_RADIUS : LEGACY_WATCHPOST_RADIUS;
+}
+
+/**
+ * One-time migration from v1 (560/460 radii) to v2 (400/300 radii + neutral objective rings).
+ * Marks every structure that was connected under v1 with `legacyLink: true` so no existing
+ * structure becomes disconnected or crumbles when the smaller radii take effect.
+ */
+export function migrateTerritoryV2(s: GameState): { grandfathered: number } {
+  const ts = s.territory;
+  if (!ts || ts.version >= 2) return { grandfathered: 0 };
+  let grandfathered = 0;
+  for (const a of ts.alliances) {
+    const fort = a.structures.find((x) => x.kind === 'fortress');
+    if (fort && projects(fort)) {
+      const live = a.structures.filter(projects);
+      const reached = new Set<string>([fort.id]);
+      const q: TerritoryStructure[] = [fort];
+      for (let qi = 0; qi < q.length; qi++) {
+        const cur = q[qi];
+        for (const o of live) {
+          if (reached.has(o.id)) continue;
+          const legacyDist = legacyRadiusOf(cur) + legacyRadiusOf(o) - LEGACY_LINK_OVERLAP;
+          if (dist(cur.x, cur.y, o.x, o.y) <= legacyDist || gateLink(s, cur, o)) {
+            reached.add(o.id);
+            q.push(o);
+          }
+        }
+      }
+      for (const st of a.structures) {
+        if (reached.has(st.id)) {
+          st.legacyLink = true;
+          st.disconnectedAt = null;
+          grandfathered++;
+        }
+      }
+    }
+  }
+  ts.version = 2;
+  fields.delete(s);
+  return { grandfathered };
+}
+
 export function territoryState(s: GameState): TerritoryState {
-  if (!s.territory || s.territory.version !== 1 || !Array.isArray(s.territory.alliances)) s.territory = { version: 1, alliances: [] };
+  if (!s.territory || (s.territory.version !== 1 && s.territory.version !== 2) || !Array.isArray(s.territory.alliances)) {
+    s.territory = { version: 2, alliances: [] };
+  } else if (s.territory.version < 2) {
+    migrateTerritoryV2(s);
+  }
   return s.territory;
 }
 
@@ -264,7 +325,7 @@ export function watchpostCap(s: GameState, key: string): number {
   const memBonus = Math.floor(membersOfKey(s, key).length / 2);
   const lmBonus = Math.min(2, landmarksHeldByKey(s, key));
   const resBonus = allianceWatchpostCapBonus(allianceResearchLevels(s, key));
-  return Math.min(WATCHPOST_CAP_MAX + resBonus, WATCHPOST_CAP_BASE + embBonus + memBonus + lmBonus + resBonus);
+  return Math.min(WATCHPOST_CAP_HARD_MAX, Math.min(WATCHPOST_CAP_MAX + resBonus, WATCHPOST_CAP_BASE + embBonus + memBonus + lmBonus + resBonus));
 }
 
 export function isCapExempt(st: TerritoryStructure, now: number): boolean {
@@ -339,6 +400,7 @@ interface Field {
   allianceCount: number;
   claims: Claim[];
   buckets: (Claim[] | undefined)[];
+  objectives: { x: number; y: number }[];
   multi: boolean;
   links: Map<TerritoryStructure, Map<TerritoryStructure, boolean>>;
   conn: Map<string, { sig: string; result: Connectivity }>;
@@ -360,6 +422,7 @@ function claimOrder(a: Claim, b: Claim): number {
 }
 
 function fieldOf(s: GameState): Field {
+  if (s.territory && s.territory.version < 2) migrateTerritoryV2(s);
   const old = fields.get(s);
   const alliances = s.territory?.alliances;
   if (old) {
@@ -376,7 +439,10 @@ function fieldOf(s: GameState): Field {
     }
     if (same && i === old.snaps.length) return old;
   }
-  const f: Field = { snaps: [], allianceCount: alliances?.length ?? 0, claims: [], buckets: [], multi: false, links: new Map(), conn: new Map(), present: new Set() };
+  const objectives: { x: number; y: number }[] = [];
+  for (const g of gatesOf(s)) objectives.push({ x: g.x, y: g.y });
+  for (const l of landmarksOf(s)) objectives.push({ x: l.x, y: l.y });
+  const f: Field = { snaps: [], allianceCount: alliances?.length ?? 0, claims: [], buckets: [], objectives, multi: false, links: new Map(), conn: new Map(), present: new Set() };
   let first: string | null = null;
   for (const a of alliances ?? []) {
     for (const st of a.structures) {
@@ -424,7 +490,23 @@ function covers(st: TerritoryStructure, x: number, y: number, zone: number): boo
  * All standing structures decide ownership, including disconnected ones until they crumble.
  * This keeps ownership independent of connectivity, so links cannot oscillate.
  */
+/** True when (x, y) lies inside the neutral contested ring around any Gate or Landmark. */
+export function inObjectiveNeutralRing(s: GameState, x: number, y: number): boolean {
+  return inFieldNeutralRing(fieldOf(s), x, y);
+}
+
+function inFieldNeutralRing(f: Field, x: number, y: number): boolean {
+  const r2 = OBJECTIVE_NEUTRAL_RADIUS * OBJECTIVE_NEUTRAL_RADIUS;
+  for (let i = 0; i < f.objectives.length; i++) {
+    const o = f.objectives[i];
+    const dx = o.x - x, dy = o.y - y;
+    if (dx * dx + dy * dy < r2) return true;
+  }
+  return false;
+}
+
 function winnerAt(f: Field, x: number, y: number, extra?: TerritoryStructure): Claim | null {
+  if (inFieldNeutralRing(f, x, y)) return null;
   const list = claimsAt(f, x, y);
   if (!list.length && !extra) return null;
   const zone = zoneAt(x, y);
@@ -590,7 +672,10 @@ function rivalSeparates(f: Field, a: TerritoryStructure, b: TerritoryStructure, 
 
 function linkWith(s: GameState, a: TerritoryStructure, b: TerritoryStructure, extra?: TerritoryStructure): boolean {
   if (a.allianceKey !== b.allianceKey) return false;
-  if (dist(a.x, a.y, b.x, b.y) <= radiusOf(a) + radiusOf(b) - LINK_OVERLAP) {
+  const maxDist = (a.legacyLink && b.legacyLink)
+    ? Math.max(radiusOf(a) + radiusOf(b) - LINK_OVERLAP, legacyRadiusOf(a) + legacyRadiusOf(b) - LEGACY_LINK_OVERLAP)
+    : radiusOf(a) + radiusOf(b) - LINK_OVERLAP;
+  if (dist(a.x, a.y, b.x, b.y) <= maxDist) {
     const f = fieldOf(s);
     if (extra) {
       if (!rivalSeparates(f, a, b, extra)) return true;
@@ -684,10 +769,29 @@ export function territoryGapTo(s: GameState, key: string, x: number, y: number):
   return best;
 }
 
-/** An alliance may assault a Gate / Landmark only when its connected territory reaches within 120 px. */
+/**
+ * Local gate/landmark assault eligibility: a connected structure must reach within TARGET_ATTACH_RANGE
+ * of the target AND have an unblocked local approach to the edge of the target's neutral ring
+ * (not cut off by a rival alliance's territory).
+ */
 export function isTerritoryTouchingTarget(s: GameState, key: string | null, x: number, y: number): boolean {
   if (!key) return false;
-  return territoryGapTo(s, key, x, y) <= TARGET_ATTACH_RANGE;
+  const f = fieldOf(s);
+  for (const st of connectedStructures(s, key)) {
+    const d = dist(st.x, st.y, x, y);
+    if (d > radiusOf(st) + TARGET_ATTACH_RANGE) continue;
+    // Check approach from the structure to the outer edge of the objective's neutral ring.
+    const edgeDist = Math.min(d, OBJECTIVE_NEUTRAL_RADIUS + 8);
+    const stopFrac = d > 0 ? Math.max(0, (d - edgeDist) / d) : 0;
+    let blocked = false;
+    for (let i = 1; i <= 4; i++) {
+      const t = (stopFrac * i) / 4;
+      const w = winnerAt(f, st.x + (x - st.x) * t, st.y + (y - st.y) * t);
+      if (w && w.key !== key) { blocked = true; break; }
+    }
+    if (!blocked) return true;
+  }
+  return false;
 }
 
 /**
@@ -710,7 +814,7 @@ export function territoryAssaultBlock(s: GameState, owner: string, targetId: str
   if (!a || !a.structures.some((x) => x.kind === 'fortress' && x.status !== 'ruined')) return 'Your alliance needs a standing Alliance Fortress before it can assault a ' + noun + '.';
   if (t.owner !== null && allianceKeyOf(s, t.owner) === key) return null;
   if (isTerritoryTouchingTarget(s, key, t.x, t.y)) return null;
-  return 'Your alliance\'s connected territory must reach within ' + TARGET_ATTACH_RANGE + ' px of this ' + noun + ' before it can be assaulted. Extend Frontier Watchposts toward it first.';
+  return 'Your alliance\'s connected territory must reach this ' + noun + ' before it can be assaulted. Extend Frontier Watchposts toward it first.';
 }
 
 /** Territory status text for a gate from the player's point of view. */
@@ -737,17 +841,17 @@ export function structureTerrainReason(x: number, y: number): string | null {
 }
 
 function clearOfCastles(s: GameState, x: number, y: number): boolean {
-  return !s.towns.some((t) => dist(t.x, t.y, x, y) < 170);
+  return !s.towns.some((t) => dist(t.x, t.y, x, y) < CASTLE_STRUCTURE_CLEARANCE);
 }
 
 function clearOfTargets(s: GameState, x: number, y: number): string | null {
-  if (tooCloseToGate(x, y, 'castle')) return 'Structures must stand at least ' + GATE_CLEARANCE.castle + ' px from a gate.';
-  for (const l of landmarksOf(s)) if (dist(l.x, l.y, x, y) < STRUCTURE_CLEARANCE) return 'Structures must stand at least ' + STRUCTURE_CLEARANCE + ' px from a landmark.';
+  for (const g of gatesOf(s)) if (dist(g.x, g.y, x, y) < GATE_STRUCTURE_CLEARANCE) return 'Too close to a gate — step slightly back from the gate\'s neutral zone.';
+  for (const l of landmarksOf(s)) if (dist(l.x, l.y, x, y) < STRUCTURE_CLEARANCE) return 'Too close to a landmark — step slightly back from the landmark\'s neutral zone.';
   return null;
 }
 
 function clearOfStructures(s: GameState, x: number, y: number, skipId?: string): boolean {
-  return !allStructures(s).some((o) => o.id !== skipId && dist(o.x, o.y, x, y) < 190);
+  return !allStructures(s).some((o) => o.id !== skipId && dist(o.x, o.y, x, y) < INTER_STRUCTURE_CLEARANCE);
 }
 
 /** Zones an alliance may build in: zones reachable from its Fortress (or leader) through gates it holds. */
@@ -867,7 +971,7 @@ export function placeFortress(s: GameState, actor: string, x: number, y: number,
   const a = ensureAllianceTerritory(s, key, now);
   const fortMs = Math.round(gameMinMs(s, FORTRESS_BUILD_GAME_MIN) / allianceBuildSpeedMult(allianceResearchLevels(s, key)));
   a.structures.push(newStructure(s, key, 'fortress', x, y, now, fortMs, zeroT()));
-  if (key === 'player') treport(s, 'Alliance Fortress construction started', ['Your free Alliance Fortress is rising. It projects territory within ' + FORTRESS_RADIUS + ' px once complete.'], now);
+  if (key === 'player') treport(s, 'Alliance Fortress construction started', ['Your free Alliance Fortress is rising. It projects alliance territory once complete.'], now);
   return null;
 }
 
@@ -1375,7 +1479,7 @@ function completeBuilds(s: GameState, a: AllianceTerritory, now: number) {
   for (const st of a.structures) {
     if (st.status === 'building' && st.buildEndsAt <= now) {
       st.status = 'intact';
-      if (a.allianceKey === 'player') treport(s, (st.kind === 'fortress' ? 'Alliance Fortress' : 'Frontier Watchpost') + ' completed', ['It now projects alliance territory' + (st.kind === 'fortress' ? ' within ' + FORTRESS_RADIUS + ' px.' : ' within ' + WATCHPOST_RADIUS + ' px.')], now);
+      if (a.allianceKey === 'player') treport(s, (st.kind === 'fortress' ? 'Alliance Fortress' : 'Frontier Watchpost') + ' completed', ['It now projects alliance territory.'], now);
     }
   }
 }
@@ -1643,7 +1747,7 @@ export function seedAllianceTerritory(s: GameState, key: string, now: number): b
   if (gate) {
     const dx = gate.x - fort.x, dy = gate.y - fort.y;
     const len = Math.hypot(dx, dy) || 1;
-    for (const d of [700, 640, 760, 560, 820, 480]) {
+    for (const d of [540, 480, 580, 420, 610, 360]) {
       let placed = false;
       for (const rot of [0, 0.3, -0.3, 0.6, -0.6, 0.9, -0.9, 1.3, -1.3]) {
         const rx = (dx / len) * Math.cos(rot) - (dy / len) * Math.sin(rot), ry = (dx / len) * Math.sin(rot) + (dy / len) * Math.cos(rot);
@@ -1728,10 +1832,10 @@ function aiDefend(s: GameState, key: string, now: number): boolean {
 function expansionCandidates(s: GameState, key: string, tx: number, ty: number): Point[] {
   const conn = connectedStructures(s, key);
   const out: { p: Point; score: number }[] = [];
-  const step = radiusOf({ kind: 'watchpost' }) + WATCHPOST_RADIUS - LINK_OVERLAP - 40;
   for (const c of conn) {
+    const step = radiusOf(c) + WATCHPOST_RADIUS - LINK_OVERLAP - 30;
     const base = Math.atan2(ty - c.y, tx - c.x);
-    for (const d of [step, step - 120, step - 240]) {
+    for (const d of [step, Math.max(INTER_STRUCTURE_CLEARANCE + 20, step - 90), Math.max(INTER_STRUCTURE_CLEARANCE + 20, step - 180)]) {
       for (const rot of [0, 0.25, -0.25, 0.5, -0.5, 0.8, -0.8, 1.1, -1.1]) {
         const x = Math.round(c.x + Math.cos(base + rot) * d), y = Math.round(c.y + Math.sin(base + rot) * d);
         out.push({ p: { x, y }, score: dist(x, y, tx, ty) });
