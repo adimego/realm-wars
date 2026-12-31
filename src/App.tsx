@@ -20,6 +20,7 @@ import {
 } from './game/sim/engine';
 import { unreadReports, markReportsSeen } from './game/sim/reports';
 import { ExpeditionPanel } from './ui/Expeditions';
+import { ArmyScreen } from './ui/ArmyScreen';
 import { expeditionReady } from './game/sim/expeditions';
 import { chapterViews, claimChapterObjective, claimChapterChest, claimableChapterCount, type ChapterReward } from './game/sim/chapters';
 import { grantChapterXp } from './game/sim/engine';
@@ -63,7 +64,7 @@ import { AllianceScreen, allianceAttentionCount, type AllianceSubTab } from './u
 import { isScoutReport, type ScoutIntel } from './game/sim/scout';
 import { ScoutContext, useScoutSender, useScoutUi, friendlyScoutTarget } from './ui/ScoutContext';
 
-type Screen = 'city' | 'map' | 'heroes' | 'quests' | 'reports' | 'alliance';
+type Screen = 'city' | 'map' | 'army' | 'heroes' | 'quests' | 'reports' | 'alliance';
 type Panel =
   | { kind: 'building'; id: BuildingId }
   | { kind: 'credits' }
@@ -460,6 +461,7 @@ export default function App() {
       <div className="stage">
         {screen === 'city' && <CityView s={state} now={now} open={(id) => setPanel({ kind: 'building', id })} highlight={cityHighlight} threat={threats.length > 0} />}
         {screen === 'map' && <MapView s={state} now={now} openTarget={(targetId, targetType) => setPanel(targetType === 'landmark' ? { kind: 'landmark', id: targetId } : targetType === 'gate' || targetType === 'tower' ? { kind: 'stronghold', id: targetId } : targetType === 'territory' ? { kind: 'territory', id: targetId } : { kind: 'march', targetId, targetType: targetType as 'node' | 'monster' | 'town' })} act={act} dispatchAction={dispatchAction} highlightId={mapHighlight?.id ?? mapHighlightId} focusReq={focusReq} reloc={reloc} setReloc={setReloc} relocFocus={relocReq} placeMode={placeMode} setPlaceMode={setPlaceMode} requestRelocZone={setRelocReq} />}
+        {screen === 'army' && <ArmyScreen s={state} now={now} />}
         {screen === 'heroes' && <HeroesScreen s={state} act={act} dispatchAction={dispatchAction} />}
         {screen === 'quests' && <QuestsScreen s={state} dispatchAction={dispatchAction} />}
         {screen === 'reports' && <ReportsScreen s={state} now={now} act={act}
@@ -590,7 +592,7 @@ export default function App() {
         )}
       </div>
       <div className="navbar">
-        {([['city', '🏰 City'], ['map', '🗺️ Map'], ['alliance', '🤝 Alliance'], ['heroes', '🦸 Heroes'], ['quests', '📜 Quests'], ['reports', '📋 Reports']] as [Screen, string][]).map(([id, label]) => (
+        {([['city', '🏰 City'], ['map', '🗺️ Map'], ['army', '🛡️ Army'], ['alliance', '🤝 Alliance'], ['heroes', '🦸 Heroes'], ['quests', '📜 Quests'], ['reports', '📋 Reports']] as [Screen, string][]).map(([id, label]) => (
           <button key={id} data-nav={id} className={'navbtn' + (screen === id ? ' active' : '') + (navHighlight.includes(id) ? ' tutorial-pulse' : '')} onClick={() => {
             setScreen(id); screenRef.current = id;
             if (id === 'reports') {

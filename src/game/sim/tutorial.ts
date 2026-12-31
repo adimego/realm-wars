@@ -6,7 +6,7 @@ export const TUTORIAL_STEPS = 7;
 
 export const TUTORIAL_REWARD = { food: 120, wood: 120, stone: 100, gold: 50, speedupMin: 15 };
 
-export type TutorialScreen = 'city' | 'map' | 'heroes' | 'quests' | 'reports' | 'alliance';
+export type TutorialScreen = 'city' | 'map' | 'army' | 'heroes' | 'quests' | 'reports' | 'alliance';
 
 export function freshTutorial(): TutorialState {
   return { active: true, step: 0, completed: false, rewardClaimed: false, replay: false, markBuild: 0, markTrain: 0, markGather: 0, markHunt: 0, markBarracks: 0 };
