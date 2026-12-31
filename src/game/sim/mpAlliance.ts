@@ -74,8 +74,8 @@ export function joinHumanAllyRally(s: GameState, rallyId: string, leaderId: stri
   const r = privateAlliance(w, leader)?.rallies?.find((x) => x.id === rallyId);
   if (!r || r.phase !== 'prep' || now >= r.departsAt) return 'That rally has already departed.';
   const me = w.bound ? w.players[w.bound] : undefined;
-  if (r.joined.some((j) => me && j.owner === me.ownerKey)) return 'You already joined this rally.';
-  if (s.marches.some((m) => m.owner === 'player' && m.allianceRole === 'rallyJoin' && m.rallyId === rallyId)) return 'Your contingent is already marching to this rally.';
+  if (r.joined.some((j) => j.owner === 'player' || (me && j.owner === me.ownerKey))) return 'You already joined this rally.';
+  if (s.marches.some((m) => m.owner === 'player' && m.phase === 'outbound' && (m.allianceRole === 'rallyJoin' || m.allianceRole === 'alliedRallyJoin') && m.rallyId === rallyId)) return 'Your contingent is already marching to this rally.';
   const lt = s.towns.find((t) => t.owner === leader.ownerKey);
   if (!lt) return 'That rally is no longer gathering.';
   let total = 0;
@@ -87,9 +87,10 @@ export function joinHumanAllyRally(s: GameState, rallyId: string, leaderId: stri
   }
   if (total <= 0) return 'Choose at least one troop.';
   if (heroId && heroBusy(s, heroId)) return 'That hero is already marching.';
+  const previous = new Set(s.marches.map((m) => m.id));
   const err = start(s, lt.id, troops, heroId, now);
   if (err) return err;
-  const m = [...s.marches].reverse().find((x) => x.owner === 'player' && x.kind === 'reinforce' && x.targetId === lt.id && x.phase === 'outbound');
+  const m = s.marches.find((x) => !previous.has(x.id) && x.owner === 'player' && x.kind === 'reinforce');
   if (m) { m.allianceRole = 'rallyJoin'; m.rallyId = rallyId; m.label = 'Joining Allied Rally'; }
   s.reports.unshift({ id: 'r' + (s.nextId++).toString(36), at: now, kind: 'info', title: 'Joining Allied Rally', lines: ['Your contingent is marching to ' + lt.name + "'s castle to join the rally."] });
   return null;
@@ -112,6 +113,44 @@ export function humanAllyRalliesFor(w: MultiplayerWorld, userId: string): Allied
         handled: [], phase: r.phase, marchId: null,
       });
     }
+    // Bot-led rallies belong to the whole alliance, whichever human's private data stores them.
+    const map = (v: string) => v === 'player' ? p.ownerKey
+      : v === me.ownerKey ? 'player'
+      : v === 'town_player' ? p.townId
+      : v === me.townId ? 'town_player' : v;
+    for (const r of (w.bound === m ? w.state.alliance : p.alliance)?.alliedRallies ?? []) {
+      if (out.some((x) => x.id === r.id)) continue;
+      out.push({
+        id: r.id, leaderId: map(r.leaderId), targetId: map(r.targetId), targetType: r.targetType,
+        startedAt: r.startedAt, departsAt: r.departsAt, troops: copyT(r.troops), heroId: r.heroId,
+        joined: r.joined.map((j) => ({ ...j, owner: map(j.owner), troops: copyT(j.troops) })),
+        handled: [], phase: r.phase, marchId: r.marchId,
+      });
+    }
   }
   return out;
+}
+
+/** The allied human whose private data stores a bot-led rally. */
+export function sharedBotRallyHolder(s: GameState, rallyId: string): string | null {
+  const w = scoutWorld(s);
+  if (!w || !w.bound) return null;
+  const me = w.players[w.bound];
+  for (const p of Object.values(w.players)) {
+    if (p.userId === w.bound || !sameMpAlliance(w, me, p)) continue;
+    if (privateAlliance(w, p)?.alliedRallies?.some((r) => r.id === rallyId)) return p.userId;
+  }
+  return null;
+}
+
+/** Locate the canonical record when a contingent arrives, including when its owner has left the alliance. */
+export function storedAlliedRallyHolder(s: GameState, rallyId: string): string | null {
+  const shared = sharedBotRallyHolder(s, rallyId);
+  if (shared) return shared;
+  const w = scoutWorld(s);
+  if (!w) return null;
+  for (const p of Object.values(w.players)) {
+    if (p.userId !== w.bound && privateAlliance(w, p)?.alliedRallies?.some((r) => r.id === rallyId)) return p.userId;
+  }
+  return null;
 }

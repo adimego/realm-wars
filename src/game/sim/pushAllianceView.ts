@@ -61,11 +61,17 @@ export function multiplayerWarAlerts(w: MultiplayerWorld, userId: string): WarAl
       rallies: (own.rallies ?? []).map(rallyMap),
       alliedRallies: [
         ...(own.alliedRallies ?? []).map((r) => ({ ...rallyMap(r), leaderId: ownMap(r.leaderId) })),
-        // Match the projection, which makes rallies led by human allies joinable.
-        ...extra.flatMap((e) => (e.rallies ?? []).map((r) => ({
-          ...r, targetId: e.id(r.targetId), leaderId: e.leader!,
-          joined: r.joined.map((j) => ({ ...j, owner: e.id(j.owner) })),
-        }))),
+        // Match the projection: every rally of the shared alliance can be opened and joined.
+        ...extra.flatMap((e) => [
+          ...(e.rallies ?? []).map((r) => ({
+            ...r, targetId: e.id(r.targetId), leaderId: e.leader!,
+            joined: r.joined.map((j) => ({ ...j, owner: e.id(j.owner) })),
+          })),
+          ...(e.alliedRallies ?? []).map((r) => ({
+            ...r, targetId: e.id(r.targetId), leaderId: e.id(r.leaderId),
+            joined: r.joined.map((j) => ({ ...j, owner: e.id(j.owner) })),
+          })),
+        ]),
       ],
     },
     towns: s.towns.map((t) => ({ ...t, id: sharedMap(t.id), owner: sharedMap(t.owner) })),

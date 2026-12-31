@@ -32,6 +32,7 @@ import {
 import { holdForJoiners } from './alliances';
 import { royalBuffsFor } from './royal';
 import { humanByOwner, privateAlliance, sameMpAlliance, scoutWorld, stableOwner, switchScoutPerspective } from './multiplayerScout';
+import { sharedBotRallyHolder, storedAlliedRallyHolder, humanRallyLeader, joinHumanAllyRally } from './mpAlliance';
 import {
   diplomaticConflictHooks,
   botCastleRallyFree, botIntel, botJoinCastleRally, botRallyDeparture, botRallyHooks, botRallyMargin,
@@ -847,22 +848,37 @@ function allyJoinAlliedRally(s: GameState, r: AlliedRally, botId: string, now: n
 
 export function joinAlliedRally(s: GameState, rallyId: string, troops: Troops, heroId: HeroId | null, now: number): string | null {
   now = Math.max(now, s.lastTick);
+  if (humanRallyLeader(s, rallyId)) {
+    return joinHumanAllyRally(s, rallyId, humanRallyLeader(s, rallyId)!, troops, heroId, now,
+      (st, targetId, sent, hero, t) => startMarch(st, 'player', { kind: 'reinforce', targetId, troops: sent, heroId: hero }, t),
+      (st, h) => heroBusy(st, 'player', h));
+  }
   const a = ensureDiplomacy(s);
-  const r = a.alliedRallies!.find((x) => x.id === rallyId);
+  let r = a.alliedRallies!.find((x) => x.id === rallyId);
+  const w = scoutWorld(s);
+  if (!r && w) {
+    const holder = sharedBotRallyHolder(s, rallyId);
+    const stored = holder ? privateAlliance(w, w.players[holder])?.alliedRallies?.find((x) => x.id === rallyId) : undefined;
+    if (stored) r = stored;
+  }
   if (!r) return 'That rally is no longer gathering.';
   if (r.phase !== 'prep' || now >= r.departsAt) return 'That rally has already departed.';
   if (!isAlly(s, r.leaderId)) return 'That lord is no longer your ally.';
-  if (r.joined.some((j) => j.owner === 'player')) return 'You already joined this rally.';
-  const lt = townOf(s, r.leaderId)!;
-  if (s.marches.some((m) => m.owner === 'player' && m.allianceRole === 'alliedRallyJoin' && m.rallyId === r.id)) return 'Your contingent is already marching to this rally.';
+  const me = w?.bound ? w.players[w.bound] : undefined;
+  if (r.joined.some((j) => j.owner === 'player' || (me && j.owner === me.ownerKey))) return 'You already joined this rally.';
+  const lt = townOf(s, r.leaderId);
+  if (!lt) return 'The rally leader is no longer available.';
+  if (s.marches.some((m) => m.owner === 'player' && m.phase === 'outbound' && (m.allianceRole === 'alliedRallyJoin' || m.allianceRole === 'rallyJoin') && m.rallyId === r!.id)) return 'Your contingent is already marching to this rally.';
+  if (troopCount(playerTown(s).troops) <= 0) return 'No troops at home.';
   const bad = validateExactTroops(troops, playerTown(s).troops);
   if (bad) return bad;
   const committed: Troops = {};
   for (const u of UNIT_IDS) if ((troops[u] ?? 0) > 0) committed[u] = troops[u]!;
   if (heroId && heroBusy(s, 'player', heroId)) return 'That hero is already marching.';
+  const previousMarches = new Set(s.marches.map((x) => x.id));
   const err = startMarch(s, 'player', { kind: 'reinforce', targetId: lt.id, troops: committed, heroId }, now);
   if (err) return err;
-  const m = [...s.marches].reverse().find((x) => x.owner === 'player' && x.kind === 'reinforce' && x.targetId === lt.id && x.phase === 'outbound' && (!x.allianceRole || x.allianceRole === 'allyHelp'));
+  const m = s.marches.find((x) => !previousMarches.has(x.id) && x.owner === 'player' && x.kind === 'reinforce');
   if (m) { m.allianceRole = 'alliedRallyJoin'; m.rallyId = r.id; m.label = 'Joining Allied Rally'; }
   report(s, 'Joining Allied Rally', ['Your contingent is marching to ' + lordName(s, r.leaderId) + "'s castle to join the rally."], now);
   return null;
@@ -880,6 +896,27 @@ function sendHome(s: GameState, owner: string, from: { x: number; y: number }, t
 }
 
 function arriveJoin(s: GameState, m: March, now: number) {
+  const w = scoutWorld(s);
+  if (w && m.rallyId && m.allianceRole === 'alliedRallyJoin' && !(s.alliance?.alliedRallies ?? []).some((x) => x.id === m.rallyId)) {
+    const holder = storedAlliedRallyHolder(s, m.rallyId);
+    if (holder) {
+      const previous = w.bound ?? null;
+      const marchId = m.id;
+      const joiner = humanByOwner(w, m.owner);
+      const allowed = !joiner || holder === joiner.userId || sameMpAlliance(w, joiner, w.players[holder]);
+      switchScoutPerspective(s, holder);
+      try {
+        const moved = s.marches.find((x) => x.id === marchId)!;
+        if (!allowed) {
+          s.marches = s.marches.filter((x) => x.id !== marchId);
+          sendHome(s, moved.owner, { x: moved.tx, y: moved.ty }, moved.troops, now, 'Rally contingent returning');
+        } else arriveJoin(s, moved, now);
+      } finally {
+        switchScoutPerspective(s, previous);
+      }
+      return;
+    }
+  }
   const a = ensureDiplomacy(s);
   s.marches = s.marches.filter((x) => x.id !== m.id);
   const list: (AlliedRally | CounterRally)[] = m.allianceRole === 'counterJoin' ? a.counterRallies! : a.alliedRallies!;

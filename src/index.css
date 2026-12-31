@@ -1941,3 +1941,6 @@ button.res:active { transform: translateY(1px); }
   .army-table tbody tr:last-child { background: #f3e4bd; border-bottom: 0; }
   .list-screen .card.army-table-card { padding-left: 6px; padding-right: 6px; }
 }
+
+.rally-join-hero { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; font-size: 13px; }
+.rally-join-card { scroll-margin-top: 8px; }

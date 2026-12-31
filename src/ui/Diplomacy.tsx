@@ -1,15 +1,14 @@
-import { useState } from 'react';
-import type { GameState, Troops } from '../game/sim/types';
+import type { GameState } from '../game/sim/types';
 import { troopCount } from '../game/sim/engine';
 import {
   embassyLevel, activeRallies, rallyTargetInfo, rallyCombinedTroops,
   ensureDiplomacy, rivalAllianceRows, rivalAllianceName, proposeNap, respondNapProposal, withdrawNapProposal, breakNap,
-  diplomacyFeed, activeAlliedRallies, joinAlliedRally, alliedRallyCombined, activeCoalitions, activeCounterRallies,
+  diplomacyFeed, activeAlliedRallies, alliedRallyCombined, activeCoalitions, activeCounterRallies,
 } from '../game/sim/alliances';
 import { allianceKeyOf, allianceNameOf } from '../game/sim/kingdom';
 import type { Act, FocusMap } from './Alliance';
 import { dur, fmt } from './format';
-import { RallyTroopPicker, cleanTroops, shareOfGarrison } from './RallyTroops';
+import { RallyJoinControls } from './RallyJoin';
 import { KeyLink, LordLink, type ProfileNav } from './Profiles';
 
 const FEED_ICON: Record<string, string> = { pact: '🕊️', proposal: '✉️', rally: '⚔️', coalition: '🛡️', counter: '🔥' };
@@ -27,7 +26,6 @@ export function DiplomacyPanel({ s, now, act, focusMap, hideRallies, nav }: { s:
   const coalitions = activeCoalitions(s, now);
   const counters = activeCounterRallies(s);
   const feed = diplomacyFeed(s);
-  const [picks, setPicks] = useState<Record<string, Troops>>({});
   if (lvl < 1) return null;
 
   return (
@@ -110,26 +108,13 @@ export function DiplomacyPanel({ s, now, act, focusMap, hideRallies, nav }: { s:
       {!hideRallies && allied.map((r) => {
         const info = rallyTargetInfo(s, r.targetId);
         const leader = s.towns.find((t) => t.owner === r.leaderId);
-        const youJoined = r.joined.some((j) => j.owner === 'player');
-        const inbound = s.marches.some((m) => m.owner === 'player' && m.allianceRole === 'alliedRallyJoin' && m.rallyId === r.id);
-        const send = cleanTroops(s, picks[r.id] ?? shareOfGarrison(s, 0.5));
-        const sendTotal = troopCount(send);
         return (
           <div className="card diplo-card allied-rally" key={r.id}>
             <div className="diplo-line"><b>🏳️ {leader ? <LordLink owner={leader.owner} nav={nav}>{leader.name}</LordLink> : 'Ally'}'s rally → {info?.name ?? 'Target'}</b><span className="diplo-timer">{r.phase === 'prep' ? 'Departs in ' + dur(Math.max(0, r.departsAt - now)) : 'Marching'}</span></div>
             <div className="muted diplo-msg">
               Combined {fmt(troopCount(alliedRallyCombined(r)))} troops{r.joined.length ? ' · Joined: ' + r.joined.map((j) => (j.owner === 'player' ? 'You' : s.towns.find((t) => t.owner === j.owner)?.name ?? 'Ally') + ' (' + troopCount(j.troops) + ')').join(', ') : ''}
             </div>
-            {r.phase === 'prep' && !youJoined && !inbound && (
-              <div className="diplo-join">
-                <RallyTroopPicker s={s} value={send} onChange={(t) => setPicks((prev) => ({ ...prev, [r.id]: t }))} label="Troops to send to the rally" />
-                <div className="row diplo-actions">
-                  <button className="btn small" disabled={sendTotal <= 0} onClick={() => act((st, t) => joinAlliedRally(st, r.id, send, null, t), '⚔️ Contingent of ' + fmt(sendTotal) + ' marching to join the rally', { type: 'game_action', action: 'join_allied_rally', args: [r.id, send, null] })}>⚔️ Join Rally ({fmt(sendTotal)})</button>
-                </div>
-              </div>
-            )}
-            {inbound && <div className="muted diplo-msg">Your contingent is marching to {leader?.name ?? 'your ally'}'s castle.</div>}
-            {youJoined && <div className="diplo-msg">✅ You joined this rally.</div>}
+            <RallyJoinControls s={s} r={r} now={now} act={act} />
             {focusMap && info && <div className="row diplo-actions"><button className="btn small blue" onClick={() => focusMap(info.x, info.y, r.targetId)}>🗺️ Target</button></div>}
           </div>
         );

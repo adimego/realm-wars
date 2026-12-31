@@ -223,7 +223,7 @@ export function MultiplayerAlliancePanel({
               act ? <RalliesTab s={s} now={now} act={act} focusMap={(x, y, id) => focusMap?.(x, y, id)}
                 sub="rallies" setSub={(t) => setSub(t)} focusRallyId={navigation?.rallyId ?? null}
                 goCity={() => {}} browseTargets={() => { const p = playerTown(s); jump?.(p.x, p.y, p.id, false); }} reinforce={() => {}} />
-              : null
+              : <div className="card diplo-card" role="status">Rallies are unavailable while the game reconnects.</div>
             )}
 
             {sub === 'chat' && (
