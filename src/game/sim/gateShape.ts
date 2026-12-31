@@ -302,6 +302,13 @@ export function gateShapeDistance(src: Gate | ShapeSource, x: number, y: number)
   return Math.min(gateSideDistance(s.sides[0], x, y), gateSideDistance(s.sides[1], x, y));
 }
 
+/** The passage between the two lobes; drawn continuously even where the terrain mask interrupts it. */
+export function insideGateCorridor(src: ShapedGate, x: number, y: number): boolean {
+  const s = gateShape(src);
+  for (const side of s.sides) if (taperDistance(side.parts[0], x, y) <= 0) return true;
+  return false;
+}
+
 export function insideGateShape(src: Gate | ShapeSource, x: number, y: number, zone = zoneAt(x, y)): boolean {
   const s = gateShape(src);
   const dx = x - s.x, dy = y - s.y;

@@ -1,9 +1,8 @@
-import { isAllianceKey } from '../../game/sim/humanAlliances';
 import { structureAllianceName } from '../../game/sim/kingdom';
 import { Application, Assets, Container, Graphics, Sprite, Text, Texture, type TextStyleOptions } from 'pixi.js';
 import type { GameState } from '../../game/sim/types';
 import {
-  playerTown, gatesOf, towersOf, allianceKeyOf, holderLabelOf, heldBySameAlliance,
+  playerTown, gatesOf, towersOf, holderLabelOf, heldBySameAlliance,
   palaceStatus, landmarkDef, barrierTypeOf, BARRIER_GATE_LABEL,
   docksOf, effectiveDockTariffPct,
 } from '../../game/sim/engine';
@@ -19,7 +18,7 @@ import { pathLength, pointAlongPath } from '../../game/sim/pathing';
 import { asset, NODE_ART, LANDMARK_ART, monsterArt, castleTierArt, marchArt, STRONGHOLD_ART, DOCK_ART } from '../assets';
 import { dur } from '../format';
 import { ParticlePool, makeMotionTextures, mulberry, type MotionTextures } from './motion';
-import { gateTerritoryOutline, territoryOutlines, territoryFillShapes, territoryColorOf, territorySprite, TERRITORY_HEX } from './territoryBorders';
+import { neutralGateTerritoryOutlines, territoryOutlines, territoryFillShapes, territoryColorOf, territorySprite, TERRITORY_HEX } from './territoryBorders';
 import { allStructures, connectivityOf, radiusOf, gateTerritoryStatus, structureById, pendingFortressMoves } from '../../game/sim/territory';
 import { allianceNameOf, paintedGateCenter } from '../../game/sim/kingdom';
 
@@ -766,11 +765,25 @@ export class WorldScene {
     this.collectSieges(s);
   }
 
+  private territoryDrawOutlines: ReturnType<typeof territoryOutlines> | null = null;
+  private territoryDrawColors = '';
+  private territoryDrawNeutral: number[][][] = [];
+  private territoryDrawBuilt = false;
+
   /** Merged outer territory outlines: crisp alliance-coloured stroke + light tint; disconnected posts get dashed grey. */
   private drawTerritoryBorders(s: GameState) {
+    const outlines = territoryOutlines(s);
+    const colors = outlines.map((o) => territoryColorOf(s, o.key)).join(',');
+    const neutral = neutralGateTerritoryOutlines(s);
+    if (this.territoryDrawBuilt && this.territoryDrawOutlines === outlines && this.territoryDrawColors === colors &&
+        neutral.length === this.territoryDrawNeutral.length && neutral.every((l, i) => l === this.territoryDrawNeutral[i])) return;
+    this.territoryDrawBuilt = true;
+    this.territoryDrawOutlines = outlines;
+    this.territoryDrawColors = colors;
+    this.territoryDrawNeutral = neutral;
     this.territoryLayer.removeChildren().forEach((c) => c.destroy());
     this.territoryLayer.eventMode = 'none';
-    for (const o of territoryOutlines(s)) {
+    for (const o of outlines) {
       const col = TERRITORY_HEX[territoryColorOf(s, o.key)];
       if (o.connected.loops.length) {
         const g = new Graphics();
@@ -789,24 +802,13 @@ export class WorldScene {
         this.territoryLayer.addChild(g);
       }
     }
-    // Every gate shows its own ring: alliance colour while captured, neutral grey otherwise.
-    for (const gate of gatesOf(s)) {
-      const hk = gate.owner === null ? null : allianceKeyOf(s, gate.owner);
-      const holder = isAllianceKey(s, hk) ? hk : null;
-      const col = holder ? TERRITORY_HEX[territoryColorOf(s, holder)] : 0xd0d0d0;
+    // Captured gates are part of their holder's unified territory above. Only neutral gates need separate outlines.
+    for (const loops of neutral) {
+      if (!loops.length) continue;
       const ring = new Graphics();
-      const loops = gateTerritoryOutline(s, gate);
+      fillTerritory(ring, loops, 0xd0d0d0, 0.06);
       for (const lp of loops) ring.poly(lp, true);
-      if (holder) {
-        // Holders without a saved territory record (independent lords) still colour their captured ring.
-        if (!s.territory?.alliances.some((a) => a.allianceKey === holder)) fillTerritory(ring, loops, col, 0.11);
-        for (const lp of loops) ring.poly(lp, true);
-        ring.stroke({ color: col, width: 5, alpha: 0.9, join: 'round', cap: 'round' });
-      } else {
-        fillTerritory(ring, loops, col, 0.06);
-        for (const lp of loops) ring.poly(lp, true);
-        ring.stroke({ color: col, width: 4, alpha: 0.75, join: 'round', cap: 'round' });
-      }
+      ring.stroke({ color: 0xd0d0d0, width: 4, alpha: 0.75, join: 'round', cap: 'round' });
       ring.eventMode = 'none';
       this.territoryLayer.addChild(ring);
     }
