@@ -939,6 +939,75 @@ export function previewReaches(s: GameState, x: number, y: number): { id: string
 
 function actorKey(s: GameState, actor: string): string | null { return allianceKeyOf(s, actor); }
 
+type Bounds = { x0: number; x1: number; y0: number; y1: number };
+const NODE_ASPECT: Record<string, number> = { food: 274 / 384, wood: 326 / 384, stone: 334 / 384, gold: 324 / 384 };
+const MONSTER_ASPECT: Record<string, number> = {
+  dragon: 331 / 384, goblin: 384 / 363, golem: 384 / 282, gryphon: 384 / 372,
+  harpy: 347 / 384, lion: 384 / 379, orc: 384 / 333, wyvern: 349 / 384,
+};
+const MONSTER_SHAPE: Record<string, string> = {
+  harpy: 'harpy', gryphon: 'gryphon', apex_skyfang: 'gryphon', dire_lion: 'lion',
+  orc_warlord: 'orc', stone_golem: 'golem', apex_ironback: 'golem', emerald_wyvern: 'wyvern',
+  crimson_dragon: 'dragon', apex_cinderlord: 'dragon', treant: 'golem', golem: 'golem',
+  ghost: 'orc', orc: 'orc', ogre: 'orc', necromancer: 'orc', dragon: 'dragon',
+};
+
+/** Conservative overlap check for a resource or monster that is about to spawn or roam to (x, y). */
+export function structureOverlapsResource(kind: StructureKind, sx: number, sy: number, x: number, y: number, resource?: object): boolean {
+  if (Math.abs(x - sx) > 220 || Math.abs(y - sy) > 320) return false;
+  const b = structureBounds(kind, sx, sy);
+  const r = resource as Partial<ResourceObject> | undefined;
+  if (r && typeof r.kind === 'string' && r.kind in NODE_ASPECT && typeof r.tier === 'number')
+    return overlaps(b, x, y, 62 + r.tier * 9, NODE_ASPECT[r.kind]);
+  if (r && typeof r.level === 'number' && typeof r.alive === 'boolean') {
+    const w = r.boss ? 124 : Math.round(44 + r.level * 4.2);
+    return overlaps(b, x, y, w, monsterSpriteRatio(r.kind ?? '', !!r.boss, r.art));
+  }
+  // Unknown entity: reserve the largest bounds.
+  return overlaps(b, x, y, 124, 1.362);
+}
+interface ResourceObject { kind?: string; tier?: number; level?: number; alive?: boolean; boss?: boolean; art?: string }
+
+function monsterSpriteRatio(kind: string, boss: boolean, art?: string): number {
+  let shape = MONSTER_SHAPE[kind];
+  if (!shape) {
+    if (['goblin_chieftain', 'slime', 'mushroom', 'boar', 'bat', 'goblin', 'spider'].includes(kind)) shape = 'goblin';
+    else if (art && art.startsWith('monsters/')) shape = art.slice(9).replace(/\.webp$/, '');
+    else shape = boss ? 'dragon' : 'goblin';
+  }
+  return MONSTER_ASPECT[shape] ?? 1.362;
+}
+
+/** Visible sprite bounds of an Alliance Fortress or Frontier Watchpost, as drawn on the map. */
+function structureBounds(kind: StructureKind, x: number, y: number): Bounds {
+  const w = kind === 'fortress' ? 190 : 104;
+  const bottom = w * 0.28, top = bottom - w;
+  return kind === 'fortress'
+    ? { x0: x - w * 0.491, x1: x + w * 0.491, y0: y + top + w * 0.309, y1: y + top + w * 0.991 }
+    : { x0: x - w * 0.269, x1: x + w * 0.269, y0: y + top + w * 0.013, y1: y + top + w * 0.988 };
+}
+function overlaps(a: Bounds, x: number, y: number, w: number, ratio: number): boolean {
+  const h = w * ratio;
+  const bottom = y + 0.22 * h - 0.78 * 19;
+  const m = 8;
+  return a.x0 < x + w / 2 + m && x - w / 2 < a.x1 + m && a.y0 < bottom + m && bottom - h < a.y1 + m;
+}
+
+/** Reject alliance structures whose sprite overlaps a visible resource node or monster. */
+export function structureResourceReason(s: GameState, kind: StructureKind, x: number, y: number): string | null {
+  const boxes = [structureBounds(kind, Math.round(x), Math.round(y))];
+  for (const n of s.nodes ?? []) {
+    if (n.respawnAt !== null) continue;
+    if (overlaps(boxes[0], n.x, n.y, 62 + n.tier * 9, NODE_ASPECT[n.kind] ?? 0.87)) return 'Too close to a resource node.';
+  }
+  for (const m of s.monsters ?? []) {
+    if (!m.alive) continue;
+    const w = m.boss ? 124 : Math.round(44 + m.level * 4.2);
+    if (overlaps(boxes[0], m.x, m.y, w, monsterSpriteRatio(m.kind, !!m.boss, m.art))) return 'Too close to a monster.';
+  }
+  return null;
+}
+
 /** Full placement validation for a Watchpost (does not check treasury funds). */
 export function canPlaceWatchpost(s: GameState, actor: string, x: number, y: number, now: number): PlaceCheck {
   const key = actorKey(s, actor);
@@ -955,6 +1024,8 @@ export function canPlaceWatchpost(s: GameState, actor: string, x: number, y: num
   if (clr) return { ok: false, reason: clr };
   if (!clearOfCastles(s, x, y)) return { ok: false, reason: 'Too close to a castle — pick a more open spot.' };
   if (!clearOfStructures(s, x, y)) return { ok: false, reason: 'Too close to another alliance structure.' };
+  const resource = structureResourceReason(s, 'watchpost', x, y);
+  if (resource) return { ok: false, reason: resource };
   const rival = rivalTerritoryReason(s, key, x, y);
   if (rival) return { ok: false, reason: rival };
   if (watchpostCount(s, key, now) >= watchpostCap(s, key)) return { ok: false, reason: 'Watchpost cap reached (' + watchpostCount(s, key, now) + ' / ' + watchpostCap(s, key) + ').' };
@@ -974,6 +1045,8 @@ export function canPlaceFortress(s: GameState, actor: string, x: number, y: numb
   if (clr) return { ok: false, reason: clr };
   if (!clearOfCastles(s, x, y)) return { ok: false, reason: 'Too close to a castle — pick a more open spot.' };
   if (!clearOfStructures(s, x, y)) return { ok: false, reason: 'Too close to another alliance structure.' };
+  const resource = structureResourceReason(s, 'fortress', x, y);
+  if (resource) return { ok: false, reason: resource };
   const rival = rivalTerritoryReason(s, key, x, y);
   if (rival) return { ok: false, reason: rival };
   return { ok: true };
@@ -1297,16 +1370,16 @@ function refreshConnectivity(s: GameState, a: AllianceTerritory, now: number) {
 }
 
 // ---------- footholds ----------
-function spotOpen(s: GameState, x: number, y: number, zone: number): boolean {
+function spotOpen(s: GameState, x: number, y: number, zone: number, kind: StructureKind = 'watchpost'): boolean {
   if (zoneAt(x, y) !== zone) return false;
   if (structureTerrainReason(x, y)) return false;
   if (!clearOfCastles(s, x, y) || !clearOfStructures(s, x, y)) return false;
-  return true;
+  return !structureResourceReason(s, kind, x, y);
 }
 
 /** Open structure ground inside a zone (terrain, castles and other structures respected). */
 export function spotOpenForFortress(s: GameState, x: number, y: number, zone: number): boolean {
-  return spotOpen(s, x, y, zone);
+  return spotOpen(s, x, y, zone, 'fortress');
 }
 
 /** Open land ~250 px on the far side of a gate (the side away from the alliance's connected territory / Fortress). */
@@ -1340,7 +1413,7 @@ export function footholdSpot(s: GameState, key: string, g: Gate): Point | null {
     }
   }
   const near = openSpotNear(s, g.x + dx * FOOTHOLD_DISTANCE, g.y + dy * FOOTHOLD_DISTANCE, 'other', far);
-  if (zoneAt(near.x, near.y) === far && !structureTerrainReason(near.x, near.y)) {
+  if (zoneAt(near.x, near.y) === far && !structureTerrainReason(near.x, near.y) && !structureResourceReason(s, 'watchpost', near.x, near.y)) {
     if (!rivalTerritoryReason(s, key, near.x, near.y)) return near;
     rivalFallback ??= near;
   }
@@ -1789,17 +1862,17 @@ function findFortressSpot(s: GameState, key: string): Point | null {
     for (let i = 0; i < 16; i++) {
       const ang = (i / 16) * Math.PI * 2;
       const x = Math.round(leader.x + Math.cos(ang) * r), y = Math.round(leader.y + Math.sin(ang) * r);
-      if (!spotOpen(s, x, y, zone) || clearOfTargets(s, x, y) || rivalTerritoryReason(s, key, x, y)) continue;
+      if (!spotOpen(s, x, y, zone, 'fortress') || clearOfTargets(s, x, y) || rivalTerritoryReason(s, key, x, y)) continue;
       return { x, y };
     }
   }
   const p = openSpotNear(s, leader.x + 400, leader.y, 'other', zone);
-  if (!structureTerrainReason(p.x, p.y) && !rivalTerritoryReason(s, key, p.x, p.y)) return p;
+  if (!structureTerrainReason(p.x, p.y) && !rivalTerritoryReason(s, key, p.x, p.y) && !structureResourceReason(s, 'fortress', p.x, p.y)) return p;
   for (const r of [800, 900, 1000, 1200, 1400, 1600]) {
     for (let i = 0; i < 24; i++) {
       const ang = (i / 24) * Math.PI * 2;
       const x = Math.round(leader.x + Math.cos(ang) * r), y = Math.round(leader.y + Math.sin(ang) * r);
-      if (!spotOpen(s, x, y, zone) || clearOfTargets(s, x, y) || rivalTerritoryReason(s, key, x, y)) continue;
+      if (!spotOpen(s, x, y, zone, 'fortress') || clearOfTargets(s, x, y) || rivalTerritoryReason(s, key, x, y)) continue;
       return { x, y };
     }
   }
@@ -2360,6 +2433,8 @@ export function canMoveFortressTo(s: GameState, actor: string, x: number, y: num
     return { ok: false, reason: 'The new site must be inside your alliance\'s connected territory — pick a spot near your Fortress or a connected Watchpost.' };
   if (!clearOfCastles(s, x, y) || !clearOfCastles(s, rx, ry)) return { ok: false, reason: 'Too close to a castle — pick a more open spot.' };
   if (!clearOfStructures(s, x, y) || !clearOfStructures(s, rx, ry)) return { ok: false, reason: 'Too close to another alliance structure.' };
+  const resource = structureResourceReason(s, 'fortress', rx, ry);
+  if (resource) return { ok: false, reason: resource };
   return { ok: true };
 }
 

@@ -270,7 +270,7 @@ const HOME_START_BOTS = 4;
 
 
 // ---------- map placement (river/rock/tree exclusion + spacing) ----------
-interface Placed { x: number; y: number; kind: MapPlaceKind; ref: object; res?: boolean }
+interface Placed { x: number; y: number; kind: MapPlaceKind; ref: object; res?: boolean; structure?: 'fortress' | 'watchpost'; resource?: object }
 
 /** Visible map entities that occupy space: all castles, live nodes, living monsters. */
 function placedEntities(s: GameState, skip?: object): Placed[] {
@@ -342,6 +342,10 @@ function spacingOk(x: number, y: number, kind: MapPlaceKind, others: Placed[]): 
   for (let i = 0; i < others.length; i++) {
     const o = others[i];
     const dx = o.x - x, dy = o.y - y;
+    if (o.structure) {
+      if (structureOverlapsResource(o.structure, o.x, o.y, x, y, o.resource)) return false;
+      continue;
+    }
     if (dx >= 420 || dx <= -420 || dy >= 420 || dy <= -420) continue;
     const need = spacingBetween(kind, o.kind, res, !!o.res && !legacyZoneOnly);
     if (dx * dx + dy * dy < need * need) return false;
@@ -383,9 +387,20 @@ function farthestSpacedSpot(kind: MapPlaceKind, others: Placed[]): { x: number; 
   return best;
 }
 
+/** Keep newly spawned or roaming resources and monsters from overlapping alliance structures. */
+function avoidAllianceStructures(s: GameState, others: Placed[], resource: object | undefined): Placed[] {
+  if (!s.territory) return others;
+  for (const a of s.territory.alliances) {
+    for (const st of a.structures ?? []) others.push({ x: st.x, y: st.y, kind: 'other', ref: st, structure: st.kind, resource });
+    if (a.fortressMove) others.push({ x: a.fortressMove.x, y: a.fortressMove.y, kind: 'other', ref: a.fortressMove, structure: 'fortress', resource });
+  }
+  return others;
+}
+
 /** Random terrain-valid, well-spaced spot. `skip` is the entity being respawned (its old spot stays available). */
-function randomValidSpot(s: GameState, kind: MapPlaceKind, skip?: object): { x: number; y: number } {
+function randomValidSpot(s: GameState, kind: MapPlaceKind, skip?: object, avoidStructures = false): { x: number; y: number } {
   const others = placedEntities(s, skip);
+  if (avoidStructures) avoidAllianceStructures(s, others, skip ?? {});
   const pts = terrainCandidates(kind);
   const n = pts.length;
   if (n === 0) return { x: MAP_W / 2, y: MAP_H / 2 };
@@ -2595,14 +2610,14 @@ function processEvents(s: GameState, now: number) {
     n.kind = pick(s, NODE_KINDS);
     n.maxAmount = NODE_BASE_AMOUNT[n.tier - 1];
     n.amount = n.maxAmount;
-    const spot = randomValidSpot(s, 'other', n);
+    const spot = randomValidSpot(s, 'other', n, true);
     n.x = spot.x; n.y = spot.y;
   }
   for (const m of s.monsters) if (!m.alive && m.respawnAt !== null && m.respawnAt <= now) {
     m.alive = true; m.respawnAt = null;
     respawnMonsterKind(s, m);
     m.roamAt = now + MONSTER_ROAM_MS;
-    const spot = randomValidSpot(s, 'other', m);
+    const spot = randomValidSpot(s, 'other', m, true);
     m.x = spot.x; m.y = spot.y;
   }
   if (s.huntProgress) ensureProgressiveApexBosses(s, now);
@@ -2633,10 +2648,10 @@ function monsterHasInboundHunt(s: GameState, id: string): boolean {
 /** Move a living monster to a new terrain-valid, well-spaced spot (different from where it stands). */
 function roamMonster(s: GameState, m: Monster) {
   const ox = m.x, oy = m.y;
-  let spot = randomValidSpot(s, 'other', m);
-  for (let i = 0; i < 6 && spot.x === ox && spot.y === oy; i++) spot = randomValidSpot(s, 'other', m);
+  let spot = randomValidSpot(s, 'other', m, true);
+  for (let i = 0; i < 6 && spot.x === ox && spot.y === oy; i++) spot = randomValidSpot(s, 'other', m, true);
   if (spot.x === ox && spot.y === oy) {
-    const others = placedEntities(s, m);
+    const others = avoidAllianceStructures(s, placedEntities(s, m), m);
     let best: { x: number; y: number } | null = null, bestD = Infinity;
     for (const p of terrainCandidates('other')) {
       if (p.x === ox && p.y === oy) continue;
@@ -3365,7 +3380,7 @@ import { botConsiderAlliance, botConsiderOrganicFortress } from './aiAlliances';
 import { royalBuffsFor, syncRoyal, botConsiderRoyal } from './royal';
 import {
   territoryAssaultBlock, territoryGatherMult, territoryMarchMult, territoryDefenseBonus, processTerritory, territoryNextEvent,
-  structureById, resolveStructureAttack, reinforceStructure, botConsiderTerritory, structureCombatHook, fortressMoveHooks, membersOfKey, allianceDecreeBuffs, TERRITORY_DEFENSE_BONUS,
+  structureById, resolveStructureAttack, reinforceStructure, botConsiderTerritory, structureCombatHook, fortressMoveHooks, structureOverlapsResource, membersOfKey, allianceDecreeBuffs, TERRITORY_DEFENSE_BONUS,
   allianceStructureGarrisonDefense, allianceFireResponseSpeed,
 } from './territory';
 

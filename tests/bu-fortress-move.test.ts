@@ -307,6 +307,71 @@ describe('moving the Alliance Fortress', () => {
   });
 });
 
+describe('alliance structure clearance from resources and monsters', () => {
+  it('rejects Fortress, Fortress move and Watchpost sites that overlap resource nodes or monsters', () => {
+    const s = solo();
+    const f = fort(s);
+    const p = spot(s);
+    const node = s.nodes[0];
+    const monster = s.monsters[0];
+    expect(node).toBeDefined();
+    expect(monster).toBeDefined();
+    Object.assign(node, { x: p.x, y: p.y, respawnAt: null });
+    const before = { ...al(s).treasury };
+
+    expect(reason(T.canMoveFortressTo(s, 'player', p.x, p.y))).toBe('Too close to a resource node.');
+    expect(T.moveFortress(s, 'player', p.x, p.y, T0)).toBe('Too close to a resource node.');
+    expect(reason(T.canPlaceWatchpost(s, 'player', p.x, p.y, T0))).toBe('Too close to a resource node.');
+    expect(T.placeWatchpost(s, 'player', p.x, p.y, T0)).toBe('Too close to a resource node.');
+    expect(al(s).treasury).toEqual(before);
+    expect(T.spotOpenForFortress(s, p.x, p.y, zoneAt(p.x, p.y))).toBe(false);
+
+    const saved = al(s).structures;
+    al(s).structures = [];
+    expect(reason(T.canPlaceFortress(s, 'player', p.x, p.y))).toBe('Too close to a resource node.');
+    expect(T.placeFortress(s, 'player', p.x, p.y, T0)).toBe('Too close to a resource node.');
+    al(s).structures = saved;
+    expect(fort(s).id).toBe(f.id);
+
+    // Neighbour whose sprite extends over the Fortress is also rejected.
+    Object.assign(node, { x: p.x + 120, y: p.y });
+    expect(reason(T.canMoveFortressTo(s, 'player', p.x, p.y))).toBe('Too close to a resource node.');
+
+    // Depleted nodes are not visible and respawn elsewhere.
+    node.x = p.x; node.y = p.y; node.respawnAt = T0 + MIN;
+    expect(T.structureResourceReason(s, 'fortress', p.x, p.y)).toBeNull();
+
+    Object.assign(monster, { x: p.x, y: p.y, alive: true });
+    expect(T.moveFortress(s, 'player', p.x, p.y, T0)).toBe('Too close to a monster.');
+    expect(reason(T.canPlaceWatchpost(s, 'player', p.x, p.y, T0))).toBe('Too close to a monster.');
+    al(s).structures = [];
+    expect(T.placeFortress(s, 'player', p.x, p.y, T0)).toBe('Too close to a monster.');
+    al(s).structures = saved;
+
+    monster.alive = false;
+    expect(T.canMoveFortressTo(s, 'player', p.x, p.y)).toEqual({ ok: true });
+    expect(T.moveFortress(s, 'player', p.x, p.y, T0)).toBeNull();
+  });
+
+  it('keeps respawning nodes and monsters off alliance structures', () => {
+    const s = solo();
+    const f = fort(s);
+    // Repeated respawns must avoid existing structures.
+    for (let i = 0; i < 5; i++) {
+      s.nodes[0].respawnAt = s.lastTick + 1000;
+      s.monsters[0].alive = false;
+      s.monsters[0].respawnAt = s.lastTick + 1000;
+      tick(s, s.lastTick + 1000);
+      for (const st of al(s).structures) {
+        // Check only the entities that just respawned; legacy overlaps elsewhere stay untouched.
+        const copy = { ...s, nodes: [s.nodes[0]], monsters: [s.monsters[0]] } as GameState;
+        expect(T.structureResourceReason(copy, st.kind, st.x, st.y)).toBeNull();
+      }
+    }
+    expect(fort(s).id).toBe(f.id);
+  });
+});
+
 function xy(p: { x: number; y: number }): [number, number] { return [p.x, p.y]; }
 
 describe('moving the Alliance Fortress in multiplayer', () => {
