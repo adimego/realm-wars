@@ -1,6 +1,6 @@
 import { newGame, tick, storageCap, rand } from '../src/game/sim/engine';
 import { describe, it, expect } from 'vitest';
-import { botGrowthOf, botGrowthTurn, driveFor } from '../src/game/sim/botGrowth';
+import { botCastlePace, botGrowthOf, botGrowthTurn, botMayUpgradeCastle, driveFor } from '../src/game/sim/botGrowth';
 import { createMultiplayerWorld, joinMultiplayerWorld, projectStateForPlayer, tickMultiplayerWorld } from '../src/game/sim/multiplayer';
 import type { GameState } from '../src/game/sim/types';
 
@@ -71,6 +71,7 @@ describe('hidden bot drive', () => {
 
   it('prioritizes the Castle and leaves casual development to the old behaviour', () => {
     const a = setup('ambitious');
+    a.s.createdAt = T0 - 12 * 60 * MIN;
     a.t.resources = { food: 800, wood: 800, stone: 800, gold: 800 };
     let started = '';
     for (let i = 0; i < 5 && !started; i++) {
@@ -121,5 +122,39 @@ describe('hidden bot drive', () => {
     const view = projectStateForPlayer(w, 'u1');
     expect(view.botGrowth).toBeUndefined();
     expect(JSON.stringify(view)).not.toContain('"botGrowth"');
+  });
+
+  it.each(['steady', 'casual'] as const)('keeps %s Castle development behind ambitious lords without removing existing levels', (drive) => {
+    const { s, b, t } = setup(drive);
+    const day = 24 * 60 * MIN;
+    for (const d of [2, 3, 5, 7, 9]) {
+      const now = s.createdAt + d * day;
+      const a = botCastlePace(s, b.id, 'ambitious', now);
+      const st = botCastlePace(s, b.id, 'steady', now);
+      const c = botCastlePace(s, b.id, 'casual', now);
+      expect(a - st).toBeGreaterThanOrEqual(2);
+      expect(a - st).toBeLessThanOrEqual(3);
+      expect(st).toBeGreaterThan(c);
+    }
+    t.buildings.castle = 16;
+    t.buildQueue = [];
+    t.buildNext = null;
+    t.buildings.warehouse = 16;
+    fill(t);
+    expect(botMayUpgradeCastle(s, b.id, t, T0)).toBe(false);
+    tick(s, T0 + 2 * 60 * MIN);
+    expect(t.buildQueue.some((j) => j.building === 'castle') || t.buildNext?.building === 'castle').toBe(false);
+    expect(t.buildings.castle).toBe(16);
+  });
+
+  it('follows an active player pace for ambitious Castle development', () => {
+    const { s, b } = setup('ambitious');
+    const at = (d: number) => botCastlePace(s, b.id, 'ambitious', s.createdAt + d * 24 * 60 * MIN);
+    expect(at(2)).toBeGreaterThanOrEqual(10);
+    expect(at(2)).toBeLessThanOrEqual(11);
+    expect(at(5)).toBeGreaterThanOrEqual(13);
+    expect(at(5)).toBeLessThanOrEqual(15);
+    expect(at(9)).toBeGreaterThanOrEqual(16);
+    expect(at(9)).toBeLessThanOrEqual(17);
   });
 });

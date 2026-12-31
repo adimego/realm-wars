@@ -44,7 +44,7 @@ import { setPalaceAlliance } from './landmarks';
 setPalaceAlliance(allianceKeyOf);
 export * from './landmarks';
 import { ensureTrade, processTrade, tradeNextEvent, botConsiderTrade } from './trade';
-import { botGrowthTurn, processBotGrowth, botSessionNext, botDrivenLoginScale, noteBotProgress, noteBotHuntWin, botHuntRoll, setBotGrowthScout, takeBotFollowUp, botOnExpeditionHero } from './botGrowth';
+import { botGrowthTurn, processBotGrowth, botSessionNext, botDrivenLoginScale, noteBotProgress, noteBotHuntWin, botHuntRoll, setBotGrowthScout, takeBotFollowUp, botOnExpeditionHero, botMayUpgradeCastle, botCasualArmyFull } from './botGrowth';
 import { botConsiderFortressMove, weightedPick, botBuildingWeight, botResearchWeight, botPickGatherNode, botPickMonster } from './botBrain';
 export * from './trade';
 export * from './heroesGear';
@@ -2289,7 +2289,7 @@ function botAct(s: GameState, b: BotMind, now: number) {
   if (!driven && (t.buildQueue.length === 0 || !t.buildNext) && rand(s) < 0.35 + p.build * 0.1) {
     // Bots use every building the staggered unlock schedule has opened, and may line up one Next-up project.
     const queuedB = t.buildNext?.building;
-    const options = BUILDING_IDS.filter((id) => id !== queuedB && projectedBuilding(t, id) < BUILDINGS[id].maxLevel && buildQueueLockReason(t, id, t.buildQueue.length > 0) === null);
+    const options = BUILDING_IDS.filter((id) => id !== queuedB && projectedBuilding(t, id) < BUILDINGS[id].maxLevel && buildQueueLockReason(t, id, t.buildQueue.length > 0) === null && (id !== 'castle' || botMayUpgradeCastle(s, b.id, t, now)));
     let affordable = options.filter((id) => canAfford(t.resources, buildingCost(id, t.buildings[id] + 1)));
     // Once the Castle opens the Embassy (Lv 5), lords work toward it so alliances can form at a natural pace:
     // they build it when they can, and otherwise hold back gold (mostly spent on other projects) until they can.
@@ -2315,7 +2315,7 @@ function botAct(s: GameState, b: BotMind, now: number) {
     }
   }
   // train
-  if (!driven && (t.trainQueue.length === 0 || !t.trainNext) && rand(s) < 0.6) {
+  if (!driven && (t.trainQueue.length === 0 || !t.trainNext) && rand(s) < 0.6 && !botCasualArmyFull(s, b.id, t)) {
     let opts = UNIT_IDS.filter((u) => unitUnlocked(t, u));
     // Saving gold for the Embassy: skip gold-costing troops until it is built.
     if (t.buildings.castle >= 5 && (t.buildings.embassy ?? 0) < 1) {

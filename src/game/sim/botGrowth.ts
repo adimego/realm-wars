@@ -127,6 +127,39 @@ export function hideBotGrowth(view: object): void {
   delete (view as { botGrowth?: unknown }).botGrowth;
 }
 
+// ---------- hidden development pace ----------
+// Ambitious lords aim for an active player's pace. Between Castle upgrades, lords develop
+// their economy, army and research instead. This only changes choices, never costs or timers.
+const DAY = 24 * 60 * MIN;
+const CASTLE_PACE: [number, number][] = [
+  [0, 3], [0.5, 6.5], [1, 8.3], [2, 10.6], [3, 11.9], [5, 14.6], [7, 16], [9, 17.2],
+];
+export function botCastlePace(s: GameState, owner: string, drive: BotDrive, now: number): number {
+  const days = Math.max(0, (now - s.createdAt) / DAY);
+  let base = CASTLE_PACE[CASTLE_PACE.length - 1][1];
+  for (let i = 1; i < CASTLE_PACE.length; i++) {
+    const [d1, l1] = CASTLE_PACE[i];
+    if (days <= d1) {
+      const [d0, l0] = CASTLE_PACE[i - 1];
+      base = l0 + (l1 - l0) * (days - d0) / (d1 - d0);
+      break;
+    }
+  }
+  if (days > 9) base += (days - 9) * 0.5;
+  const gap = Math.min(1, days / 1.5);
+  const offset = drive === 'ambitious' ? 0 : drive === 'steady' ? 2.5 * gap : 5.2 * gap;
+  const variation = (hash32(s.seed + ':' + owner + ':pace') / 4294967296 - 0.5) * 0.8;
+  return Math.max(2, Math.min(BUILDINGS.castle.maxLevel, Math.floor(base - offset + variation)));
+}
+
+export function botMayUpgradeCastle(s: GameState, owner: string, t: Town, now: number): boolean {
+  const r = botGrowthOf(s, owner);
+  let projected = t.buildings.castle;
+  for (const j of t.buildQueue) if (j.building === 'castle') projected = Math.max(projected, j.toLevel);
+  if (t.buildNext?.building === 'castle') projected = Math.max(projected, t.buildNext.toLevel);
+  return projected < botCastlePace(s, owner, r.drive, now);
+}
+
 const townOfBot = (s: GameState, id: string) => s.towns.find((t) => t.owner === id);
 const isBotId = (s: GameState, id: string) => s.bots.some((b) => b.id === id);
 const troopCount = (t: Troops | undefined) => UNIT_IDS.reduce((a, u) => a + (t?.[u] ?? 0), 0);
@@ -175,7 +208,10 @@ function chapterProgress(s: GameState, owner: string, t: Town, r: BotGrowthRecor
   if (id === 'c1_hunt') return cc.hunts;
   if (id === 'c2_embassy') return t.buildings.embassy ?? 0;
   if (id === 'c2_research') return Math.max(cc.researched, Object.values(t.research ?? {}).reduce((a: number, v) => a + (v ?? 0), 0));
+  if (id === 'c4_stage') return typeof t.lastRelocatedAt === 'number' ? 1 : 0;
+  if (id === 'c5_rally') return r.counters.rallies ?? 0;
   const key = allianceKeyOf(s, owner);
+  if (id === 'c2_alliance') return isAllianceKey(s, key) ? 1 : 0;
   const terr = allianceTerritory(s, key);
   const gates = gatesOf(s);
   const side = (o: string | null) => !!o && (o === owner || (!!key && allianceKeyOf(s, o) === key));
@@ -217,19 +253,17 @@ function chapterProgress(s: GameState, owner: string, t: Town, r: BotGrowthRecor
   return 0;
 }
 
-function chapterDone(s: GameState, owner: string, t: Town, r: BotGrowthRecord, n: number): boolean {
-  return CHAPTER_OBJECTIVES.filter((o) => o.chapter === n).every((o) => chapterProgress(s, owner, t, r, o.id) >= o.goal);
-}
 function seedRecord(s: GameState, owner: string, t: Town, r: BotGrowthRecord) {
   if (r.seeded) return;
   r.seeded = true;
   for (const o of CHAPTER_OBJECTIVES) if (chapterProgress(s, owner, t, r, o.id) >= o.goal && !r.claimed.includes(o.id)) r.claimed.push(o.id);
-  for (const ch of CHAPTERS) if (chapterDone(s, owner, t, r, ch.n) && !r.chests.includes(ch.n)) r.chests.push(ch.n);
+  // The completed objectives were just recorded; avoid repeating expensive territory checks.
+  for (const ch of CHAPTERS) if (!r.chests.includes(ch.n) && CHAPTER_OBJECTIVES.filter((o) => o.chapter === ch.n).every((o) => r.claimed.includes(o.id))) r.chests.push(ch.n);
   r.expCleared = 0;
 }
 
 // Chapters replaced the old starter quests for players, so bots claim Chapters too.
-function claimRewards(s: GameState, owner: string, t: Town, r: BotGrowthRecord, now: number) {
+function claimRewards(s: GameState, owner: string, t: Town, r: BotGrowthRecord) {
   for (const ch of CHAPTERS) {
     if (r.chests.includes(ch.n)) continue;
     let complete = true;
@@ -251,6 +285,9 @@ function claimRewards(s: GameState, owner: string, t: Town, r: BotGrowthRecord, 
     r.chests.push(ch.n);
     grant(s, t, r, ch.chest.speedups, ch.chest.resources, ch.chest.heroXp);
   }
+}
+
+function claimBounties(s: GameState, owner: string, t: Town, r: BotGrowthRecord, now: number) {
   if ((t.buildings.tavern ?? 0) > 0 && botHeroOf(s, owner)) {
     const ready = (r.bountyReadyAt ??= [0, 0, 0]);
     for (const b of BOUNTIES) {
@@ -262,7 +299,6 @@ function claimRewards(s: GameState, owner: string, t: Town, r: BotGrowthRecord, 
     }
   }
 }
-
 
 // ---------- speedups ----------
 function useBotSpeedups(t: Town, r: BotGrowthRecord, now: number, drive: BotDrive, rnd: () => number) {
@@ -288,10 +324,10 @@ function useBotSpeedups(t: Town, r: BotGrowthRecord, now: number, drive: BotDriv
 
 // ---------- economy ----------
 /** Hold back part of the next Castle upgrade's cost, but spend freely before resources overflow. */
-function reserveFor(t: Town, drive: BotDrive): Res {
+function reserveFor(t: Town, drive: BotDrive, holding = false): Res {
   const c = nextGoalCost(t);
   const out: Res = { food: 0, wood: 0, stone: 0, gold: 0 };
-  if (!c || t.buildQueue.some((j) => j.building === 'castle')) return out;
+  if (holding || !c || t.buildQueue.some((j) => j.building === 'castle')) return out;
   const cap = storageCap(t);
   const f = drive === 'ambitious' ? 0.25 : 0.5;
   for (const k of RES_KEYS) out[k] = Math.min(c[k] ?? 0, cap * 0.6) * f * (t.resources[k] >= cap * 0.85 ? 0.5 : 1);
@@ -337,8 +373,8 @@ function buildCandidates(t: Town, queued: boolean): BuildingId[] {
   return BUILDING_IDS.filter((id) => buildQueueLockReason(t, id, queued) === null);
 }
 
-function pickBuild(t: Town, queued: boolean, rnd: () => number): BuildingId | null {
-  const opts = buildCandidates(t, queued);
+function pickBuild(t: Town, queued: boolean, rnd: () => number, castleAllowed: boolean, drive: BotDrive): BuildingId | null {
+  const opts = buildCandidates(t, queued).filter((id) => castleAllowed || id !== 'castle');
   const lvl = (id: BuildingId) => (t.buildings[id] ?? 0) + (queued && t.buildQueue[0]?.building === id ? 1 : 0);
   const aff = opts.filter((id) => afford(t.resources, buildingCost(id, lvl(id) + 1)));
   if (!aff.length) return null;
@@ -348,8 +384,10 @@ function pickBuild(t: Town, queued: boolean, rnd: () => number): BuildingId | nu
   const foodShort = t.resources.food < Math.max(cap * 0.15, (castleCost?.food ?? 0));
   // Embassy first once the Castle opens it, so alliances form naturally.
   if (castle >= 5 && (t.buildings.embassy ?? 0) < 1 && aff.includes('embassy')) return 'embassy';
+  if (castle >= 5 && !castleAllowed && drive === 'ambitious' && (t.buildings.embassy ?? 0) < 5 && aff.includes('embassy') && rnd() < 0.25) return 'embassy';
   const queuedCastle = queued && t.buildQueue.some((j) => j.building === 'castle');
   const core = Math.min(t.buildings.farm ?? 0, t.buildings.lumber ?? 0);
+  if (drive === 'ambitious' && castleAllowed && !queuedCastle && core >= castle - 3 && aff.includes('castle') && castleCost && RES_KEYS.every((k) => (castleCost[k] ?? 0) <= cap) && rnd() < 0.8) return 'castle';
   if (core < castle - 1) {
     const lag = core === (t.buildings.farm ?? 0) ? 'farm' : 'lumber';
     if (aff.includes(lag)) return lag;
@@ -357,7 +395,7 @@ function pickBuild(t: Town, queued: boolean, rnd: () => number): BuildingId | nu
   if (aff.includes('castle') && !queuedCastle) {
     // Castle unlocks the rest of the city, but a lord still spreads some time across other buildings.
     if (!castleCost || RES_KEYS.every((k) => (castleCost[k] ?? 0) <= cap)) {
-      if (castle < 3 || rnd() < 0.65) return 'castle';
+      if (castle < 3 || rnd() < (drive === 'ambitious' ? 0.85 : 0.7)) return 'castle';
     }
   }
   if (castleCost && aff.includes('warehouse') && RES_KEYS.some((k) => (castleCost[k] ?? 0) > cap)) return 'warehouse';
@@ -367,6 +405,13 @@ function pickBuild(t: Town, queued: boolean, rnd: () => number): BuildingId | nu
   if ((t.buildings.barracks ?? 0) < 1 && aff.includes('barracks')) return 'barracks';
   if (castle >= 5 && (t.buildings.marketplace ?? 0) < 1 && aff.includes('marketplace')) return 'marketplace';
   if (castle >= 3 && (t.buildings.tavern ?? 0) < 1 && aff.includes('tavern')) return 'tavern';
+  if (!castleAllowed) {
+    // Holding the Castle: strengthen the military and research buildings that support it.
+    const support: BuildingId[] = ['barracks', 'academy', 'tavern', 'herohall'];
+    const lag = support.filter((id) => aff.includes(id) && (t.buildings[id] ?? 0) < castle - 2)
+      .sort((a, b) => (t.buildings[a] ?? 0) - (t.buildings[b] ?? 0))[0];
+    if (lag && rnd() < 0.5) return lag;
+  }
   const fullest = Math.max(...RES_KEYS.map((k) => t.resources[k])) / Math.max(1, cap);
   if (aff.includes('warehouse') && (t.buildings.warehouse ?? 0) < castle && fullest >= 0.85) return 'warehouse';
   // Production next: the producer of the scarcest resource, kept near the Castle level.
@@ -392,9 +437,9 @@ function manageBuild(s: GameState, b: BotMind, t: Town, drive: BotDrive, now: nu
   for (let slot = 0; slot < 2; slot++) {
     const active = t.buildQueue.length > 0;
     if (active && t.buildNext) return;
-    const chance = drive === 'ambitious' ? (active ? 0.65 : 0.95) : (active ? 0.1 : 0.32);
+    const chance = drive === 'ambitious' ? (active ? 0.65 : 0.95) : (active ? 0.25 : 0.65);
     if (!(pressure && drive === 'ambitious') && rnd() >= chance) return;
-    const pick = pickBuild(t, active, rnd);
+    const pick = pickBuild(t, active, rnd, botMayUpgradeCastle(s, b.id, t, now), drive);
     if (!pick) return;
     if (upgradeBuilding(s, b.id, pick, now) !== null) return;
   }
@@ -403,9 +448,10 @@ function manageBuild(s: GameState, b: BotMind, t: Town, drive: BotDrive, now: nu
 const RESEARCH_ORDER: ResearchId[] = ['farming', 'forestry', 'masonry', 'architecture', 'logistics', 'drills', 'fletching', 'armor'];
 function manageResearch(s: GameState, b: BotMind, t: Town, drive: BotDrive, now: number, rnd: () => number) {
   if ((t.buildings.academy ?? 0) <= 0) return;
-  const reserve = reserveFor(t, drive);
+  const holding = !botMayUpgradeCastle(s, b.id, t, now);
+  const reserve = reserveFor(t, drive, holding);
   for (let slot = 0; slot < 2; slot++) {
-    const chance = drive === 'ambitious' ? (t.researchQueue.length ? 0.7 : 0.95) : (t.researchQueue.length ? 0.15 : 0.4);
+    const chance = drive === 'ambitious' ? (t.researchQueue.length ? 0.7 : 0.95) : (t.researchQueue.length ? 0.25 : 0.65);
     if (t.researchQueue.length > 0 && t.researchNext) return;
     if (rnd() >= chance) return;
     const open = RESEARCH_IDS.filter((id) => researchLockReason(t, id) === null && !(t.researchQueue.some((j) => j.research === id)) && t.researchNext?.research !== id);
@@ -428,19 +474,20 @@ function manageResearch(s: GameState, b: BotMind, t: Town, drive: BotDrive, now:
 function manageTraining(s: GameState, b: BotMind, t: Town, drive: BotDrive, now: number) {
   if (t.trainQueue.length > 0 && t.trainNext) return;
   if ((t.buildings.barracks ?? 0) <= 0) return;
-  const reserve = reserveFor(t, drive);
+  const holding = !botMayUpgradeCastle(s, b.id, t, now);
+  const reserve = reserveFor(t, drive, holding);
   const away = (s as GrowthState).botGrowth?.[b.id]?.expedition?.troops;
   const army = troopCount(t.troops) + troopCount(away) + s.marches.reduce((a, m) => a + (m.owner === b.id ? troopCount(m.troops) : 0), 0);
   const cap = storageCap(t);
   // Steady lords maintain a moderate army and only train past it to spend down storage.
-  if (drive === 'steady' && army >= Math.max(100, t.buildings.castle * 18) && t.resources.food < cap * 0.8) return;
+  if (drive === 'steady' && army >= Math.max(120, t.buildings.castle * (holding ? 36 : 28)) && t.resources.food < cap * 0.8) return;
   // Keep enough troops for several gathering parties before saving hard for the Castle.
   const small = army < Math.max(60, t.buildings.castle * 12);
   const keep = small ? 0.25 : 0.8;
   const opts = UNIT_IDS.filter((u) => unitUnlocked(t, u) && !UNITS[u].siege);
   opts.sort((a, c) => UNITS[c].tier - UNITS[a].tier || (UNITS[c].attack + UNITS[c].defense) - (UNITS[a].attack + UNITS[a].defense));
   for (const u of opts) {
-    let n = drive === 'ambitious' ? 35 : 15;
+    let n = drive === 'ambitious' ? 45 : 20;
     for (const k of RES_KEYS) {
       const each = UNITS[u].cost[k] ?? 0;
       if (each > 0) n = Math.min(n, Math.floor((t.resources[k] - reserve[k] * keep) / each));
@@ -534,18 +581,20 @@ export function botGrowthTurn(s: GameState, b: BotMind, now: number, h: GrowthHo
   if (!t) return false;
   seedRecord(s, b.id, t, r);
   if (r.drive === 'casual') return false;
-  if (now - (r.lastClaimAt ?? -Infinity) >= 30 * MIN) {
+  if (now - (r.lastClaimAt ?? -Infinity) >= (r.drive === 'ambitious' ? 60 : 120) * MIN) {
     r.lastClaimAt = now;
-    claimRewards(s, b.id, t, r, now);
+    claimRewards(s, b.id, t, r);
     if (r.chests.includes(1) && !r.claimed.includes('c2_scout') && scoutHook) {
       const near = s.towns.filter((x) => x.owner !== b.id).sort((a, c) => h.dist(a.x, a.y, t.x, t.y) - h.dist(c.x, c.y, t.x, t.y));
       if (near[0]) scoutHook(s, b, near[0], now);
     }
   }
-  balanceForCastle(t, r.drive);
+  // Bounties are cheap to collect; the more expensive territory-based chapter checks are throttled above.
+  if (r.drive === 'ambitious' || r.lastClaimAt === now) claimBounties(s, b.id, t, r, now);
+  if (botMayUpgradeCastle(s, b.id, t, now)) balanceForCastle(t, r.drive);
   manageBuild(s, b, t, r.drive, now, h.rand);
   // Ambitious lords grow their army alongside the city before spending the rest on research.
-  if (r.drive === 'ambitious') {
+  if (r.drive === 'ambitious' || !botMayUpgradeCastle(s, b.id, t, now)) {
     manageTraining(s, b, t, r.drive, now);
     manageResearch(s, b, t, r.drive, now, h.rand);
   } else {
@@ -556,6 +605,15 @@ export function botGrowthTurn(s: GameState, b: BotMind, now: number, h: GrowthHo
   if (r.drive === 'ambitious' ? h.rand() < 0.3 : h.rand() < 0.12) startBotExpedition(s, t, r, now);
   keepGathering(s, b, t, r.drive, now, h.rand, h.dist);
   return true;
+}
+
+/** Casual lords keep a smaller army and only train beyond it when food storage is nearly full. */
+export function botCasualArmyFull(s: GameState, owner: string, t: Town): boolean {
+  if (troopCount(t.troops) < Math.max(80, t.buildings.castle * 20)) return false;
+  if (t.resources.food >= storageCap(t) * 0.9) return false;
+  let army = troopCount(t.troops);
+  for (const m of s.marches) if (m.owner === owner) army += troopCount(m.troops);
+  return army >= Math.max(80, t.buildings.castle * 20);
 }
 
 /** Expedition returns happen on time like players', even if the bot is away. */
@@ -570,27 +628,26 @@ export function processBotGrowth(s: GameState, now: number): void {
   }
 }
 
-/** Session follow-ups: driven bots sometimes keep playing for a few more short checks after a login. */
+/** Session follow-ups: ambitious bots occasionally check their city once more during a login. */
 export function botSessionNext(s: GameState, b: BotMind, now: number, rnd: () => number): number | null {
   const r = botGrowthOf(s, b.id);
-  if (r.drive === 'casual') return null;
+  if (r.drive !== 'ambitious') { r.session = 0; return null; }
   if ((r.session ?? 0) > 0) {
     r.session = (r.session ?? 0) - 1;
     r.followUp = true;
-    return now + (2 + rnd() * 4) * MIN;
+    return now + (5 + rnd() * 8) * MIN;
   }
-  const p = r.drive === 'ambitious' ? 0.45 : 0.25;
-  if (rnd() < p) {
-    r.session = r.drive === 'ambitious' ? 1 + Math.floor(rnd() * 3) : 1;
+  if (rnd() < 0.2) {
+    r.session = 1;
     r.followUp = true;
-    return now + (2 + rnd() * 4) * MIN;
+    return now + (5 + rnd() * 8) * MIN;
   }
   return null;
 }
 
 export function botDrivenLoginScale(s: GameState, b: BotMind): number {
   const d = botDriveOf(s, b.id);
-  return d === 'ambitious' ? 0.85 : 1;
+  return d === 'ambitious' ? 1 : d === 'steady' ? 1.35 : 1.8;
 }
 
 /** Within a play session a driven bot only checks its city; other activity waits for a new login. */

@@ -163,6 +163,8 @@ function remap(value: unknown, map: Record<string, string>): void {
   if (!value || typeof value !== 'object') return;
   const obj = value as Record<string, unknown>;
   for (const k of Object.keys(obj)) {
+    // Hidden bot development records contain only bot IDs, chapter IDs, troops and counters.
+    if (k === 'botGrowth' && Array.isArray(obj.towns) && Array.isArray(obj.bots)) continue;
     const v = obj[k];
     if (typeof v === 'string') { if (map[v] !== undefined) obj[k] = map[v]; }
     else if (v && typeof v === 'object') remap(v, map);
