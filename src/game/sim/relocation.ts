@@ -18,6 +18,10 @@ import {
 import { allianceKeyOf } from './kingdom';
 import { nearOwnVassal, vassalsOfOwner } from './vassals';
 import { noteChapterEvent } from './chapters';
+import {
+  relocationCastleBounds, relocationNodeBounds, relocationMonsterBounds, relocationBoundsBlock,
+  type RelocationBounds,
+} from './relocationClearance';
 
 const MIN = 60_000;
 /** Relocation cooldown in game minutes (4 game hours = 12 real minutes at Standard speed). */
@@ -91,13 +95,13 @@ function relocationStateBlock(s: GameState, owner: string, _now: number): string
 
 export type RelocateCheck = { ok: true; zone: number } | { ok: false; reason: string };
 
-interface Occ { x: number; y: number; kind: MapPlaceKind; what: string }
+interface Occ { x: number; y: number; kind: MapPlaceKind; what: string; bounds?: () => RelocationBounds }
 
 function occupantsExcept(s: GameState, townId: string): Occ[] {
   const out: Occ[] = [];
   for (const t of s.towns) if (t.id !== townId) out.push({ x: t.x, y: t.y, kind: 'castle', what: 'another castle' });
-  for (const n of s.nodes) if (n.respawnAt === null) out.push({ x: n.x, y: n.y, kind: 'other', what: 'a resource node' });
-  for (const m of s.monsters) if (m.alive) out.push({ x: m.x, y: m.y, kind: 'other', what: 'a monster' });
+  for (const n of s.nodes) if (n.respawnAt === null) out.push({ x: n.x, y: n.y, kind: 'other', what: 'a resource node', bounds: () => relocationNodeBounds(n) });
+  for (const m of s.monsters) if (m.alive) out.push({ x: m.x, y: m.y, kind: 'other', what: 'a monster', bounds: () => relocationMonsterBounds(m) });
   for (const l of landmarksOf(s)) out.push({ x: l.x, y: l.y, kind: 'other', what: 'a landmark' });
   for (const g of gatesOf(s)) out.push({ x: g.x, y: g.y, kind: 'other', what: 'a gate' });
   for (const t of towersOf(s)) out.push({ x: t.x, y: t.y, kind: 'other', what: 'a Watch-Tower' });
@@ -143,7 +147,17 @@ export function canRelocateTo(s: GameState, owner: string, x: number, y: number,
     }
   }
   if (Math.hypot(t.x - x, t.y - y) < 40) return { ok: false, reason: 'Your castle already stands here.' };
+  const castleBounds = relocationCastleBounds(s, t);
   for (const o of occupantsExcept(s, t.id)) {
+    if (o.bounds) {
+      if (Math.abs(o.x - x) > MAP_SPACING.castleOther + 1 || Math.abs(o.y - y) > MAP_SPACING.castleOther + 1) continue;
+      const bounds = o.bounds();
+      if (relocationBoundsBlock(castleBounds, x, y, bounds, o.x, o.y) ||
+          relocationBoundsBlock(castleBounds, Math.round(x), Math.round(y), bounds, o.x, o.y)) {
+        return { ok: false, reason: 'Too close to ' + o.what + ' — pick a spot beside it.' };
+      }
+      continue;
+    }
     if (o.kind === 'castle') {
       // Castles may stand close, but their sprites (plus a small margin) must not overlap.
       // Check the rounded destination too: that is where the castle will actually stand after saving.

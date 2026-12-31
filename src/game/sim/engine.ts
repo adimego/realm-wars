@@ -1,5 +1,9 @@
 import { pruneSoloWarAlertsRead } from './allianceWarAlerts';
 import { beginKillTrace, endKillTrace, refreshRankings } from './rankings';
+import {
+  relocationCastleBounds, relocationNodeBounds, relocationMonsterBounds, relocationBoundsBlock,
+  type RelocationBounds,
+} from './relocationClearance';
 import { invalidateHoldingIntel } from './intelInvalidation';
 import { recordPushEvent } from './pushShared';
 import { pathLength, pointAlongPath } from './pathing';
@@ -17,7 +21,7 @@ import {
   researchCityDefenseBonus, researchMarchSlotBonus, researchUnitAttackMult, researchUnitDefenseMult, isCavalry, type ResearchLevels,
 } from '../config/research';
 import { PERSONALITIES, WAKE_SPREAD, type Personality } from '../config/ai';
-import { STANDARD_SPEED, MAP_W, MAP_H, NODE_KINDS, NODE_NAMES, NODE_TIER_RATE, NODE_BASE_AMOUNT, NODE_GATHER_PER_MIN, NODE_RESPAWN_REAL_MIN, MONSTERS, MONSTER_POWER, BOSS_POWER_MULT, APEX_BOSSES, MONSTER_BY_KIND, monsterPool, regularLevels, tierForLevel, type MonsterTier, MONSTER_RESPAWN_REAL_MIN, BOSS_RESPAWN_REAL_MIN, MARCH, ENERGY, WOUNDED_SHARE, DEFENDER_WOUNDED_SHARE, HUNT_WOUNDED_SHARE, NEUTRAL_CAPTURE_WOUNDED_SHARE, footprintOnBlocked, spacingBetween, castleSpritesOverlap, MAP_EDGE_MARGIN, ZONE_W, ZONE_H, type MapPlaceKind } from '../config/world';
+import { STANDARD_SPEED, MAP_W, MAP_H, NODE_KINDS, NODE_NAMES, NODE_TIER_RATE, NODE_BASE_AMOUNT, NODE_GATHER_PER_MIN, NODE_RESPAWN_REAL_MIN, MONSTERS, MONSTER_POWER, BOSS_POWER_MULT, APEX_BOSSES, MONSTER_BY_KIND, monsterPool, regularLevels, tierForLevel, type MonsterTier, MONSTER_RESPAWN_REAL_MIN, BOSS_RESPAWN_REAL_MIN, MARCH, ENERGY, WOUNDED_SHARE, DEFENDER_WOUNDED_SHARE, HUNT_WOUNDED_SHARE, NEUTRAL_CAPTURE_WOUNDED_SHARE, footprintOnBlocked, spacingBetween, castleSpritesOverlap, MAP_EDGE_MARGIN, MAP_SPACING, ZONE_W, ZONE_H, type MapPlaceKind } from '../config/world';
 import { freshTutorial } from './tutorial';
 import { cleanRound, productionAtLevel, cityStorageAt, upgradeTotalCost, upgradeTimeMinutes, splitByMix, RESEARCH_COST_ANCHORS, RESEARCH_TIME_ANCHORS, interpGeo, hospitalBedsAt, heroHallEnergy, UPKEEP_ECONOMY_SCALE } from '../config/progression';
 import { structureSiegeSources, structureNow, recordStructureWallHit, strikeWall, wallHitLines, wallHitDetail, bringSiegeEngines } from './wallDurability';
@@ -405,6 +409,86 @@ function avoidAllianceStructures(s: GameState, others: Placed[], resource: objec
   return others;
 }
 
+function resourceBounds(s: GameState, ref: object | undefined): RelocationBounds | null {
+  if (!ref) return null;
+  const n = s.nodes.find((x) => x === ref);
+  if (n) return relocationNodeBounds(n);
+  const m = s.monsters.find((x) => x === ref);
+  return m ? relocationMonsterBounds(m) : null;
+}
+
+/** Nearby terrain-valid spot for a resource that must move away from a castle. */
+function nearestResourceSpot(s: GameState, ref: object, bounds: RelocationBounds, fx: number, fy: number): { x: number; y: number } | null {
+  const others = avoidAllianceStructures(s, placedEntities(s, ref), ref);
+  const castles = s.towns.map((t) => ({ t, b: relocationCastleBounds(s, t) }));
+  const zone = zoneAt(fx, fy);
+  const clearOfCastles = (x: number, y: number) =>
+    castles.every(({ t, b }) => !relocationBoundsBlock(b, t.x, t.y, bounds, x, y));
+  const local: { x: number; y: number }[] = [];
+  for (let r = 10; r <= 360; r += 10) {
+    const count = Math.max(8, Math.ceil(2 * Math.PI * r / 20));
+    for (let i = 0; i < count; i++) {
+      const a = i / count * Math.PI * 2;
+      local.push({ x: Math.round(fx + Math.cos(a) * r), y: Math.round(fy + Math.sin(a) * r) });
+    }
+  }
+  // Keep the resource nearby; only require that visible objects do not overlap.
+  const nearby = others.filter((o) => Math.abs(o.x - fx) < 900 && Math.abs(o.y - fy) < 900)
+    .map((o) => ({ o, b: o.res ? resourceBoundsForPlaced(o) : null }));
+  for (const p of local) {
+    if (!clearOfCastles(p.x, p.y)) continue;
+    if (s.kingdom && zoneAt(p.x, p.y) !== zone) continue;
+    let free = true;
+    for (const { o, b: ob } of nearby) {
+      if (o.kind === 'castle') continue;
+      if (o.structure) {
+        if (structureOverlapsResource(o.structure, o.x, o.y, p.x, p.y, o.resource)) { free = false; break; }
+        continue;
+      }
+      if (ob) {
+        if (Math.abs(p.x - o.x) < bounds.halfW + ob.halfW &&
+            p.y + bounds.top < o.y + ob.bottom && o.y + ob.top < p.y + bounds.bottom) { free = false; break; }
+      } else if (Math.hypot(p.x - o.x, p.y - o.y) < MAP_SPACING.otherOther) { free = false; break; }
+    }
+    if (free && fitsTerrainAndEdge(p.x, p.y, 'other')) return p;
+  }
+  let best: { x: number; y: number } | null = null, bd = Infinity;
+  for (const p of terrainCandidates('other')) {
+    const d = Math.hypot(p.x - fx, p.y - fy);
+    if (d < bd && clearOfCastles(p.x, p.y)) { best = p; bd = d; }
+  }
+  return best ? { x: best.x, y: best.y } : null;
+}
+
+function resourceBoundsForPlaced(o: Placed): RelocationBounds | null {
+  const r = o.ref as Partial<Monster> & Partial<import('./types').Node>;
+  if (typeof r.alive === 'boolean') return relocationMonsterBounds(o.ref as Monster);
+  return relocationNodeBounds(r as import('./types').Node);
+}
+
+/** A completed castle upgrade grows the sprite; move neighboring nodes and monsters just far enough apart. */
+function separateUpgradedCastle(s: GameState, t: Town, before: RelocationBounds) {
+  const after = relocationCastleBounds(s, t);
+  const check = (ref: Monster | import('./types').Node, getBounds: () => RelocationBounds) => {
+    if (Math.abs(ref.x - t.x) >= 300 || Math.abs(ref.y - t.y) >= 300) return;
+    const bounds = getBounds();
+    if (!relocationBoundsBlock(after, t.x, t.y, bounds, ref.x, ref.y)) return;
+    // Only resolve overlaps introduced by this upgrade.
+    if (relocationBoundsBlock(before, t.x, t.y, bounds, ref.x, ref.y)) return;
+    const spot = nearestResourceSpot(s, ref, bounds, ref.x, ref.y);
+    if (spot) moveResourceFromGrowingCastle(s, ref, spot);
+  };
+  for (const n of s.nodes) if (n.respawnAt === null) check(n, () => relocationNodeBounds(n));
+  for (const m of s.monsters) if (m.alive) check(m, () => relocationMonsterBounds(m));
+}
+
+function moveResourceFromGrowingCastle(s: GameState, ref: Monster | import('./types').Node, spot: { x: number; y: number }) {
+  ref.x = spot.x; ref.y = spot.y;
+  for (const m of s.marches) {
+    if (m.targetId === ref.id) { m.tx = spot.x; m.ty = spot.y; }
+  }
+}
+
 /** Random terrain-valid, well-spaced spot. `skip` is the entity being respawned (its old spot stays available). */
 function randomValidSpot(s: GameState, kind: MapPlaceKind, skip?: object, avoidStructures = false): { x: number; y: number } {
   const others = placedEntities(s, skip);
@@ -427,7 +511,18 @@ function randomValidSpot(s: GameState, kind: MapPlaceKind, skip?: object, avoidS
     if (spacingOk(p.x, p.y, kind, others)) return { x: p.x, y: p.y };
   }
   const old = skip as { x: number; y: number } | undefined;
-  if (old && typeof old.x === 'number') return { x: old.x, y: old.y };
+  if (old && typeof old.x === 'number') {
+    const resource = resourceBounds(s, skip);
+    if (kind === 'other' && resource) {
+      const overlapsCastle = (x: number, y: number) => s.towns.some((t) =>
+        relocationBoundsBlock(relocationCastleBounds(s, t), t.x, t.y, resource, x, y));
+      if (overlapsCastle(old.x, old.y)) {
+        const safe = nearestResourceSpot(s, skip!, resource, old.x, old.y);
+        if (safe) return safe;
+      }
+    }
+    return { x: old.x, y: old.y };
+  }
   return nearestValidSpot(kind, MAP_W / 2, MAP_H / 2, others) ?? { x: pts[0].x, y: pts[0].y };
 }
 
@@ -460,6 +555,15 @@ export function sanitizeMapPlacement(s: GameState, hiddenHost?: Town): number {
   for (const e of all) {
     // Existing saved maps may contain castles that were deliberately relocated closer together.
     let existing = accepted;
+    if (e.kind === 'other' && e.res) {
+      // Preserve castles deliberately relocated beside resource nodes and monsters.
+      const rb = resourceBoundsForPlaced({ x: e.ref.x, y: e.ref.y, kind: e.kind, ref: e.ref, res: true });
+      if (rb) existing = accepted.filter((o) => {
+        if (o.kind !== 'castle') return true;
+        if (hiddenHost && o.ref === hiddenHost) return true;
+        return relocationBoundsBlock(relocationCastleBounds(s, o.ref as Town), o.x, o.y, rb, e.ref.x, e.ref.y);
+      });
+    }
     if (e.kind === 'castle') {
       existing = accepted.filter((o) => {
         if (o.kind !== 'castle') return true;
@@ -2564,8 +2668,10 @@ function processBots(s: GameState, now: number) {
 function completeQueues(s: GameState, t: Town, now: number) {
   // Building completions first so a Next-up job that depended on them sees the new level.
   for (const j of [...t.buildQueue]) if (j.endsAt <= now) {
+    const castleBefore = j.building === 'castle' ? relocationCastleBounds(s, t) : null;
     t.buildings[j.building] = j.toLevel;
     t.buildQueue = t.buildQueue.filter((x) => x !== j);
+    if (castleBefore) separateUpgradedCastle(s, t, castleBefore);
     if (s.multiplayer) recordPushEvent(s, () => ({ type: 'building', owner: t.owner, building: j.building, level: j.toLevel, at: now }));
     if (isPlayer(t.owner)) { s.stats.upgrades++; questProgress(s, 'upgrade'); } else noteBotProgress(s, t.owner, 'upgrades');
     if (isPlayer(t.owner) && j.building === 'castle') announceUnlocks(s, t, j.toLevel, now);
