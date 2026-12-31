@@ -2115,7 +2115,8 @@ function aiTreasurySink(s: GameState, key: string, botId: string, now: number) {
     const before = st.status;
     if (emergencyRepair(s, actor, st.id, now) === null && before) territoryWarStats(s).repairs++;
   }
-  const surplus = TK.every((k) => a.treasury[k] >= ALLIANCE_DECREE_COST[k] * 3);
+  // Decrees are a leader decision: bot members of a human alliance never proclaim them.
+  const surplus = !isHumanAllianceKey(s, key) && TK.every((k) => a.treasury[k] >= ALLIANCE_DECREE_COST[k] * 3);
   if (surplus && (a.decreeReadyAt ?? 0) <= now) {
     const kind = (a.warBannerUntil ?? 0) > now ? 'harvest' : trand(s) < 0.6 ? 'war' : 'harvest';
     if (proclaimAllianceDecree(s, actor, kind, now) === null) territoryWarStats(s).decrees++;

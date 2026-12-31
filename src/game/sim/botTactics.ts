@@ -187,6 +187,7 @@ export function botManageScouts(s: GameState, b: BotMind, now: number): void {
   const home = townOf(s, b.id);
   if (!home || (home.buildings.watchtower ?? 0) < 1) return;
   migrateTrainedScouts(s);
+  botStationScouts(s, b, now);
   if (home.scoutQueue) return;
   const wt = home.buildings.watchtower ?? 0;
   const cap = scoutCapacity(wt);
@@ -199,7 +200,7 @@ export function botManageScouts(s: GameState, b: BotMind, now: number): void {
   const affordable = Math.floor(Math.min(home.resources.food / c.food, home.resources.wood / c.wood, home.resources.gold / c.gold) * 0.3);
   const n = Math.min(need, affordable, cap - homeScouts(home));
   if (n <= 0 || scoutTrainBlock(s, b.id, n)) return;
-  trainScouts(s, b.id, n, now);  botStationScouts(s, b, now);
+  trainScouts(s, b.id, n, now);
 }
 
 /**

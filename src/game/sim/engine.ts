@@ -1109,14 +1109,14 @@ export function validateMarch(s: GameState, owner: string, req: MarchRequest): s
 }
 
 /** Test-only counters (disabled in play). */
-export const botDiag = { enabled: false, attempts: 0, blocked: 0 };
+export const botDiag: { enabled: boolean; attempts: number; blocked: number; reasons?: Record<string, number> } = { enabled: false, attempts: 0, blocked: 0 };
 
 export function startMarch(s: GameState, owner: string, req: MarchRequest, now: number): string | null {
   now = Math.max(now, s.lastTick);
   const err = validateMarch(s, owner, req);
   if (botDiag.enabled && owner !== 'player' && !owner.startsWith('mp:')) {
     botDiag.attempts++;
-    if (err) botDiag.blocked++;
+    if (err) { botDiag.blocked++; const k = req.kind + ': ' + err.replace(/\d+/g, 'N').slice(0, 70); (botDiag.reasons ??= {})[k] = ((botDiag.reasons ?? {})[k] ?? 0) + 1; }
   }
   if (err) return err;
   const town = townOf(s, owner)!;
