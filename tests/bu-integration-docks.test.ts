@@ -15,7 +15,8 @@ describe('Territory v2 and trade integration', () => {
     let a = ts.alliances.find((x) => x.allianceKey === 'player');
     if (!a) { a = { allianceKey: 'player', treasury: { wood: 0, stone: 0, gold: 0 }, structures: [], incomeAt: NOW, breaches: [] }; ts.alliances.push(a); }
     const docks = E.docksOf(s);
-    expect(docks).toHaveLength(13);
+    expect(docks).toHaveLength(8);
+    expect(docks.map((d) => d.zoneId).sort()).toEqual(ZONES.filter((z) => z.ring === 'outer').map((z) => z.id));
     for (const d of docks) {
       expect(E.zoneAt(d.x, d.y)).toBe(d.zoneId);
       expect(maskBlockedAt(d.x, d.y)).toBe(false);
@@ -84,5 +85,77 @@ describe('Territory v2 and trade integration', () => {
     expect(d.owner).toBe('player');
     expect(d.garrison).toEqual({ militia: 12 });
     expect(d.tariffPct).toBe(7);
+  });
+});
+
+
+import { ZONES, zoneCenter } from '../src/game/sim/kingdom';
+import { DOCK_SHORE_SITES } from '../src/game/config/dockShores';
+import { routeCrossZoneDock, previewMarketPurchase, postMarketListing, buyMarketListing } from '../src/game/sim/trade';
+
+describe('Outer Dock routing and shoreline migration', () => {
+  it('routes trades involving inner zones through outer Docks and completes the purchase', () => {
+    const s = E.newGame(NOW, 1234);
+    const dock = E.docksOf(s);
+    expect(routeCrossZoneDock(s, 8, 2)?.id).toBe('dock_z2');
+    expect(routeCrossZoneDock(s, 2, 12)?.id).toBe('dock_z2');
+    expect(routeCrossZoneDock(s, 8, 8)).toBeNull();
+    for (const from of [8, 9, 10, 11, 12]) for (const to of [8, 9, 10, 11, 12]) {
+      if (from === to) continue;
+      const c = zoneCenter(to);
+      const nearest = [...dock].sort((a, b) => Math.hypot(a.x-c.x, a.y-c.y)-Math.hypot(b.x-c.x,b.y-c.y))[0];
+      expect(routeCrossZoneDock(s, from, to)?.id).toBe(nearest.id);
+    }
+    const p = E.playerTown(s);
+    const bot = s.towns.find((t) => t.owner !== 'player')!;
+    for (const town of [p, bot]) {
+      town.buildings.castle = 6; town.buildings.marketplace = 5; town.buildings.warehouse = 5;
+      town.resources = { food: 3000, wood: 3000, stone: 3000, gold: 2000 };
+    }
+    Object.assign(p, { x: zoneCenter(8).x, y: zoneCenter(8).y });
+    Object.assign(bot, { x: zoneCenter(12).x, y: zoneCenter(12).y });
+    expect(postMarketListing(s, 'player', 'wood', 400, 'stone', 330, NOW)).toBeNull();
+    const listing = s.trade!.listings[0];
+    const preview = previewMarketPurchase(s, bot.owner, listing);
+    expect(preview.crossZone).toBe(true);
+    expect(preview.dock).not.toBeNull();
+    expect(buyMarketListing(s, bot.owner, listing.id, NOW)).toBeNull();
+
+    expect(postMarketListing(s, 'player', 'wood', 400, 'stone', 330, NOW)).toBeNull();
+    s.trade!.docks = [];
+    const fallback = previewMarketPurchase(s, bot.owner, s.trade!.listings[0]);
+    expect(fallback.dock).toBeNull();
+    expect(fallback.dockTariffPct).toBe(3);
+    expect(fallback.dockTariff).toBe(12);
+  });
+
+  it('moves saved outer Docks to the shore and removes saved inner Docks without losing troops', () => {
+    const s = E.newGame(NOW, 4321);
+    const inner = [8, 9, 10, 11, 12].map((z) => ({
+      ...structuredClone(s.trade!.docks[0]), id: 'dock_z' + z, zoneId: z,
+      name: z === 12 ? 'Promised Harbor' : 'Inner Dock', owner: z === 12 ? 'player' : null,
+      garrison: { militia: 7 },
+    }));
+    const gold = s.trade!.docks.find((d) => d.zoneId === 4)!;
+    gold.owner = 'player'; gold.garrison = { militia: 12 }; gold.tariffPct = 8;
+    const destination = { x: gold.x, y: gold.y };
+    const site = DOCK_SHORE_SITES.find((d) => d.zone === 4 && d.x === gold.x && d.y === gold.y)!;
+    gold.x = site.oldX; gold.y = site.oldY;
+    const expected = structuredClone(gold);
+    s.trade!.docks.push(...inner);
+    const p = E.playerTown(s);
+    const troops = p.troops.militia ?? 0;
+    E.migrateTrade(s, NOW);
+    expect(s.trade!.docks.map((d) => d.zoneId)).toEqual([0,1,2,3,4,5,6,7]);
+    expect(gold).toEqual({ ...expected, ...destination });
+    expect(p.troops.militia).toBe(troops + 7);
+    expect(T.inObjectiveNeutralRing(s, inner[4].x, inner[4].y)).toBe(
+      [...(s.kingdom?.gates ?? []), ...s.landmarks].some((o) => Math.hypot(o.x-inner[4].x,o.y-inner[4].y)<170)
+      || s.trade!.docks.some((o)=>Math.hypot(o.x-inner[4].x,o.y-inner[4].y)<170)
+    );
+    const once = structuredClone(s.trade);
+    E.migrateTrade(s, NOW);
+    expect(s.trade).toEqual(once);
+    expect(p.troops.militia).toBe(troops + 7);
   });
 });

@@ -220,7 +220,7 @@ describe('Player Marketplace', () => {
     // Deliveries complete after cross-zone or same-zone travel
     tickMultiplayerWorld(w, Math.ceil(MARKET_TRAVEL_CROSS_ZONE_MS / 1000) + 5);
     expect(w.state.trade!.deliveries.length).toBe(0);
-    expect(docksOf(w.state).length).toBe(13);
+    expect(docksOf(w.state).length).toBe(8);
   });
 
   it('has bots post fair listings and buy sensibly without dumping to humans', () => {
@@ -246,14 +246,16 @@ import {
 import { sendAllyResources, ALLY_RESOURCE_GIFT } from '../src/game/sim/scout';
 
 describe('Docks: cross-zone routing, tariffs, capture, allied aid and MP leader validation', () => {
-  it('places 13 fixed Docks (1 per zone), routes cross-zone trades through Docks, and pays held tariff to alliance treasury', () => {
+  it('places 8 fixed Docks (1 per outer zone), routes cross-zone trades through Docks, and pays held tariff to alliance treasury', () => {
     const t0 = 1_700_000_000_000;
     const s = newGame(t0, 202);
-    expect(docksOf(s).length).toBe(13);
+    expect(docksOf(s).length).toBe(8);
     for (let z = 0; z < 13; z++) {
       const dk = dockInZone(s, z);
-      expect(dk).toBeTruthy();
-      expect(zoneAt(dk!.x, dk!.y)).toBe(z);
+      if (z < 8) {
+        expect(dk).toBeTruthy();
+        expect(zoneAt(dk!.x, dk!.y)).toBe(z);
+      } else expect(dk).toBeUndefined();
     }
 
     const p = s.towns[0];
@@ -373,7 +375,7 @@ import { migrateTrade } from '../src/game/sim/engine';
 import { serializeMultiplayerWorld, deserializeMultiplayerWorld, migrateMultiplayerWorld } from '../src/game/sim/multiplayer';
 
 describe('Save migration for Marketplace and Docks', () => {
-  it('adds empty market state and 13 Dock sites to an older Solo save without resetting progress', () => {
+  it('adds empty market state and 8 outer Dock sites to an older Solo save without resetting progress', () => {
     const t0 = 1_700_000_000_000;
     const s = newGame(t0, 404);
     s.towns[0].buildings.castle = 9;
@@ -384,7 +386,7 @@ describe('Save migration for Marketplace and Docks', () => {
     expect(s.trade).toBeTruthy();
     expect(s.trade!.listings).toEqual([]);
     expect(s.trade!.deliveries).toEqual([]);
-    expect(s.trade!.docks.length).toBe(13);
+    expect(s.trade!.docks.length).toBe(8);
     expect(s.towns[0].buildings.castle).toBe(9);
     expect(s.towns[0].resources.gold).toBe(1234);
     // Idempotent second run
@@ -404,7 +406,7 @@ describe('Save migration for Marketplace and Docks', () => {
 
     expect(restored.state.trade).toBeTruthy();
     expect(restored.state.trade!.listings).toEqual([]);
-    expect(restored.state.trade!.docks.length).toBe(13);
+    expect(restored.state.trade!.docks.length).toBe(8);
     expect(humanTown(restored, 'u1')!.buildings.castle).toBe(7);
   });
 });

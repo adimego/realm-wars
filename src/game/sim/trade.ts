@@ -5,9 +5,10 @@ import { cityStorageAt } from '../config/progression';
 import { UNIT_IDS } from '../config/units';
 import { minSpacing } from '../config/world';
 import { maskBlockedAt } from '../config/zoneMask';
+import { DOCK_SHORE_SITES, dockShoreSite, migratedDockShore } from '../config/dockShores';
 import type { GameState, Res, Town, Troops } from './types';
-import { ZONES, zoneAt, zoneById, allianceKeyOf, heldBySameAlliance } from './kingdom';
-import { allianceTerritory, bootstrapTerritory, STRUCTURE_CLEARANCE } from './territory';
+import { ZONES, zoneAt, zoneById, zoneCenter, allianceKeyOf, heldBySameAlliance } from './kingdom';
+import { allianceTerritory, bootstrapTerritory, STRUCTURE_CLEARANCE, OBJECTIVE_NEUTRAL_RADIUS } from './territory';
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -233,10 +234,19 @@ function ownerTag(s: GameState, owner: string): string | undefined {
   return ai?.tag || undefined;
 }
 
-/** Choose the Dock used for a cross-zone trade between two zones (prefers buyer's zone Dock, else seller's). */
+/** Prefer the buyer's outer Dock, then the seller's; routes between inner zones use the outer Dock nearest the buyer. */
 export function routeCrossZoneDock(s: GameState, sellerZone: number, buyerZone: number): Dock | null {
   if (sellerZone === buyerZone) return null;
-  return dockInZone(s, buyerZone) ?? dockInZone(s, sellerZone) ?? null;
+  const outer = docksOf(s).filter((d) => ZONES.find((z) => z.id === d.zoneId)?.ring === 'outer');
+  const endpoint = outer.find((d) => d.zoneId === buyerZone) ?? outer.find((d) => d.zoneId === sellerZone);
+  if (endpoint) return endpoint;
+  const center = zoneCenter(buyerZone);
+  let best: Dock | null = null, bestDistance = Infinity;
+  for (const d of outer) {
+    const distance = Math.hypot(d.x - center.x, d.y - center.y);
+    if (distance < bestDistance) { best = d; bestDistance = distance; }
+  }
+  return best;
 }
 
 /** Effective tariff percentage (0..10) for a Dock (unheld docks charge DOCK_UNHELD_FEE_PCT). */
@@ -310,34 +320,22 @@ export function previewMarketPurchase(s: GameState, buyer: string, listing: Mark
   const dock = crossZone ? routeCrossZoneDock(s, listing.sellerZone, buyerZone) : null;
   const marketTaxPct = marketTaxRate(mLvl);
   const marketTax = Math.max(1, Math.floor(listing.offerAmount * marketTaxPct));
-  const dockTariffPct = crossZone ? effectiveDockTariffPct(dock) : 0;
+  const dockTariffPct = crossZone ? (dock ? effectiveDockTariffPct(dock) : DOCK_UNHELD_FEE_PCT) : 0;
   const dockTariff = crossZone && dockTariffPct > 0 ? Math.max(1, Math.floor(listing.offerAmount * (dockTariffPct / 100))) : 0;
   const netReceive = Math.max(1, listing.offerAmount - marketTax - dockTariff);
   const travelMs = crossZone ? MARKET_TRAVEL_CROSS_ZONE_MS : MARKET_TRAVEL_SAME_ZONE_MS;
   return { crossZone, dock, marketTaxPct, marketTax, dockTariffPct, dockTariff, netReceive, travelMs };
 }
 
-// ---------- Dock placement (1 fixed coast/river site per zone) ----------
-/** Waterfront sites traced from the painted continent's ocean and rivers: [x, y, distance to water]. */
-const WATERFRONT_DOCK_SITES: Record<number, readonly (readonly [number, number, number])[]> = {
-  0: [[7704, 408, 80], [8920, 504, 72], [8568, 472, 80], [8152, 440, 96], [9496, 632, 80], [9848, 728, 82], [10296, 920, 101], [11480, 1432, 93]], // Frostmarch Dock
-  1: [[13720, 4856, 93], [13592, 4344, 97], [13272, 3384, 101], [13080, 3032, 102]], // Suncrest Dock
-  2: [[12312, 8856, 113], [13816, 5720, 113]], // Ambervale Dock
-  3: [[8216, 10456, 96], [7704, 10488, 116]], // Emberfall Dock
-  4: [[2872, 9272, 113], [3896, 9816, 116], [5528, 10328, 96], [5912, 10392, 96], [6936, 10552, 101]], // Goldreach Dock
-  5: [[2264, 8664, 107], [1336, 7416, 107], [856, 5848, 101], [824, 5496, 97]], // Dawnwood Dock
-  6: [[920, 4760, 112], [1720, 2712, 102], [2424, 2008, 102]], // Westmere Dock
-  7: [[4184, 920, 93], [3128, 1496, 115], [3832, 1080, 101], [3448, 1304, 113], [5496, 568, 82], [6008, 472, 86], [6680, 408, 80], [7032, 376, 97]], // Northvale Dock
-  8: [[11256, 4504, 58], [11320, 4856, 80], [11064, 4088, 72], [10712, 3512, 58], [10328, 3128, 58], [9752, 2648, 58], [9112, 2328, 51], [7992, 2040, 48]], // Highcrest Dock
-  9: [[9240, 8184, 51], [8760, 8440, 66], [7960, 8504, 64], [9624, 7992, 51], [8408, 8600, 64], [10104, 7672, 58], [10904, 7192, 66], [11352, 6392, 66]], // Cinderplain Dock
-  10: [[6392, 8472, 51], [5112, 8056, 45], [6872, 8536, 51], [5656, 8280, 58], [4536, 7704, 51], [4184, 7416, 45], [3832, 7032, 58], [3416, 6360, 51]], // Emerald Basin Dock
-  11: [[3256, 4504, 48], [3160, 4888, 48], [3480, 4024, 58], [3864, 3448, 66], [4472, 2872, 51], [4152, 3160, 68], [4824, 2648, 51], [5272, 2424, 58]], // Silverglen Dock
-  12: [[5912, 6072, 58], [5656, 5752, 51], [5976, 5304, 48], [6104, 5656, 66], [5528, 5176, 66], [8792, 5752, 66], [6392, 4088, 51], [8920, 5080, 58]], // Promised Harbor
-};
+// ---------- Dock placement (1 fixed coast/river site per outer-ring zone) ----------
+const DOCK_ZONES = ZONES.filter((z) => z.ring === 'outer');
+const WATERFRONT_DOCK_SITES: Record<number, readonly (readonly [number, number, number])[]> = Object.fromEntries(
+  DOCK_ZONES.map((z) => [z.id, DOCK_SHORE_SITES.filter((d) => d.zone === z.id).map((d) => [d.x, d.y, d.water] as const)]),
+);
 
 export function defaultDockSpots(): Record<number, { x: number; y: number }> {
   const spots: Record<number, { x: number; y: number }> = {};
-  for (const z of ZONES) {
+  for (const z of DOCK_ZONES) {
     const [x, y] = WATERFRONT_DOCK_SITES[z.id][0];
     spots[z.id] = { x, y };
   }
@@ -351,8 +349,14 @@ export function dockWaterDistance(d: Pick<Dock, 'zoneId' | 'x' | 'y'>): number {
 }
 
 function dockSpotClear(s: GameState, x: number, y: number, skipDockId?: string): boolean {
-  // A Dock stands on the shore; only its anchoring base needs to be on open land.
-  for (const dx of [-24, 0, 24]) for (const dy of [-24, 0, 16]) if (maskBlockedAt(x + dx, y + dy)) return false;
+  // The anchoring base remains on open land near the shore; the pier extends over painted water.
+  if (maskBlockedAt(x, y)) return false;
+  for (const o of [...(s.kingdom?.gates ?? []), ...(s.landmarks ?? [])]) {
+    if (Math.hypot(o.x - x, o.y - y) < OBJECTIVE_NEUTRAL_RADIUS + 60) return false;
+  }
+  for (const o of s.territory?.alliances ?? []) for (const st of o.structures) {
+    if (Math.hypot(st.x - x, st.y - y) < OBJECTIVE_NEUTRAL_RADIUS) return false;
+  }
   for (const t of s.towns) if (Math.hypot(t.x - x, t.y - y) < minSpacing('other', 'castle')) return false;
   for (const g of s.kingdom?.gates ?? []) if (Math.hypot(g.x - x, g.y - y) < minSpacing('other', 'other')) return false;
   for (const t of s.kingdom?.towers ?? []) if (Math.hypot(t.x - x, t.y - y) < minSpacing('other', 'other')) return false;
@@ -373,7 +377,7 @@ function findDockSpotInZone(s: GameState, zoneId: number, pref: { x: number; y: 
 
 function makeDock(zoneId: number, spot: { x: number; y: number }): Dock {
   const z = zoneById(zoneId);
-  const name = z.center ? 'Promised Harbor' : z.name + ' Dock';
+  const name = z.name + ' Dock';
   return {
     id: 'dock_z' + zoneId,
     name,
@@ -392,7 +396,7 @@ function makeDock(zoneId: number, spot: { x: number; y: number }): Dock {
   };
 }
 
-/** Ensure TradeState and all 13 fixed Dock sites exist on a GameState (idempotent save migration). */
+/** Ensure TradeState and all outer-ring Dock sites exist on a GameState (idempotent save migration). */
 export function ensureTrade(s: GameState, _now = s.lastTick): TradeState {
   if (!s.trade) {
     s.trade = {
@@ -411,19 +415,65 @@ export function ensureTrade(s: GameState, _now = s.lastTick): TradeState {
   if (!ts.dailyVolume || typeof ts.dailyVolume !== 'object') ts.dailyVolume = {};
   if (!Array.isArray(ts.docks)) ts.docks = [];
 
-  if (s.kingdom && ts.docks.length < ZONES.length) {
+  // Drop inner-ring Docks from earlier saves, returning owned garrisons and heroes' troops home.
+  const removed = ts.docks.filter((d) => ZONES.find((z) => z.id === d.zoneId)?.ring !== 'outer');
+  if (removed.length) {
+    const ids = new Set(removed.map((d) => d.id));
+    const returnTroops = (owner: string | null, troops: Troops | undefined, townId?: string) => {
+      const home = (townId ? s.towns.find((t) => t.id === townId) : undefined) ?? s.towns.find((t) => t.owner === owner);
+      if (!home) return false;
+      for (const u of UNIT_IDS) if (troops?.[u]) home.troops[u] = (home.troops[u] ?? 0) + troops[u]!;
+      return true;
+    };
+    for (const d of removed) if (d.owner !== null) returnTroops(d.owner, d.garrison);
+    ts.docks = ts.docks.filter((d) => !ids.has(d.id));
+    if (s.marches) {
+      s.marches = s.marches.filter((m) => {
+        if (m.targetType !== 'dock' || !ids.has(m.targetId)) return true;
+        const home = s.towns.find((t) => t.id === m.fromTownId) ?? s.towns.find((t) => t.owner === m.owner);
+        if (!home) return true;
+        returnTroops(m.owner, m.troops, home.id);
+        for (const ally of m.rallyAllies ?? []) returnTroops(ally.owner, ally.troops);
+        if (m.scouts) home.scouts = (home.scouts ?? 0) + m.scouts;
+        for (const k of ['food', 'wood', 'stone', 'gold'] as const) home.resources[k] += m.cargo?.[k] ?? 0;
+        return false;
+      });
+      if (s.alliance?.rallies) {
+        s.alliance.rallies = s.alliance.rallies.filter((r) =>
+          !(r.phase === 'marching' && r.targetType === 'dock' && ids.has(r.targetId)
+            && !s.marches.some((m) => m.id === r.marchId)));
+      }
+    }
+  }
+
+  if (s.kingdom && ts.docks.length < DOCK_ZONES.length) {
     const spots = defaultDockSpots();
     const existing = new Set(ts.docks.map((d) => d.zoneId));
-    for (const z of ZONES) {
+    for (const z of DOCK_ZONES) {
       if (existing.has(z.id)) continue;
       const spot = findDockSpotInZone(s, z.id, spots[z.id]);
       ts.docks.push(makeDock(z.id, spot));
     }
   }
-  // Move Docks saved by earlier previews off inland sites, preserving ownership, garrisons and trade history.
+  // Move saved outer Docks to the shoreline, preserving ids, ownership, tariffs, garrisons and trade history.
   for (const dk of ts.docks) {
-    if (Number.isFinite(dockWaterDistance(dk)) || !WATERFRONT_DOCK_SITES[dk.zoneId]) continue;
-    const spot = findDockSpotInZone(s, dk.zoneId, defaultDockSpots()[dk.zoneId], dk.id);
+    if (dockShoreSite(dk)) continue;
+    const mapped = migratedDockShore(dk);
+    let spot: { x: number; y: number } | null = null;
+    if (mapped && dockSpotClear(s, mapped.x, mapped.y, dk.id)) spot = mapped;
+    else {
+      const preferred = mapped ?? defaultDockSpots()[dk.zoneId];
+      const alternatives = [
+        ...(preferred ? [preferred] : []),
+        ...(WATERFRONT_DOCK_SITES[dk.zoneId] ?? []).map(([x, y]) => ({ x, y }))
+          .sort((p, q) => Math.hypot(p.x - dk.x, p.y - dk.y) - Math.hypot(q.x - dk.x, q.y - dk.y)),
+      ];
+      spot = alternatives.find((p) => zoneAt(p.x, p.y) === dk.zoneId && dockSpotClear(s, p.x, p.y, dk.id)) ?? null;
+      // Keep an existing waterfront Dock if every alternative would collide with the current world.
+      if (!spot && mapped) continue;
+      if (!spot) spot = preferred;
+    }
+    if (!spot) continue;
     dk.x = spot.x; dk.y = spot.y;
     for (const m of s.marches ?? []) {
       if (m.targetType === 'dock' && m.targetId === dk.id && m.phase === 'outbound') {
@@ -442,7 +492,7 @@ export function ensureTrade(s: GameState, _now = s.lastTick): TradeState {
 }
 
 export function migrateTrade(s: GameState, now = s.lastTick): boolean {
-  const had = !!s.trade && Array.isArray(s.trade.docks) && s.trade.docks.length >= ZONES.length;
+  const had = !!s.trade && Array.isArray(s.trade.docks) && s.trade.docks.length === DOCK_ZONES.length;
   ensureTrade(s, now);
   return !had;
 }

@@ -9,7 +9,8 @@ import { isAlly, landmarkHeldByAlly, allianceTag } from '../../game/sim/alliance
 import { castleVisualTier } from '../../game/sim/castleTier';
 import { MAP_W, MAP_H, NODE_NAMES } from '../../game/config/world';
 import { maskBlockedAt } from '../../game/config/zoneMask';
-import { dockOrientation } from './dockOrientation';
+import { dockOrientation, type DockOrientation } from './dockOrientation';
+import { dockShoreSite } from '../../game/config/dockShores';
 import { ZONES, zoneCenter } from '../../game/sim/kingdom';
 import { pathLength, pointAlongPath } from '../../game/sim/pathing';
 
@@ -566,31 +567,37 @@ export class WorldScene {
       let hit: Hit;
       let anim: ObjAnim | undefined;
       let ringR = 60;
-      const orient = dockOrientation(dk.x, dk.y, this.texture('world/overview.webp'));
+      const shoreSite = dockShoreSite(dk);
+      const orient = shoreSite ?? dockOrientation(dk.x, dk.y, this.texture('world/overview.webp'));
       const back = orient.back;
       const art = back ? DOCK_ART.back : DOCK_ART.front;
       const tex = this.texture(art);
       if (tex !== Texture.EMPTY) {
-        const w = 88;
+        const w = 120; // 1.36 times the previous Dock width
         const sp = this.sprite(art, w);
         const h = sp.height;
         const flip = orient.mirror ? -1 : 1;
         // Anchor where the pier meets the quay, keeping the quay on the inland side.
         const ax = back ? 0.576 : 0.56, ay = back ? 0.484 : 0.675;
-        const qx = back ? 0.405 : 0.398, qy = back ? 0.698 : 0.645;
-        const quayX = (qx - ax) * w * flip, quayY = (qy - ay) * h;
+        const qx = shoreSite ? (back ? 0.425 : 0.4) : (back ? 0.405 : 0.398);
+        const qy = shoreSite ? (back ? 0.72 : 0.66) : (back ? 0.698 : 0.645);
+        let quayX = (qx - ax) * w * flip, quayY = (qy - ay) * h;
+        let finalW = w, finalH = h;
         let sx: number, sy: number;
-        const shore = Math.hypot(orient.shoreX, orient.shoreY);
-        if (shore > 0) {
-          const ux = orient.shoreX / shore, uy = orient.shoreY / shore;
+        const shore = shoreSite ? 0 : Math.hypot((orient as DockOrientation).shoreX, (orient as DockOrientation).shoreY);
+        if (shoreSite) {
+          sx = shoreSite.quayX - quayX;
+          sy = shoreSite.quayY - quayY;
+        } else if (shore > 0) {
+          const ux = (orient as DockOrientation).shoreX / shore, uy = (orient as DockOrientation).shoreY / shore;
           // Place the first third of the pier at the shoreline so the rest extends over water.
           const pierX = ((back ? 0.949 : 0.896) - ax) * w * flip;
           const pierY = ((back ? 0.236 : 0.935) - ay) * h;
           const pierLength = Math.hypot(pierX, pierY);
           const along = (pierX * ux + pierY * uy) / pierLength;
           const advance = Math.min(18, Math.max(0, pierLength * 0.35 * along));
-          sx = orient.shoreX - ux * 4 + pierX / pierLength * advance;
-          sy = orient.shoreY - uy * 4 + pierY / pierLength * advance;
+          sx = (orient as DockOrientation).shoreX - ux * 4 + pierX / pierLength * advance;
+          sy = (orient as DockOrientation).shoreY - uy * 4 + pierY / pierLength * advance;
           // Back away from the water if the quay itself would sit in blocked terrain.
           for (let n = 0; n < 20 && maskBlockedAt(dk.x + sx + quayX, dk.y + sy + quayY); n++) {
             sx -= ux * 4; sy -= uy * 4;
@@ -598,16 +605,55 @@ export class WorldScene {
         } else {
           sx = -quayX; sy = -quayY;
         }
+        // Preserve nearby resource nodes when one is unusually close to a Dock.
+        const nodes = s.nodes.filter((n) => n.respawnAt === null && Math.abs(n.x - dk.x) < 300 && Math.abs(n.y - dk.y) < 300);
+        const spriteBounds = (width: number) => {
+          const height = width * h / w;
+          const x = sx, y = sy;
+          const l = dk.x + x - (orient.mirror ? 1 - ax : ax) * width;
+          const t = dk.y + y - ay * height;
+          return { l, t, r: l + width, b: t + height };
+        };
+        const coversNode = (width: number) => {
+          const q = spriteBounds(width);
+          return nodes.filter((n) => {
+            const nw = 62 + n.tier * 9;
+            const nh = nw * (this.texture(NODE_ART[n.kind]).height || 1) / (this.texture(NODE_ART[n.kind]).width || 1);
+            const bottom = n.y - 0.78 * (nh + 19) + nh;
+            return q.l + width * 0.06 < n.x + nw * 0.42 && q.r - width * 0.06 > n.x - nw * 0.42
+              && q.t + (q.b - q.t) * 0.12 < bottom && q.b - (q.b - q.t) * 0.04 > bottom - nh * 0.85;
+          }).length;
+        };
+        let width = w;
+        const initialOverlap = coversNode(w);
+        if (initialOverlap > 0) {
+          let bestOverlap = initialOverlap;
+          for (const candidate of [112, 104, 96, 88]) {
+            const overlap = coversNode(candidate);
+            if (overlap < bestOverlap) { width = candidate; bestOverlap = overlap; }
+            if (overlap === 0) break;
+          }
+        }
+        if (width !== w) {
+          const centerX = sx + quayX, centerY = sy + quayY;
+          const ratio = width / w;
+          sx = centerX - quayX * ratio;
+          sy = centerY - quayY * ratio;
+          quayX *= ratio; quayY *= ratio;
+          finalW = width;
+          finalH = h * ratio;
+          sp.width = finalW; sp.height = finalH;
+        }
         sp.anchor.set(ax, ay);
         sp.position.set(sx, sy);
         if (orient.mirror) sp.scale.x = -Math.abs(sp.scale.x);
-        const left = sx - (orient.mirror ? 1 - ax : ax) * w;
-        const right = left + w;
-        const upper = sy - ay * h;
-        const lower = upper + h;
+        const left = sx - (orient.mirror ? 1 - ax : ax) * finalW;
+        const right = left + finalW;
+        const upper = sy - ay * finalH;
+        const lower = upper + finalH;
         const centerX = sx + quayX, centerY = sy + quayY;
-        const halo = this.shadow(128, 46, haloCol, 0.9); halo.position.set(centerX, centerY + 8);
-        const sh = this.shadow(128 * 0.8, 46 * 0.8, 0x222a04, 0.5); sh.position.set(centerX, centerY + 6);
+        const halo = this.shadow(172, 62, haloCol, 0.9); halo.position.set(centerX, centerY + 8);
+        const sh = this.shadow(172 * 0.8, 62 * 0.8, 0x222a04, 0.5); sh.position.set(centerX, centerY + 6);
         root.addChild(halo, sh, sp);
         anim = { kind: 'landmark', halo, baseA: halo.alpha, phase: hashPhase(dk.id) };
         const labelX = (left + right) / 2;
@@ -616,7 +662,7 @@ export class WorldScene {
           x0: dk.x + Math.min(left - 4, labelX - ps.w * 0.55),
           x1: dk.x + Math.max(right + 4, labelX + ps.w * 0.55),
           y0: dk.y + upper - 4, y1: lb.y + ps.h / 2 + 2, depth: dk.y };
-        ringR = Math.max(w, h) * 0.8;
+        ringR = Math.max(finalW, finalH) * 0.8;
       } else {
         // Preserve a recognizable, clickable Dock if the painted texture fails to load.
         const halo = this.shadow(96, 38, haloCol, 0.85); halo.y = 14;
