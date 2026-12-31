@@ -106,6 +106,9 @@ function runMp(seed: number): Metrics {
     if (b.personality !== 'steward' || b.sleepStart !== 0 || b.sleepEnd !== 0 || b.nextLoginAt !== 0 || b.war) m.crashes += 1000;
   }
   if (view.trade?.botNextAt && Object.keys(view.trade.botNextAt).length) m.crashes += 1000;
+  if (JSON.stringify(view).includes('relocCheckAt') || JSON.stringify(view).includes('botRelocCheckAt')) m.crashes += 1000;
+  const reportText = JSON.stringify(view.reports ?? []);
+  if (/personality|sleepStart|nextLoginAt/i.test(reportText)) m.crashes += 1000;
   m.ms = Math.round(performance.now() - t0);
   return m;
 }

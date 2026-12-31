@@ -1,7 +1,7 @@
 // Castle Relocation & Forward Staging.
 // Free (no items, no paywall): move your castle to an open spot in your current zone, or into a higher zone
 // your alliance has opened by holding the connecting gates. A 4 game-hour cooldown applies.
-import type { GameState, Town } from './types';
+import type { BotMind, GameState, Town } from './types';
 import {
   MAP_W, MAP_H, MAP_EDGE_MARGIN, MAP_SPACING, castleSpritesOverlap, footprintOnBlocked, footprintInWater, inStreamWater, isWaterAt, inBarrierCorridor,
   type MapPlaceKind,
@@ -265,9 +265,12 @@ export function botConsiderRelocation(s: GameState, owner: string, now: number, 
 function botConsiderLocalRelocation(s: GameState, owner: string, now: number, rng: () => number, key: string | null, territorial: boolean): boolean {
   const t = s.towns.find((o) => o.owner === owner);
   if (!t) return false;
-  const mem = t as Town & { botRelocCheckAt?: number };
-  if ((mem.botRelocCheckAt ?? 0) > now) return false;
-  mem.botRelocCheckAt = now + (10 + rng() * 14) * 60 * MIN;
+  // Keep the timer in the bot's mind, which is redacted from player views.
+  const bot = s.bots.find((b) => b.id === owner);
+  if (!bot) return false;
+  const mem = bot as BotMind & { relocCheckAt?: number };
+  if ((mem.relocCheckAt ?? 0) > now) return false;
+  mem.relocCheckAt = now + (10 + rng() * 14) * 60 * MIN;
   if (rng() >= 0.35) return false;
   if (typeof t.lastRelocatedAt === 'number' && now - t.lastRelocatedAt < 20 * 60 * MIN) return false;
   const zone = zoneAt(t.x, t.y);
