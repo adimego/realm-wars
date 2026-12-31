@@ -1,3 +1,4 @@
+import { noteBotProgress } from './botGrowth';
 import { territoryAssaultBlock } from './territory';
 import { hospitalize, troopsDiff, sumTroops } from './wounds';
 import { powerTotals } from './power';
@@ -768,6 +769,7 @@ export function startAlliedRally(s: GameState, leaderId: string, targetId: strin
     departsAt: now + ALLIED_RALLY_PREP_MIN * MIN, troops: send, heroId: null, joined: [], handled: [], phase: 'prep', marchId: null,
   };
   a.alliedRallies!.push(r);
+  if (leaderId.startsWith('bot')) noteBotProgress(s, leaderId, 'rallies');
   const text = lordName(s, leaderId) + ' called an Allied Rally against ' + info.name + '. Open Alliance → Rallies to join before it departs.';
   pushFeed(s, 'rally', text, now);
   a.alerts.unshift({ id: uid(s, 'a'), at: now, targetId: tid, targetType: info.type === 'landmark' ? 'landmark' : 'town', x: info.x, y: info.y, title: 'Allied Rally: ' + info.name, text });

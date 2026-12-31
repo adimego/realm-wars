@@ -1,3 +1,4 @@
+import { hideBotGrowth } from './botGrowth';
 import { crossZoneBlock } from './kingdom';
 import { isAllianceKey } from './humanAlliances';
 import { attachRankingsWorld, migrateWorldRankings, refreshRankings } from './rankings';
@@ -1074,6 +1075,7 @@ export function projectStateForPlayer(world: MultiplayerWorld, userId: string): 
     for (const t of view.towns) t.isHuman = t.owner === 'player' || humanKeys.has(t.owner);
     view.bots = redactBots(view.bots);
     hideBotArena(view);
+    hideBotGrowth(view);
     delete view.botCastleLimits;
     delete view.diplomaticConflicts;
     {

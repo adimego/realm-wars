@@ -44,6 +44,7 @@ import { setPalaceAlliance } from './landmarks';
 setPalaceAlliance(allianceKeyOf);
 export * from './landmarks';
 import { ensureTrade, processTrade, tradeNextEvent, botConsiderTrade } from './trade';
+import { botGrowthTurn, processBotGrowth, botSessionNext, botDrivenLoginScale, noteBotProgress, noteBotHuntWin, botHuntRoll, setBotGrowthScout, takeBotFollowUp, botOnExpeditionHero } from './botGrowth';
 import { botConsiderFortressMove, weightedPick, botBuildingWeight, botResearchWeight, botPickGatherNode, botPickMonster } from './botBrain';
 export * from './trade';
 export * from './heroesGear';
@@ -984,6 +985,7 @@ export function heroBonus(h: Hero | undefined, s?: GameState): HeroBonus {
   };
 }
 export function heroBusy(s: GameState, owner: string, heroId: HeroId): boolean {
+  if (s.botGrowth && owner.startsWith('bot') && botOnExpeditionHero(s, owner)) return true;
   return s.marches.some((m) => m.owner === owner && m.heroId === heroId) || s.sieges.some((g) => g.attacker === owner && g.heroId === heroId) || (owner === 'player' && !!AH()?.heroBusy(s, heroId)) || (owner === 'player' && expeditionHeroBusy(s, heroId)) || (owner === 'player' && heroTraining(s, heroId)) || (s.multiplayer === true && owner !== 'player' && owner.startsWith('mp:') && unboundExpeditionHeroBusy(s, owner, heroId));
 }
 function grantXp(h: Hero | undefined, xp: number, s?: GameState): string[] {
@@ -1159,7 +1161,9 @@ export function startMarch(s: GameState, owner: string, req: MarchRequest, now: 
   AH()?.tagMarch(s, owner, m);
   s.marches.push(m);
   if (owner === 'player' && req.kind === 'scout' && tp.type === 'town') noteChapterEvent(s, 'scouts');
+  if (owner.startsWith('bot') && req.kind === 'scout' && tp.type === 'town' && !req.scoutStation) noteBotProgress(s, owner, 'scouts');
   if (owner === 'player' && (tp.type === 'tower' || req.targetId === 'lm_citadel') && req.kind !== 'scout') noteChapterEvent(s, 'palaceFights');
+  if (owner.startsWith('bot') && (tp.type === 'tower' || req.targetId === 'lm_citadel') && req.kind !== 'scout') noteBotProgress(s, owner, 'palaceFights');
   return null;
 }
 
@@ -1470,6 +1474,7 @@ function onArrive(s: GameState, m: March, now: number) {
     if (m.scouts) home.scouts = homeScouts(home) + m.scouts;
     const cap = storageCap(home);
     for (const k of RES_KEYS) home.resources[k] = Math.min(cap * 1.5, home.resources[k] + m.cargo[k]);
+    if (m.owner.startsWith('bot') && RES_KEYS.some((k) => m.cargo[k] > 0)) noteBotProgress(s, m.owner, 'gathers');
     if (isPlayer(m.owner) && RES_KEYS.some((k) => m.cargo[k] > 0)) {
       report(s, 'gather', 'Gatherers returned', [`Brought home ${resList(m.cargo)}.`], now);
       s.stats.gathers++; questProgress(s, 'gather');
@@ -1703,6 +1708,7 @@ function arriveHunt(s: GameState, m: March, now: number) {
     const kinds: (keyof Res)[] = ['food', 'wood', 'stone', 'gold'];
     m.cargo[pick(s, kinds)] += loot;
     m.cargo[pick(s, kinds)] += Math.round(loot * 0.5);
+    if (m.owner.startsWith('bot')) noteBotHuntWin(s, m.owner, mon.level, mon.boss, firstKill, botHuntRoll(m.id + ':' + mon.id));
     if (isPlayer(m.owner)) {
       const mats = Math.round((1 + mon.level * (mon.boss ? 2 : 1)) * (firstKill ? 1.5 : 1) * (0.8 + rand(s) * 0.5) * track);
       s.materials += mats;
@@ -1803,6 +1809,7 @@ function arriveAttackInner(s: GameState, m: March, now: number) {
   AH()?.onBattle(s, m.owner, town.owner, now, res.win);
   if (m.owner === 'player' && res.win) AH()?.onPlayerVictory(s, town.owner);
   if (m.owner === 'player' && res.win) noteChapterEvent(s, 'castleWins');
+  if (m.owner.startsWith('bot') && res.win) noteBotProgress(s, m.owner, 'castleWins');
   const lines = [`${townName(s, m.owner)} attacked ${town.name}.`, `Attack power ${res.atkPower} vs defense ${res.defPower}.`];
   lines.push(...allyLines, ...(AH()?.embassyDefenseLines(s, town) ?? []));
   lines.push(...rivalHeroLines(s, m.owner, m.heroId, town.owner, garrison.hero));
@@ -2236,8 +2243,8 @@ export function claimQuest(s: GameState, id: string): string | null {
 function botLoginInterval(s: GameState, b: BotMind, now: number): number {
   // irregular: 6-45 real minutes, heavy tail
   const base = 6 + Math.pow(rand(s), 1.6) * 40;
-  void b; void now;
-  return base * MIN;
+  void now;
+  return base * MIN * botDrivenLoginScale(s, b);
 }
 
 /** The rival lord's hero, if it is at home and free to march. */
@@ -2276,8 +2283,10 @@ function botAct(s: GameState, b: BotMind, now: number) {
   // monarch powers: an awake bot holding the Grand Palace may grant titles or proclaim a decree
   botConsiderRoyal(s, b.id, now, () => rand(s));
 
+  // driven bots (hidden trait) develop efficiently; casual bots keep their old habits
+  const driven = botGrowthTurn(s, b, now, { dist, rand: () => rand(s) });
   // build
-  if ((t.buildQueue.length === 0 || !t.buildNext) && rand(s) < 0.35 + p.build * 0.1) {
+  if (!driven && (t.buildQueue.length === 0 || !t.buildNext) && rand(s) < 0.35 + p.build * 0.1) {
     // Bots use every building the staggered unlock schedule has opened, and may line up one Next-up project.
     const queuedB = t.buildNext?.building;
     const options = BUILDING_IDS.filter((id) => id !== queuedB && projectedBuilding(t, id) < BUILDINGS[id].maxLevel && buildQueueLockReason(t, id, t.buildQueue.length > 0) === null);
@@ -2306,7 +2315,7 @@ function botAct(s: GameState, b: BotMind, now: number) {
     }
   }
   // train
-  if ((t.trainQueue.length === 0 || !t.trainNext) && rand(s) < 0.6) {
+  if (!driven && (t.trainQueue.length === 0 || !t.trainNext) && rand(s) < 0.6) {
     let opts = UNIT_IDS.filter((u) => unitUnlocked(t, u));
     // Saving gold for the Embassy: skip gold-costing troops until it is built.
     if (t.buildings.castle >= 5 && (t.buildings.embassy ?? 0) < 1) {
@@ -2323,7 +2332,7 @@ function botAct(s: GameState, b: BotMind, now: number) {
   // heal
   if (t.healQueue.length === 0 && troopCount(t.wounded) > 0) healWounded(s, b.id, now);
   // research
-  if ((t.researchQueue.length === 0 || !t.researchNext) && rand(s) < 0.3) {
+  if (!driven && (t.researchQueue.length === 0 || !t.researchNext) && rand(s) < 0.3) {
     const opts = RESEARCH_IDS.filter((r) => researchLockReason(t, r) === null && canAfford(t.resources, researchCost(r, (t.research[r] ?? 0) + 1)));
     if (opts.length) startResearch(s, b.id, weightedPick(opts, (r) => botResearchWeight(t, r, b.personality, storageCap(t)), rand(s)), now);
   }
@@ -2408,8 +2417,15 @@ function processBots(s: GameState, now: number) {
       if (b.groggyWakeAt !== null && b.groggyWakeAt > now) b.nextLoginAt = Math.min(b.nextLoginAt, b.groggyWakeAt);
       continue;
     }
-    botAct(s, b, now);
-    b.nextLoginAt = now + botLoginInterval(s, b, now);
+    if (takeBotFollowUp(s, b.id)) {
+      const ft = townOf(s, b.id);
+      if (ft && ft.owner === b.id) {
+        b.lastActionAt = now;
+        if (ft.healQueue.length === 0 && troopCount(ft.wounded) > 0) healWounded(s, b.id, now);
+        botGrowthTurn(s, b, now, { dist, rand: () => rand(s) });
+      }
+    } else botAct(s, b, now);
+    b.nextLoginAt = botSessionNext(s, b, now, () => rand(s)) ?? now + botLoginInterval(s, b, now);
   }
 }
 
@@ -2420,7 +2436,7 @@ function completeQueues(s: GameState, t: Town, now: number) {
     t.buildings[j.building] = j.toLevel;
     t.buildQueue = t.buildQueue.filter((x) => x !== j);
     if (s.multiplayer) recordPushEvent(s, () => ({ type: 'building', owner: t.owner, building: j.building, level: j.toLevel, at: now }));
-    if (isPlayer(t.owner)) { s.stats.upgrades++; questProgress(s, 'upgrade'); }
+    if (isPlayer(t.owner)) { s.stats.upgrades++; questProgress(s, 'upgrade'); } else noteBotProgress(s, t.owner, 'upgrades');
     if (isPlayer(t.owner) && j.building === 'castle') announceUnlocks(s, t, j.toLevel, now);
     if (t.buildNext) startNextJobs(s, t, j.endsAt, now);
   }
@@ -2428,7 +2444,7 @@ function completeQueues(s: GameState, t: Town, now: number) {
   for (const j of [...t.trainQueue]) if (j.endsAt <= now) {
     t.troops[j.unit] = (t.troops[j.unit] ?? 0) + j.count;
     t.trainQueue = t.trainQueue.filter((x) => x !== j);
-    if (isPlayer(t.owner)) { s.stats.trained += j.count; questProgress(s, 'train', j.count); }
+    if (isPlayer(t.owner)) { s.stats.trained += j.count; questProgress(s, 'train', j.count); } else noteBotProgress(s, t.owner, 'trained', j.count);
     if (t.trainNext) startNextJobs(s, t, j.endsAt, now);
   }
   for (const j of [...t.healQueue]) if (j.endsAt <= now) {
@@ -2438,7 +2454,7 @@ function completeQueues(s: GameState, t: Town, now: number) {
   for (const j of [...t.researchQueue]) if (j.endsAt <= now) {
     t.research[j.research] = j.toLevel;
     t.researchQueue = t.researchQueue.filter((x) => x !== j);
-    if (isPlayer(t.owner)) { s.stats.researched++; questProgress(s, 'research'); }
+    if (isPlayer(t.owner)) { s.stats.researched++; questProgress(s, 'research'); } else noteBotProgress(s, t.owner, 'researched');
     if (t.researchNext) startNextJobs(s, t, j.endsAt, now);
   }
 }
@@ -2658,7 +2674,9 @@ function processEvents(s: GameState, now: number) {
   processTrade(s, now);
   processPalaceEvent(s, now);
   syncRoyal(s, now);
+  setBotGrowthScout(sendBotScout);
   processBots(s, now);
+  processBotGrowth(s, now);
   AH()?.process(s, now);
   if (s.multiplayer && AH()) processOtherHumanAlliances(s, now, () => AH()!.process(s, now));
   // After arrivals and bot decisions, so a hunt that lands exactly now resolves before its target wanders off.
@@ -3427,7 +3445,7 @@ import { installAllianceHooks, noteHoldingCaptured } from './alliances';
 import { processOtherHumanAlliances, otherHumanAllianceNextEvent } from './multiplayerScout';
 import { resolveScoutArrival, SCOUT_SPEED_MULT } from './scout';
 import { migrateTrainedScouts, homeScouts, completeScoutTraining, scoutTrainingEnd, scoutUpkeep, SCOUT_MISSION_LIMIT, SCOUT_UNIT_SPEED } from './trainedScouts';
-import { botManageScouts, botCastleRaid, botMarchReturned, pickArmy, processBotWarFollowUps, recordBotCastleBattle } from './botTactics';
+import { botManageScouts, sendBotScout, botCastleRaid, botMarchReturned, pickArmy, processBotWarFollowUps, recordBotCastleBattle } from './botTactics';
 installAllianceHooks(beginReturn);
 
 // ---------- progression & economy overhaul migration ----------
