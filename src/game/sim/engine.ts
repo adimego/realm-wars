@@ -2254,9 +2254,11 @@ function botAct(s: GameState, b: BotMind, now: number) {
       const castleCost = t.buildings.castle < BUILDINGS.castle.maxLevel ? buildingCost('castle', t.buildings.castle + 1) : null;
       const wantsWarehouse = !wantsEmbassy && affordable.includes('warehouse') && (t.buildings.warehouse ?? 0) < t.buildings.castle
         && RES_KEYS.some((k) => t.resources[k] >= botCap * 0.9 || (castleCost !== null && castleCost[k] > botCap));
-      // Otherwise choose by need and personality (storage pressure, wounds, trade, military) instead of at random.
+      // Keep the Castle progressing so the Embassy and alliances unlock at a natural pace.
+      // Otherwise choose by need and personality (storage pressure, wounds, trade, military).
       const chosen = wantsEmbassy ? 'embassy' : wantsWarehouse ? 'warehouse'
-        : weightedPick(affordable, (id) => botBuildingWeight(t, id, b.personality, botCap) * (id === 'castle' ? 1.2 : 1), rand(s));
+        : affordable.includes('castle') && rand(s) < 0.3 ? 'castle'
+        : weightedPick(affordable, (id) => botBuildingWeight(t, id, b.personality, botCap), rand(s));
       upgradeBuilding(s, b.id, chosen, now);
     }
   }
