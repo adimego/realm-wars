@@ -1,4 +1,4 @@
-import { gateShape, gateShapeDistance, insideGateShape, circleToGateShape, gateShapesDistance, adaptGateShape, copyGateShape } from './gateShape';
+import { gateShape, gateSideDistance, gateShapeDistance, insideGateShape, circleToGateShape, gateShapesDistance, adaptGateShape, copyGateShape } from './gateShape';
 import { setLandmarkBenefitCheck } from './landmarks';
 import { wallHitLines, bringSiegeEngines, setPendingStructureSiege, setPendingStructureNow, takeStructureWallHit, type WallHit } from './wallDurability';
 import { hospitalize, sumTroops } from './wounds';
@@ -772,6 +772,118 @@ export function territorySampler(s: GameState, extra?: TerritoryStructure, previ
     const zone = zoneAt(x, y);
     for (const st of c.list) if (covers(st, x, y, zone)) return i * 2;
     return i * 2 + 1;
+  };
+}
+
+/** Visual blending radius; affects only the drawn union of friendly gates and structures. */
+export const TERRITORY_JOIN_RADIUS = 160;
+
+/** Map-only sampler: every area of one owner, including its captured gates, is one region. */
+export function territoryVisualSampler(s: GameState, keys: readonly string[]): (x: number, y: number) => number {
+  const f = fieldOf(s);
+  const index = new Map<string, number>();
+  keys.forEach((key, i) => { if (!index.has(key)) index.set(key, i); });
+  type Part = { st: TerritoryStructure; label: number };
+  const connected = new Map<string, Set<string>>();
+  for (const key of index.keys()) connected.set(key, connectivityOf(s, key).connected);
+  const coloredGates = new Map<string, TerritoryStructure[]>();
+  for (const c of f.gateRings) {
+    const list = coloredGates.get(c.key);
+    if (list) list.push(c.st); else coloredGates.set(c.key, [c.st]);
+  }
+  const joins = new Map<number, Part[]>();
+  const shapeCache = new Map<TerritoryStructure, ReturnType<typeof gateShape>>();
+  if (f.gateRings.length) {
+    for (const c of f.claims) {
+      const i = index.get(c.key);
+      const gates = coloredGates.get(c.key);
+      if (i === undefined || !gates) continue;
+      if (!c.st.gateRing && !connected.get(c.key)!.has(c.st.id)) continue;
+      const r = territoryExtent(c.st);
+      // Include only structures close enough to blend with one of this owner's gates.
+      if (!c.st.gateRing && !gates.some((g) => Math.hypot(g.x - c.st.x, g.y - c.st.y) <= territoryExtent(g) + r + TERRITORY_JOIN_RADIUS)) continue;
+      if (c.st.gateRing) shapeCache.set(c.st, gateShape(c.st));
+      const reach = r + TERRITORY_JOIN_RADIUS;
+      const x0 = Math.max(0, Math.floor((c.st.x - reach) / BUCKET)), x1 = Math.min(BW - 1, Math.floor((c.st.x + reach) / BUCKET));
+      const y0 = Math.max(0, Math.floor((c.st.y - reach) / BUCKET)), y1 = Math.min(BH - 1, Math.floor((c.st.y + reach) / BUCKET));
+      for (let by = y0; by <= y1; by++) for (let bx = x0; bx <= x1; bx++) {
+        const k = by * BW + bx;
+        let list = joins.get(k);
+        if (!list) { list = []; joins.set(k, list); }
+        list.push({ st: c.st, label: i * 2 });
+      }
+    }
+  }
+  // Only buckets containing both a gate and friendly structures can contain a blended join.
+  for (const [k, list] of joins) {
+    const gateLabels = new Set<number>(), normalLabels = new Set<number>();
+    for (const p of list) (p.st.gateRing ? gateLabels : normalLabels).add(p.label);
+    const useful = new Set([...gateLabels].filter((l) => normalLabels.has(l)));
+    if (!useful.size) joins.delete(k);
+    else joins.set(k, list.filter((p) => useful.has(p.label)));
+  }
+  const groups = new Map<number, { gate: number; normal: number }>();
+  const conn = new Map<string, TerritoryStructure[]>();
+  for (const key of index.keys()) {
+    const list = connectedStructures(s, key);
+    conn.set(key, [...list, ...(coloredGates.get(key) ?? [])]);
+  }
+  return (x, y) => {
+    const w = winnerAt(f, x, y);
+    if (w) {
+      const i = index.get(w.key);
+      if (i === undefined) return -1;
+      if (w.st.gateRing || connected.get(w.key)!.has(w.st.id)) return i * 2;
+      const zone = zoneAt(x, y);
+      for (const st of conn.get(w.key)!) if (covers(st, x, y, zone)) return i * 2;
+      return i * 2 + 1;
+    }
+    if (!joins.size || x < 0 || y < 0 || x >= MAP_W || y >= MAP_H) return -1;
+    const parts = joins.get(Math.floor(y / BUCKET) * BW + Math.floor(x / BUCKET));
+    if (!parts) return -1;
+    groups.clear();
+    const zone = zoneAt(x, y);
+    // Circle distances are cheap; evaluate the more expensive gate shapes only near a friendly circle.
+    for (const p of parts) {
+      const st = p.st;
+      if (st.gateRing || (st.zone !== undefined && st.zone !== zone)) continue;
+      const dx = x - st.x, dy = y - st.y;
+      const r = radiusOf(st), reach = r + TERRITORY_JOIN_RADIUS;
+      const d2 = dx * dx + dy * dy;
+      if (d2 >= reach * reach) continue;
+      const d = Math.sqrt(d2) - r;
+      const g = groups.get(p.label);
+      if (g) g.normal = Math.min(g.normal, d);
+      else groups.set(p.label, { gate: Infinity, normal: d });
+    }
+    if (!groups.size) return -1;
+    for (const p of parts) {
+      const st = p.st;
+      if (!st.gateRing) continue;
+      const g = groups.get(p.label);
+      if (!g) continue;
+      const sh = shapeCache.get(st)!;
+      if (zone !== sh.a && zone !== sh.b) continue;
+      // A blend can only fill a point within a quarter of the blending radius of both shapes.
+      if (g.normal > TERRITORY_JOIN_RADIUS * 0.25) continue;
+      const d = Math.min(gateSideDistance(sh.sides[0], x, y), gateSideDistance(sh.sides[1], x, y));
+      g.gate = Math.min(g.gate, d);
+    }
+    let best = -1, bestD = Infinity;
+    for (const [label, g] of groups) {
+      if (!Number.isFinite(g.gate) || !Number.isFinite(g.normal)) continue;
+      const h = Math.max(TERRITORY_JOIN_RADIUS - Math.abs(g.gate - g.normal), 0) / TERRITORY_JOIN_RADIUS;
+      const d = Math.min(g.gate, g.normal) - h * h * TERRITORY_JOIN_RADIUS * 0.25;
+      if (d <= 0 && d < bestD) { best = label; bestD = d; }
+    }
+    if (best < 0) return -1;
+    if (inFieldNeutralRing(f, x, y)) return -1;
+    // Keep independent neutral gate regions visually distinct.
+    for (const g of f.neutralGates ?? []) {
+      const dx = x - g.x, dy = y - g.y;
+      if (dx * dx + dy * dy <= gateShape(g).extent ** 2 && insideGateShape(g, x, y, zone)) return -1;
+    }
+    return best;
   };
 }
 
