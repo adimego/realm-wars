@@ -12,6 +12,8 @@ import {
 } from '../src/game/sim/multiplayer';
 import { parseClientMessage, type PublicAllianceSummary, type ServerMessage } from './protocol';
 import { CommandRateLimiter } from './rateLimit';
+import type { RankingSnapshot, RankingView } from '../src/game/sim/rankings';
+import { rankingsForPlayer } from '../src/game/sim/rankings';
 import { PushService, type PushOptions } from './push';
 import { sharedAllianceSize } from '../src/game/sim/mpReinforce';
 import { PushDetector, playerPush, setPushPreference, subscribePush, unsubscribePush } from '../src/game/sim/pushNotifications';
@@ -34,6 +36,8 @@ interface ConnState {
   authTimer: ReturnType<typeof setTimeout> | null;
   dirty: boolean;
   hidden?: boolean;
+  rankingsSent?: RankingSnapshot;
+  rankingsViewerAlliance?: string | null;
 }
 
 export interface RealmServerOptions {
@@ -259,6 +263,7 @@ export class MultiplayerRealmServer {
       }
       if (conn.authTimer) { clearTimeout(conn.authTimer); conn.authTimer = null; }
       conn.userId = verified.userId;
+      conn.rankingsSent = undefined;
       const fallbackName = verified.email ? verified.email.split('@')[0] : undefined;
       const firstPlayer = isMultiplayerWorldPaused(this.world);
       const joinedAt = this.now();
@@ -335,7 +340,16 @@ export class MultiplayerRealmServer {
     const projected = projectStateForPlayer(this.world, conn.userId);
     const chat = allianceChatFor(this.world, conn.userId);
     conn.dirty = false;
+    let rankings: RankingView | undefined;
+    const snapshot = this.world.rankings?.snapshot;
+    const viewerAlliance = projected.mpAllianceId ?? null;
+    if (snapshot && (conn.rankingsSent !== snapshot || conn.rankingsViewerAlliance !== viewerAlliance)) {
+      rankings = rankingsForPlayer(this.world, conn.userId);
+      conn.rankingsSent = snapshot;
+      conn.rankingsViewerAlliance = viewerAlliance;
+    }
     this.send(conn.socket, {
+      ...(rankings ? { rankings } : {}),
       type: 'state',
       state: projected,
       allianceChat: chat,

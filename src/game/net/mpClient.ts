@@ -1,4 +1,5 @@
 import type { GameState } from '../sim/types';
+import type { RankingView } from '../sim/rankings';
 import type { PushSummary } from '../sim/pushShared';
 import type { AllianceChatMessage, CommandResult, PlayerCommand } from '../sim/multiplayer';
 import type { PublicAllianceSummary, ServerMessage } from '../../../server/protocol';
@@ -17,6 +18,7 @@ export interface MpSnapshot {
   serverTime: number;
   error: string | null;
   push?: PushSummary;
+  rankings?: RankingView;
 }
 
 export interface MpClientOptions {
@@ -169,6 +171,7 @@ export class MultiplayerClient {
           serverTime: msg.serverTime ?? Date.now(),
           error: null,
           push: msg.push,
+          rankings: msg.rankings ?? this.snap.rankings,
         });
       } else if (msg.type === 'ack') {
         if (msg.id && this.pending.has(msg.id)) {

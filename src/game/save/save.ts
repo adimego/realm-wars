@@ -7,6 +7,7 @@ import { migrateCityBuildings } from '../sim/city';
 import { migrateReportsSeen } from '../sim/reports';
 import { migrateTrainedScouts } from '../sim/trainedScouts';
 import { normalizeExpeditionCooldowns } from '../sim/expeditions';
+import { migrateSoloRankings, refreshRankings } from '../sim/rankings';
 
 export const SAVE_KEY = 'realm-wars-save-v1';
 
@@ -30,7 +31,8 @@ export function deserialize(raw: string): GameState | null {
 export function loadGame(storage: StorageLike, now: number): { state: GameState; offlineMs: number; fresh: boolean } {
   const raw = storage.getItem(SAVE_KEY);
   const s = raw ? deserialize(raw) : null;
-  if (!s) { const fresh = newGame(now); migrateTrainedScouts(fresh); return { state: fresh, offlineMs: 0, fresh: true }; }
+  if (!s) { const fresh = newGame(now); migrateTrainedScouts(fresh); migrateSoloRankings(fresh); refreshRankings(fresh, fresh.lastTick); return { state: fresh, offlineMs: 0, fresh: true }; }
+  migrateSoloRankings(s);
   // Saves made before the unread-report badge: existing reports count as already read.
   // Must run before the offline catch-up so reports that arrived while away show as new.
   migrateReportsSeen(s);
@@ -92,6 +94,7 @@ export function loadGame(storage: StorageLike, now: number): { state: GameState;
   if (s.kingdom) topUpMapResources(s, now);
   // Trim offers left over from before diplomatic limits, after every other migration.
   if (s.alliance) ensureBotOffers(s, s.lastTick);
+  refreshRankings(s, s.lastTick);
   return { state: s, offlineMs, fresh: false };
 }
 

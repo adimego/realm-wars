@@ -9,6 +9,7 @@ import { landmarkDef, landmarkDefenders, landmarksOf } from './landmarks';
 import { scoutWorld, stableOwner, privateAlliance, humanByOwner, addHumanReport } from './multiplayerScout';
 import { hospitalize, sumTroops, mergeTroops, casualtyRecorder, type WoundResult } from './wounds';
 import { casualtyRows, counterSwingText } from './battleDetail';
+import { activeKillTrace, beginKillTrace, endKillTrace, recordKillCasualty } from './rankings';
 
 export interface Contingent { owner: string; troops: Troops }
 interface Ledger { holder: string; capturedAt: number | null; shares: Contingent[] }
@@ -342,6 +343,7 @@ export function structureLocation(s: GameState, id: string): { name: string; loc
 const empty = (): Casualties => ({ sent: {}, lost: {}, wounded: {}, dead: {} });
 
 casualtyRecorder.current = (town, losses, share, r, side) => {
+  if (town) recordKillCasualty(town, share, r, side);
   const tr = stack[stack.length - 1];
   if (!tr || !town) return;
   const s = tr.s;
@@ -368,9 +370,47 @@ export function withDefenseReports<T>(
   s: GameState, targetId: string, leader: string, troops: Troops,
   allies: Contingent[] | undefined, now: number, rally: boolean, run: () => T,
 ): T {
+  const active = activeKillTrace(s);
+  const stableTarget = stableTargetId(s, targetId);
+  if (active && active.targetId === stableTarget) return withDefenseReportsInner(s, targetId, leader, troops, allies, now, rally, run);
+  const target = inspect(s, targetId);
+  let defenders: Contingent[] = target ? [...target.defenders.values()] : [];
+  if (!target) {
+    // Reinforcements can defend a landmark that has no holder.
+    const lm = landmarksOf(s).find((l) => l.id === targetId);
+    if (lm) {
+      const extra = new Map<string, Contingent>();
+      addAid(s, targetId, undefined, extra);
+      defenders = [...extra.values()];
+    }
+  }
+  const cityOwner = target?.kind === 'town' ? target.owner : null;
+  const pvp = !s.monsters.some((m) => m.id === targetId) &&
+    (!!cityOwner || defenders.some((d) => sumTroops(d.troops) > 0));
+  const kt = beginKillTrace(s, stableTarget, [{ owner: leader, troops }, ...(allies ?? [])], defenders, pvp, cityOwner);
+  let ok = false;
+  try {
+    const out = withDefenseReportsInner(s, targetId, leader, troops, allies, now, rally, run, target);
+    ok = true;
+    return out;
+  } finally {
+    endKillTrace(kt, ok);
+  }
+}
+
+function stableTargetId(s: GameState, id: string): string {
+  const w = scoutWorld(s);
+  if (w?.bound && id === 'town_player') return w.players[w.bound]?.townId ?? id;
+  return id;
+}
+
+function withDefenseReportsInner<T>(
+  s: GameState, targetId: string, leader: string, troops: Troops,
+  allies: Contingent[] | undefined, now: number, rally: boolean, run: () => T, inspected?: Target | null,
+): T {
   const existing = stack[stack.length - 1];
   if (existing && existing.s === s && existing.target.id === targetId) return run();
-  const target = inspect(s, targetId);
+  const target = inspected !== undefined ? inspected : inspect(s, targetId);
   const attackers = new Map<string, Contingent>();
   addContingent(s, attackers, leader, troops, true);
   for (const a of allies ?? []) addContingent(s, attackers, a.owner, a.troops);

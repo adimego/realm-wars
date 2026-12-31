@@ -6,6 +6,7 @@ import {
   playerProfile, allianceProfile, profileLordPower, profileRefForKey, allianceRefOf,
 } from '../src/game/sim/profiles';
 import type { GameState } from '../src/game/sim/types';
+import { lordPower, powerBreakdowns } from '../src/game/sim/power';
 import { seedLegacyRivalAlliances } from './legacyAlliances';
 
 const T0 = new Date(2026, 5, 1, 12, 0, 0).getTime();
@@ -56,11 +57,12 @@ describe('profile view models', () => {
     t.troops = { militia: 5000 };
     const before = profileLordPower(s, id);
     expect(before.includesTroops).toBe(false);
-    expect(before.power).toBe(t.buildings.castle * 120);
+    expect(before.power).toBe(t.buildings.castle * 6);
     s.reports.unshift({ id: 'rs1', at: T0, kind: 'scout', title: 'Scout', lines: [], scout: { targetId: t.id, targetType: 'town' } } as never);
     const after = profileLordPower(s, id);
     expect(after.includesTroops).toBe(true);
-    expect(after.power).toBe(t.buildings.castle * 120 + 10000);
+    expect(after.power).toBe(Math.round(5000 * 1.3) + powerBreakdowns(s).get(id)!.city);
+    expect(after.power).toBe(lordPower(s, id));
     expect(profileLordPower(s, 'player').includesTroops).toBe(true);
   });
 

@@ -1,5 +1,6 @@
 import { territoryAssaultBlock } from './territory';
 import { hospitalize, troopsDiff, sumTroops } from './wounds';
+import { powerTotals } from './power';
 // Deeper AI Alliance Diplomacy: Non-Aggression Pacts, allied joint rallies, rival Defense Coalitions
 // and counter-rallies, plus the Embassy Diplomacy feed.
 // Pure TypeScript. Bot sleep schedules and personalities are consulted only to decide WHEN a lord acts;
@@ -127,7 +128,8 @@ function avgTrust(s: GameState, key: string): number {
 }
 function powerOf(s: GameState, ids: string[]): number {
   let p = 0;
-  for (const id of ids) { const t = townOf(s, id); if (t) p += troopCount(t.troops) + t.buildings.castle * 40; }
+  const powers = powerTotals(s);
+  for (const id of ids) p += powers.get(id) ?? 0;
   return p;
 }
 // ---------- NAP queries ----------
@@ -408,10 +410,7 @@ function evaluateOffer(s: GameState, key: string, now: number, conflicts: Confli
   }
 
   const army = (ids: Iterable<string>) => {
-    const set = new Set(ids);
-    let p = powerOf(s, [...set]);
-    for (const m of s.marches) if (set.has(m.owner)) p += troopCount(m.troops);
-    return Math.max(1, p);
+    return Math.max(1, powerOf(s, [...new Set(ids)]));
   };
   const ratio = army(theirs) / army(mine);
   // Much weaker lords, and overwhelmingly stronger ones, do not make useful partners.
