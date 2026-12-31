@@ -290,6 +290,8 @@ describe('save migration', () => {
     const st = mem(); st.setItem(SAVE_KEY, JSON.stringify(raw));
     const lp = playerTown(loadGame(st, T0).state);
     expect(lp.grandfatheredUnits).toContain('halberdier');
+    expect(unitUnlocked(lp, 'halberdier')).toBe(false);
+    lp.research.drills = 5;
     expect(unitUnlocked(lp, 'halberdier')).toBe(true);
   });
 });
