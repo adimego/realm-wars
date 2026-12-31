@@ -17,6 +17,24 @@ export const PATCH_NOTE_GROUPS: readonly PatchNoteGroup[] = ['New', 'Changes', '
  * Keep these notes about gameplay, without behind-the-scenes details. */
 export const PATCH_NOTES: readonly PatchNotes[] = [
   {
+    id: '2026-12-31-clearer-borders-smarter-marches',
+    name: 'Clearer Borders & Smarter Marches',
+    date: '2026-12-31',
+    summary: 'Enjoy smoother territory borders, more room to relocate and more reliable marches and alerts!',
+    notes: {
+      Changes: [
+        'Relocate your castle much closer to resource nodes and monsters, as long as nothing overlaps.',
+        "Alliance territory now merges with captured gates into one smooth border.",
+      ],
+      Fixes: [
+        "Armies, scouts, rallies and returning troops can no longer pass through gates their alliance doesn't hold.",
+        'Attacks on a gate now take the direct route to your side of the pass instead of a long detour.',
+        'Marches already on a route through a closed gate are now given a new route or sent home safely.',
+        "Alliance alerts you've read or dismissed no longer keep popping up or counting as new. They stay in the list as read until the march ends.",
+      ],
+    },
+  },
+  {
     id: '2026-12-31-great-expansion',
     name: 'The Great Expansion',
     date: '2026-12-31',
