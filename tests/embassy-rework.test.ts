@@ -8,12 +8,11 @@ import {
 } from '../src/game/sim/multiplayer';
 import type { Rally } from '../src/game/sim/allianceTypes';
 import {
-  allianceEmbassyBonus, embassyBonusContribution, embassyGarrisonCap, embassyRallyCap,
+  embassyBonusContribution, embassyGarrisonCap, embassyRallyCap,
   embassyPop, splitEmbassyTroops, rallyRoom, EMBASSY_ALLIANCE_BONUS_CAP,
 } from '../src/game/sim/embassy';
 import { getBuildingUpgradeEffects } from '../src/game/sim/city';
-import { territoryMarchMult, embassyRallyMarchMult } from '../src/game/sim/territory';
-import { attachHoldingToAlliance } from '../src/game/sim/allianceHoldings';
+import { seedAllianceTerritory, allianceEmbassyBonus, territoryMarchMult, embassyRallyMarchMult } from '../src/game/sim/territory';
 import { loadGame, SAVE_KEY } from '../src/game/save/save';
 import { parseGameAction, runGameAction } from '../src/game/sim/gameAction';
 
@@ -90,12 +89,9 @@ function incoming(s: ReturnType<typeof solo>['s'], id: string, owner: string, ta
 
 function fort(s: any, key: string, t: any) {
   s.territory = { version: 2, alliances: [] };
-  for (const g of s.kingdom?.gates ?? []) { g.owner = null; delete g.allianceHolder; }
-  for (const h of [...(s.landmarks ?? []), ...(s.trade?.docks ?? [])]) { h.owner = null; delete h.allianceHolder; }
-  const sh = s.landmarks.find((l: any) => l.id === 'lm_harvest');
-  sh.owner = key; sh.capturedAt = s.lastTick;
-  attachHoldingToAlliance(s, sh, key);
-  t.x = sh.x; t.y = sh.y;
+  expect(seedAllianceTerritory(s, key, s.lastTick)).toBe(true);
+  const st = s.territory.alliances.find((a: any) => a.allianceKey === key).structures[0];
+  t.x = st.x; t.y = st.y;
 }
 
 describe('Embassy rework', () => {

@@ -1,5 +1,5 @@
 import { holdingAllianceKey } from './kingdom';
-import { allianceEmbassyBonus } from './embassy';
+import { embassyBonusContribution, EMBASSY_ALLIANCE_BONUS_CAP } from './embassy';
 import { gateShape, gateSideDistance, gateShapeDistance, insideGateShape, circleToGateShape, gateShapesDistance, adaptGateShape, copyGateShape } from './gateShape';
 import { setLandmarkBenefitCheck } from './landmarks';
 import { wallHitLines, bringSiegeEngines, setPendingStructureSiege, setPendingStructureNow, takeStructureWallHit, type WallHit } from './wallDurability';
@@ -2060,6 +2060,26 @@ export function proclaimAllianceDecree(s: GameState, actor: string, kind: 'war' 
 export function territoryGatherMult(s: GameState, owner: string, node: { x?: number; y?: number }): number {
   if (typeof node.x !== 'number' || typeof node.y !== 'number') return 1;
   return (inOwnerTerritory(s, owner, node.x, node.y) ? 1 + TERRITORY_GATHER_BONUS : 1) + allianceDecreeBuffs(s, owner).gather;
+}
+
+export function allianceEmbassyBonus(s: GameState, owner: string): number {
+  const key = allianceKeyOf(s, owner);
+  if (!key || !isAllianceKey(s, key)) return 0;
+  let members: string[];
+  if (key === 'player') members = ['player', ...(s.alliance?.members ?? [])];
+  else {
+    const ai = s.kingdom?.aiAlliances.find((a) => a.id === key) ?? humanAllianceByKey(s, key);
+    members = ai?.members ?? [];
+  }
+  const unique = new Set(members);
+  let total = 0;
+  const seen = new Set<string>();
+  for (const t of s.towns) {
+    if (!unique.has(t.owner) || seen.has(t.owner)) continue;
+    seen.add(t.owner);
+    total += embassyBonusContribution(t.buildings.embassy ?? 0);
+  }
+  return Math.min(EMBASSY_ALLIANCE_BONUS_CAP, Math.round(total * 100000) / 100000);
 }
 
 export function territoryMarchMult(s: GameState, owner: string, sx: number, sy: number, tx: number, ty: number): number {

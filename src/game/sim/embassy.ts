@@ -1,8 +1,6 @@
 // Shared Embassy capacities and alliance bonus for Solo Kingdom and Multiplayer.
 import { UNITS, UNIT_IDS } from '../config/units';
 import type { GameState, Troops } from './types';
-import { allianceKeyOf } from './kingdom';
-import { humanAllianceByKey, isAllianceKey } from './humanAlliances';
 
 export const EMBASSY_ALLIANCE_BONUS_CAP = 0.05;
 
@@ -36,26 +34,6 @@ export function embassyBonusContribution(level: number): number {
 
 export function embassyPercent(v: number): string {
   return (Math.round(v * 10000) / 100).toLocaleString('en-US') + '%';
-}
-
-export function allianceEmbassyBonus(s: GameState, owner: string): number {
-  const key = allianceKeyOf(s, owner);
-  if (!key || !isAllianceKey(s, key)) return 0;
-  let members: string[];
-  if (key === 'player') members = ['player', ...(s.alliance?.members ?? [])];
-  else {
-    const ai = s.kingdom?.aiAlliances.find((a) => a.id === key) ?? humanAllianceByKey(s, key);
-    members = ai?.members ?? [];
-  }
-  const unique = new Set(members);
-  let total = 0;
-  const seen = new Set<string>();
-  for (const t of s.towns) {
-    if (!unique.has(t.owner) || seen.has(t.owner)) continue;
-    seen.add(t.owner);
-    total += embassyBonusContribution(t.buildings.embassy ?? 0);
-  }
-  return Math.min(EMBASSY_ALLIANCE_BONUS_CAP, Math.round(total * 100000) / 100000);
 }
 
 export function embassyPop(troops: Troops | undefined): number {

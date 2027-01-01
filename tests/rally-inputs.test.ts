@@ -58,6 +58,7 @@ describe('joining an Allied Rally with exact troop counts', () => {
 
   it('sends exactly the chosen per-unit counts on the join march', () => {
     const { s, r } = withAlliedRally();
+    townOf(s, r.leaderId)!.buildings.embassy = 5;
     expect(joinAlliedRally(s, r.id, { militia: 123, spearman: 7, archer: 250 }, null, T0)).toBeNull();
     const m = s.marches.find((x) => x.owner === 'player' && x.allianceRole === 'alliedRallyJoin' && x.rallyId === r.id);
     expect(m).toBeTruthy();

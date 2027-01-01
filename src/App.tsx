@@ -1,5 +1,3 @@
-import { embassyRallyCap, embassyBonusContribution, embassyPercent, allianceEmbassyBonus, EMBASSY_ALLIANCE_BONUS_CAP } from './game/sim/embassy';
-import { embassyGarrisonPop } from './game/sim/alliances';
 import { holdingBenefitStatus, holdingBenefitsActive } from './game/sim/territory';
 import { marketTaxRate, marketMaxPerTrade, dailyTradeLimit, maxOpenListings } from './game/config/marketplace';
 import { useCallback, useContext, useEffect, useRef, useState } from 'react';
@@ -71,6 +69,9 @@ import { BattleBreakdown, reportHasDetail } from './ui/BattleReport';
 import { castleVisualTier, nextCastleTier } from './game/sim/castleTier';
 import { installAudioUnlock, isSfxEnabled, toggleSfx, onSfxChange, playClick, playCoin, playBuild, playHorn, playVictory, playDefeat } from './ui/sfx';
 import { AllianceEmbassy, CastleDiplomacy, RallyLauncher, AllyAidStatus, RequestReinforcementsButton, RallyCards, AllianceAlertsList, type FocusMap } from './ui/Alliance';
+import { embassyRallyCap, embassyBonusContribution, embassyPercent, EMBASSY_ALLIANCE_BONUS_CAP } from './game/sim/embassy';
+import { embassyGarrisonPop } from './game/sim/alliances';
+import { allianceEmbassyBonus } from './game/sim/territory';
 import { isAlly, landmarkHeldByAlly, allianceTag, activeAlliedRallies, rallyTargetInfo } from './game/sim/alliances';
 import { PixiWorldMap, type PixiWorldMapHandle, type RelocateView, type PlaceView } from './ui/PixiWorldMap';
 import { TerritoryPanel, TerritoryPlaceBanner, placeHere, territoryPickCheck, type PlaceMode, type PlaceChoice } from './ui/Territory';

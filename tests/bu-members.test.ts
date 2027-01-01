@@ -20,7 +20,7 @@ describe('alliance member limit', () => {
     expect(embassyAllySlots(0)).toBe(0);
     expect(embassyAllySlots(1)).toBe(4);
     expect(embassyAllySlots(24)).toBe(4);
-    expect(ENDGAME_PERKS.embassy?.[24]).toMatch(/5 lords/);
+    expect(ENDGAME_PERKS.embassy?.[24]).toMatch(/Reinforcement cap/);
   });
 
   it('lets a Solo alliance invite 4 allies from Embassy level 1', () => {
