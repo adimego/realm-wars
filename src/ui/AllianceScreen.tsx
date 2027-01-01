@@ -9,6 +9,7 @@ import {
   DEFAULT_ALLIANCE_NAME, DEFAULT_ALLIANCE_TAG,
 } from '../game/sim/alliances';
 import { embassyGarrisonCap } from '../game/sim/city';
+import { rallyRoom, rallyLeaderCapacity } from '../game/sim/embassy';
 import { sendAllyResources, ALLY_RESOURCE_GIFT } from '../game/sim/scout';
 import type { Act, FocusMap } from './Alliance';
 import { RequestReinforcementsButton, AllianceAlertsList, sortNearbyLords, RECRUIT_PAGE } from './Alliance';
@@ -281,6 +282,7 @@ export function RalliesTab({ s, now, act, focusMap, focusRallyId, browseTargets,
           <div className="card diplo-card" data-rally-card={r.id} key={r.id}>
             <div className="diplo-line"><b><span className={'rally-status st-' + (r.phase === 'prep' ? 'gathering' : 'marching')}>{r.phase === 'prep' ? 'Gathering' : 'Marching'}</span> Your rally → <RallyTargetLink s={s} targetId={r.targetId} nav={nav}>{info?.name ?? 'Target'}</RallyTargetLink></b><span className="diplo-timer">{r.phase === 'prep' ? 'Departs in ' + dur(Math.max(0, r.departsAt - now)) : 'Marching'}</span></div>
             <div className="muted diplo-msg">Combined {fmt(troopCount(rallyCombinedTroops(r)))} troops · Allied lords joined: {r.joined.length ? r.joined.map((j) => (s.towns.find((t) => t.owner === j.owner)?.name ?? 'Ally') + ' (' + troopCount(j.troops) + ')').join(', ') : 'none yet'}</div>
+            {r.phase === 'prep' && <div className="muted diplo-msg">Allied joining capacity: {fmt(rallyLeaderCapacity(s, 'player') - rallyRoom(s, r, 'player'))}/{fmt(rallyLeaderCapacity(s, 'player'))} pop, including troops on the way</div>}
             <div className="row diplo-actions">
               {info && <button className="btn small blue" onClick={() => focusMap(info.x, info.y, r.targetId)}>🗺️ Jump to Target</button>}
               {r.phase === 'prep' && <button className="btn small red" onClick={() => act((st, t) => cancelRally(st, r.id, t), 'Rally cancelled', { type: 'game_action', action: 'cancel_rally', args: [r.id] })}>Cancel Rally</button>}

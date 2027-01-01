@@ -1,4 +1,5 @@
 import { holdingAllianceKey } from './kingdom';
+import { allianceEmbassyBonus } from './embassy';
 import { gateShape, gateSideDistance, gateShapeDistance, insideGateShape, circleToGateShape, gateShapesDistance, adaptGateShape, copyGateShape } from './gateShape';
 import { setLandmarkBenefitCheck } from './landmarks';
 import { wallHitLines, bringSiegeEngines, setPendingStructureSiege, setPendingStructureNow, takeStructureWallHit, type WallHit } from './wallDurability';
@@ -2064,7 +2065,16 @@ export function territoryGatherMult(s: GameState, owner: string, node: { x?: num
 export function territoryMarchMult(s: GameState, owner: string, sx: number, sy: number, tx: number, ty: number): number {
   const key = allianceKeyOf(s, owner);
   if (!key || !allianceTerritory(s, key)) return 1;
-  return inConnectedTerritory(s, key, sx, sy) || inConnectedTerritory(s, key, tx, ty) ? 1 + TERRITORY_MARCH_BONUS : 1;
+  return inConnectedTerritory(s, key, sx, sy) || inConnectedTerritory(s, key, tx, ty) ? 1 + TERRITORY_MARCH_BONUS + allianceEmbassyBonus(s, owner) : 1;
+}
+
+/** Departing rallies did not previously receive the base territory bonus; they receive the Embassy alliance bonus. */
+export function embassyRallyMarchMult(s: GameState, owner: string, sx: number, sy: number, tx: number, ty: number): number {
+  const bonus = allianceEmbassyBonus(s, owner);
+  if (!bonus) return 1;
+  const key = allianceKeyOf(s, owner);
+  if (!key || !allianceTerritory(s, key)) return 1;
+  return inConnectedTerritory(s, key, sx, sy) || inConnectedTerritory(s, key, tx, ty) ? 1 + bonus : 1;
 }
 
 export function territoryDefenseBonus(s: GameState, town: { owner: string; x: number; y: number }): number {

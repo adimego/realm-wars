@@ -7,6 +7,7 @@ import { playerTown, travelMs, troopCount, validateMarch, heroBusy, marchHero } 
 import { findMarchPathForState } from '../game/sim/kingdom';
 import { pathLength } from '../game/sim/pathing';
 import { territoryMarchMult } from '../game/sim/territory';
+import { rallyRoom, rallyLeaderCapacity, splitEmbassyTroops, embassyPop } from '../game/sim/embassy';
 import { joinAlliedRally, isAlly } from '../game/sim/alliances';
 import type { Act } from './Alliance';
 import { RallyTroopPicker, cleanTroops, shareOfGarrison } from './RallyTroops';
@@ -32,6 +33,7 @@ export function rallyJoinBlockReason(s: GameState, r: AlliedRally, now: number):
   const leader = s.towns.find((t) => t.owner === r.leaderId);
   if (!leader) return 'The rally leader is no longer available.';
   if (troopCount(p.troops) <= 0) return 'No troops at home. Train or heal troops to join this rally.';
+  if (rallyRoom(s, r, r.leaderId) <= 0) return 'This rally is full.';
   const first = UNIT_IDS.find((u) => (p.troops[u] ?? 0) > 0)!;
   return validateMarch(s, 'player', { kind: 'reinforce', targetId: leader.id, troops: { [first]: 1 }, heroId: null });
 }
@@ -44,11 +46,14 @@ export function RallyJoinControls({ s, r, now, act }: {
   const [picked, setPicked] = useState<Troops | null>(null);
   const [hero, setHero] = useState<HeroId | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const initial = shareOfGarrison(s, 0.5);
+  const room = rallyRoom(s, r, r.leaderId);
+  let initial = shareOfGarrison(s, 0.5);
   if (troopCount(initial) === 0) {
     const first = UNIT_IDS.find((u) => (p.troops[u] ?? 0) > 0);
     if (first) initial[first] = 1;
   }
+  initial = splitEmbassyTroops(initial, room)[0];
+  if (troopCount(initial) === 0 && room > 0) initial = splitEmbassyTroops(p.troops, Math.min(room, 1))[0];
   const send = cleanTroops(s, picked ?? initial);
   const total = troopCount(send);
   const joined = r.joined.some((j) => j.owner === 'player');
@@ -78,6 +83,8 @@ export function RallyJoinControls({ s, r, now, act }: {
   return (
     <div className="diplo-join">
       <div className="muted diplo-msg">Joining closes in {dur(Math.max(0, r.departsAt - now))}.</div>
+      <div className="muted diplo-msg">Rally room: <b>{fmt(room)}</b> of {fmt(rallyLeaderCapacity(s, r.leaderId))} pop available · Selected: {fmt(embassyPop(send))} pop</div>
+      {embassyPop(send) > room && <div className="diplo-msg" role="alert">Send fewer troops to fit in this rally.</div>}
       <RallyTroopPicker s={s} value={send} onChange={(t) => { setPicked(t); setError(null); }} label="Troops to send to the rally" />
       {heroes.length > 0 && (
         <div className="rally-join-hero">
@@ -100,7 +107,7 @@ export function RallyJoinControls({ s, r, now, act }: {
       {total === 0 && <div className="muted diplo-msg">Choose at least one troop.</div>}
       {error && <div className="diplo-msg" role="alert">{error}</div>}
       <div className="row diplo-actions">
-        <button className="btn" disabled={total <= 0 || chosenBusy} onClick={() => {
+        <button className="btn" disabled={total <= 0 || chosenBusy || embassyPop(send) > room} onClick={() => {
           const err = act((st, t) => joinAlliedRally(st, r.id, send, hero, t),
             '⚔️ Contingent of ' + fmt(total) + ' marching to join the rally',
             { type: 'game_action', action: 'join_allied_rally', args: [r.id, send, hero] });

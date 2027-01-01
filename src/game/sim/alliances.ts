@@ -1,6 +1,7 @@
 import { holdingAllianceKey, holdsForLord } from './kingdom';
 import { attachHoldingToAlliance } from './allianceHoldings';
-import { territoryAssaultBlock } from './territory';
+import { territoryAssaultBlock, embassyRallyMarchMult } from './territory';
+import { rallyRoom, splitEmbassyTroops } from './embassy';
 import { botJoinCastleRally, botWithdrawFromHumanRally } from './botTactics';
 import { joinHumanRallyAfterScout } from './diplomacy';
 import { hospitalize, troopsDiff, sumTroops, mergeTroops, capTroops } from './wounds';
@@ -657,7 +658,7 @@ function allyJoinRally(s: GameState, r: Rally, botId: string, now: number) {
   const bt = townOf(s, botId);
   const p = playerTown(s);
   if (!bt || !isAlly(s, botId)) return;
-  const send = spareTroops(bt, 0.45);
+  const [send] = splitEmbassyTroops(spareTroops(bt, 0.45), rallyRoom(s, r, 'player'));
   if (troopCount(send) < 3) { r.handled.push(botId); return; }
   r.handled.push(botId);
   if (!botJoinCastleRally(s, botId, r.id, r.targetId, 'player', rallyCombinedTroops(r), send, now, true)) return;
@@ -679,10 +680,21 @@ function arriveRallyJoin(s: GameState, m: March, now: number) {
     sendTroopsHomeMarch(s, m.owner, p, m.troops, now, 'Rally contingent returning');
     return;
   }
+  const [accepted, overflow] = splitEmbassyTroops(m.troops, rallyRoom(s, r, 'player', false));
+  if (troopCount(overflow) > 0) {
+    sendTroopsHomeMarch(s, m.owner, p, overflow, now, 'Rally contingent returning');
+    if (troopCount(accepted) === 0) {
+      if (m.heroId) {
+        const back = s.marches[s.marches.length - 1];
+        if (back && back.owner === m.owner && back.phase === 'returning') back.heroId = m.heroId;
+      }
+      return;
+    }
+  }
   const ex = r.joined.find((j) => j.owner === m.owner);
-  if (ex) addT(ex.troops, m.troops);
-  else r.joined.push({ owner: m.owner, troops: copyT(m.troops), heroId: m.heroId });
-  report(s, 'info', lordName(s, m.owner) + ' joined your rally', [troopList(m.troops) + ' joined the rally gathering at your castle.'], now);
+  if (ex) addT(ex.troops, accepted);
+  else r.joined.push({ owner: m.owner, troops: copyT(accepted), heroId: m.heroId });
+  report(s, 'info', lordName(s, m.owner) + ' joined your rally', [troopList(accepted) + ' joined the rally gathering at your castle.', ...(troopCount(overflow) > 0 ? ['The rally was full, so the remaining troops returned home.'] : [])], now);
 }
 
 export function rallyCombinedTroops(r: Rally): Troops {
@@ -785,7 +797,7 @@ function departRally(s: GameState, r: Rally, now: number) {
     id: uid(s, 'x'), owner: 'player', kind, phase: 'outbound', fromTownId: p.id, targetId: r.targetId,
     targetType: info.type === 'monster' ? 'monster' : info.type === 'landmark' ? 'landmark' : info.type === 'gate' || info.type === 'tower' || info.type === 'dock' || info.type === 'territory' ? info.type : 'town',
     sx: p.x, sy: p.y, tx: info.x, ty: info.y, path: computeMarchPathForState(s, 'player', p.x, p.y, info.x, info.y, r.targetId, false), departAt: now,
-    arriveAt: now + travelMs(s, 'player', pathLength(computeMarchPathForState(s, 'player', p.x, p.y, info.x, info.y, r.targetId, false)), combined, hero, kind),
+    arriveAt: now + travelMs(s, 'player', pathLength(computeMarchPathForState(s, 'player', p.x, p.y, info.x, info.y, r.targetId, false)), combined, hero, kind) / embassyRallyMarchMult(s, 'player', p.x, p.y, info.x, info.y),
     troops: copyT(r.troops), heroId: r.heroId, cargo: zeroRes(), gatherStartAt: null, gatherDoneAt: null,
     label: 'Rally', allianceRole: 'rally', rallyId: r.id,
     rallyAllies: r.joined.map((j) => ({ owner: j.owner, troops: copyT(j.troops) })),

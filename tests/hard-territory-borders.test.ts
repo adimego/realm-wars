@@ -88,7 +88,7 @@ describe('hard alliance borders', () => {
     expect(territoryDefenseBonus(s, { owner: 'player', x: X + 100, y: Y })).toBe(0);
     expect(territoryDefenseBonus(s, { owner: 'player', x: X - 100, y: Y })).toBeCloseTo(0.1);
     expect(territoryMarchMult(s, 'player', X + 100, Y, X + 150, Y)).toBe(1);
-    expect(territoryMarchMult(s, 'player', X - 100, Y, X + 150, Y)).toBeCloseTo(1.1);
+    expect(territoryMarchMult(s, 'player', X - 100, Y, X + 150, Y)).toBeCloseTo(1.11); // +1% from the Lv 10 Embassy
   });
 
   it('blocks new structures inside rival land, lets border builds push the line, and never blocks rebuilding', () => {

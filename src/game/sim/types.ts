@@ -318,8 +318,8 @@ export interface CityFeatures {
   bountyReadyAt: number[];
   /** Retired Marketplace daily conversion timer; removed during save migration. */
   freeTradeAt?: number;
-  /** Key of the construction / research job that already received Embassy Kingdom Aid. */
-  embassyAid: { build?: string; research?: string; train?: string };
+  /** Retired data retained only for reading older saves; ignored by the game. */
+  embassyAid?: { build?: string; research?: string; train?: string };
   /** Highest Hero Stage Trial cleared (0-5). */
   trialsCleared: number;
   /** When each trial stage was last won (for the daily repeat reward). */

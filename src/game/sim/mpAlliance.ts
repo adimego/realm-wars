@@ -5,6 +5,7 @@ import type { AlliedRally } from './allianceTypes';
 import { scoutWorld, switchScoutPerspective, humanByOwner, sameMpAlliance, privateAlliance, stableOwner } from './multiplayerScout';
 import type { MultiplayerWorld } from './multiplayer';
 import { UNIT_IDS } from '../config/units';
+import { rallyRoom, rallyJoinCapacityError, splitEmbassyTroops } from './embassy';
 
 function copyT(t: Troops): Troops { const o: Troops = {}; for (const u of UNIT_IDS) if (t[u]) o[u] = t[u]; return o; }
 function addT(a: Troops, b: Troops) { for (const u of UNIT_IDS) if (b[u]) a[u] = (a[u] ?? 0) + b[u]!; }
@@ -39,9 +40,20 @@ export function arriveHumanAllyRallyJoin(s: GameState, m: March, now: number): b
     const r = s.alliance?.rallies.find((x) => x.id === m.rallyId);
     const p = s.towns.find((t) => t.owner === 'player');
     if (r && r.phase === 'prep' && p) {
+      const [accepted, overflow] = splitEmbassyTroops(m.troops, rallyRoom(s, r, 'player', false));
+      if (Object.values(overflow).some((n) => (n ?? 0) > 0)) {
+        sendBack(s, joiner, p, overflow, now);
+        if (!Object.values(accepted).some((n) => (n ?? 0) > 0)) {
+          if (m.heroId) {
+            const back = s.marches[s.marches.length - 1];
+            if (back) back.heroId = m.heroId;
+          }
+          return true;
+        }
+      }
       const ex = r.joined.find((j) => j.owner === joiner);
-      if (ex) addT(ex.troops, m.troops);
-      else r.joined.push({ owner: joiner, troops: copyT(m.troops), heroId: m.heroId });
+      if (ex) addT(ex.troops, accepted);
+      else r.joined.push({ owner: joiner, troops: copyT(accepted), heroId: m.heroId });
       const name = s.towns.find((t) => t.owner === joiner)?.name ?? 'An ally';
       s.reports.unshift({ id: 'r' + (s.nextId++).toString(36), at: now, kind: 'info', title: name + ' joined your rally', lines: ['Your ally ' + name + ' joined the rally gathering at your castle.'] });
     } else {
@@ -86,6 +98,8 @@ export function joinHumanAllyRally(s: GameState, rallyId: string, leaderId: stri
     total += n;
   }
   if (total <= 0) return 'Choose at least one troop.';
+  const full = rallyJoinCapacityError(s, r, leader.ownerKey, troops);
+  if (full) return full;
   if (heroId && heroBusy(s, heroId)) return 'That hero is already marching.';
   const previous = new Set(s.marches.map((m) => m.id));
   const err = start(s, lt.id, troops, heroId, now);

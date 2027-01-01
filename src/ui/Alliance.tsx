@@ -8,6 +8,7 @@ import { HEROES } from '../game/config/heroes';
 import { UNIT_IDS, UNITS } from '../game/config/units';
 import { playerTown, heroBusy, troopCount } from '../game/sim/engine';
 import { embassyGarrisonCap } from '../game/sim/city';
+import { rallyRoom, rallyLeaderCapacity } from '../game/sim/embassy';
 import {
   allianceOf, embassyLevel, embassyAllySlots, diplomacyRoster, createAlliance, renameAlliance, sendGift, inviteToAlliance,
   dismissAlly, leaveAlliance, requestReinforcements, sendAlliesHome, embassyGarrisonPop, allianceAlerts, dismissAllianceAlert,
@@ -95,6 +96,7 @@ export function RallyCards({ s, now, act, focusMap }: { s: GameState; now: numbe
               Your contingent: {troopCount(r.troops)} · Allies joined: {r.joined.length ? r.joined.map((j) => (s.towns.find((t) => t.owner === j.owner)?.name ?? 'Ally') + ' (' + troopCount(j.troops) + ')').join(', ') : r.phase === 'prep' ? 'waiting for allies to answer' : 'none'}
             </div>
             <div>Combined troops: <b>{troopCount(combined)}</b> · Combined power: <b>{fmt(Math.round(rallyCombinedPower(s, r)))}</b></div>
+            {r.phase === 'prep' && <div className="muted">Allied joining capacity: {fmt(rallyLeaderCapacity(s, 'player') - rallyRoom(s, r, 'player'))}/{fmt(rallyLeaderCapacity(s, 'player'))} pop, including troops on the way</div>}
             {r.phase === 'prep' && (() => {
               const inbound = s.marches.filter((m) => m.allianceRole === 'rallyJoin' && m.rallyId === r.id && m.phase === 'outbound');
               return inbound.length ? <div className="muted">{inbound.length} allied contingent{inbound.length > 1 ? 's' : ''} marching to your castle.</div> : null;

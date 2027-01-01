@@ -60,7 +60,7 @@ describe('city, heroes and smithy for a non-first player', () => {
     expect(humanTown(w, 'alice')!.buildQueue.length).toBe(0);
     void cancelQueueJob;
   });
-  it('trades at the marketplace and sends kingdom aid', () => {
+  it('trades at the marketplace', () => {
     const w = realm();
     const t = humanTown(w, 'bob')!;
     t.buildings.marketplace = 1;

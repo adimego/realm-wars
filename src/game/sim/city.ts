@@ -17,6 +17,7 @@ import { heroXpBonus, heroHallXpBonusAt, legacyMonumentXpBonusAt, trainingSlotsA
 import { expeditionSlotsAt, expeditionDurationMultAt, EXPEDITION_TIER_UNLOCKS } from './expeditions';
 
 import { STANDARD_SPEED } from '../config/world';
+import { embassyGarrisonCap, embassyRallyCap, embassyBonusContribution, embassyPercent } from './embassy';
 
 const MIN = 60_000;
 const RES_KEYS: (keyof Res)[] = ['food', 'wood', 'stone', 'gold'];
@@ -31,7 +32,6 @@ const pct = (n: number) => `${Math.round(n * 100)}%`;
 export function freshCityFeatures(): CityFeatures {
   return {
     bountyReadyAt: [0, 0, 0],
-    embassyAid: {},
     trialsCleared: 0,
     trialDailyAt: [0, 0, 0, 0, 0],
   };
@@ -49,7 +49,7 @@ export function migrateCityBuildings(s: GameState): boolean {
   if (!s.city || typeof s.city !== 'object') { s.city = freshCityFeatures(); changed = true; }
   const c = s.city;
   if (!Array.isArray(c.bountyReadyAt) || c.bountyReadyAt.length !== 3) { c.bountyReadyAt = [0, 0, 0]; changed = true; }
-  if (!c.embassyAid || typeof c.embassyAid !== 'object') { c.embassyAid = {}; changed = true; }
+  // Retired Embassy data in older saves is ignored.
   if (typeof c.trialsCleared !== 'number') { c.trialsCleared = 0; changed = true; }
   if (!Array.isArray(c.trialDailyAt)) { c.trialDailyAt = TRIALS.map(() => 0); changed = true; }
   else if (c.trialDailyAt.length !== TRIALS.length) {
@@ -336,12 +336,7 @@ export function claimBounty(s: GameState, id: number, heroId: HeroId | null, now
 }
 
 // ======================= Embassy =======================
-export function embassyAidMinutes(level: number): number { return 2 * Math.max(0, level); }
-/** Embassy reinforcement cap: 50 pop per level, +100 at Lv 10 and 20, Endgame +150 at 21, +200 at 23, +300 at 25. */
-export function embassyGarrisonCap(level: number): number {
-  const l = Math.max(0, level);
-  return 50 * l + (l >= 10 ? 100 : 0) + (l >= 20 ? 100 : 0) + (l >= 21 ? 150 : 0) + (l >= 23 ? 200 : 0) + (l >= 25 ? 300 : 0);
-}
+export { embassyGarrisonCap } from './embassy';
 
 /** Population of allied relief troops stationed in the player's besieged castle. */
 export function stationedReliefPop(s: GameState): number {
@@ -349,34 +344,6 @@ export function stationedReliefPop(s: GameState): number {
   const g = p.siegeId ? s.sieges.find((x) => x.id === p.siegeId) : undefined;
   if (!g) return 0;
   return g.relief.reduce((a, r) => a + UNIT_IDS.reduce((b, u) => b + (r.troops[u] ?? 0) * UNITS[u].pop, 0), 0);
-}
-
-export type AidTarget = 'build' | 'research' | 'train';
-function aidKey(t: Town, target: AidTarget): string | null {
-  if (target === 'build') { const j = t.buildQueue[0]; return j ? `b:${j.building}:${j.toLevel}:${j.startedAt}` : null; }
-  if (target === 'train') { const j = t.trainQueue[0]; return j ? `t:${j.unit}:${j.count}:${j.startedAt}` : null; }
-  const j = t.researchQueue[0]; return j ? `r:${j.research}:${j.toLevel}:${j.startedAt}` : null;
-}
-export function embassyAidUsed(s: GameState, target: AidTarget): boolean {
-  const key = aidKey(playerTown(s), target);
-  return !!key && city(s).embassyAid[target] === key;
-}
-
-/** Kingdom Aid: shave 2 minutes per Embassy level off the active construction or research, once per queue item. */
-export function embassyAid(s: GameState, target: AidTarget, now: number): string | null {
-  const p = playerTown(s);
-  const lvl = lvlOf(p, 'embassy');
-  if (lvl <= 0) return 'Build the Embassy first.';
-  if (target === 'train' && lvl < 22) return 'Kingdom Aid works on training from Embassy Lv 22.';
-  const job = target === 'build' ? p.buildQueue[0] : target === 'train' ? p.trainQueue[0] : p.researchQueue[0];
-  if (!job) return target === 'build' ? 'No construction in progress.' : target === 'train' ? 'No training in progress.' : 'No research in progress.';
-  const c = city(s);
-  const key = aidKey(p, target)!;
-  if (c.embassyAid[target] === key) return 'Kingdom Aid was already sent for this ' + (target === 'build' ? 'construction.' : target === 'train' ? 'training batch.' : 'research.');
-  const cut = (embassyAidMinutes(lvl) + (lvl >= 25 ? 10 : 0)) * MIN;
-  job.endsAt = Math.max(now, job.endsAt - cut);
-  c.embassyAid[target] = key;
-  return null;
 }
 
 /**
@@ -669,8 +636,12 @@ export function getBuildingUpgradeEffects(s: GameState, town: Town, buildingId: 
       }
       break;
     case 'embassy':
-      out.push(num('Aid timer reduction', embassyAidMinutes(a), embassyAidMinutes(b), 'm'));
       out.push(num('Reinforcement capacity', embassyGarrisonCap(a), embassyGarrisonCap(b), ' pop'));
+      out.push(num('Rally joining capacity', embassyRallyCap(a), embassyRallyCap(b), ' pop'));
+      {
+        const from = embassyBonusContribution(a), to = embassyBonusContribution(b);
+        out.push({ label: 'Alliance march bonus', from: '+' + embassyPercent(from), to: '+' + embassyPercent(to), delta: to !== from ? '+' + embassyPercent(to - from) : undefined });
+      }
       out.push(num('Allied lord slots', embassyAllySlots(a), embassyAllySlots(b)));
       break;
     case 'siegeWorkshop': {
@@ -873,7 +844,7 @@ export const ENDGAME_PERKS: Partial<Record<BuildingId, Record<number, string>>> 
   barracks: { 21: 'Training speed +3%', 22: 'T5 troop cost −5%', 23: 'Training speed +4%', 24: 'T5 training time −10%', 25: 'Training speed +5%; T5 troops +5% attack and defense' },
   walls: { 21: 'City defense +6% (instead of +4%)', 22: 'Reinforced curtain walls', 23: 'City defense +6% (instead of +4%)', 24: 'Reinforced gatehouse', 25: 'City defense +10% (instead of +4%); attackers lose 5% more troops' },
   watchtower: { 21: 'Garrison defense +4% (instead of +2%)', 22: "Shows the attacker's Castle level", 23: 'Garrison defense +4% (instead of +2%)', 24: "Shows the attacker's alliance tag", 25: 'Exact unit counts; garrison defense +6% (instead of +2%)' },
-  embassy: { 21: 'Reinforcement cap +150 pop', 22: 'Kingdom Aid also works on training', 23: 'Reinforcement cap +200 pop', 24: 'Alliances hold 5 lords, leader included', 25: 'Reinforcement cap +300 pop; Kingdom Aid −10 min extra' },
+  embassy: Object.fromEntries([21, 22, 23, 24, 25].map((l) => [l, 'Reinforcement cap +' + (embassyGarrisonCap(l) - embassyGarrisonCap(l - 1)) + ' pop; rally joining capacity +' + (embassyRallyCap(l) - embassyRallyCap(l - 1)) + ' pop'])),
   academy: { 21: 'Research speed +4%', 22: 'Research cost −3%', 23: 'Research speed +5%', 24: 'Research cost −3%', 25: 'Research speed +6%; research cost −4%' },
   smithy: { 21: 'Gear discount +3%', 22: 'Gear upgrade cost −3% extra', 23: 'Gear discount +3%', 24: 'Gear materials cost −5%', 25: 'Gear discount +5%; hero gear bonus +5%' },
   hospital: { 21: '+150 beds', 22: 'Healing speed +10%', 23: '+200 beds', 24: 'Healing cost −10%', 25: '+300 beds; healing speed +15%' },

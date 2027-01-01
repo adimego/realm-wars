@@ -7,7 +7,7 @@ import { ALL_GEAR_SLOTS } from '../config/heroSkills';
 import type { GearSlot } from '../config/heroes';
 import type { GameState, Troops } from './types';
 import { cancelQueueJob, recallLandmarkGarrison, recallStronghold, type QueueKind } from './engine';
-import { tradeResources, embassyAid, runHeroTrial, type AidTarget } from './city';
+import { tradeResources, runHeroTrial } from './city';
 import { startHeroTraining, recallHeroTraining } from './heroTraining';
 import { postMarketListing, buyMarketListing, cancelMarketListing, setDockTariff, type ResKey } from './trade';
 import { setGateTariff } from './gateTariffs';
@@ -36,7 +36,7 @@ import { advanceTutorial, skipTutorial, restartTutorial, finishTutorial, syncTut
 export const MP_GATE_CLEARANCE_RELOC = 342;
 
 type Spec = 'quote' | 'id' | 'idOrNull' | 'str' | 'int' | 'slot01' | 'num' | 'bool' | 'res' | 'tres' | 'troops' | 'hero' | 'heroOrNull'
-  | 'queue' | 'aid' | 'gear' | 'placeKind' | 'decree' | 'title' | 'screen' | 'coord';
+  | 'queue' | 'gear' | 'placeKind' | 'decree' | 'title' | 'screen' | 'coord';
 
 /** Allowlisted actions and their argument shapes. Anything not listed is rejected. */
 export const GAME_ACTIONS: Record<string, Spec[]> = {
@@ -48,7 +48,6 @@ export const GAME_ACTIONS: Record<string, Spec[]> = {
   market_cancel: ['id'],
   dock_set_tariff: ['id', 'int'],
   gate_set_tariff: ['id', 'num'],
-  embassy_aid: ['aid'],
   // Stage 2: heroes and smithy
   upgrade_hero_skill: ['hero', 'id'],
   forge_gear: ['gear'],
@@ -132,7 +131,6 @@ function checkArg(spec: Spec, v: unknown): boolean {
     case 'bool': return typeof v === 'boolean';
     case 'res': return typeof v === 'string' && RES.includes(v);
     case 'queue': return v === 'build' || v === 'train' || v === 'research';
-    case 'aid': return v === 'build' || v === 'research' || v === 'train';
     case 'gear': return typeof v === 'string' && (ALL_GEAR_SLOTS as string[]).includes(v);
     case 'hero': return typeof v === 'string' && (HERO_IDS as string[]).includes(v);
     case 'heroOrNull': return v === null || (typeof v === 'string' && (HERO_IDS as string[]).includes(v));
@@ -164,6 +162,7 @@ function checkArg(spec: Spec, v: unknown): boolean {
 export function parseGameAction(raw: unknown): { ok: true; command: GameActionCommand } | { ok: false; error: string } {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { ok: false, error: 'Invalid action.' };
   const c = raw as Record<string, unknown>;
+  if (c.action === 'embassy_aid') return { ok: true, command: { type: 'game_action', action: 'embassy_aid', args: [] } };
   if (typeof c.action !== 'string' || !Object.prototype.hasOwnProperty.call(GAME_ACTIONS, c.action)) return { ok: false, error: 'That action is not available in multiplayer.' };
   if (Object.keys(c).some((k) => k !== 'type' && k !== 'action' && k !== 'args')) return { ok: false, error: 'Unexpected action fields.' };
   const args = c.args === undefined ? [] : c.args;
@@ -198,7 +197,7 @@ export function runGameAction(s: GameState, cmd: GameActionCommand, now: number,
       if (ctx.inSharedAlliance && !ctx.isLeader) return 'Only the alliance leader can change this gate tariff.';
       return setGateTariff(s, 'player', S(0), a[1] as unknown as number);
     case 'dock_set_tariff': return setDockTariff(s, 'player', S(0), a[1] as unknown as number, now);
-    case 'embassy_aid': return embassyAid(s, S(0) as AidTarget, now);
+    case 'embassy_aid': return null; // Retired action from an older client or saved queue.
     case 'upgrade_hero_skill': return upgradeHeroSkill(s, S(0) as HeroId, S(1));
     case 'train_hero': return startHeroTraining(s, S(0) as HeroId, now, (st, id) => heroBusy(st, 'player', id));
     case 'recall_hero_training': return recallHeroTraining(s, S(0) as HeroId, now);

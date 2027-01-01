@@ -2,7 +2,8 @@ import { holdingAllianceKey, holdsForLord } from './kingdom';
 import { attachHoldingToAlliance } from './allianceHoldings';
 import { noteBotProgress } from './botGrowth';
 import { strikeWall, wallHitLines, type WallHit } from './wallDurability';
-import { territoryAssaultBlock } from './territory';
+import { territoryAssaultBlock, embassyRallyMarchMult } from './territory';
+import { rallyRoom, rallyJoinCapacityError, splitEmbassyTroops } from './embassy';
 import { hospitalize, troopsDiff, sumTroops } from './wounds';
 import { powerTotals } from './power';
 // Deeper AI Alliance Diplomacy: Non-Aggression Pacts, allied joint rallies, rival Defense Coalitions
@@ -805,7 +806,7 @@ function joinBotAfterScout(s: GameState, botId: string, rallyId: string, now: nu
     const counter = a.counterRallies?.find((r) => r.id === rallyId && r.phase === 'prep' && now < r.departsAt);
     if (counter) {
       const bt = townOf(s, botId), lt = townOf(s, counter.leaderId);
-      const send = bt ? spare(bt, 0.4) : {};
+      const [send] = splitEmbassyTroops(bt ? spare(bt, 0.4) : {}, rallyRoom(s, counter, counter.leaderId));
       if (bt && lt && troopCount(send) >= 3 && botJoinCastleRally(s, botId, counter.id, counter.targetId, counter.leaderId, mergeBotTroops(counter.troops, ...counter.joined.map((j) => j.troops)), send, now)
         && validateMarch(s, botId, { kind: 'attack', targetId: lt.id, troops: send, heroId: null }) === null
         && startMarch(s, botId, { kind: 'attack', targetId: lt.id, troops: send, heroId: null }, now) === null) {
@@ -840,7 +841,7 @@ function allyJoinAlliedRally(s: GameState, r: AlliedRally, botId: string, now: n
   const lt = townOf(s, r.leaderId);
   if (!bt || !lt) return;
   r.handled.push(botId);
-  const send = spare(bt, 0.4);
+  const [send] = splitEmbassyTroops(spare(bt, 0.4), rallyRoom(s, r, r.leaderId));
   if (troopCount(send) < 3) return;
   if (!botJoinCastleRally(s, botId, r.id, r.targetId, r.leaderId, mergeBotTroops(r.troops, ...r.joined.map((j) => j.troops)), send, now)) return;
   if (startMarch(s, botId, { kind: 'reinforce', targetId: lt.id, troops: send, heroId: null }, now) !== null) return;
@@ -874,6 +875,8 @@ export function joinAlliedRally(s: GameState, rallyId: string, troops: Troops, h
   if (troopCount(playerTown(s).troops) <= 0) return 'No troops at home.';
   const bad = validateExactTroops(troops, playerTown(s).troops);
   if (bad) return bad;
+  const full = rallyJoinCapacityError(s, r, r.leaderId, troops);
+  if (full) return full;
   const committed: Troops = {};
   for (const u of UNIT_IDS) if ((troops[u] ?? 0) > 0) committed[u] = troops[u]!;
   if (heroId && heroBusy(s, 'player', heroId)) return 'That hero is already marching.';
@@ -931,9 +934,19 @@ function arriveJoin(s: GameState, m: March, now: number) {
     if (m.owner === 'player') report(s, 'Allied Rally missed', ['The rally had already departed or ended. Your contingent is marching home.'], now);
     return;
   }
+  const [accepted, overflow] = splitEmbassyTroops(m.troops, rallyRoom(s, r, r.leaderId, false));
+  if (troopCount(overflow) > 0) {
+    sendHome(s, m.owner, at, overflow, now, 'Rally contingent returning');
+    if (m.owner === 'player') report(s, 'Rally capacity reached', ['The rally was full, so ' + troopCount(overflow) + ' of your troops are returning home.'], now);
+    if (troopCount(accepted) === 0) {
+      const back = s.marches[s.marches.length - 1];
+      if (m.heroId && back && back.owner === m.owner && back.phase === 'returning') back.heroId = m.heroId;
+      return;
+    }
+  }
   const ex = r.joined.find((j) => j.owner === m.owner);
-  if (ex) { addT(ex.troops, m.troops); if (m.heroId) ex.heroId = m.heroId; }
-  else r.joined.push({ owner: m.owner, troops: copyT(m.troops), heroId: m.heroId });
+  if (ex) { addT(ex.troops, accepted); if (m.heroId) ex.heroId = m.heroId; }
+  else r.joined.push({ owner: m.owner, troops: copyT(accepted), heroId: m.heroId });
   if (m.allianceRole === 'alliedRallyJoin') {
     if (m.owner === 'player') {
       pushFeed(s, 'rally', 'You joined ' + lordName(s, r.leaderId) + "'s Allied Rally.", now);
@@ -1141,7 +1154,7 @@ function departBotRally(s: GameState, r: AlliedRally | CounterRally, now: number
     id: uid(s, 'x'), owner: r.leaderId, kind: isTown ? 'attack' : 'capture', phase: 'outbound', fromTownId: lt.id, targetId: r.targetId,
     targetType: info?.type === 'landmark' ? 'landmark' : info?.type === 'gate' || info?.type === 'tower' || info?.type === 'dock' ? info.type : 'town',
     sx: lt.x, sy: lt.y, tx: info?.x ?? lt.x, ty: info?.y ?? lt.y, path: computeMarchPathForState(s, r.leaderId, lt.x, lt.y, info?.x ?? lt.x, info?.y ?? lt.y, r.targetId, false), departAt: now,
-    arriveAt: now + travelMs(s, r.leaderId, pathLength(computeMarchPathForState(s, r.leaderId, lt.x, lt.y, info?.x ?? lt.x, info?.y ?? lt.y, r.targetId, false)), combined, marchHero(s, r.leaderId, r.heroId), 'capture'),
+    arriveAt: now + travelMs(s, r.leaderId, pathLength(computeMarchPathForState(s, r.leaderId, lt.x, lt.y, info?.x ?? lt.x, info?.y ?? lt.y, r.targetId, false)), combined, marchHero(s, r.leaderId, r.heroId), 'capture') / embassyRallyMarchMult(s, r.leaderId, lt.x, lt.y, info?.x ?? lt.x, info?.y ?? lt.y),
     troops: copyT(r.troops), heroId: r.heroId, cargo: zeroRes(), gatherStartAt: null, gatherDoneAt: null,
     label: role === 'alliedRally' ? 'Allied Rally' : 'Counter-Rally', allianceRole: role, rallyId: r.id,
     rallyAllies: r.joined.map((j) => ({ owner: j.owner, troops: copyT(j.troops) })),
@@ -1336,7 +1349,7 @@ function coalitionBotTurn(s: GameState, botId: string, now: number) {
     if (open) {
       open.handled.push(botId);
       const bt = townOf(s, botId), lt = townOf(s, open.leaderId);
-      const send = bt ? spare(bt, 0.4) : {};
+      const [send] = splitEmbassyTroops(bt ? spare(bt, 0.4) : {}, rallyRoom(s, open, open.leaderId));
       if (bt && lt && troopCount(send) >= 3 && !botJoinCastleRally(s, botId, open.id, open.targetId, open.leaderId, mergeBotTroops(open.troops, ...open.joined.map((j) => j.troops)), send, now)) continue;
       if (bt && lt && troopCount(send) >= 3 && validateMarch(s, botId, { kind: 'attack', targetId: lt.id, troops: send, heroId: null }) === null
         && startMarch(s, botId, { kind: 'attack', targetId: lt.id, troops: send, heroId: null }, now) === null) {

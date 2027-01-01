@@ -1,9 +1,10 @@
+import { parseGameAction, runGameAction } from '../src/game/sim/gameAction';
 import { describe, it, expect } from 'vitest';
 import { inPlayerZone } from './homezone';
 import { newGame, tick, playerTown, upgradeBuilding, trainTroops, startMarch, craftGear, MIN } from '../src/game/sim/engine';
 import {
   migrateCityBuildings, getBuildingUpgradeEffects, formatUpgradeEffect, tradeResources, marketRate, marketReceive,
-  claimBounty, bountyRewards, embassyAid, gearCosts, warehouseProtection, incomingThreats, runHeroTrial, heroTrialPower,
+  claimBounty, bountyRewards, gearCosts, warehouseProtection, incomingThreats, runHeroTrial, heroTrialPower,
   unitUnlocked, TRIAL_DAILY_MS,
 } from '../src/game/sim/city';
 import { BUILDING_IDS, BUILDINGS, NEW_CITY_BUILDINGS } from '../src/game/config/buildings';
@@ -191,17 +192,17 @@ describe('new building mechanics', () => {
     expect(claimBounty(s, 1, 'warrior', T0 + 31 * MIN)).toBeNull();
   });
 
-  it('Embassy Kingdom Aid shaves the active timer once per queue item', () => {
+  it('ignores retired Embassy actions without changing active timers', () => {
     const s = fresh();
     const p = rich(s);
     p.buildings.embassy = 3;
     p.buildings.castle = 8;
     expect(upgradeBuilding(s, 'player', 'castle', T0)).toBeNull();
     const end = p.buildQueue[0].endsAt;
-    expect(embassyAid(s, 'build', T0)).toBeNull();
-    // Kingdom Aid removes 2 min per Embassy level (6 min here).
-    expect(end - p.buildQueue[0].endsAt).toBe(Math.min(6 * MIN, end - T0));
-    expect(embassyAid(s, 'build', T0)).toMatch(/already/);
+    const parsed = parseGameAction({ type: 'game_action', action: 'embassy_aid', args: ['build'] });
+    expect(parsed.ok).toBe(true);
+    if (parsed.ok) expect(runGameAction(s, parsed.command, T0, { userId: 'legacy', isLeader: true, inSharedAlliance: false })).toBeNull();
+    expect(p.buildQueue[0].endsAt).toBe(end);
   });
 
   it('Watchtower reports incoming enemy marches', () => {

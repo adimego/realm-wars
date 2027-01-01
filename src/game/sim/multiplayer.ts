@@ -54,6 +54,7 @@ import type { PlayerPush, PushCategory, PushDevice } from './pushShared';
 import { humanAllyRalliesFor } from './mpAlliance';
 import { deriveWarAlerts, type ExtraAllianceRallies } from './allianceWarAlerts';
 import { parseGameAction, runGameAction, type GameActionCommand } from './gameAction';
+import { dropRetiredEmbassyActions } from './legacyEmbassy';
 import { foreignGarrisonRows, returnAidForLeaver, sharedAllianceSize } from './mpReinforce';
 
 export const MULTIPLAYER_VERSION = 1;
@@ -1378,6 +1379,7 @@ export function migrateMultiplayerWorld(world: MultiplayerWorld, now = Date.now(
 export function deserializeMultiplayerWorld(json: string): MultiplayerWorld {
   const raw = JSON.parse(json) as MultiplayerWorld;
   if (!raw || raw.version !== 1 || !raw.state || !Array.isArray(raw.state.towns) || !raw.players || typeof raw.players !== 'object') throw new Error('Invalid multiplayer world.');
+  dropRetiredEmbassyActions(raw, raw.state, raw.state.city, raw.state.alliance, ...Object.values(raw.players), ...Object.values(raw.players).map((p) => (p as unknown as { city?: unknown }).city));
   const w: MultiplayerWorld = {
     version: 1, seed: raw.seed, createdAt: raw.createdAt, state: raw.state, players: raw.players,
     alliances: raw.alliances ?? [], nextSeq: raw.nextSeq ?? 1, host: raw.host, hostTown: raw.hostTown ?? null, bound: null,

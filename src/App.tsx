@@ -1,3 +1,5 @@
+import { embassyRallyCap, embassyBonusContribution, embassyPercent, allianceEmbassyBonus, EMBASSY_ALLIANCE_BONUS_CAP } from './game/sim/embassy';
+import { embassyGarrisonPop } from './game/sim/alliances';
 import { holdingBenefitStatus, holdingBenefitsActive } from './game/sim/territory';
 import { marketTaxRate, marketMaxPerTrade, dailyTradeLimit, maxOpenListings } from './game/config/marketplace';
 import { useCallback, useContext, useEffect, useRef, useState } from 'react';
@@ -47,7 +49,7 @@ import { bestHuntSquad, bestAttackSquad, findNearestNode, findNearestMonster, en
 import {
   getBuildingUpgradeEffects, tradeResources, marketRate, marketReceive, marketTradeAmount, warehouseProtection,
   incomingThreats, watchtowerIntelLabel, watchtowerThreatIntel, watchtowerNextIntel, barracksTrainSpeedBonus, academyResearchSpeedBonus, smithyDiscount,
-  getResearchUpgradeEffects, embassyAid, embassyAidUsed, embassyAidMinutes, embassyGarrisonCap,
+  getResearchUpgradeEffects, embassyGarrisonCap,
   unitUnlocked, unitLockText, isSiegeUnit, siegeTrainSpeedBonus, tavernRewardBonusAt, watchtowerDefenseAt, monumentPowerBonus, trialStagesAt,
 } from './game/sim/city';
 import {
@@ -800,7 +802,7 @@ const CONSTRUCT_UNLOCKS: Partial<Record<BuildingId, string>> = {
   marketplace: 'trading with other lords and instant system exchange.',
   smithy: 'discounted hero gear forging.',
   tavern: 'Hero Expeditions: send a hero and troops on timed missions for XP, forging materials, resources and speedups.',
-  embassy: 'Kingdom Aid and allied reinforcement capacity.',
+  embassy: 'Allied reinforcements, larger rallies and faster alliance marches.',
   siegeWorkshop: 'building Battering Rams and Catapults.',
   heroMonument: 'Hero Trials and the hero power aura.',
 };
@@ -1014,7 +1016,7 @@ function QueueSlots({ s, now, kind, act }: { s: GameState; now: number; kind: Qu
 
 const ACTION_LABEL: Partial<Record<BuildingId, string>> = {
   barracks: 'Train', hospital: 'Heal', academy: 'Research', herohall: 'Heroes', castle: 'Realm', walls: 'Defense',
-  warehouse: 'Storage', watchtower: 'Watch', marketplace: 'Trade', smithy: 'Forge', tavern: 'Expeditions', embassy: 'Aid', siegeWorkshop: 'Siege', heroMonument: 'Trials',
+  warehouse: 'Storage', watchtower: 'Watch', marketplace: 'Trade', smithy: 'Forge', tavern: 'Expeditions', embassy: 'Allies', siegeWorkshop: 'Siege', heroMonument: 'Trials',
 };
 
 function BuildingPanel({ s, now, id, close, act, dispatchAction, focusMap, openAlliance }: { s: GameState; now: number; id: BuildingId; close: () => void; act: Act; dispatchAction: DispatchAction; focusMap?: FocusMap; openAlliance?: (sub?: AllianceSubTab, rallyId?: string | null) => void }) {
@@ -1252,9 +1254,18 @@ function TavernPanel({ s, now, act }: { s: GameState; now: number; act: Act }) {
 function EmbassyPanel({ s, now, act, focusMap, openAlliance }: { s: GameState; now: number; act: Act; focusMap?: FocusMap; openAlliance?: (sub?: AllianceSubTab, rallyId?: string | null) => void }) {
   const p = playerTown(s);
   const lvl = p.buildings.embassy ?? 0;
-  const rows: ['build' | 'research' | 'train', string, { endsAt: number } | undefined][] = [['build', 'Construction', p.buildQueue[0]], ['research', 'Research', p.researchQueue[0]], ...(lvl >= 22 ? [['train', 'Training', p.trainQueue[0]] as ['train', string, { endsAt: number } | undefined]] : [])];
   return (
     <>
+      <div className="card embassy-capacities">
+        <h3 className="ally-h" style={{ marginTop: 0 }}>🏛️ Embassy Lv {lvl}</h3>
+        <div className="row between"><span>🛡️ Reinforcement capacity</span><b>{fmt(embassyGarrisonPop(s))}/{fmt(embassyGarrisonCap(lvl))} pop</b></div>
+        <div className="row between" style={{ marginTop: 4 }}><span>⚔️ Allies who can join your rally</span><b>{fmt(embassyRallyCap(lvl))} pop</b></div>
+        <div className="row between" style={{ marginTop: 4 }}><span>🐎 Your contribution to alliance march speed</span><b>+{embassyPercent(embassyBonusContribution(lvl))}</b></div>
+        <p style={{ margin: '8px 0 0' }}>{s.alliance?.founded
+          ? <>Alliance Embassy bonus: <b>+{embassyPercent(allianceEmbassyBonus(s, 'player'))}</b> march speed (maximum +{embassyPercent(EMBASSY_ALLIANCE_BONUS_CAP)}).</>
+          : <>Join or found an alliance to share the Embassy march speed bonus (maximum +{embassyPercent(EMBASSY_ALLIANCE_BONUS_CAP)}).</>}</p>
+        <div className="muted" style={{ marginTop: 4, fontSize: 12 }}>Every member's Embassy adds 0.1% march speed per level, on top of the normal territory bonus, for marches starting or ending in your alliance's connected territory. Your own troops do not count against your rally's joining capacity.</div>
+      </div>
       {openAlliance && (() => {
         const joinable = activeAlliedRallies(s).filter((r) => r.phase === 'prep');
         return (
@@ -1279,17 +1290,6 @@ function EmbassyPanel({ s, now, act, focusMap, openAlliance }: { s: GameState; n
         );
       })()}
       <AllianceEmbassy s={s} now={now} act={act} focusMap={focusMap} openAlliance={openAlliance} />
-      <h3 className="ally-h">🏛️ Kingdom Aid</h3>
-      <p>Kingdom Aid shaves <b>{embassyAidMinutes(lvl) + (lvl >= 25 ? 10 : 0)}m</b> off an active construction or research, once per queue item.{lvl >= 22 ? " It also works on training." : ""} Reinforcement capacity: <b>{fmt(embassyGarrisonCap(lvl))}</b> pop.</p>
-      {rows.map(([k, label, job]) => {
-        const used = embassyAidUsed(s, k);
-        return (
-          <div className="card" key={k}>
-            <div className="row between"><b>{label}</b><span className="muted">{job ? dur(job.endsAt - now) + ' left' : 'Idle'}</span></div>
-            <button className="btn small blue" disabled={!job || used} onClick={() => act((st, t) => embassyAid(st, k, t), `Kingdom Aid: −${embassyAidMinutes(lvl) + (lvl >= 25 ? 10 : 0)}m`, { type: 'game_action', action: 'embassy_aid', args: [k] })}>{used ? 'Aid already sent' : `Send Kingdom Aid (−${embassyAidMinutes(lvl) + (lvl >= 25 ? 10 : 0)}m)`}</button>
-          </div>
-        );
-      })}
     </>
   );
 }

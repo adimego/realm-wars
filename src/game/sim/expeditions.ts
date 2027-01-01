@@ -141,7 +141,7 @@ declare module './types' {
 }
 
 export function expeditionState(s: GameState): ExpeditionState {
-  s.city ??= { bountyReadyAt: [0, 0, 0], embassyAid: {}, trialsCleared: 0, trialDailyAt: [0, 0, 0, 0, 0] };
+  s.city ??= { bountyReadyAt: [0, 0, 0], trialsCleared: 0, trialDailyAt: [0, 0, 0, 0, 0] };
   const c = s.city;
   if (!c.expedition) {
     // Migrate old Hero Stage Trial progress (5 trials map onto the first stages).

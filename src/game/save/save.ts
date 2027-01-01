@@ -8,6 +8,7 @@ import { ensureBotOffers, newGame, tick, sanitizeMapPlacement, migrateMonsterRos
 import { seedAllianceTerritory, migrateTerritoryV2, migrateGateWatchposts } from '../sim/territory';
 import { migrateTutorial } from '../sim/tutorial';
 import { migrateCityBuildings } from '../sim/city';
+import { dropRetiredEmbassyActions } from '../sim/legacyEmbassy';
 import { migrateReportsSeen } from '../sim/reports';
 import { migrateTrainedScouts } from '../sim/trainedScouts';
 import { normalizeExpeditionCooldowns } from '../sim/expeditions';
@@ -25,6 +26,7 @@ export function deserialize(raw: string): GameState | null {
   try {
     const s = JSON.parse(raw) as GameState;
     if (!s || s.version !== 1 || !Array.isArray(s.towns) || !Array.isArray(s.bots)) return null;
+    dropRetiredEmbassyActions(s, s.city, s.alliance);
     return s;
   } catch {
     return null;

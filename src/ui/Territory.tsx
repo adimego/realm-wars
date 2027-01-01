@@ -100,7 +100,7 @@ export function TerritoryPanel({ s, now, id, close, act, onRelocateHere }: { s: 
             </div>
           )}
           <div className="card lm-buff muted" style={{ fontSize: 12 }}>
-            Connected territory grants +15% gathering speed, +10% march speed for marches starting or ending inside it, and +10% home-turf defense.
+            Connected territory grants +15% gathering speed, +10% march speed for marches starting or ending inside it (plus up to +5% from your alliance's Embassies), and +10% home-turf defense.
           </div>
         </div>
       </div>
