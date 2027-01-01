@@ -1,3 +1,4 @@
+import { MarchTime, RecallGarrison } from './ui/AttackGarrison';
 import { holdingBenefitStatus, holdingBenefitsActive } from './game/sim/territory';
 import { marketTaxRate, marketMaxPerTrade, dailyTradeLimit, maxOpenListings } from './game/config/marketplace';
 import { useCallback, useContext, useEffect, useRef, useState } from 'react';
@@ -26,10 +27,10 @@ import { PushNotificationSettings, SoloNotificationSettings } from './ui/PushNot
 import {
   tick, playerTown, upgradeBuilding, trainTroops, healWounded, startResearch, startMarch, recallMarch,
   unlockHero, useSpeedup, buildingCost, buildingTimeMs, researchCost, healCost, storageCap, hospitalCap,
-  marchSlots, energyMax, productionPerHour, travelMs, royalBuffsFor, heroBusy, MIN,
+  marchSlots, energyMax, productionPerHour,  royalBuffsFor, heroBusy, MIN,
   computeGatherCarryCapacity, gatherYield, unitCarry, selectTroopsForCarry, gatherDurationMs, troopCount, estimateHuntOutcome, type SpeedupTarget, type MarchRequest,
   constructLockReason, constructCastleReq, researchLockReason, researchQueueLockReason, projectedBuilding, projectedResearch, buildQueueLockReason, cancelQueueJob, researchTimeMs,
-  landmarkBuffs, landmarkDef, landmarkDefenders, landmarkTreasuryIncome, estimateLandmarkCapture, recallLandmarkGarrison,
+  landmarkBuffs, landmarkDef, landmarkDefenders, landmarkTreasuryIncome, estimateLandmarkCapture,
   troopCountOf, LANDMARK_TIER_NAMES,
 } from './game/sim/engine';
 import { unreadReports, markReportsSeen } from './game/sim/reports';
@@ -1665,10 +1666,8 @@ function TargetPanel({ s, now, targetId, targetType, close, act, dispatchAction,
   const town = targetType === 'town' ? s.towns.find((t) => t.id === targetId) : undefined;
   const pos = node ?? mon ?? town;
   if (!pos) return null;
-  const dist = Math.hypot(pos.x - p.x, pos.y - p.y);
   const chosen: Troops = {};
   for (const u of UNIT_IDS) if ((troops[u] ?? 0) > 0) chosen[u] = troops[u];
-  const travel = travelMs(s, 'player', dist, chosen, hero ? s.heroes.find((h) => h.id === hero) : undefined);
   const send = (kind: MarchKind) => {
     const err = dispatchAction({ type: 'send_march', kind, targetId, troops: chosen, heroId: hero }, (st, t) => startMarch(st, 'player', { kind, targetId, troops: chosen, heroId: hero } as MarchRequest, t), 'March departed');
     if (!err && kind !== 'scout' && kind !== 'gather') playHorn();
@@ -1792,7 +1791,7 @@ function TargetPanel({ s, now, targetId, targetType, close, act, dispatchAction,
               ))}
             </div>
           </div>
-          <p className="muted">Travel time: about {dur(travel)} · March slots {s.marches.filter((m) => m.owner === 'player' && m.phase !== 'returning').length}/{marchSlots(s, 'player')}</p>
+          <MarchTime s={s} targetId={targetId} kind={node ? 'gather' : mon ? 'hunt' : town && isAlly(s, town.owner) ? 'reinforce' : 'attack'} troops={chosen} hero={hero} />
           <div className="row target-actions">
             {node && <button className="btn" onClick={() => send('gather')}>Gather</button>}
             {mon && <button className="btn" onClick={() => send('hunt')}>Hunt</button>}
@@ -1832,8 +1831,6 @@ function LandmarkPanel({ s, now, id, close, act, dispatchAction, showGate, nav }
   const d = landmarkDefenders(lm);
   const chosen: Troops = {};
   for (const u of UNIT_IDS) if ((troops[u] ?? 0) > 0) chosen[u] = troops[u];
-  const dist = Math.hypot(lm.x - p.x, lm.y - p.y);
-  const travel = travelMs(s, 'player', dist, chosen, hero ? s.heroes.find((h) => h.id === hero) : undefined);
   const hidden = own === 'rival' && !lm.scouted;
   const action: 'capture' | 'reinforce' = mine || allyHeld ? 'reinforce' : 'capture';
   const send = () => {
@@ -1925,7 +1922,7 @@ function LandmarkPanel({ s, now, id, close, act, dispatchAction, showGate, nav }
         </div>
         <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>Your hero returns home after the march; surviving troops stay as the garrison.</div>
       </div>
-      <p className="muted">Travel time: about {dur(travel)} · March slots {s.marches.filter((m) => m.owner === 'player' && m.phase !== 'returning').length}/{marchSlots(s, 'player')}</p>
+      <MarchTime s={s} targetId={lm.id} kind={action} troops={chosen} hero={hero} />
       {allyHeld && <AllyAidStatus s={s} targetId={lm.id} act={act} />}
       {!mine && !allyHeld && <RallyLauncher s={s} targetId={lm.id} troops={chosen} heroId={hero} act={act} onLaunched={close} />}
       {mine && <p className="muted lm-recall-note">Recall Garrison sends your stationed troops home. You keep the landmark: a small local watch holds it until an enemy defeats it.</p>}
@@ -1933,7 +1930,7 @@ function LandmarkPanel({ s, now, id, close, act, dispatchAction, showGate, nav }
         {!mine && !allyHeld && <button className="btn red" onClick={send}>⚔️ {lm.owner === null ? 'Capture' : 'Attack'}</button>}
         {mine && <button className="btn blue" onClick={send}>Reinforce</button>}
         {allyHeld && <button className="btn blue" onClick={send}>🛡️ Reinforce Ally</button>}
-        {mine && <button className="btn gold" disabled={stationed === 0} onClick={() => act((st, t) => recallLandmarkGarrison(st, 'player', lm.id, t), 'Garrison recalled — heading home', { type: 'game_action', action: 'recall_landmark_garrison', args: [lm.id] })}>Recall Garrison</button>}
+        {mine && <RecallGarrison s={s} kind="landmark" id={lm.id} act={act} label="Recall Garrison" className="btn gold" disabled={stationed === 0} />}
       </div>
       <span style={{ display: 'none' }}>{now}</span>
     </Modal>

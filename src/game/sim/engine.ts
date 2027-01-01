@@ -1,3 +1,4 @@
+import { embassyRallyMarchMult } from './territory';
 import { sortReports } from './reports';
 import { migrateAllianceHoldings } from './allianceHoldings';
 import { holdsForLord } from './kingdom';
@@ -1173,6 +1174,7 @@ export function validateMarch(s: GameState, owner: string, req: MarchRequest): s
   const tp = targetPos(s, req.kind, req.targetId);
   if (!tp) return 'Target not found.';
   if (req.heroId) {
+    if (!(HERO_IDS as readonly string[]).includes(req.heroId)) return 'Hero not available.';
     const h = heroById(s, req.heroId);
     if (owner === 'player' && (!h || !h.unlocked)) return 'Hero not available.';
     if (heroBusy(s, owner, req.heroId)) return 'That hero is already marching.';
@@ -1280,6 +1282,23 @@ export function startMarch(s: GameState, owner: string, req: MarchRequest, now: 
   if (owner === 'player' && (tp.type === 'tower' || req.targetId === 'lm_citadel') && req.kind !== 'scout') noteChapterEvent(s, 'palaceFights');
   if (owner.startsWith('bot') && (tp.type === 'tower' || req.targetId === 'lm_citadel') && req.kind !== 'scout') noteBotProgress(s, owner, 'palaceFights');
   return null;
+}
+
+/** Travel time of the march that startMarch (or a departing rally) would create, along the actual route. */
+export function marchTravelEstimate(s: GameState, owner: string, kind: MarchKind, targetId: string, troops: Troops, heroId: HeroId | null, rally = false): number | null {
+  const town = townOf(s, owner);
+  const tp = targetPos(s, kind, targetId);
+  if (!town || !tp) return null;
+  const path = findMarchPathForState(s, owner, town.x, town.y, tp.x, tp.y, targetId, false);
+  if (!path) return null;
+  const selected: Troops = {};
+  for (const u of UNIT_IDS) if ((troops[u] ?? 0) > 0) selected[u] = Math.floor(troops[u]!);
+  const army = Object.keys(selected).length ? selected : town.troops;
+  const hero = marchHero(s, owner, heroId);
+  if (rally) return travelMs(s, owner, pathLength(path), army, hero, kind) / embassyRallyMarchMult(s, owner, town.x, town.y, tp.x, tp.y);
+  const mult = territoryMarchMult(s, owner, town.x, town.y, tp.x, tp.y) *
+    (tp.type === 'territory' && kind === 'reinforce' && structureById(s, targetId)?.status === 'burning' ? allianceFireResponseSpeed(s, allianceKeyOf(s, owner)) : 1);
+  return travelMs(s, owner, pathLength(path), army, hero, kind) / mult;
 }
 
 export function recallMarch(s: GameState, owner: string, marchId: string, now: number): string | null {

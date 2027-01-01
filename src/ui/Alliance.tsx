@@ -1,3 +1,4 @@
+import { MarchTime, RecallGarrison } from './AttackGarrison';
 import type { PlayerCommand } from '../game/sim/multiplayer';
 import { useState } from 'react';
 import { zoneAt } from '../game/sim/engine';
@@ -13,7 +14,7 @@ import {
   allianceOf, embassyLevel, embassyAllySlots, diplomacyRoster, createAlliance, renameAlliance, sendGift, inviteToAlliance,
   dismissAlly, leaveAlliance, requestReinforcements, sendAlliesHome, embassyGarrisonPop, allianceAlerts, dismissAllianceAlert,
   activeRallies, launchRally, cancelRally, rallyBlockReason, rallyTargetInfo, rallyCombinedTroops, rallyCombinedPower,
-  playerAidAt, recallAllyReinforcement, GIFT_COST, DEFAULT_ALLIANCE_NAME, DEFAULT_ALLIANCE_TAG, isAlly,
+  playerAidAt,  GIFT_COST, DEFAULT_ALLIANCE_NAME, DEFAULT_ALLIANCE_TAG, isAlly,
 } from '../game/sim/alliances';
 import { dur, fmt } from './format';
 import { WarAlertCards, WarAlertContext, useAlertRead } from './AllianceWarAlerts';
@@ -185,7 +186,7 @@ export function AllianceEmbassy({ s, now, act, focusMap, openAlliance }: { s: Ga
           {a.playerAid.map((aid) => (
             <div className="row between ally-garrison-row" key={aid.id}>
               <span>{troopCount(aid.troops)} troops at <b>{aid.targetType === 'town' ? s.towns.find((t) => t.id === aid.targetId)?.name : aid.targetId}</b> ({s.towns.find((t) => t.owner === aid.ally)?.name})</span>
-              <button className="btn small gold" onClick={() => act((st, t) => recallAllyReinforcement(st, aid.targetId, t), 'Reinforcements recalled', { type: 'game_action', action: 'recall_ally_reinforcement', args: [aid.targetId] })}>Recall</button>
+              <RecallGarrison s={s} kind="ally" id={aid.targetId} act={act} />
             </div>
           ))}
         </div>
@@ -283,6 +284,7 @@ export function RallyLauncher({ s, targetId, troops, heroId, act, onLaunched }: 
           <button type="button" className="btn small best-squad" title="Send every troop in your castle garrison" onClick={() => setPick(shareOfGarrison(s, 1))}>⭐ Best Squad</button>
           {pick !== null && <button type="button" className="btn small gold" title="Use the squad chosen above" onClick={() => setPick(null)}>↩ Panel squad</button>}
         </>} />
+      <MarchTime s={s} targetId={targetId} kind={info.type === 'monster' ? 'hunt' : info.type === 'landmark' || info.type === 'gate' || info.type === 'tower' || info.type === 'dock' ? 'capture' : 'attack'} troops={squad} hero={heroId} rally />
       <button className="btn blue small" style={{ marginTop: 4 }} disabled={!!why} onClick={() => { const err = act((st, t) => launchRally(st, targetId, squad, heroId, prep, t), '⚔️ Rally launched with ' + fmt(total) + ' troops', { type: 'game_action', action: 'launch_rally', args: [targetId, squad, heroId, prep] }); if (!err) { playHorn(); onLaunched?.(); } }}>⚔️ Launch Rally ({fmt(total)} troops · {prep}m)</button>
       {why && <div className="muted" style={{ fontSize: 12 }}>{why}</div>}
     </div>
@@ -297,7 +299,7 @@ export function AllyAidStatus({ s, targetId, act }: { s: GameState; targetId: st
   return (
     <div className="card ally-aid-status row between">
       <span>🛡️ Your reinforcements stationed here: <b>{n}</b> troops</span>
-      <button className="btn small gold" onClick={() => act((st, t) => recallAllyReinforcement(st, targetId, t), 'Reinforcements recalled — heading home', { type: 'game_action', action: 'recall_ally_reinforcement', args: [targetId] })}>Recall</button>
+      <RecallGarrison s={s} kind="ally" id={targetId} act={act} />
     </div>
   );
 }

@@ -1,3 +1,4 @@
+import { recallSelectedGarrison } from './partialRecall';
 // Validated bridge that lets the multiplayer server run the same engine actions Solo mode runs locally.
 // The client only names an allowlisted action and passes structural arguments; the server supplies the time,
 // checks ownership and runs the ordinary engine function with the acting lord bound as 'player'.
@@ -167,7 +168,9 @@ export function parseGameAction(raw: unknown): { ok: true; command: GameActionCo
   if (Object.keys(c).some((k) => k !== 'type' && k !== 'action' && k !== 'args')) return { ok: false, error: 'Unexpected action fields.' };
   const args = c.args === undefined ? [] : c.args;
   // Confirmed purchases include the quote shown to the player; older clients may send only the listing id.
-  const spec: Spec[] = c.action === 'market_buy' && Array.isArray(args) && args.length === 2 ? ['id', 'quote'] : GAME_ACTIONS[c.action];
+  const recallAction = ['recall_ally_reinforcement', 'recall_structure_garrison', 'recall_landmark_garrison', 'recall_stronghold'].includes(c.action);
+  const spec: Spec[] = c.action === 'market_buy' && Array.isArray(args) && args.length === 2 ? ['id', 'quote']
+    : recallAction && Array.isArray(args) && args.length === 2 ? ['id', 'troops'] : GAME_ACTIONS[c.action];
   if (!Array.isArray(args) || args.length !== spec.length) return { ok: false, error: 'Invalid action arguments.' };
   for (let i = 0; i < spec.length; i++) if (!checkArg(spec[i], args[i])) return { ok: false, error: 'Invalid action arguments.' };
   return { ok: true, command: { type: 'game_action', action: c.action, args: structuredClone(args) } };
@@ -224,21 +227,21 @@ export function runGameAction(s: GameState, cmd: GameActionCommand, now: number,
       const err = sendAlliesHome(s, gid, now);
       return foreign > 0 ? null : err;
     }
-    case 'recall_ally_reinforcement': return recallAllyReinforcement(s, S(0), now);
+    case 'recall_ally_reinforcement': return a.length > 1 ? recallSelectedGarrison(s, 'player', 'ally', S(0), a[1] as unknown as Troops, now) : recallAllyReinforcement(s, S(0), now);
     case 'place_structure': return S(0) === 'fortress' ? placeFortress(s, 'player', a[1] as unknown as number, a[2] as unknown as number, now) : placeWatchpost(s, 'player', a[1] as unknown as number, a[2] as unknown as number, now);
     case 'move_fortress': return moveFortress(s, 'player', a[0] as unknown as number, a[1] as unknown as number, now);
     case 'cancel_fortress_move': return cancelFortressMove(s, 'player', now);
     case 'send_builders': return sendBuilders(s, 'player', S(0), now);
     case 'extinguish_structure': return extinguishStructure(s, 'player', S(0), now);
     case 'rebuild_fortress': return rebuildFortress(s, 'player', now);
-    case 'recall_structure_garrison': return recallStructureGarrison(s, 'player', S(0), now);
+    case 'recall_structure_garrison': return a.length > 1 ? recallSelectedGarrison(s, 'player', 'structure', S(0), a[1] as unknown as Troops, now) : recallStructureGarrison(s, 'player', S(0), now);
     case 'demolish_structure': return demolishStructure(s, 'player', S(0), now);
     case 'donate_treasury': return donateToTreasury(s, 'player', a[0] as unknown as { wood?: number; stone?: number; gold?: number }, now);
     case 'alliance_decree': return proclaimAllianceDecree(s, 'player', S(0) as 'war' | 'harvest', now);
     case 'emergency_repair': return emergencyRepair(s, 'player', S(0), now);
     case 'start_alliance_research': return startAllianceResearch(s, 'player', S(0) as AllianceResearchId, now, { isLeader: !ctx.inSharedAlliance || ctx.isLeader });
-    case 'recall_landmark_garrison': return recallLandmarkGarrison(s, 'player', S(0), now);
-    case 'recall_stronghold': return recallStronghold(s, 'player', S(0), now);
+    case 'recall_landmark_garrison': return a.length > 1 ? recallSelectedGarrison(s, 'player', 'landmark', S(0), a[1] as unknown as Troops, now) : recallLandmarkGarrison(s, 'player', S(0), now);
+    case 'recall_stronghold': return a.length > 1 ? recallSelectedGarrison(s, 'player', 'stronghold', S(0), a[1] as unknown as Troops, now) : recallStronghold(s, 'player', S(0), now);
     case 'launch_rally': return launchRally(s, S(0), a[1] as unknown as Troops, a[2] as unknown as HeroId | null, a[3] as unknown as number, now);
     case 'join_allied_rally': {
       const leader = humanRallyLeader(s, S(0));

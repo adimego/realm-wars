@@ -1,3 +1,4 @@
+import { HERO_IDS } from '../src/game/config/heroes';
 import type { Delta } from '../src/game/net/stateDelta';
 import { validWarAlertIds } from '../src/game/sim/allianceWarAlerts';
 import type { GameState } from '../src/game/sim/types';
@@ -71,7 +72,8 @@ export function validatePlayerCommand(raw: unknown): { ok: true; command: Player
         }
         if (v > 0) troops[k] = v;
       }
-      const heroId = c.heroId === undefined || c.heroId === null ? null : typeof c.heroId === 'string' ? c.heroId : null;
+      if (c.heroId !== undefined && c.heroId !== null && (typeof c.heroId !== 'string' || !(HERO_IDS as readonly string[]).includes(c.heroId))) return { ok: false, error: 'Invalid hero.' };
+      const heroId = c.heroId ?? null;
       return {
         ok: true,
         command: { type: 'send_march', kind: c.kind as never, targetId: c.targetId, troops: troops as never, heroId: heroId as never },

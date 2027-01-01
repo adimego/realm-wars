@@ -1,3 +1,4 @@
+import { MarchTime, RecallGarrison } from './AttackGarrison';
 import { holdsForLord } from '../game/sim/kingdom';
 import { territoryAssaultBlock, holdingBenefitStatus } from '../game/sim/territory';
 import { HolderLinks, type ProfileNav } from './Profiles';
@@ -5,11 +6,11 @@ import { useState } from 'react';
 import { useScoutSender } from './ScoutContext';
 import type { GameState, Troops } from '../game/sim/types';
 import {
-  playerTown, startMarch, heroBusy, travelMs, marchSlots, troopCountOf,
+  playerTown, startMarch, heroBusy,   troopCountOf,
   ZONES, zoneById, zoneAt, zoneCenter, zoneBounds, gatesOf, towersOf, grandPalace,
   allianceKeyOf, holderLabelOf, heldBySameAlliance, crossZoneBlock,
   palaceStatus, crownLeaderboard, claimMonarchChest, startPalacePreview, advancePalacePreview,
-  strongholdById, strongholdDefenders, estimateStrongholdCapture, recallStronghold,
+  strongholdById, strongholdDefenders, estimateStrongholdCapture,
   dockById, effectiveDockTariffPct, setDockTariff, DOCK_MIN_TARIFF_PCT, DOCK_MAX_TARIFF_PCT,
   palaceLockReason, towersHeldByAlliance, relocationZones, relocationBlockReason, PHASE_NAMES, PALACE_BUFF_TEXT, GRAND_PALACE_ID,
   landmarkDef, barrierTypeOf, BARRIER_GATE_LABEL, ZONE_RING_LABEL,
@@ -224,7 +225,6 @@ export function StrongholdPanel({ s, now, id, close, act, onShowGate, nav }: { s
   const d = strongholdDefenders(s, sh, kind);
   const chosen: Troops = {};
   for (const u of UNIT_IDS) if ((troops[u] ?? 0) > 0) chosen[u] = troops[u];
-  const travel = travelMs(s, 'player', Math.hypot(sh.x - p.x, sh.y - p.y), chosen, hero ? s.heroes.find((h) => h.id === hero) : undefined);
   const action: 'capture' | 'reinforce' = mine || allied ? 'reinforce' : 'capture';
   const lock = palaceLockReason(s, sh.id, now);
   const block = crossZoneBlock(s, 'player', sh.x, sh.y, sh.id);
@@ -338,12 +338,12 @@ export function StrongholdPanel({ s, now, id, close, act, onShowGate, nav }: { s
               ))}
             </div>
           </div>
-          <p className="muted">Travel time: about {dur(travel)} · March slots {s.marches.filter((m) => m.owner === 'player' && m.phase !== 'returning').length}/{marchSlots(s, 'player')}</p>
+          <MarchTime s={s} targetId={sh.id} kind={action} troops={chosen} hero={hero} />
           {!mine && !allied && !lock && !block && <RallyLauncher s={s} targetId={sh.id} troops={chosen} heroId={hero} act={act} onLaunched={close} />}
           <div className="row target-actions">
             {!mine && !allied && <button className="btn red" disabled={!!lock || !!block || !!territoryAssaultBlock(s, 'player', sh.id)} onClick={send}>⚔️ {sh.owner === null ? 'Capture' : 'Attack'}</button>}
             {(mine || allied) && <button className="btn blue" onClick={send}>🛡️ Reinforce</button>}
-            {mine && <button className="btn gold" disabled={stationed === 0} onClick={() => act((st, t) => recallStronghold(st, 'player', sh.id, t), 'Garrison recalled — heading home', { type: 'game_action', action: 'recall_stronghold', args: [sh.id] })}>Recall Garrison</button>}
+            {mine && <RecallGarrison s={s} kind="stronghold" id={sh.id} act={act} label="Recall Garrison" className="btn gold" disabled={stationed === 0} />}
           </div>
         </div>
       </div>

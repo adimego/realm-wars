@@ -160,6 +160,26 @@ export function addPooledReinforcement(s: GameState, sh: StrongholdLike, owner: 
   if (sh.pooledContributors || k !== stable(s, sh.owner ?? '')) saveShares(s, sh, before);
 }
 
+/** Prepare a ledger update for a holder recalling some of a pooled garrison, taking the holder's troops first. */
+export function recallPooledShare(s: GameState, sh: StrongholdLike, owner: string, taken: Troops): (() => void) | null {
+  if (!sh.pooledContributors) return null;
+  const parts = pooledShares(s, sh);
+  const k = stable(s, owner);
+  const ordered = [...parts].sort((a, b) => Number(b.owner === k) - Number(a.owner === k));
+  return () => {
+    for (const u of UNIT_IDS) {
+      let left = taken[u] ?? 0;
+      for (const p of ordered) {
+        if (!left) break;
+        const n = Math.min(left, p.troops[u] ?? 0);
+        p.troops[u] = (p.troops[u] ?? 0) - n;
+        left -= n;
+      }
+    }
+    saveShares(s, sh, parts);
+  };
+}
+
 /** Each contributor's wounded go to that contributor's own hospital under the defender rule. */
 export function hospitalizePooled(s: GameState, sh: StrongholdLike, owner: string | null, losses: Troops, into?: Troops): WoundResult {
   const parts = pooledShares(s, sh);

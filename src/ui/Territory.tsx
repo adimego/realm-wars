@@ -1,3 +1,5 @@
+import type { HeroId } from '../game/config/heroes';
+import { MarchTime, RecallGarrison, AttackHeroPicker } from './AttackGarrison';
 import { AllianceHoldingsCard } from './AllianceHoldings';
 import { structureAllianceName } from '../game/sim/kingdom';
 import { useState } from 'react';
@@ -5,7 +7,7 @@ import type { GameState, Troops } from '../game/sim/types';
 import { playerTown, heroBusy, allianceKeyOf, startMarch, zoneLabel, zoneAt } from '../game/sim/engine';
 import {
   structureById, isConnected, donateToTreasury, sendBuilders, extinguishStructure, demolishStructure, rebuildFortress,
-  recallStructureGarrison, watchpostCost, fortressRebuildCost, territorySummaryFor, canPlaceWatchpost, canPlaceFortress,
+   watchpostCost, fortressRebuildCost, territorySummaryFor, canPlaceWatchpost, canPlaceFortress,
   placeWatchpost, placeFortress, previewReaches, nearestConnected, wouldConnect,
   type TerritoryStructure, allianceTerritory, emergencyRepair, emergencyRepairCost, proclaimAllianceDecree,
   ALLIANCE_DECREE_COST, ALLIANCE_WAR_BANNER_BONUS, ALLIANCE_HARVEST_BONUS,
@@ -30,6 +32,7 @@ export function TerritoryPanel({ s, now, id, close, act, onRelocateHere }: { s: 
   const st = structureById(s, id);
   const p = playerTown(s);
   const [troops, setTroops] = useState<Troops>({});
+  const [hero, setHero] = useState<HeroId | null>(() => s.heroes.find((h) => h.unlocked && !heroBusy(s, 'player', h.id))?.id ?? null);
   if (!st) return null;
   const mine = st.allianceKey === allianceKeyOf(s, 'player');
   const conn = isConnected(s, st);
@@ -39,7 +42,7 @@ export function TerritoryPanel({ s, now, id, close, act, onRelocateHere }: { s: 
   const garrison = UNIT_IDS.reduce((a, u) => a + (st.garrison[u] ?? 0), 0);
   const myStationed = (st.garrisonBy ?? []).find((g) => g.owner === 'player');
   const send = (kind: 'attack' | 'reinforce') => {
-    const err = act((stt, t) => startMarch(stt, 'player', { kind, targetId: st.id, troops: chosen, heroId: null }, t), kind === 'attack' ? '⚔️ Attack march dispatched' : '🛡️ Reinforcements marching', { type: 'send_march', kind, targetId: st.id, troops: chosen, heroId: null });
+    const err = act((stt, t) => startMarch(stt, 'player', { kind, targetId: st.id, troops: chosen, heroId: kind === 'attack' ? hero : null }, t), kind === 'attack' ? '⚔️ Attack march dispatched' : '🛡️ Reinforcements marching', { type: 'send_march', kind, targetId: st.id, troops: chosen, heroId: kind === 'attack' ? hero : null });
     if (!err) close();
   };
   return (
@@ -79,11 +82,15 @@ export function TerritoryPanel({ s, now, id, close, act, onRelocateHere }: { s: 
                   <input type="number" min={0} max={p.troops[u]} value={Math.min(troops[u] ?? 0, p.troops[u] ?? 0)} onChange={(e) => setTroops({ ...troops, [u]: Math.max(0, Math.min(p.troops[u] ?? 0, Math.floor(+e.target.value || 0))) })} />
                 </div>
               ))}
+              {!mine && <>
+                <AttackHeroPicker s={s} hero={hero} setHero={setHero} />
+                <MarchTime s={s} targetId={st.id} kind="attack" troops={chosen} hero={hero} />
+              </>}
               <div className="row" style={{ marginTop: 6, gap: 6, flexWrap: 'wrap' }}>
                 {mine
                   ? <button type="button" className="btn gold small" disabled={total <= 0 || st.status === 'building'} onClick={() => send('reinforce')}>{st.status === 'burning' ? '🛡️ Reinforce & Extinguish' : '🛡️ Reinforce'}</button>
-                  : <button type="button" className="btn red small" disabled={total <= 0 || st.status === 'building'} onClick={() => send('attack')}>⚔️ Attack</button>}
-                {!mine && st.status !== 'building' && <RallyLauncher s={s} targetId={st.id} troops={chosen} heroId={s.heroes.find((h) => h.unlocked && !heroBusy(s, 'player', h.id))?.id ?? null} act={act} onLaunched={close} />}
+                  : <button type="button" className="btn red small" disabled={total <= 0 || st.status === 'building' || (!!hero && heroBusy(s, 'player', hero))} onClick={() => send('attack')}>⚔️ Attack</button>}
+                {!mine && st.status !== 'building' && <RallyLauncher s={s} targetId={st.id} troops={chosen} heroId={hero} act={act} onLaunched={close} />}
               </div>
             </div>
           )}
@@ -93,7 +100,7 @@ export function TerritoryPanel({ s, now, id, close, act, onRelocateHere }: { s: 
                 {st.status === 'building' && <button type="button" className="btn small" disabled={st.builders.includes('player') || st.builders.length >= 4} onClick={() => act((stt, t) => sendBuilders(stt, 'player', st.id, t), '🔨 Builders sent (−10% remaining time)', { type: 'game_action', action: 'send_builders', args: [st.id] })}>🔨 Send Builders</button>}
                 {st.status === 'burning' && <button type="button" className="btn small" onClick={() => act((stt, t) => extinguishStructure(stt, 'player', st.id, t), 'Fire extinguished', { type: 'game_action', action: 'extinguish_structure', args: [st.id] })}>🧯 Extinguish</button>}
                 {st.status === 'ruined' && <button type="button" className="btn gold small" onClick={() => act((stt, t) => rebuildFortress(stt, 'player', t), 'Fortress rebuild started', { type: 'game_action', action: 'rebuild_fortress', args: [] })}>🔧 Repair Fortress ({tres(fortressRebuildCost())})</button>}
-                {myStationed && <button type="button" className="btn small" onClick={() => act((stt, t) => recallStructureGarrison(stt, 'player', st.id, t), 'Garrison recalled', { type: 'game_action', action: 'recall_structure_garrison', args: [st.id] })}>Recall my troops</button>}
+                {myStationed && <RecallGarrison s={s} kind="structure" id={st.id} act={act} label="Recall my troops" className="btn small" />}
                 {st.kind === 'watchpost' && (!s.multiplayer || (s.mpIsAllianceLeader ?? true)) && <button type="button" className="btn small red" onClick={() => { if (confirm('Dismantle this Frontier Watchpost? ' + (watchpostDismantleRefund(st).wood + watchpostDismantleRefund(st).stone + watchpostDismantleRefund(st).gold > 0 ? tres(watchpostDismantleRefund(st)) + ' (50%) will return to the Alliance Treasury.' : 'This free Watchpost gives no refund.'))) { act((stt, t) => demolishStructure(stt, 'player', st.id, t), 'Watchpost dismantled', { type: 'game_action', action: 'demolish_structure', args: [st.id] }); close(); } }}>Dismantle (50% refund)</button>}
                 {onRelocateHere && conn && st.status !== 'building' && <button type="button" className="btn small blue" onClick={() => { close(); onRelocateHere(st.x, st.y); }}>🏰 Relocate Here</button>}
               </div>
