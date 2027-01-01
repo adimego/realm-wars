@@ -3,7 +3,7 @@ import { sortReports } from './reports';
 // (Castle Lv 5+ and Embassy Lv 1+), then raise their Alliance Fortress with the real construction timer.
 // Pure TypeScript, no React. Must not import engine.ts (engine imports this module).
 import type { GameState, Town, BotMind, Troops } from './types';
-import { zoneAt, allianceKeyOf, holdingAllianceKey, type AiAlliance } from './kingdom';
+import { zoneAt, allianceKeyOf, holdingAllianceKey, tooCloseToGate, GATE_CLEARANCE, type AiAlliance } from './kingdom';
 import { allHoldings, stableAllianceOfLord } from './allianceHoldings';
 import { humanAllianceKeyOf, humanAllianceWorld } from './humanAlliances';
 import {
@@ -694,6 +694,7 @@ function organicFortressSpot(s: GameState, ai: AiAlliance, anchor: Town | undefi
     for (let i = 0; i < 24; i++) {
       const ang = (i / 24) * Math.PI * 2 + 0.13;
       const x = Math.round(cx + Math.cos(ang) * r), y = Math.round(anchor.y + Math.sin(ang) * r);
+      if (tooCloseToGate(x, y, 'castle', GATE_CLEARANCE.castle)) continue;
       if (!spotOpenForFortress(s, x, y, zone)) continue;
       if (!canPlaceFortress(s, ai.members[0], x, y).ok) continue;
       return { x, y };
