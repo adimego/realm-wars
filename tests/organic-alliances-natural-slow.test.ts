@@ -25,6 +25,10 @@ describe('organic AI alliances: natural long simulation', () => {
     const s = newGame(T0, 7);
     let firstAt = -1;
     for (let h = 2; h <= 24 * 4; h += 2) {
+      // The human develops along with the world, so the hidden pacing limit does not stall every rival.
+      const human = town(s, 'player');
+      human.buildings.castle = Math.max(human.buildings.castle, Math.min(8, 1 + Math.floor((h - 2) / 6)));
+      human.troops.militia = Math.max(human.troops.militia ?? 0, 40 + (h - 2) * 5);
       tick(s, T0 + h * HOUR);
       if (firstAt < 0 && s.kingdom!.aiAlliances.length) firstAt = h;
       for (const ai of s.kingdom!.aiAlliances) {
