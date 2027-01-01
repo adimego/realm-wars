@@ -98,7 +98,7 @@ describe('Embassy rework', () => {
   it('grows at every level without reducing previous reinforcement capacity', () => {
     const { s, p } = solo();
     expect([1, 5, 10, 15, 20, 25].map(embassyGarrisonCap)).toEqual([100, 350, 750, 1150, 1650, 2600]);
-    expect([1, 5, 10, 15, 20, 25].map(embassyRallyCap)).toEqual([300, 750, 1200, 1700, 2300, 3000]);
+    expect([1, 5, 10, 15, 20, 25].map(embassyRallyCap)).toEqual([500, 1250, 2000, 2850, 3850, 5000]);
     for (let l = 1; l <= 25; l++) {
       const old = 50 * l + (l >= 10 ? 100 : 0) + (l >= 20 ? 100 : 0) + (l >= 21 ? 150 : 0) + (l >= 23 ? 200 : 0) + (l >= 25 ? 300 : 0);
       expect(embassyGarrisonCap(l)).toBeGreaterThanOrEqual(old);
@@ -108,6 +108,8 @@ describe('Embassy rework', () => {
     const fx = getBuildingUpgradeEffects(s, p, 'embassy', 1, 5);
     expect(fx.map((e) => e.label)).toEqual(['Reinforcement capacity', 'Rally joining capacity', 'Alliance march bonus', 'Allied lord slots']);
     expect(fx[2]).toMatchObject({ from: '+0.1%', to: '+0.5%' });
+    expect(fx[1]).toMatchObject({ from: '500 pop', to: '1,250 pop' });
+    expect(getBuildingUpgradeEffects(s, p, 'embassy', 20, 25)[1]).toMatchObject({ from: '3,850 pop', to: '5,000 pop' });
     const [acc, rest] = splitEmbassyTroops({ militia: 101, cavalry: 40, ram: 7 }, 100);
     expect(embassyPop(acc)).toBeLessThanOrEqual(100);
     for (const [u, n] of Object.entries({ militia: 101, cavalry: 40, ram: 7 })) {
@@ -127,7 +129,7 @@ describe('Embassy rework', () => {
   it('limits Solo rallies led by either the player or an allied lord and returns overflow', () => {
     const { s, a, p, l } = solo(1);
     const botRally = a.alliedRallies![0];
-    botRally.joined = [{ owner: 'bot2', troops: { militia: 280 }, heroId: null }];
+    botRally.joined = [{ owner: 'bot2', troops: { militia: 480 }, heroId: null }];
     expect(joinAlliedRally(s, botRally.id, { militia: 21 }, null, T0)).toMatch(/room for only 20/);
     expect(p.troops.militia).toBe(2000);
     expect(joinAlliedRally(s, botRally.id, { militia: 20 }, null, T0)).toBeNull();
@@ -137,12 +139,12 @@ describe('Embassy rework', () => {
     s.marches = s.marches.filter((m) => m.id !== jm.id);
     s.marches.push(jm);
     expect(diplomacyOnArrive(s, jm, T0 + 1000)).toBe(true);
-    expect(botRally.joined.reduce((n, j) => n + embassyPop(j.troops), 0)).toBe(300);
+    expect(botRally.joined.reduce((n, j) => n + embassyPop(j.troops), 0)).toBe(500);
     expect(s.marches.some((m) => m.owner === 'player' && m.phase === 'returning' && m.troops.militia === 25)).toBe(true);
 
-    incoming(s, 'own-join', 'bot1', p.id, 'rallyJoin', 'solo-own', { militia: 400 });
+    incoming(s, 'own-join', 'bot1', p.id, 'rallyJoin', 'solo-own', { militia: 600 });
     tick(s, T0 + 2000);
-    expect(a.rallies[0].joined.reduce((n, j) => n + embassyPop(j.troops), 0)).toBe(300);
+    expect(a.rallies[0].joined.reduce((n, j) => n + embassyPop(j.troops), 0)).toBe(500);
     expect(s.marches.some((m) => m.owner === l.owner && m.phase === 'returning' && m.troops.militia === 100)).toBe(true);
   });
 
@@ -150,10 +152,10 @@ describe('Embassy rework', () => {
     const { w, bot, canonical } = mp(kind);
     const leader = kind === 'human' ? humanTown(w, 'leader')! : townOf(w.state, bot)!;
     leader.buildings.embassy = 1;
-    humanTown(w, 'member')!.troops = { militia: 400 };
-    humanTown(w, 'third')!.troops = { militia: 400 };
-    expect(applyPlayerCommand(w, 'member', join({ militia: 301 }, null)).ok).toBe(false);
-    expect(applyPlayerCommand(w, 'member', join({ militia: 200 }, null))).toEqual({ ok: true });
+    humanTown(w, 'member')!.troops = { militia: 1100 };
+    humanTown(w, 'third')!.troops = { militia: 1000 };
+    expect(applyPlayerCommand(w, 'member', join({ militia: 501 }, null)).ok).toBe(false);
+    expect(applyPlayerCommand(w, 'member', join({ militia: 400 }, null))).toEqual({ ok: true });
     expect(applyPlayerCommand(w, 'third', join({ militia: 101 }, null)).ok).toBe(false);
     leader.buildings.embassy = 5;
     expect(applyPlayerCommand(w, 'third', join({ militia: 200 }, null))).toEqual({ ok: true });
@@ -161,7 +163,7 @@ describe('Embassy rework', () => {
     leader.buildings.embassy = 1;
     for (const m of w.state.marches) if (m.rallyId === 'join-test') m.arriveAt = w.state.lastTick + 1000;
     tickMultiplayerWorld(w, 2);
-    expect(canonical().joined.reduce((n, j) => n + embassyPop(j.troops), 0)).toBe(300);
+    expect(canonical().joined.reduce((n, j) => n + embassyPop(j.troops), 0)).toBe(500);
     expect(rallyRoom(projectStateForPlayer(w, 'member'), canonical(), kind === 'human' ? w.players.leader.ownerKey : bot)).toBe(0);
     const returned = w.state.marches.filter((m) => m.phase === 'returning' && m.label === 'Rally contingent returning')
       .reduce((n, m) => n + embassyPop(m.troops), 0);

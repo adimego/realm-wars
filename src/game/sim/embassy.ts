@@ -4,7 +4,7 @@ import type { GameState, Troops } from './types';
 
 export const EMBASSY_ALLIANCE_BONUS_CAP = 0.05;
 
-function interpolate(level: number, values: number[]): number {
+function interpolate(level: number, values: number[], step = 5): number {
   const l = Math.max(0, Math.floor(level || 0));
   if (l === 0) return 0;
   const anchors = [1, 5, 10, 15, 20, 25];
@@ -12,7 +12,7 @@ function interpolate(level: number, values: number[]): number {
   for (let i = 0; i < anchors.length - 1; i++) {
     if (l <= anchors[i + 1]) {
       const f = (l - anchors[i]) / (anchors[i + 1] - anchors[i]);
-      return Math.round((values[i] + f * (values[i + 1] - values[i])) / 5) * 5;
+      return Math.round((values[i] + f * (values[i + 1] - values[i])) / step) * step;
     }
   }
   return values[values.length - 1];
@@ -25,7 +25,7 @@ export function embassyGarrisonCap(level: number): number {
 
 /** Allied troops that can join a rally, in addition to the leader's own contingent. */
 export function embassyRallyCap(level: number): number {
-  return interpolate(level, [300, 750, 1200, 1700, 2300, 3000]);
+  return interpolate(level, [500, 1250, 2000, 2850, 3850, 5000], 50);
 }
 
 export function embassyBonusContribution(level: number): number {
