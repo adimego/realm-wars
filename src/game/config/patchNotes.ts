@@ -17,6 +17,41 @@ export const PATCH_NOTE_GROUPS: readonly PatchNoteGroup[] = ['New', 'Changes', '
  * Keep these notes about gameplay, without behind-the-scenes details. */
 export const PATCH_NOTES: readonly PatchNotes[] = [
   {
+    id: '2027-01-01-alliances-rising',
+    name: 'Alliances Rising',
+    date: '2027-01-01',
+    notes: {
+      New: [
+        "Every member's Embassy now helps the whole alliance march faster in its connected territory, up to an extra 5%.",
+        "Heroes can now lead attacks against gates, Watch-Towers, Watchposts, Shrines, Docks, Sanctums, Fortresses and the Palace, with their bonuses shown in battle reports.",
+        "You can now recall some of the troops from a garrison or from an ally's city while leaving the rest stationed.",
+        "You can now recall your troops directly from the Army screen.",
+        "Alliance leaders can appoint up to two Generals, who can start alliance research and build alliance structures.",
+      ],
+      Changes: [
+        "Captured Docks and Shrines now extend your alliance's territory, joining it under one smooth border like captured gates.",
+        "Your Alliance Holdings card now reflects any extra connections these Docks and Shrines create.",
+        "Embassy upgrades now give larger reinforcement garrisons and let more allied troops join the rallies you lead, up to 5,000 at level 25.",
+        "Kingdom Aid has been removed from the Embassy.",
+        "Battles against gates, Watch-Towers, Watchposts, Shrines, Docks, Sanctums, Fortresses and the Palace now give attackers, defenders and rally members a full battle report, with troops, wounded and lost soldiers, heroes, wall durability and loot.",
+        "March launch screens now show the travel time for the route your army will take.",
+        "Each lord can lead only one active rally at a time.",
+        "Higher research levels now cost more gold while keeping the same overall value, and gates and Shrines pay more gold to the Alliance Treasury.",
+        "Alliance Treasuries now receive more wood, and alliance research, buildings and repairs use more stone, so alliances run short of wood less often.",
+        "Every gate held by an alliance now pays hourly income to the Alliance Treasury.",
+        "The Rallies screen, alerts and notifications now show only your alliance's rallies and rallies against your alliance.",
+      ],
+      Fixes: [
+        "New battle reports now always appear at the top of your report list.",
+        "Alliances can now invite new members after researching additional member slots.",
+        "The Army screen now shows the proper names of places where your troops are stationed or heading.",
+        "Alliance member power is now the same on every screen and includes troops away from their cities.",
+        "Burning alliance structures now keep burning while you're away and show the correct flames when you return.",
+        "Alliance notification badges now clear when you view them and stay cleared until something new appears.",
+      ],
+    },
+  },
+  {
     id: '2026-12-31-alliance-holdings',
     name: 'Alliance Holdings & Faster Starts',
     date: '2026-12-31',
