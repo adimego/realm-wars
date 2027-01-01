@@ -1,3 +1,4 @@
+import { sortReports } from './reports';
 // Server-side context that lets the shared engine scout other humans without exposing their private state.
 // The world is held in a WeakMap, so it is never serialized or sent to a client.
 import type { GameState, Town, Troops, Hero, Report, Res } from './types';
@@ -128,11 +129,11 @@ export function addHumanReport(w: MultiplayerWorld, p: HumanPlayerRecord, report
   const s = w.state;
   if (isBound(w, p)) {
     s.reports.unshift(report);
-    if (s.reports.length > 80) s.reports.length = 80;
+    if (s.reports.length > 80) { sortReports(s.reports); s.reports.length = 80; }
   } else {
     p.reports = p.reports ?? [];
     p.reports.unshift(report);
-    if (p.reports.length > 80) p.reports.length = 80;
+    if (p.reports.length > 80) { sortReports(p.reports); p.reports.length = 80; }
   }
 }
 

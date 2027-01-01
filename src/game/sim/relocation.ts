@@ -1,3 +1,4 @@
+import { sortReports } from './reports';
 // Castle Relocation & Forward Staging.
 // Free (no items, no paywall): move your castle to an open spot in your current zone, or into a higher zone
 // your alliance has opened by holding the connecting gates. A 4 game-hour cooldown applies.
@@ -211,12 +212,12 @@ export function relocateTown(s: GameState, owner: string, x: number, y: number, 
   if (owner === 'player') {
     const key = allianceKeyOf(s, owner);
     const inTerr = !!key && inConnectedTerritory(s, key, x, y);
-    s.reports.push({
+    s.reports.unshift({
       id: 'r' + (s.nextId++).toString(36), at: now, kind: 'info', title: 'Castle relocated',
       lines: ['Your castle moved from ' + zoneLabel(fromZone) + ' to ' + zoneLabel(chk.zone) + '.',
         freeJump ? 'Free foothold jump after capturing the gate — no cooldown.' : inTerr ? 'Relocation is free; inside alliance territory the next relocation is available after a 2 game-hour cooldown.' : 'Relocation is free; the next relocation is available after a 4 game-hour cooldown.'],
     });
-    if (s.reports.length > 200) s.reports.splice(0, s.reports.length - 200);
+    if (s.reports.length > 200) { sortReports(s.reports); s.reports.length = 200; }
   }
   return { ok: true };
 }

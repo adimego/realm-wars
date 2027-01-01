@@ -1,3 +1,4 @@
+import { sortReports } from './reports';
 import { castleWallDurability } from './wallDurability';
 import { normalizeExpeditionCooldowns } from './expeditions';
 import { scoutAttackMult, scoutDefenseResearchMult, SCOUT_STEALTH_DEEP_LEVEL } from './trainedScouts';
@@ -331,7 +332,7 @@ export function claimBounty(s: GameState, id: number, heroId: HeroId | null, now
   if (r.speedups) parts.push(`+${r.speedups}m speedups`);
   for (const k of RES_KEYS) if (r.reward[k]) parts.push(`+${fmtN(r.reward[k]!)} ${k}`);
   s.reports.unshift({ id: 'r' + (s.nextId++).toString(36), at: now, kind: 'info', title: `Bounty complete: ${b.name}`, lines: [parts.join(', ') + '.', ...ups] });
-  if (s.reports.length > 80) s.reports.length = 80;
+  if (s.reports.length > 80) { sortReports(s.reports); s.reports.length = 80; }
   return null;
 }
 
@@ -504,7 +505,7 @@ export function runHeroTrial(s: GameState, stage: number, now: number): { error:
     lines.push('Your heroes were driven back. Level them up, craft gear or upgrade the Hero Monument and try again.');
   }
   s.reports.unshift({ id: 'r' + (s.nextId++).toString(36), at: now, kind: 'info', title: `${win ? 'Trial cleared' : 'Trial failed'}: ${def.name}`, lines, win });
-  if (s.reports.length > 80) s.reports.length = 80;
+  if (s.reports.length > 80) { sortReports(s.reports); s.reports.length = 80; }
   return { error: null, result: { win, lines } };
 }
 

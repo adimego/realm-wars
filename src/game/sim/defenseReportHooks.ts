@@ -7,6 +7,8 @@ export function registerDefenseReports(m: typeof DefenseReports): void { impl = 
 
 export const defenseLegacyTitle: typeof DefenseReports.defenseLegacyTitle = (...args) => impl?.defenseLegacyTitle(...args)
 
+export const defenseLoot: typeof DefenseReports.defenseLoot = (...args) => impl?.defenseLoot(...args)
+
 export const defenseResult: typeof DefenseReports.defenseResult = (...args) => impl?.defenseResult(...args)
 
 export const hospitalizePooled: typeof DefenseReports.hospitalizePooled = (...args) => {
@@ -26,5 +28,5 @@ export const structureReportRecipients: typeof DefenseReports.structureReportRec
 
 export const updateRallyAttackLosses: typeof DefenseReports.updateRallyAttackLosses = (...args) => impl?.updateRallyAttackLosses(...args)
 
-export const withDefenseReports: typeof DefenseReports.withDefenseReports = (s, targetId, leader, troops, allies, now, rally, run) =>
-  impl ? impl.withDefenseReports(s, targetId, leader, troops, allies, now, rally, run) : run();
+export const withDefenseReports: typeof DefenseReports.withDefenseReports = (s, targetId, leader, troops, allies, now, rally, run, heroId) =>
+  impl ? impl.withDefenseReports(s, targetId, leader, troops, allies, now, rally, run, heroId) : run();

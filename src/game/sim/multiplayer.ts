@@ -34,7 +34,7 @@ import {
 } from './engine';
 import { migrateCityBuildings } from './city';
 import { hideBotArena } from './heroTraining';
-import { migrateReportsSeen, validReportIds } from './reports';
+import { migrateReportsSeen, sortReports, validReportIds } from './reports';
 import { migrateTrainedScouts, seedTownScouts } from './trainedScouts';
 import { migrateTutorial, syncTutorialProgress, completedTutorial } from './tutorial';
 import { claimChapterObjective, claimChapterChest, type ChapterState } from './chapters';
@@ -1394,7 +1394,9 @@ export function deserializeMultiplayerWorld(json: string): MultiplayerWorld {
   attachPowerWorld(w);
   for (const rec of Object.values(w.players)) {
     if (!rec.chapters || rec.chapters.version !== 1) rec.chapters = freshChapters();
+    sortReports(rec.reports);
   }
+  sortReports(w.state.reports);
   unbind(w);
   return w;
 }

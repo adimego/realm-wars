@@ -7,6 +7,7 @@ import type { GameState, Report } from './types';
  * suddenly flagged unread (reports that arrive during the offline catch-up afterwards are new).
  */
 export function migrateReportsSeen(s: GameState): void {
+  sortReports(s.reports);
   if (!Array.isArray(s.reportsSeenIds)) s.reportsSeenIds = s.reports.map((r) => r.id);
 }
 
@@ -33,4 +34,16 @@ export function markReportsSeen(s: GameState): boolean {
 export function validReportIds(ids: unknown): ids is string[] {
   return Array.isArray(ids) && ids.length <= 100 &&
     ids.every((id) => typeof id === 'string' && id.length > 0 && id.length <= 80);
+}
+
+/** Keep reports newest first, including reports that older saves appended to the end. */
+export function sortReports(list: Report[] | undefined): void {
+  if (!Array.isArray(list) || list.length < 2) return;
+  const key = (r: Report) => /^r[0-9a-z]+$/.test(r.id) ? parseInt(r.id.slice(1), 36) : -1;
+  list.sort((a, b) => {
+    const t = (b.at ?? 0) - (a.at ?? 0);
+    if (t) return t;
+    const x = key(a), y = key(b);
+    return x >= 0 && y >= 0 ? y - x : 0;
+  });
 }

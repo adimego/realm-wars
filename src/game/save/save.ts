@@ -9,7 +9,7 @@ import { seedAllianceTerritory, migrateTerritoryV2, migrateGateWatchposts } from
 import { migrateTutorial } from '../sim/tutorial';
 import { migrateCityBuildings } from '../sim/city';
 import { dropRetiredEmbassyActions } from '../sim/legacyEmbassy';
-import { migrateReportsSeen } from '../sim/reports';
+import { migrateReportsSeen, sortReports } from '../sim/reports';
 import { migrateTrainedScouts } from '../sim/trainedScouts';
 import { normalizeExpeditionCooldowns } from '../sim/expeditions';
 import { migrateSoloRankings, refreshRankings } from '../sim/rankings';
@@ -27,6 +27,7 @@ export function deserialize(raw: string): GameState | null {
     const s = JSON.parse(raw) as GameState;
     if (!s || s.version !== 1 || !Array.isArray(s.towns) || !Array.isArray(s.bots)) return null;
     dropRetiredEmbassyActions(s, s.city, s.alliance);
+    sortReports(s.reports);
     return s;
   } catch {
     return null;

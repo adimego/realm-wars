@@ -1,3 +1,4 @@
+import { sortReports } from './reports';
 // Trained scouts: a cheap Watchtower unit used only for scouting and counter-scouting.
 // Pure helpers + training / stationing actions. Must not import engine.ts or scout.ts (they import this module).
 import { rlvl } from '../config/research';
@@ -198,5 +199,5 @@ export const scoutResearchLevel = (t: Town | undefined, id: 'scoutAttack' | 'sco
 
 export function pushReport(s: GameState, r: Report): void {
   s.reports.unshift(r);
-  if (s.reports.length > 80) s.reports.length = 80;
+  if (s.reports.length > 80) { sortReports(s.reports); s.reports.length = 80; }
 }

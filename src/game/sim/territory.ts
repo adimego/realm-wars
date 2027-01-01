@@ -1,3 +1,4 @@
+import { sortReports } from './reports';
 import { holdingAllianceKey } from './kingdom';
 import { embassyBonusContribution, EMBASSY_ALLIANCE_BONUS_CAP } from './embassy';
 import { gateShape, gateSideDistance, gateShapeDistance, insideGateShape, circleToGateShape, gateShapesDistance, adaptGateShape, copyGateShape } from './gateShape';
@@ -217,8 +218,8 @@ export function gameMinMs(s: GameState, gameMin: number): number {
 function uid(s: GameState, p: string): string { return p + (s.nextId++).toString(36); }
 
 function treport(s: GameState, title: string, lines: string[], at: number) {
-  s.reports.push({ id: 'r' + (s.nextId++).toString(36), at, kind: 'info', title, lines });
-  if (s.reports.length > 200) s.reports.splice(0, s.reports.length - 200);
+  s.reports.unshift({ id: 'r' + (s.nextId++).toString(36), at, kind: 'info', title, lines });
+  if (s.reports.length > 200) { sortReports(s.reports); s.reports.length = 200; }
 }
 
 const fmtT = (t: Partial<Treasury>) => TK.filter((k) => (t[k] ?? 0) > 0).map((k) => Math.round(t[k]!) + ' ' + k).join(', ') || 'nothing';
@@ -1730,7 +1731,7 @@ function resolveStructureAttackInner(s: GameState, attacker: string, structureId
   if (!opts?.deferAttackerWounds) hospitalize(s, attacker, atkLoss, 'attacker', atkWounded);
   if (attacker === 'player' || st.allianceKey === 'player') {
     const name = st.kind === 'fortress' ? 'Alliance Fortress' : 'Frontier Watchpost';
-    s.reports.push({
+    s.reports.unshift({
       id: 'r' + (s.nextId++).toString(36), at: now, kind: 'battle', title: 'Battle at ' + allianceNameOf(s, st.allianceKey) + ' ' + name,
       lines: ['Attack power ' + Math.round(ap) + ' vs defense ' + Math.round(dp) + (def.watch ? ' (small local watch)' : '') + '.', win ? (burning ? 'The garrison was defeated — the structure is burning.' : 'The attackers won.') : 'The garrison held.',
         ...(!opts?.deferAttackerWounds && sumTroops(atkLoss) > 0 ? ['Attackers lost ' + sumTroops(atkLoss) + ' troops (' + sumTroops(atkWounded) + ' wounded).'] : []),
@@ -1738,6 +1739,7 @@ function resolveStructureAttackInner(s: GameState, attacker: string, structureId
         ...wallHitLines(wallHit)],
       win: attacker === 'player' ? win : !win,
     });
+    if (s.reports.length > 200) { sortReports(s.reports); s.reports.length = 200; }
   }
   defenseResult(s, { win, ap, dp, atkLoss, defLoss, wall: wallHit ?? undefined });
   return { win, burning, atkLoss, defLoss, atkWounded, defWounded, atkPower: Math.round(ap), defPower: Math.round(dp), wall: wallHit ?? undefined };
@@ -3026,7 +3028,7 @@ export function migrateGateWatchposts(s: GameState): { removed: number; refunds:
 }
 
 export function resolveStructureAttack(s: GameState, attacker: string, structureId: string, troops: Troops, now: number, opts?: { heroId?: string | null; deferAttackerWounds?: boolean; siegeAllies?: { owner: string; troops: Troops }[] }): StructureAttackResult | null {
-  return withDefenseReports(s, structureId, attacker, troops, undefined, now, false, () => resolveStructureAttackInner(s, attacker, structureId, troops, now, opts));
+  return withDefenseReports(s, structureId, attacker, troops, undefined, now, false, () => resolveStructureAttackInner(s, attacker, structureId, troops, now, opts), opts?.heroId);
 }
 import { withDefenseReports, defenseResult, rememberBurnRecipients, reportBurnedDown } from './defenseReportHooks';
 

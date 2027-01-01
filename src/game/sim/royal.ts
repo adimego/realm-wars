@@ -1,3 +1,4 @@
+import { sortReports } from './reports';
 // Monarch Powers & Royal Titles.
 // The lord holding the Grand Palace is the Reigning Monarch. The Monarch may grant Royal Titles to
 // themselves or allied lords and proclaim kingdom-wide Royal Decrees. Everything is free (no paywalls).
@@ -101,7 +102,7 @@ export function allianceTagOf(s: GameState, owner: string | null): string {
 
 function royalReport(s: GameState, title: string, lines: string[], now: number) {
   s.reports.unshift({ id: 'r' + (s.nextId++).toString(36), at: now, kind: 'info', title, lines });
-  if (s.reports.length > 80) s.reports.length = 80;
+  if (s.reports.length > 80) { sortReports(s.reports); s.reports.length = 80; }
 }
 
 function recordReign(s: GameState, r: RoyalState, monarch: string, now: number) {

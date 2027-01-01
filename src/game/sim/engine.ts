@@ -1,3 +1,4 @@
+import { sortReports } from './reports';
 import { migrateAllianceHoldings } from './allianceHoldings';
 import { holdsForLord } from './kingdom';
 import { attachHoldingToAlliance } from './allianceHoldings';
@@ -263,7 +264,7 @@ export function productionPerHour(t: Town, res: keyof Res): number {
 function report(s: GameState, kind: Report['kind'], title: string, lines: string[], at: number, win?: boolean): Report {
   const r: Report = { id: uid(s, 'r'), at, kind, title, lines, win };
   s.reports.unshift(r);
-  if (s.reports.length > 80) s.reports.length = 80;
+  if (s.reports.length > 80) { sortReports(s.reports); s.reports.length = 80; }
   return r;
 }
 /** Attach a structured breakdown to a report that was just created (no-op when no report was written). */
@@ -1697,7 +1698,14 @@ void r1;
 void spreadWounded; void sumT;
 
 // ---------- arrivals ----------
+let reportArrival: { s: GameState; m: March } | null = null;
 function onArrive(s: GameState, m: March, now: number) {
+  const previous = reportArrival;
+  reportArrival = { s, m };
+  try { onArriveCurrent(s, m, now); }
+  finally { reportArrival = previous; }
+}
+function onArriveCurrent(s: GameState, m: March, now: number) {
   if (s.kingdom?.mapVersion === ORGANIC_MAP_VERSION && !remainingMarchRouteLegal(s, m, m.departAt)) {
     // Recheck the final part from the stored route if control changed earlier in this event.
     if (!remainingMarchRouteLegal(s, m, now)) {
@@ -1794,6 +1802,50 @@ function arriveGather(s: GameState, m: March, now: number) {
           defense: { landmarkAttackPct: r1((landmarkBuffs(s, m.owner).armyAttack + royalBuffsFor(s, m.owner).armyAttack) * 100), landmarkDefensePct: r1((landmarkBuffs(s, other.owner).armyDefense + royalBuffsFor(s, other.owner).armyDefense) * 100) },
         });
       }
+      const fieldWorld = reportScoutWorld(s);
+      if (fieldWorld) {
+        for (const viewer of [m.owner, other.owner]) {
+          if (isPlayer(viewer) || !reportHumanByOwner(fieldWorld, viewer)) continue;
+          const mineAttack = viewer === m.owner;
+          const human = reportHumanByOwner(fieldWorld, viewer)!;
+          const ownMarch = mineAttack ? m : other;
+          const ownHero = (reportHeroesOf(fieldWorld, human) ?? []).find((h) => h.id === ownMarch.heroId && h.unlocked);
+          const d = makeBattleDetail({
+          battle: 'attack',
+          attacker: { name: townName(s, m.owner), power: res.atkPower, troops: sentA, losses: res.atkLoss, wounded: la.woundedByUnit },
+          defender: { name: townName(s, other.owner) + ' gatherers', power: res.defPower, troops: sentD, losses: res.defLoss, wounded: lo.woundedByUnit },
+          playerSide: isPlayer(m.owner) ? 'attacker' : 'defender',
+          heroes: [
+            heroBattleImpact(s, hero, { side: 'attacker', mode: 'attack', troops: sentA, enemy: sentD, research: at.research, mine: isPlayer(m.owner) }),
+            heroBattleImpact(s, oh, { side: 'defender', mode: 'defense', troops: sentD, enemy: sentA, research: ot.research, mine: isPlayer(other.owner) }),
+          ],
+          defense: { landmarkAttackPct: r1((landmarkBuffs(s, m.owner).armyAttack + royalBuffsFor(s, m.owner).armyAttack) * 100), landmarkDefensePct: r1((landmarkBuffs(s, other.owner).armyDefense + royalBuffsFor(s, other.owner).armyDefense) * 100) },
+        });
+          d.playerSide = mineAttack ? 'attacker' : 'defender';
+          d.loot = { food: 0, wood: 0, stone: 0, gold: 0 };
+          d.heroes = d.heroes.filter((h) => h.side !== d.playerSide);
+          const impact = heroBattleImpact(s, ownHero, {
+            side: d.playerSide, mode: mineAttack ? 'attack' : 'defense',
+            troops: mineAttack ? sentA : sentD, enemy: mineAttack ? sentD : sentA,
+            research: (mineAttack ? at : ot).research, mine: true,
+          });
+          for (const h of d.heroes) h.mine = false;
+          if (impact) d.heroes.push(impact);
+          const result = mineAttack ? la : lo;
+          const ownLoss = mineAttack ? res.atkLoss : res.defLoss;
+          deliverPersonalReport(s, viewer, {
+            at: now, kind: 'battle', title: 'Node contested at ' + NODE_NAMES[n.kind] + ' Lv ' + n.tier,
+            lines: [
+              townName(s, m.owner) + ' attacked gatherers from ' + townName(s, other.owner) + '.',
+              res.win ? 'The attackers drove off the gatherers.' : 'The gatherers held the node.',
+              'Your losses: ' + troopList(ownLoss) + ' (' + result.wounded + ' wounded)',
+              'Loot: none.',
+            ],
+            win: mineAttack ? res.win : !res.win, battleDetail: d,
+          });
+        }
+      }
+
       if (res.win) {
         finishGathering(s, other, n, now, true);
         if (troopCount(m.troops) === 0) { beginReturn(s, m, m.tx, m.ty, now); return; }
@@ -2065,6 +2117,7 @@ function arriveAttackInner(s: GameState, m: March, now: number) {
     const safe = warehouseProtection(town);
     for (const k of RES_KEYS) { const exposed = Math.max(0, town.resources[k] - safe); const take = Math.floor(Math.min(exposed, town.resources[k] * 0.25, left / 4)); plunder[k] = take; town.resources[k] -= take; left -= take; }
     if (safe > 0 && isPlayer(town.owner)) lines.push(`Your Warehouse protected up to ${safe.toLocaleString('en-US')} of each resource.`);
+    defenseLoot(s, plunder);
     for (const k of RES_KEYS) m.cargo[k] += plunder[k];
     lines.push(`Attackers won and plundered ${resList(plunder)}.`);
   } else lines.push('The defenders held.');
@@ -3823,7 +3876,70 @@ function arriveStronghold(s: GameState, m: March, now: number): void {
 }
 
 
-import { withDefenseReports, defenseResult, addPooledReinforcement, hospitalizePooled, returnPooledSurvivors } from './defenseReports';
+import { withDefenseReports, defenseResult, defenseLoot, deliverPersonalReport, reportHeroHook, addPooledReinforcement, hospitalizePooled, returnPooledSurvivors, stable as stableReportOwner } from './defenseReports';
+import { scoutWorld as reportScoutWorld, humanByOwner as reportHumanByOwner, heroesOf as reportHeroesOf } from './multiplayerScout';
+
+reportHeroHook.current = (s, targetId, leader, explicitHero) => {
+  const w = reportScoutWorld(s);
+  const same = (a: string | null | undefined, b: string | null | undefined) => !!a && !!b && stableReportOwner(s, a) === stableReportOwner(s, b);
+  const march = reportArrival && reportArrival.s === s ? reportArrival.m : undefined;
+  const matching = march && march.owner === leader && (march.targetId === targetId || march.targetId === 'town_player' || targetId === 'town_player') ? march :
+    s.marches.find((m) => m.owner === leader && m.targetId === targetId && m.phase === 'outbound');
+  const heroId = (explicitHero ?? matching?.heroId ?? null) as HeroId | null;
+  let attacking: HeroLike | undefined;
+  const human = w ? reportHumanByOwner(w, leader) : undefined;
+  if (heroId) {
+    if (w && human) attacking = (reportHeroesOf(w, human) ?? []).find((h) => h.id === heroId && h.unlocked);
+    else {
+      const bh = leader === 'player' ? undefined : botHeroOf(s, leader);
+      attacking = bh && bh.archetype === heroId ? bh : marchHero(s, leader, heroId);
+    }
+  }
+  let defending: HeroLike | null | undefined;
+  let defenderOwner: string | null = null;
+  let scale = 1;
+  const town = s.towns.find((t) => t.id === targetId);
+  const st = structureById(s, targetId);
+  const lm = landmarksOf(s).find((l) => l.id === targetId);
+  if (town) {
+    defenderOwner = town.owner;
+  } else if (st) {
+    const lead = membersOfKey(s, st.allianceKey).map((id) => townOf(s, id)).find((t) => !!t);
+    defenderOwner = lead?.owner ?? st.allianceKey;
+    scale = 0;
+  } else if (lm) {
+    defenderOwner = lm.owner;
+    scale = 0.5;
+  }
+  if (defenderOwner) {
+    const dh = w ? reportHumanByOwner(w, defenderOwner) : undefined;
+    if (!w || !dh || w.bound === dh.userId) defending = homeGarrisonBonus(s, w && dh ? 'player' : defenderOwner).hero;
+    else {
+      const candidates = (reportHeroesOf(w, dh) ?? []).filter((h) => h.unlocked && HEROES[h.id]);
+      let best = 0;
+      for (const h of candidates) {
+        if (s.marches.some((m) => m.owner === dh.ownerKey && m.heroId === h.id) || s.sieges.some((g) => g.attacker === dh.ownerKey && g.heroId === h.id)) continue;
+        const b = heroStatBonuses(h);
+        const score = (b.garrison ?? 0) + (b.armyDefense ?? 0) * 0.5;
+        if (score > best) { best = score; defending = h; }
+      }
+    }
+  }
+  const attackerSnapshot = attacking ? structuredClone(attacking) : undefined;
+  const defenderSnapshot = defending ? structuredClone(defending) : undefined;
+  const aResearch = { ...(townOf(s, leader)?.research ?? s.towns.find((t) => same(t.owner, leader))?.research) };
+  const dResearch = { ...(town?.research ?? (defenderOwner ? townOf(s, defenderOwner)?.research : undefined) ?? {}) };
+  const aOwner = stableReportOwner(s, leader);
+  const dOwner = defenderOwner ? stableReportOwner(s, defenderOwner) : '';
+  return (atk, def) => {
+    const out: { owner: string; impact: BattleHeroImpact }[] = [];
+    const a = heroBattleImpact(s, attackerSnapshot, { side: 'attacker', mode: 'attack', troops: atk, enemy: def, research: aResearch as RL, mine: false });
+    const d = heroBattleImpact(s, defenderSnapshot, { side: 'defender', mode: 'defense', troops: def, enemy: atk, research: dResearch as RL, scale, garrisonScale: 1, mine: false });
+    if (a) out.push({ owner: aOwner, impact: a });
+    if (d) out.push({ owner: dOwner, impact: d });
+    return out;
+  };
+};
 
 
 function arriveTerritory(s: GameState, m: March, now: number): void {

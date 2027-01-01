@@ -1,3 +1,4 @@
+import { sortReports } from './reports';
 import { holdingAllianceKey, holdsForLord } from './kingdom';
 import { attachHoldingToAlliance } from './allianceHoldings';
 import { territoryAssaultBlock, embassyRallyMarchMult } from './territory';
@@ -79,7 +80,7 @@ function resList(r: Partial<Res>): string {
 function report(s: GameState, kind: Report['kind'], title: string, lines: string[], at: number, win?: boolean): Report {
   const r: Report = { id: uid(s, 'r'), at, kind, title, lines: lines.filter((l) => l !== ''), win };
   s.reports.unshift(r);
-  if (s.reports.length > 80) s.reports.length = 80;
+  if (s.reports.length > 80) { sortReports(s.reports); s.reports.length = 80; }
   return r;
 }
 const lordName = (s: GameState, owner: string) => (owner === 'player' ? 'You' : townOf(s, owner)?.name ?? 'A lord');
@@ -1155,6 +1156,7 @@ function resolveRallyInner(s: GameState, m: March, now: number) {
     });
   }
 
+  if (win) defenseLoot(s, loot);
   m.troops = leaderStationed ? {} : leaderBack;
   m.cargo = myLoot;
   // Castle rallies resolve immediately as a direct battle + plunder; everyone marches home.
@@ -1366,4 +1368,4 @@ export { holdForJoiners };
 function resolveRally(s: GameState, m: March, now: number): void {
   return withDefenseReports(s, m.targetId, 'player', m.troops, m.rallyAllies, now, true, () => resolveRallyInner(s, m, now));
 }
-import { withDefenseReports, defenseResult, updateRallyAttackLosses, hospitalizePooled, returnPooledSurvivors } from './defenseReportHooks';
+import { withDefenseReports, defenseResult, defenseLoot, updateRallyAttackLosses, hospitalizePooled, returnPooledSurvivors } from './defenseReportHooks';

@@ -1,9 +1,11 @@
+import { sortReports } from './reports';
 // Hero Expeditions: one real hero activity with troops, replacing the instant Tavern Bounties and Hero Stage Trials.
 // Pick a hero and troops, dispatch a timed expedition, and on return the squad fights with the full combat formula.
 import type { GameState, Troops, Res, Hero } from './types';
 import { UNIT_IDS, UNITS, type UnitId } from '../config/units';
 import type { HeroId } from '../config/heroes';
 import {
+  makeBattleDetail, heroBattleImpact,
   playerTown, heroById, heroBusy, heroBonus, armyPower, t5CombatBonus, rand, troopCount, hospitalCap,
 } from './engine';
 import { isSiegeUnit, tavernRewardBonusAt } from './city';
@@ -318,6 +320,8 @@ export function processExpeditions(s: GameState, now: number, grantXp: (s: GameS
   const lossFrac = win ? Math.max(0.03, Math.min(0.5, 0.3 / Math.max(0.2, ratio))) : Math.max(0.35, Math.min(0.8, 0.4 + 0.2 / Math.max(0.2, ratio)));
   const lines: string[] = ['Stage ' + st.stage + ': ' + st.name + ' · squad power ' + Math.round(ap) + ' vs ' + st.enemy + ' ' + Math.round(dp) + '.'];
   const losses: Troops = {};
+  const woundedByUnit: Troops = {};
+  const initialHero = hero ? heroBattleImpact(s, hero, { side: 'attacker', mode: 'attack', troops: a.troops, enemy, research: p.research, mine: true }) : null;
   let wounded = 0;
   const repeat = a.stage <= e.cleared;
   let room = Math.max(0, hospitalCap(p) - troopCount(p.wounded) - p.healQueue.reduce((x, j) => x + troopCount(j.troops), 0));
@@ -330,6 +334,7 @@ export function processExpeditions(s: GameState, now: number, grantXp: (s: GameS
     const w = Math.min(room, win ? l : Math.round(l * 0.75));
     room -= w;
     if (w > 0) p.wounded[u] = (p.wounded[u] ?? 0) + w;
+    if (w > 0) woundedByUnit[u] = w;
     wounded += w;
     const back = n - l;
     if (back > 0) p.troops[u] = (p.troops[u] ?? 0) + back;
@@ -352,8 +357,20 @@ export function processExpeditions(s: GameState, now: number, grantXp: (s: GameS
   } else {
     lines.push('The expedition was driven back. Train more troops, upgrade gear across all six slots, or pick units that counter the enemy.');
   }
-  s.reports.unshift({ id: 'r' + (s.nextId++).toString(36), at: now, kind: 'battle', title: (win ? 'Expedition Victory: ' : 'Expedition Defeat: ') + st.name, lines, win });
-  if (s.reports.length > 200) s.reports.length = 200;
+  const reward: Partial<Res> = win ? expeditionRewards(s, a.stage, repeat).reward : {};
+  const expeditionLoot: Res = { food: reward.food ?? 0, wood: reward.wood ?? 0, stone: reward.stone ?? 0, gold: reward.gold ?? 0 };
+  const expeditionDetail = makeBattleDetail({
+    battle: 'attack',
+    attacker: { name: p.name, power: ap, troops: a.troops, losses, wounded: woundedByUnit },
+    defender: { name: st.enemy, power: dp, troops: enemy, losses: {}, wounded: {} },
+    playerSide: 'attacker', heroes: [initialHero],
+    notes: ['Expedition: enemy casualties are not tracked.'],
+  });
+  expeditionDetail.loot = expeditionLoot;
+  const lootText = (['food','wood','stone','gold'] as const).filter((k) => expeditionLoot[k] > 0).map((k) => expeditionLoot[k].toLocaleString('en-US') + ' ' + k).join(', ');
+  lines.push('Loot: ' + (lootText || 'none') + '.');
+  s.reports.unshift({ battleDetail: expeditionDetail, id: 'r' + (s.nextId++).toString(36), at: now, kind: 'battle', title: (win ? 'Expedition Victory: ' : 'Expedition Defeat: ') + st.name, lines, win });
+  if (s.reports.length > 200) { sortReports(s.reports); s.reports.length = 200; }
   }
 }
 

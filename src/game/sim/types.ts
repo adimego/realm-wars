@@ -258,6 +258,7 @@ export interface BattleDetail {
   attackerCasualties: BattleCasualtyRow[];
   defenderCasualties: BattleCasualtyRow[];
   notes: string[];
+  loot?: Res;
 }
 
 export interface Report {

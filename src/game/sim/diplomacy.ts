@@ -1,3 +1,4 @@
+import { sortReports } from './reports';
 import { holdingAllianceKey, holdsForLord } from './kingdom';
 import { attachHoldingToAlliance } from './allianceHoldings';
 import { noteBotProgress } from './botGrowth';
@@ -69,7 +70,7 @@ function splitLosses(t: Troops, frac: number): Troops {
 }
 function report(s: GameState, title: string, lines: string[], at: number, win?: boolean) {
   s.reports.unshift({ id: uid(s, 'r'), at, kind: 'info', title, lines: lines.filter((l) => l !== ''), win });
-  if (s.reports.length > 80) s.reports.length = 80;
+  if (s.reports.length > 80) { sortReports(s.reports); s.reports.length = 80; }
 }
 
 // ---------- state ----------
@@ -1111,7 +1112,7 @@ function fightCombined(s: GameState, leaderId: string, targetId: string, leader:
   if (joined.length) lines.push('Rally members: ' + lordName(s, leaderId) + ' (leader), ' + joined.map((j) => lordName(s, j.owner)).join(', ') + '.');
   const facts = rallyTownDefense ?? reportedHolding;
   if (!calledOff && facts) {
-    defenseResult(s, { win, ap: facts.ap, dp: facts.dp, atkLoss: losses, defLoss: facts.defLoss, defTroops: facts.defTroops });
+    defenseResult(s, { win, ap: facts.ap, dp: facts.dp, atkLoss: losses, defLoss: facts.defLoss, defTroops: facts.defTroops, wall: wallHit ?? undefined });
     defenseLegacyTitle(s, title);
   }
   return { win, title, lines, captured, calledOff, leaderBack: captured ? {} : leaderBack, joinerBack };

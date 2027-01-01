@@ -1,3 +1,4 @@
+import { sortReports } from './reports';
 // 9-zone kingdom: zones, alliance-controlled mountain-pass gates, the Grand Palace,
 // Palace Watch-Towers and the weekly Sunday 3-phase Grand Palace Siege Day.
 // Pure TypeScript, no React. Must not import engine.ts (engine imports this module).
@@ -505,8 +506,8 @@ function palaceHolderKey(s: GameState): string | null {
 
 function kreport(s: GameState, title: string, lines: string[], at: number) {
   const r: Report = { id: 'r' + (s.nextId++).toString(36), at, kind: 'info', title, lines: lines.filter(Boolean) };
-  s.reports.push(r);
-  if (s.reports.length > 200) s.reports.splice(0, s.reports.length - 200);
+  s.reports.unshift(r);
+  if (s.reports.length > 200) { sortReports(s.reports); s.reports.length = 200; }
 }
 
 /** Accrue Crown Points for the alliance holding the Grand Palace between lastAccruedAt and `now`. */

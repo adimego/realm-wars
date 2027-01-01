@@ -1,3 +1,4 @@
+import { sortReports } from './reports';
 import { crossZoneBlock } from './kingdom';
 // Scouting: fast scout marches to rival castles, gates, watch-towers, landmarks and the Grand Palace,
 // producing structured, Watchtower-tiered Scout Reports. Never reads or reveals secret bot behaviour.
@@ -464,7 +465,7 @@ export function warnTarget(s: GameState, m: March, f: TargetFacts, o: ScoutOutco
       addHumanReport(w, victim, rep);
       return;
     }
-    if (victimKey === 'player' && m.owner !== 'player') { s.reports.unshift(rep); if (s.reports.length > 80) s.reports.length = 80; }
+    if (victimKey === 'player' && m.owner !== 'player') { s.reports.unshift(rep); if (s.reports.length > 80) { sortReports(s.reports); s.reports.length = 80; } }
   };
   const structure = structureLocation(s, m.targetId);
   if (st || structure) {
@@ -588,14 +589,14 @@ export function resolveScoutArrival(s: GameState, m: March, now: number): boolea
     if (o?.failed) {
       const r = attackerFailedReport(s, m, f, o, now);
       s.reports.unshift(r);
-      if (s.reports.length > 80) s.reports.length = 80;
+      if (s.reports.length > 80) { sortReports(s.reports); s.reports.length = 80; }
     } else {
       const intel = buildScoutIntel(s, m.targetId, now);
       if (intel) {
         withOutcome(intel, o);
         const r: ScoutReport = { id: 'r' + (s.nextId++).toString(36), at: now, kind: 'scout', title: '🔭 Scout report: ' + f.name, lines: [...scoutOutcomeLines(intel), ...scoutLines(intel)], scout: intel };
         s.reports.unshift(r);
-        if (s.reports.length > 80) s.reports.length = 80;
+        if (s.reports.length > 80) { sortReports(s.reports); s.reports.length = 80; }
       }
     }
   }

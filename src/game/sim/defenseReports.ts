@@ -1,9 +1,10 @@
+import { sortReports } from './reports';
 import { holdingAllianceKey } from './kingdom';
-import { wallHitLines, wallHitDetail } from './wallDurability';
+import { wallHitLines, wallHitDetail, wallTargetById, wallDurabilityNow } from './wallDurability';
 import type { WallHit } from './wallDurability';
 // Personal defense reports for alliance structures, reinforced cities and rallies.
 // Multiplayer delivery writes directly into each recipient's private server-side report list.
-import type { BattleDetail, GameState, Report, Town, Troops, Landmark } from './types';
+import type { BattleDetail, BattleHeroImpact, GameState, Report, Town, Troops, Landmark, Res } from './types';
 import type { TerritoryStructure } from './territory';
 import { UNITS, UNIT_IDS, COUNTERS, COUNTER_BONUS } from '../config/units';
 import { DEFENDER_WOUNDED_SHARE } from '../config/world';
@@ -52,7 +53,16 @@ interface Result {
   /** Wall damage dealt by siege engines in this battle. */
   wall?: WallHit;
 }
+type CapturedHeroes = (atk: Troops, def: Troops) => { owner: string; impact: BattleHeroImpact }[];
+export const reportHeroHook: { current: null | ((s: GameState, targetId: string, leader: string, heroId?: string | null) => CapturedHeroes) } = { current: null };
+
 interface Trace {
+  structure: boolean;
+  loot?: Res;
+  capturedHeroes?: CapturedHeroes;
+  heroes?: { owner: string; impact: BattleHeroImpact }[];
+  wall?: NonNullable<BattleDetail['defense']['wall']>;
+
   s: GameState; target: Target; now: number; startId: number;
   leader: string; attackers: Map<string, Contingent>;
   rally: boolean;
@@ -234,7 +244,7 @@ export function deliverPersonalReport(s: GameState, owner: string, report: Omit<
     addHumanReport(w, p, r);
   } else {
     s.reports.unshift(r);
-    if (s.reports.length > 80) s.reports.length = 80;
+    if (s.reports.length > 80) { sortReports(s.reports); s.reports.length = 80; }
   }
   return r;
 }
@@ -365,19 +375,31 @@ casualtyRecorder.current = (town, losses, share, r, side) => {
   tr.losses[which].set(owner, c);
 };
 
+export function defenseLoot(s: GameState, loot: Res): void {
+  for (let i = stack.length - 1; i >= 0; i--) {
+    if (stack[i].s === s) { stack[i].loot = { ...loot }; return; }
+  }
+}
+
 export function defenseResult(s: GameState, result: Result): void {
   for (let i = stack.length - 1; i >= 0; i--) {
-    if (stack[i].s === s) { stack[i].result = { ...result, atkLoss: clone(result.atkLoss), defLoss: clone(result.defLoss), defTroops: result.defTroops ? clone(result.defTroops) : undefined }; return; }
+    if (stack[i].s === s) {
+      const wt = wallTargetById(s, stack[i].target.id);
+      if (wt && !result.wall) {
+        const left = Math.round(wallDurabilityNow(wt, stack[i].now));
+        stack[i].wall = { kind: wt.kind, label: wt.kind === 'town' ? 'Walls' : 'Fortifications', damage: 0, before: left, after: left, max: wt.max, breached: left <= 0 };
+      }
+      stack[i].result = { ...result, atkLoss: clone(result.atkLoss), defLoss: clone(result.defLoss), defTroops: result.defTroops ? clone(result.defTroops) : undefined }; return; }
   }
 }
 
 export function withDefenseReports<T>(
   s: GameState, targetId: string, leader: string, troops: Troops,
-  allies: Contingent[] | undefined, now: number, rally: boolean, run: () => T,
+  allies: Contingent[] | undefined, now: number, rally: boolean, run: () => T, heroId?: string | null,
 ): T {
   const active = activeKillTrace(s);
   const stableTarget = stableTargetId(s, targetId);
-  if (active && active.targetId === stableTarget) return withDefenseReportsInner(s, targetId, leader, troops, allies, now, rally, run);
+  if (active && active.targetId === stableTarget) return withDefenseReportsInner(s, targetId, leader, troops, allies, now, rally, run, undefined, heroId);
   const target = inspect(s, targetId);
   let defenders: Contingent[] = target ? [...target.defenders.values()] : [];
   if (!target) {
@@ -395,7 +417,7 @@ export function withDefenseReports<T>(
   const kt = beginKillTrace(s, stableTarget, [{ owner: leader, troops }, ...(allies ?? [])], defenders, pvp, cityOwner);
   let ok = false;
   try {
-    const out = withDefenseReportsInner(s, targetId, leader, troops, allies, now, rally, run, target);
+    const out = withDefenseReportsInner(s, targetId, leader, troops, allies, now, rally, run, target, heroId);
     ok = true;
     return out;
   } finally {
@@ -411,7 +433,7 @@ function stableTargetId(s: GameState, id: string): string {
 
 function withDefenseReportsInner<T>(
   s: GameState, targetId: string, leader: string, troops: Troops,
-  allies: Contingent[] | undefined, now: number, rally: boolean, run: () => T, inspected?: Target | null,
+  allies: Contingent[] | undefined, now: number, rally: boolean, run: () => T, inspected?: Target | null, heroId?: string | null,
 ): T {
   const existing = stack[stack.length - 1];
   if (existing && existing.s === s && existing.target.id === targetId) return run();
@@ -421,11 +443,16 @@ function withDefenseReportsInner<T>(
   for (const a of allies ?? []) addContingent(s, attackers, a.owner, a.troops);
   const needsDefense = !!target && recipients(target).some((o) => isHuman(s, o));
   const needsRally = rally && [...attackers.keys()].some((o) => o !== stable(s, leader) && isHuman(s, o));
+  const structure = target ? target.kind !== 'town' :
+    landmarksOf(s).some((l) => l.id === targetId) || !!strongholdById(s, targetId);
+    const needsAttack = (structure || target?.kind === 'town') && isHuman(s, leader);
   if (!target) {
-    if (!needsRally) return run();
-  } else if (!needsDefense && !needsRally) return run();
+    if (!needsRally && !needsAttack) return run();
+  } else if (!needsDefense && !needsRally && !needsAttack) return run();
 
   const tr: Trace = {
+    structure,
+    capturedHeroes: reportHeroHook.current?.(s, targetId, leader, heroId),
     s, target: target ?? rallyOnlyTarget(s, targetId), now, startId: s.nextId,
     leader: stable(s, leader), attackers, rally,
     losses: { attacker: new Map(), defender: new Map() }, result: null,
@@ -511,6 +538,7 @@ function finish(tr: Trace, defended: boolean): void {
   let defTroops: Troops;
   if (r.defTroops) defTroops = clone(r.defTroops);
   else { defTroops = totals(t.defenders); mergeTroops(defTroops, t.watch); }
+  if (!defended && sumTroops(defTroops) === 0) defTroops = clone(r.defLoss);
 
   const attackerName = nameOf(s, tr.leader) + (tr.rally ? "'s rally" : '');
   const atkKey = allianceKeyOf(s, current(s, tr.leader));
@@ -526,7 +554,26 @@ function finish(tr: Trace, defended: boolean): void {
     const local = (t.watch[u] ?? 0) > 0 ? Math.min(t.watch[u]!, r.defLoss[u] ?? 0) : 0;
     if (local > (defLostTroops[u] ?? 0)) defLostTroops[u] = local;
   }
+  if (tr.structure) {
+    // Neutral garrisons and local watches are lost without going to a hospital.
+    for (const u of UNIT_IDS) {
+      const reported = r.defLoss[u] ?? 0;
+      if (reported > (defLostTroops[u] ?? 0)) defLostTroops[u] = reported;
+    }
+  }
   const defAliveSent = sumTroops(defTroops);
+  const wall = wallHitDetail(r.wall ?? null) ?? tr.wall;
+  const loot: Res = tr.loot ? { ...tr.loot } : { food: 0, wood: 0, stone: 0, gold: 0 };
+  const lootParts = (['food', 'wood', 'stone', 'gold'] as const).filter((k) => loot[k] > 0).map((k) => n(loot[k]) + ' ' + k);
+  const lootLine = 'Loot: ' + (lootParts.length ? lootParts.join(', ') : 'none') + '.';
+  const heroes = tr.capturedHeroes?.(clone(atkTroops), clone(defTroops)) ?? [];
+  const personalize = (d: BattleDetail, viewer: string): BattleDetail => {
+    if (heroes.length) d.heroes = heroes.map((h) => ({ ...h.impact, mine: h.owner === stable(s, viewer) }));
+    else d.heroes = d.heroes.map((h) => ({ ...h, mine: h.side === 'attacker' ? stable(s, viewer) === tr.leader : t.owner === stable(s, viewer) }));
+    if (!d.defense.wall && wall) d.defense.wall = { ...wall };
+    d.loot = { ...loot };
+    return d;
+  };
   const defWounded = sumTroops(def.wounded);
   const defDead = Math.max(0, sumTroops(defLostTroops) - defWounded);
 
@@ -555,10 +602,10 @@ function finish(tr: Trace, defended: boolean): void {
         ...counterSwingText({ attackerAdv: a, defenderAdv: d, attackerTroops: atkTroops, defenderTroops: defTroops, playerSide: side }),
       },
       heroes: [],
-      defense: { wallsLevel: 0, wallsPct: 0, watchtowerLevel: 0, watchtowerPct: 0, researchPct: 0, alliedTroops: allied, garrisonHeroPct: 0, landmarkAttackPct: 0, landmarkDefensePct: 0, landmarkFortPct: 0, wall: wallHitDetail(r.wall ?? null) },
+      defense: { wallsLevel: 0, wallsPct: 0, watchtowerLevel: 0, watchtowerPct: 0, researchPct: 0, alliedTroops: allied, garrisonHeroPct: 0, landmarkAttackPct: 0, landmarkDefensePct: 0, landmarkFortPct: 0, wall: wall ? { ...wall } : undefined },
       attackerCasualties: casualtyRows(atkTroops, r.atkLoss, atk.wounded),
       defenderCasualties: casualtyRows(defTroops, defLostTroops, def.wounded),
-      notes: [status, 'Defenders: 80% of casualties are wounded and 20% die; wounded troops beyond free Hospital beds also die.'].filter(Boolean),
+      notes: [status, tr.structure && !t.owner ? 'Neutral garrisons: all defender casualties are lost.' : 'Defenders: 80% of casualties are wounded and 20% die; wounded troops beyond free Hospital beds also die.'].filter(Boolean),
     };
   };
 
@@ -582,7 +629,12 @@ function finish(tr: Trace, defended: boolean): void {
       if (!isHuman(s, o) || tr.attackers.has(o)) continue;
       const list = reportsOf(s, o) ?? [];
       // The city owner keeps their existing full city-defense report.
-      if (t.kind === 'town' && o === t.owner && list.some((rep) => isNew(rep, tr.startId) && rep.at === tr.now && rep.kind === 'battle' && rep.title === 'Battle at ' + t.name)) continue;
+      const cityDefense = t.kind === 'town' && o === t.owner ? list.find((rep) => isNew(rep, tr.startId) && rep.at === tr.now && rep.kind === 'battle' && rep.title === 'Battle at ' + t.name) : undefined;
+      if (cityDefense) {
+        cityDefense.battleDetail = personalize(cityDefense.battleDetail ?? detail('defender'), o);
+        if (!cityDefense.lines.some((l) => l.startsWith('Loot:'))) cityDefense.lines.push(lootLine);
+        continue;
+      }
       const mine = t.defenders.get(o);
       const c = tr.losses.defender.get(o) ?? empty();
       const personal = mine && sumTroops(mine.troops) > 0
@@ -597,12 +649,13 @@ function finish(tr: Trace, defended: boolean): void {
         'Attackers lost: ' + n(atkLost) + ' troops (' + n(atkWounded) + ' wounded · ' + n(atkDead) + ' dead) out of ' + n(sumTroops(atkTroops)) + ' sent.',
         ...(status ? ['Structure: ' + status] : []),
         ...wallHitLines(r.wall ?? null),
+        lootLine,
       ];
       removeOld(o, false);
       deliverPersonalReport(s, o, {
         at: tr.now, kind: 'battle', structureId: t.kind === 'town' ? undefined : t.id,
         title: (t.kind === 'town' && o !== t.owner ? 'Your reinforcements defended ' : 'Defense of ') + t.name,
-        lines, win: !r.win, battleDetail: detail('defender'),
+        lines, win: !r.win, battleDetail: personalize(detail('defender'), o),
       });
     }
   }
@@ -625,6 +678,7 @@ function finish(tr: Trace, defended: boolean): void {
         'Attackers lost: ' + n(atkLost) + ' troops (' + n(atkWounded) + ' wounded · ' + n(atkDead) + ' dead).',
         ...(defended && status ? ['Structure: ' + status] : []),
         ...wallHitLines(r.wall ?? null),
+        lootLine,
       ];
       const list = reportsOf(s, o);
       if (list && dip) {
@@ -633,10 +687,63 @@ function finish(tr: Trace, defended: boolean): void {
       }
       deliverPersonalReport(s, o, {
         at: tr.now, kind: 'battle', title: (r.win ? 'Rally Victory: ' : 'Rally Defeat: ') + t.name,
-        lines, win: r.win, battleDetail: detail('attacker'),
+        lines, win: r.win, battleDetail: personalize(detail('attacker'), o),
       });
     }
   }
+
+  // The human leading an attack keeps the existing report and its capture details, with a full breakdown.
+  if (isHuman(s, tr.leader) && (tr.structure || t.kind === 'town')) {
+    const o = tr.leader;
+    const list = reportsOf(s, o) ?? [];
+    const titles = new Set(oldTitles);
+    if (t.kind === 'town') titles.add('Battle at ' + t.name);
+    for (const prefix of ['Rally Captured: ', 'Rally Battle at ', 'Rally Victory: ', 'Rally Defeat: ']) titles.add(prefix + t.name);
+    if (dip) titles.add(dip);
+    const matches = list.filter((rep) => isNew(rep, tr.startId) && rep.at === tr.now &&
+      (rep.kind === 'battle' || rep.kind === 'hunt' || (dip && rep.title === dip && rep.kind === 'info')) &&
+      (titles.has(rep.title) || (tr.rally && rep.title.startsWith('Rally ') && rep.title.includes(t.name))));
+    matches.sort((a, b) => parseInt(b.id.slice(1), 36) - parseInt(a.id.slice(1), 36));
+    const c = tr.attackers.get(o);
+    const loss = tr.losses.attacker.get(o);
+    const parts = [...tr.attackers.values()];
+    const estimated = distribute(r.atkLoss, parts)[parts.findIndex((p) => p.owner === o)] ?? {};
+    const lost = loss ? sumTroops(loss.lost) : sumTroops(estimated);
+    const wounded = loss ? sumTroops(loss.wounded) : 0;
+    const lines = [
+      'Attacker: ' + attackerLabel + '.',
+      'Location: ' + locationOf(t) + '.',
+      'Outcome: ' + (r.win ? 'Victory — ' + (t.structure ? 'the garrison was defeated.' : 'the attackers won.') : 'Defeat — the defenders held.'),
+      'Your troops: ' + tally(sumTroops(c?.troops), wounded, Math.max(0, lost - wounded)) + ' (' + troopText(c?.troops ?? {}) + ').',
+      'Defenders: ' + tally(defAliveSent, defWounded, defDead) + '.',
+      'Attackers lost: ' + n(atkLost) + ' troops (' + n(atkWounded) + ' wounded · ' + n(atkDead) + ' dead).',
+    ];
+    if (matches.length) {
+      const existing = matches[0];
+      if (matches.length > 1) {
+        const drop = new Set(matches.slice(1));
+        list.splice(0, list.length, ...list.filter((rep) => !drop.has(rep)));
+      }
+      existing.kind = existing.kind === 'hunt' ? 'hunt' : 'battle';
+      existing.win = r.win;
+      const base = existing.battleDetail;
+      const d = base ?? detail('attacker');
+      existing.battleDetail = personalize(d, o);
+      // Keep the rally's or city's original description and add the missing result fields.
+      const extras = t.kind === 'town' && base ? [] : lines.filter((l) => !existing.lines.includes(l));
+      existing.lines = [...existing.lines, ...extras];
+      if (!existing.lines.some((l) => l.startsWith('Loot:'))) existing.lines.push(lootLine);
+      sortReports(list);
+    } else {
+      deliverPersonalReport(s, o, {
+        at: tr.now, kind: 'battle',
+        title: (tr.rally ? (r.win ? 'Rally Victory: ' : 'Rally Defeat: ') : (r.win ? 'Victory: ' : 'Battle at ')) + t.name,
+        lines: [...lines, ...wallHitLines(r.wall ?? null), lootLine],
+        win: r.win, battleDetail: personalize(detail('attacker'), o),
+      });
+    }
+  }
+
 }
 
 import { isAllianceKey } from './humanAlliances';

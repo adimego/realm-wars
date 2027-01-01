@@ -1,3 +1,4 @@
+import { sortReports } from './reports';
 import { bringSiegeEngines } from './wallDurability';
 // SECRET bot war planning. All memory written here must stay out of client projections.
 import type { BotMind, BotIntel, BotWarMemory, GameState, March, Town, Troops, Hero } from './types';
@@ -373,7 +374,7 @@ export function resolveBotScout(s: GameState, m: March, now: number): boolean {
       addHumanReport(w, victim, { id: 'r' + (s.nextId++).toString(36), at: now, ...report });
     } else if (!w && target.owner === 'player') {
       s.reports.unshift({ id: 'r' + (s.nextId++).toString(36), at: now, ...report });
-      if (s.reports.length > 80) s.reports.length = 80;
+      if (s.reports.length > 80) { sortReports(s.reports); s.reports.length = 80; }
     }
   }
   finishScout(s, m, now);
