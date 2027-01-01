@@ -467,6 +467,7 @@ describe('hidden daily routines', () => {
     expect(samples.dayOff).toBeLessThan(samples.weekend);
     const b = s.bots[0];
     const now = Date.parse('2026-06-02T19:00:00-04:00');
+    delete b.routine!.surpriseAt;
     b.routine!.quickAt = now + 10 * MIN;
     expect(finishRoutineLogin(b, now, now + 50 * MIN)).toBe(now + 10 * MIN);
     expect(b.routine!.mainAt).toBe(now + 50 * MIN);
@@ -497,7 +498,7 @@ describe('hidden daily routines', () => {
     const c = s.botRallyTimes!;
     expect(c.other).toBeGreaterThan(0);
     expect(c.evening / (c.evening + c.other)).toBeGreaterThanOrEqual(0.7);
-    expect(c.evening / (c.evening + c.other)).toBeLessThanOrEqual(0.8);
+    expect(c.other / (c.evening + c.other)).toBeLessThanOrEqual(0.15);
     expect(routineRallyTimeAllowed(s, 'player', at(9), members)).toBe(true);
   });
 });

@@ -1,4 +1,4 @@
-import { routineQuickDue, beginQuickSession, finishRoutineLogin, withRoutineQuickAction, withRoutineTime, routineNow, routineAllowsGrowth, migrateBotRoutines, botRoutineStatus, routineIsSleeping, workBreakCheck, nextRoutineLogin, chooseBotSession, routineRoll, routineAllowsAttack, recordRoutineAttack, PERSONA_ACTIVITY, targetAbsence } from './botRoutine';
+import { routineSurpriseDue, takeSurpriseCheckIn, routineQuickDue, beginQuickSession, finishRoutineLogin, withRoutineQuickAction, withRoutineTime, routineNow, routineAllowsGrowth, migrateBotRoutines, botRoutineStatus, routineIsSleeping, workBreakCheck, nextRoutineLogin, chooseBotSession, routineRoll, routineAllowsAttack, recordRoutineAttack, PERSONA_ACTIVITY, targetAbsence } from './botRoutine';
 import { battleCasualties, tierCasualties, retreatSurvivors, CASUALTY_ORDER_TEXT } from './tierCasualties';
 import { reconcileJoinMoves, migrateStarterAllianceMoves } from './allianceJoinMove';
 import { rebalanceResearchCost } from '../config/researchCosts';
@@ -92,6 +92,7 @@ export interface AllianceHooks {
   onLandmarkAttack: (s: GameState, attacker: string, lm: Landmark, prevOwner: string | null, now: number) => void;
   botTurn: (s: GameState, botId: string, now: number) => void;
   botQuickTurn?: (s: GameState, botId: string, now: number) => void;
+  botRallyTurn?: (s: GameState, botId: string, now: number, surprise?: boolean) => boolean;
   process: (s: GameState, now: number) => void;
   nextEvent: (s: GameState, from: number, to: number) => number;
   heroBusy: (s: GameState, heroId: HeroId) => boolean;
@@ -2838,13 +2839,22 @@ function botQuickTurn(s: GameState, b: BotMind, now: number) {
 }
 
 function processBots(s: GameState, now: number) {
-  if (!s.botRoutineV1 || s.bots.some((b) => !b.routine || b.routine.scheduleVersion !== 2)) migrateBotRoutines(s);
+  if (!s.botRoutineV1 || s.bots.some((b) => !b.routine || b.routine.scheduleVersion !== 2 || b.routine.tactician === undefined
+      || (b.routine.tactician && b.routine.surpriseAt === undefined))) migrateBotRoutines(s);
   processBotWarFollowUps(s, now);
   for (const b of s.bots) {
     const r = b.routine;
     if (r) {
       b.groggyWakeAt = null;
       if (now < b.nextLoginAt) continue;
+      if (routineSurpriseDue(b, now)) {
+        if (takeSurpriseCheckIn(s, b, now)) {
+          b.lastActionAt = now;
+          r.visits = (r.visits ?? 0) + 1;
+          AH()?.botRallyTurn?.(s, b.id, now, true);
+        }
+        continue;
+      }
       if (routineQuickDue(s, b, now)) {
         const previousSession = r.session;
         const previousAt = r.sessionAt;
@@ -2876,15 +2886,18 @@ function processBots(s: GameState, now: number) {
         r.followUp = false;
         r.session = 'short';
       }
+      const rallied = status === 'free' && (session === 'social' || session === 'short') && now - s.createdAt >= 120 * MIN
+        && routineRoll(b, now, 'short-rally-visit') < 0.6
+        && !!AH()?.botRallyTurn?.(s, b.id, now);
       if (session === 'idle') b.lastActionAt = now;
       else if (session === 'social' || session === 'break') {
-        if (session === 'social' && (r.attackUntil ?? 0) >= now && now - s.createdAt >= 120 * MIN) {
+        if (!rallied && session === 'social' && (r.attackUntil ?? 0) >= now && now - s.createdAt >= 120 * MIN) {
           if (!botConsiderLandmark(s, b, now) && !botConsiderKingdom(s, b, now)) botCastleRaid(s, b, now);
         }
         botSocialTurn(s, b, now);
       }
       else if (session === 'short') {
-        if ((r.attackUntil ?? 0) >= now && now - s.createdAt >= 120 * MIN) {
+        if (!rallied && (r.attackUntil ?? 0) >= now && now - s.createdAt >= 120 * MIN) {
           if (!botConsiderLandmark(s, b, now) && !botConsiderKingdom(s, b, now)) botCastleRaid(s, b, now);
         }
         botShortTurn(s, b, now);
@@ -2893,7 +2906,7 @@ function processBots(s: GameState, now: number) {
         botAct(s, b, now);
         takeBotFollowUp(s, b.id);
       }
-      if ((r.sessionAttacks ?? 0) > 0 && (r.attackUntil ?? 0) >= now && status === 'free' && now - s.createdAt >= 120 * MIN) {
+      if (!rallied && (r.sessionAttacks ?? 0) > 0 && (r.attackUntil ?? 0) >= now && status === 'free' && now - s.createdAt >= 120 * MIN) {
         if (!botConsiderKingdom(s, b, now) && !botConsiderLandmark(s, b, now)) botCastleRaid(s, b, now);
       }
       b.nextLoginAt = finishRoutineLogin(b, now, nextRoutineLogin(b, now));

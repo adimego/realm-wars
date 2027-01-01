@@ -1,4 +1,4 @@
-import { routineAllowsAttack, recordRoutineAttack, botRoutineStatus, targetPresenceAllowed, targetAbsence, routineNow, routineCanHelpAlliance, requestRoutineQuickLogin, routineRallyTimeAllowed, recordRoutineRallyTime, allianceRoutineOffset, allianceRallyEvening } from './botRoutine';
+import { routineAllowsAttack, recordRoutineAttack, botRoutineStatus, targetPresenceAllowed, targetAbsence, routineNow, routineCanHelpAlliance, requestRoutineQuickLogin, routineRallyTimeAllowed, recordRoutineRallyTime, allianceRoutineOffset, allianceRallyEvening, routineRallyMode, withRoutineRally, markSurpriseRally, isSurpriseRally, routineHash } from './botRoutine';
 import { battleCasualties, CASUALTY_ORDER_TEXT } from './tierCasualties';
 import { UNITS } from '../config/units';
 import { leadsActiveRally, rallyLimitReason } from './rallyLimits';
@@ -764,7 +764,7 @@ export function startAlliedRally(s: GameState, leaderId: string, targetId: strin
   const castle = townById(s, tid);
   if (castle && mindOf(s, leaderId)) {
     const b = mindOf(s, leaderId)!;
-    if (botIsAsleep(b, now)) return 'The rally leader is unavailable.';
+    if (botIsAsleep(b, now) && routineRallyMode(b) !== 'surprise') return 'The rally leader is unavailable.';
     const partners = a.members.filter((id) => id !== leaderId);
     if (targetId === null) {
       const why = prepareBotCastleRally(s, leaderId, castle, send, partners, now, 'rally');
@@ -788,10 +788,12 @@ export function startAlliedRally(s: GameState, leaderId: string, targetId: strin
     departsAt: now + ALLIED_RALLY_PREP_MIN * MIN, troops: send, heroId: null, joined: [], handled: [], phase: 'prep', marchId: null,
   };
   a.alliedRallies!.push(r);
-  for (const id of a.members) {
+  markSurpriseRally(s, leaderId, r.id);
+  const surprise = isSurpriseRally(s, r.id);
+  for (const id of new Set(a.members)) {
     if (id === leaderId) continue;
     const member = s.bots.find((x) => x.id === id);
-    if (member?.routine) requestRoutineQuickLogin(member, now);
+    if (member?.routine) requestRoutineQuickLogin(member, now, surprise);
   }
   recordRoutineAttack(s, leaderId, now);
   if (leaderId.startsWith('bot')) noteBotProgress(s, leaderId, 'rallies');
@@ -812,9 +814,11 @@ function allyMaybeStartRally(s: GameState, botId: string, now: number) {
   const leader = mindOf(s, botId);
   if (leader?.routine && !routineRallyTimeAllowed(s, botId, now, a.members)) return;
   const evening = !!leader?.routine && allianceRallyEvening(s, botId, now, allianceRoutineOffset(s, botId, a.members));
-  if (rand(s) > (evening ? 0.45 : 0.18)) return;
-  const err = startAlliedRally(s, botId, null, now);
-  a.alliedRallyNextAt = now + (err ? 10 : 45) * MIN;
+  if (rand(s) > (evening ? 0.85 : 0.18)) return;
+  const err = evening && leader
+    ? withRoutineRally(leader, 'rally', () => startAlliedRally(s, botId, null, now))
+    : startAlliedRally(s, botId, null, now);
+  a.alliedRallyNextAt = now + (err ? (evening ? 5 : 10) : (evening ? 20 : 45)) * MIN;
 }
 
 function joinBotAfterScout(s: GameState, botId: string, rallyId: string, now: number) {
@@ -1147,7 +1151,8 @@ function departBotRally(s: GameState, r: AlliedRally | CounterRally, now: number
   if (holdForJoiners(s, r, joinRole, now)) return;
   const lt = townOf(s, r.leaderId);
   const leader = mindOf(s, r.leaderId);
-  if (leader?.routine && (botRoutineStatus(leader, now) !== 'free' || !targetPresenceAllowed(s, leader, r.targetId, now))) {
+  const surprise = isSurpriseRally(s, r.id) && !!leader?.routine?.tactician;
+  if (leader?.routine && ((!surprise && botRoutineStatus(leader, now) !== 'free') || !targetPresenceAllowed(s, leader, r.targetId, now))) {
     turnBackJoiners(s, joinRole, r.id, now);
     if (lt) {
       addT(lt.troops, r.troops, 1);
@@ -1158,7 +1163,8 @@ function departBotRally(s: GameState, r: AlliedRally | CounterRally, now: number
   }
   if (lt && townById(s, r.targetId) && mindOf(s, r.leaderId)) {
     const joinedTroops = mergeBotTroops({}, ...r.joined.map((j) => j.troops));
-    const decision = botRallyDeparture(s, r.leaderId, r.id, r.targetId, mergeBotTroops(r.troops, joinedTroops), r.heroId, now);
+      const decide = () => botRallyDeparture(s, r.leaderId, r.id, r.targetId, mergeBotTroops(r.troops, joinedTroops), r.heroId, now);
+      const decision = surprise && leader ? withRoutineRally(leader, 'surprise', decide) : decide();
     if (decision.waitUntil !== undefined) { r.departsAt = Math.max(now + 1000, decision.waitUntil); return; }
     if (decision.cancel) {
       turnBackJoiners(s, joinRole, r.id, now);
@@ -1370,7 +1376,20 @@ export function startCounterRally(s: GameState, c: DefenseCoalition, leaderId: s
     departsAt: now + COUNTER_RALLY_PREP_MIN * MIN, troops: send, heroId: null, joined: [], handled: [], phase: 'prep', marchId: null,
   };
   a.counterRallies!.push(r);
+  markSurpriseRally(s, leaderId, r.id);
   recordRoutineRallyTime(s, leaderId, now, counterMembers);
+  const surprise = isSurpriseRally(s, r.id);
+  let called = 0;
+  const members = [...new Set(counterMembers)];
+  // Call a limited group of awake or working allies, varying which members hear first.
+  const first = members.length ? Math.floor(unitForRally(r.id + ':' + now) * members.length) : 0;
+  for (let i = 0; i < members.length && called < (surprise ? 10 : 6); i++) {
+    const id = members[(first + i) % members.length];
+    if (id === leaderId) continue;
+    const member = mindOf(s, id);
+    if (!member?.routine || !targetPresenceAllowed(s, member, tid, now)) continue;
+    if (requestRoutineQuickLogin(member, now, surprise)) called++;
+  }
   recordRoutineAttack(s, leaderId, now);
   const text = 'Counter-rally spotted: ' + allianceNameOf(s, allianceKeyOf(s, leaderId)) + ' is gathering against ' + (info?.name ?? 'a holding') + ' held by ' + (c.againstKey === 'player' ? 'your alliance' : allianceNameOf(s, c.againstKey)) + '.';
   pushFeed(s, 'counter', text, now);
@@ -1410,9 +1429,11 @@ function coalitionBotTurn(s: GameState, botId: string, now: number) {
     if (!counterTargetFor(s, c, botId)) continue;
     const leader = mindOf(s, botId);
     const evening = !!leader?.routine && allianceRallyEvening(s, botId, now, allianceRoutineOffset(s, botId, members));
-    if (rand(s) > (evening ? 0.55 : 0.25)) continue;
-    const err = startCounterRally(s, c, botId, now);
-    a.counterNextAt = now + (err ? 8 : 30) * MIN;
+    if (rand(s) > (evening ? 0.9 : 0.25)) continue;
+    const err = evening && leader && routineRallyMode(leader) !== 'surprise'
+      ? withRoutineRally(leader, 'rally', () => startCounterRally(s, c, botId, now))
+      : startCounterRally(s, c, botId, now);
+    a.counterNextAt = now + (err ? (evening ? 3 : 8) : (evening ? 12 : 30)) * MIN;
   }
 }
 
@@ -1465,6 +1486,81 @@ export function diplomacyQuickTurn(s: GameState, botId: string, now: number): vo
       && r.leaderId !== botId && !r.handled.includes(botId) && now < r.departsAt);
     if (open && targetPresenceAllowed(s, b, open.targetId, now)) joinBotAfterScout(s, botId, open.id, now);
   }
+}
+
+function unitForRally(text: string): number {
+  return routineHash(text) / 4294967296;
+}
+
+/** Consider starting a rally during a shorter visit, or lead a planned surprise rally. */
+export function diplomacyStartRallyTurn(s: GameState, botId: string, now: number, surprise = false): boolean {
+  const b = mindOf(s, botId);
+  if (!b?.routine) return false;
+  if (surprise ? !b.routine.tactician : botRoutineStatus(b, now) !== 'free') return false;
+  const started = () => [...(s.alliance?.alliedRallies ?? []), ...(s.alliance?.counterRallies ?? [])];
+  const once = (): boolean => {
+    const a = s.alliance;
+    if (!a || leadsActiveRally(s, botId)) return false;
+    if (surprise) {
+      return withRoutineRally(b, 'surprise', () => {
+        if (isAlly(s, botId)) {
+          if (!a.founded || (a.alliedRallies ?? []).some((r) => r.phase === 'prep') || a.rallies.some((r) => r.phase === 'prep')) return false;
+          if (startAlliedRally(s, botId, null, now) !== null) return false;
+          a.alliedRallyNextAt = now + 45 * MIN;
+          return true;
+        }
+        const key = allianceKeyOf(s, botId);
+        if (!key || key === 'player') return false;
+        for (const c of a.coalitions ?? []) {
+          if (c.expiresAt <= now || !c.members.includes(key)) continue;
+          if ((a.counterRallies ?? []).some((r) => r.coalitionId === c.id && r.phase === 'prep')) continue;
+          if (startCounterRally(s, c, botId, now) === null) {
+            a.counterNextAt = now + 12 * MIN;
+            return true;
+          }
+        }
+        return false;
+      });
+    }
+    const before = new Set(started().map((r) => r.id));
+    if (isAlly(s, botId)) allyMaybeStartRally(s, botId, now);
+    else {
+      const key = allianceKeyOf(s, botId);
+      if (!key || key === 'player' || (a.counterNextAt ?? 0) > now) return false;
+      for (const c of a.coalitions ?? []) {
+        if (c.expiresAt <= now || !c.members.includes(key)) continue;
+        if ((a.counterRallies ?? []).some((r) => r.coalitionId === c.id && r.phase === 'prep')) continue;
+        const members = c.members.flatMap((k) => membersOfAllianceKey(s, k));
+        if (!routineRallyTimeAllowed(s, botId, now, members)) continue;
+        const evening = allianceRallyEvening(s, botId, now, allianceRoutineOffset(s, botId, members));
+        if (unitForRally(b.routine!.key + ':' + now + ':short-rally') > (evening ? 0.85 : 0.2)) continue;
+        if (!counterTargetFor(s, c, botId)) continue;
+        const err = evening
+          ? withRoutineRally(b, 'rally', () => startCounterRally(s, c, botId, now))
+          : startCounterRally(s, c, botId, now);
+        a.counterNextAt = now + (err ? (evening ? 3 : 8) : (evening ? 12 : 30)) * MIN;
+        if (!err) return true;
+      }
+    }
+    return started().some((r) => !before.has(r.id) && r.leaderId === botId);
+  };
+  if (once()) return true;
+  const w = scoutWorld(s);
+  if (!w) return false;
+  const previous = w.bound ?? null;
+  for (const id of Object.keys(w.players)) {
+    if (id === previous) continue;
+    const a = w.players[id].alliance;
+    if (!a) continue;
+    const key = allianceKeyOf(s, botId);
+    const relevant = a.members?.includes(botId)
+      || (!!key && (a.coalitions ?? []).some((c) => c.expiresAt > now && c.members.includes(key)));
+    if (!relevant) continue;
+    switchScoutPerspective(s, id);
+    try { if (once()) return true; }
+    finally { switchScoutPerspective(s, previous); }
+  }
+  return false;
 }
 
 export function diplomacyBotTurn(s: GameState, botId: string, now: number) {

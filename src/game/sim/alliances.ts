@@ -10,7 +10,7 @@ import { attachHoldingToAlliance } from './allianceHoldings';
 import { territoryAssaultBlock, embassyRallyMarchMult } from './territory';
 import { rallyRoom, splitEmbassyTroops } from './embassy';
 import { botJoinCastleRally, botWithdrawFromHumanRally } from './botTactics';
-import { joinHumanRallyAfterScout, diplomacyQuickTurn } from './diplomacy';
+import { joinHumanRallyAfterScout, diplomacyQuickTurn, diplomacyStartRallyTurn } from './diplomacy';
 import { hospitalize, troopsDiff, sumTroops, mergeTroops, capTroops } from './wounds';
 import { arriveHumanAllyRallyJoin } from './mpAlliance';
 import { foreignAidAt, foreignAidTroops, unboundHostGarrison, applyForeignLosses, sharedInviteBlock } from './mpReinforce';
@@ -1278,6 +1278,9 @@ const hooks: AllianceHooks = {
     }
     if (prevOwner && isAlly(s, prevOwner) && attacker !== 'player' && playerAidAt(s, lm.id).length) adjustTrust(s, prevOwner, 3);
     if (lm.owner !== prevOwner) for (const aid of playerAidAt(s, lm.id)) returnPlayerAid(s, aid, now);
+  },
+  botRallyTurn(s, botId, now, surprise = false) {
+    return diplomacyStartRallyTurn(s, botId, now, surprise);
   },
   botQuickTurn(s, botId, now) {
     const once = () => {

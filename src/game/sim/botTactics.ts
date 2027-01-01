@@ -1,4 +1,4 @@
-import { routineAllowsAttack, targetPresenceAllowed, targetAbsence, routineNow } from './botRoutine';
+import { routineAllowsAttack, targetPresenceAllowed, targetAbsence, routineNow, routineRallyMode } from './botRoutine';
 import { sortReports } from './reports';
 import { bringSiegeEngines } from './wallDurability';
 // SECRET bot war planning. All memory written here must stay out of client projections.
@@ -680,7 +680,7 @@ export function botRallyDeparture(s: GameState, leaderId: string, rallyId: strin
   if (!b || !target) return {};
   const scout = s.marches.find((m) => m.owner === leaderId && m.kind === 'scout' && m.phase === 'outbound' && m.targetId === targetId);
   if (scout) return { waitUntil: scout.arriveAt + 1000 };
-  if (botIsAsleep(b, now)) {
+  if (botIsAsleep(b, now) && routineRallyMode(b) !== 'surprise') {
     // Leave the troops gathered briefly; the caller cancels if the bot cannot act.
     return { cancel: true };
   }

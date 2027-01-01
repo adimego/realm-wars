@@ -44,6 +44,10 @@ export interface BotRoutine {
   quickAt?: number;
   quickResponse?: boolean;
   lastAllianceResponse?: number;
+  /** Hidden: occasionally leads surprise alliance rallies at irregular hours. */
+  tactician?: boolean;
+  surpriseAt?: number;
+  surprises?: number;
 }
 
 declare module './types' {
@@ -51,7 +55,7 @@ declare module './types' {
   interface GameState {
     botRoutineV1?: boolean;
     botHumanPresence?: { owner: string; seenAt: number; online: boolean }[];
-    botRallyTimes?: { evening: number; other: number };
+    botRallyTimes?: { evening: number; other: number; surprise?: number; surpriseIds?: string[]; recent?: number[] };
   }
 }
 
@@ -110,6 +114,7 @@ export function assignBotRoutine(s: GameState, b: BotMind): void {
   const workHours = 8 + r('work-hours');
   b.routine = { version: 1, persona, key, sleepStart, sleepHours, workStart, workHours };
   migrateRoutineSchedule(s, b);
+  assignTactician(b);
   if (s.multiplayer) b.routine.timeZone = 'America/New_York';
   b.sleepStart = sleepStart;
   b.sleepEnd = (sleepStart + sleepHours) % 24;
@@ -178,7 +183,11 @@ export function migrateBotRoutines(s: GameState): number {
       if (migrateRoutineSchedule(s, b)) n++;
       if (s.multiplayer && !b.routine.timeZone) b.routine.timeZone = 'America/New_York';
     }
-    if (b.routine) initializeQuickLogin(b, s.lastTick);
+    if (b.routine) {
+      if (b.routine.tactician === undefined) { assignTactician(b); n++; }
+      initializeQuickLogin(b, s.lastTick);
+      if (b.routine.tactician && b.routine.surpriseAt === undefined) scheduleSurprise(s, b, s.lastTick);
+    }
   }
   s.botRoutineV1 = true;
   const w = s.multiplayer ? humanAllianceWorld(s) : undefined;
@@ -396,9 +405,12 @@ export function nextRoutineLogin(b: BotMind, now: number): number {
   return candidate;
 }
 
+function earliestLogin(r: BotRoutine): number {
+  return Math.min(r.mainAt ?? Infinity, r.quickAt ?? Infinity, r.surpriseAt ?? Infinity);
+}
 function syncRoutineLogin(b: BotMind): void {
   const r = b.routine!;
-  const expected = Math.min(r.mainAt ?? Infinity, r.quickAt ?? Infinity);
+  const expected = earliestLogin(r);
   if (r.mainAt === undefined || b.nextLoginAt !== expected) r.mainAt = b.nextLoginAt;
 }
 
@@ -421,7 +433,7 @@ function initializeQuickLogin(b: BotMind, now: number): void {
     const seed = Math.max(now, 0);
     r.quickAt = scheduleQuick(b, seed + Math.floor(unit(r.key + ':quick-initial') * 30) * MIN);
   }
-  b.nextLoginAt = Math.min(r.mainAt!, r.quickAt!);
+  b.nextLoginAt = earliestLogin(r);
 }
 
 /** Returns true when this login should be a quick check-in rather than a regular session. */
@@ -437,14 +449,15 @@ export function routineQuickDue(s: GameState, b: BotMind, now: number): boolean 
 }
 
 /** Schedule a brief response to alliance activity, never during sleep or a full day offline. */
-export function requestRoutineQuickLogin(b: BotMind, now: number): boolean {
+export function requestRoutineQuickLogin(b: BotMind, now: number, surprise = false): boolean {
   const r = b.routine;
   if (!r) return false;
   const status = botRoutineStatus(b, now);
   if (status === 'sleep' || status === 'offline') return false;
   if (r.scheduleVersion !== 2) return false;
-  const chance = r.persona === 'dedicated' ? 0.8 : r.persona === 'regular' ? 0.6 : 0.4;
-  const cooldown = (r.persona === 'dedicated' ? 30 : r.persona === 'regular' ? 60 : 90) * MIN;
+  const chance = surprise ? (r.persona === 'dedicated' ? 0.95 : r.persona === 'regular' ? 0.8 : 0.6)
+    : (r.persona === 'dedicated' ? 0.8 : r.persona === 'regular' ? 0.6 : 0.4);
+  const cooldown = surprise ? 10 * MIN : (r.persona === 'dedicated' ? 30 : r.persona === 'regular' ? 60 : 90) * MIN;
   if (r.lastAllianceResponse !== undefined && now - r.lastAllianceResponse < cooldown) return false;
   if (unit(r.key + ':' + now + ':alliance-response') >= chance) return false;
   syncRoutineLogin(b);
@@ -454,7 +467,7 @@ export function requestRoutineQuickLogin(b: BotMind, now: number): boolean {
   if ((r.mainAt ?? Infinity) <= at) return false;
   r.quickAt = Math.min(r.quickAt ?? Infinity, at);
   r.quickResponse = true;
-  b.nextLoginAt = Math.min(r.mainAt ?? Infinity, r.quickAt);
+  b.nextLoginAt = earliestLogin(r);
   return true;
 }
 
@@ -465,7 +478,7 @@ export function beginQuickSession(b: BotMind, now: number): boolean {
   const response = !!r.quickResponse;
   r.quickResponse = false;
   r.quickAt = scheduleQuick(b, now);
-  b.nextLoginAt = Math.min(r.mainAt ?? Infinity, r.quickAt);
+  b.nextLoginAt = earliestLogin(r);
   if (status === 'sleep' || status === 'offline') return false;
   if (status === 'free' && !response && unit(r.key + ':' + now + ':free-quick') >= 0.45) return false;
   r.visits = (r.visits ?? 0) + 1;
@@ -484,7 +497,7 @@ export function finishRoutineLogin(b: BotMind, now: number, next: number): numbe
     r.quickAt = scheduleQuick(b, now);
     r.quickResponse = false;
   }
-  return Math.min(next, r.quickAt);
+  return earliestLogin(r);
 }
 
 const quickActions = new WeakSet<BotMind>();
@@ -498,6 +511,106 @@ export function withRoutineQuickAction(b: BotMind, action: () => void): void {
 export function routineCanHelpAlliance(b: BotMind, now: number): boolean {
   const status = botRoutineStatus(b, now);
   return status === 'free' || (quickActions.has(b) && (status === 'work' || status === 'busy'));
+}
+
+function assignTactician(b: BotMind): void {
+  const r = b.routine!;
+  const chance = r.persona === 'dedicated' ? 0.6 : r.persona === 'regular' ? 0.16 : 0.04;
+  r.tactician = unit(r.key + ':tactician-v1') < chance;
+}
+
+const rallyActions = new WeakMap<BotMind, 'rally' | 'surprise'>();
+export function routineRallyMode(b: BotMind | undefined): 'rally' | 'surprise' | undefined {
+  return b ? rallyActions.get(b) : undefined;
+}
+export function withRoutineRally<T>(b: BotMind, mode: 'rally' | 'surprise', action: () => T): T {
+  const previous = rallyActions.get(b);
+  const wasQuick = quickActions.has(b);
+  rallyActions.set(b, mode);
+  try { return action(); }
+  finally {
+    if (previous) rallyActions.set(b, previous); else rallyActions.delete(b);
+    if (wasQuick) quickActions.add(b); else quickActions.delete(b);
+  }
+}
+
+function humanTargetIsAway(s: GameState, targetId: string, now: number): boolean {
+  return targetAbsence(s, targetId, now) === 2;
+}
+
+function clockHour(d: RoutineDate): number {
+  return d.getHours() + d.getMinutes() / 60;
+}
+function deepNight(h: number): boolean {
+  return h >= 1.75 && h < 5;
+}
+export function isSurpriseHour(h: number): boolean {
+  return (h >= 5 && h < 8) || (h >= 11.5 && h < 13.75) || h >= 22 || (h >= 0 && h < 1.75);
+}
+
+function scheduleSurprise(s: GameState, b: BotMind, now: number): void {
+  const r = b.routine!;
+  syncRoutineLogin(b);
+  const n = (r.surprises ?? 0) + 1;
+  r.surprises = n;
+  const roll = (salt: string) => unit(r.key + ':surprise:' + n + ':' + salt);
+  let members: string[] = [];
+  if (s.alliance?.members.includes(b.id)) members = s.alliance.members;
+  else {
+    const ai = s.kingdom?.aiAlliances.find((a) => a.members.includes(b.id));
+    if (ai) members = ai.members;
+    else if (s.multiplayer) {
+      const w = humanAllianceWorld(s);
+      for (const p of Object.values(w?.players ?? {})) {
+        if (p.alliance?.members?.includes(b.id)) { members = p.alliance.members ?? []; break; }
+      }
+    }
+  }
+  const offset = allianceRoutineOffset(s, b.id, members);
+  const after = now + Math.round((3 + roll('gap') * 11) * HOUR);
+  const kind = roll('window');
+  const x = roll('minute');
+  const target = kind < 0.34 ? 5.1 + x * 2.6
+    : kind < 0.67 ? 11.5 + x * 2
+    : kind < 0.9 ? 22.1 + x * 1.7 : 0.1 + x * 1.4;
+  const d = routineDate({ timeZone: r.timeZone, timeOffset: offset }, after);
+  const h = clockHour(d);
+  let delta = target - h;
+  if (delta < 0) delta += 24;
+  r.surpriseAt = after + Math.max(1, Math.round(delta * 60)) * MIN;
+  b.nextLoginAt = earliestLogin(r);
+}
+
+export function routineSurpriseDue(b: BotMind, now: number): boolean {
+  const at = b.routine?.surpriseAt;
+  return at !== undefined && now >= at;
+}
+
+/** Take the planned surprise check-in and plan a different irregular time for the next one. */
+export function takeSurpriseCheckIn(s: GameState, b: BotMind, now: number): boolean {
+  const r = b.routine!;
+  syncRoutineLogin(b);
+  const planned = r.surpriseAt ?? now;
+  scheduleSurprise(s, b, now);
+  if (now - planned > 30 * MIN) return false;
+  const c = s.botRallyTimes;
+  if (c) {
+    const surprise = c.surprise ?? 0;
+    const total = c.evening + c.other + surprise;
+    if (surprise > 0 && (surprise + 1) / (total + 1) > 0.2) return false;
+  }
+  return true;
+}
+
+export function isSurpriseRally(s: GameState, id: string): boolean {
+  return !!s.botRallyTimes?.surpriseIds?.includes(id);
+}
+
+export function markSurpriseRally(s: GameState, leaderId: string, id: string): void {
+  const b = s.bots.find((x) => x.id === leaderId);
+  if (!b || rallyActions.get(b) !== 'surprise') return;
+  const c = (s.botRallyTimes ??= { evening: 0, other: 0 });
+  c.surpriseIds = [...(c.surpriseIds ?? []).slice(-39), id];
 }
 
 /** Clock offset shared by the largest group of an alliance's members. Human members use the world's clock. */
@@ -525,16 +638,49 @@ export function allianceRallyEvening(s: GameState, leaderId: string, now: number
 }
 
 /** Prefer the alliance's evening peak for bot-led alliance rallies. */
+/** Keep the weekly number of bot-led alliance rallies near the approved pace. */
+function routineRallyPaceAllowed(s: GameState, leaderId: string, now: number): boolean {
+  const recent = s.botRallyTimes?.recent ?? [];
+  let day = 0, three = 0;
+  for (const t of recent) {
+    if (now - t < 24 * HOUR) day++;
+    if (now - t < 72 * HOUR) three++;
+  }
+  const b = s.bots.find((x) => x.id === leaderId)!;
+  const roll = unit(b.routine!.key + ':' + (b.routine!.sessionAt ?? now) + ':' + Math.floor(now / (10 * MIN)) + ':rally-pace');
+  let chance = 1;
+  if (rallyActions.get(b) === 'surprise') return day < 12 && three < 31;
+  if (day >= 12 || three >= 30) return false;
+  if (day >= 10 || three >= 27) chance = 0.5;
+  else if (day >= 9 || three >= 24) chance = 0.8;
+  return roll < chance;
+}
+
 export function routineRallyTimeAllowed(s: GameState, leaderId: string, now: number, members: string[]): boolean {
   const b = s.bots.find((x) => x.id === leaderId);
   if (!b?.routine) return true;
+  if (!routineRallyPaceAllowed(s, leaderId, now)) return false;
   const offset = allianceRoutineOffset(s, leaderId, members);
-  if (allianceRallyEvening(s, leaderId, now, offset)) return true;
   const c = s.botRallyTimes ?? { evening: 0, other: 0 };
-  const evening = c.evening + 3, total = c.evening + c.other + 4;
+  if (allianceRallyEvening(s, leaderId, now, offset) && rallyActions.get(b) !== 'surprise') return true;
+  if (rallyActions.get(b) === 'surprise') {
+    if (!b.routine.tactician) return false;
+    for (const t of [now, now + 10 * MIN]) {
+      const h = clockHour(routineDate({ timeZone: b.routine.timeZone, timeOffset: offset }, t));
+      const world = clockHour(routineDate({ timeZone: b.routine.timeZone }, t));
+      if (!isSurpriseHour(h) || deepNight(h) || deepNight(world)) return false;
+    }
+    return true;
+  }
+  const local = clockHour(routineDate({ timeZone: b.routine.timeZone, timeOffset: offset }, now));
+  if (local >= 2 && local < 5) return false;
+  const evening = c.evening + 3, total = c.evening + c.other + (c.surprise ?? 0) + 4;
   const share = evening / total;
+  // Keep evenings dominant while leaving room for surprise rallies and a few other times.
+  const otherShare = (c.other + 1) / total;
+  if (c.other >= 3 && otherShare >= 0.12) return false;
   // Stable throughout one session, including a scout returning later.
-  const allowance = share >= 0.78 ? 0.35 : share >= 0.72 ? 0.15 : share >= 0.65 ? 0.08 : 0.03;
+  const allowance = share >= 0.72 ? 0.3 : share >= 0.64 ? 0.12 : 0.04;
   return unit(b.routine.key + ':' + (b.routine.sessionAt ?? now) + ':rally-time') < allowance;
 }
 
@@ -542,12 +688,15 @@ export function recordRoutineRallyTime(s: GameState, leaderId: string, now: numb
   const b = s.bots.find((x) => x.id === leaderId);
   if (!b?.routine) return;
   const c = (s.botRallyTimes ??= { evening: 0, other: 0 });
+  c.recent = [...(c.recent ?? []).filter((t) => now - t < 72 * HOUR), now];
   const offset = allianceRoutineOffset(s, leaderId, members);
-  if (allianceRallyEvening(s, leaderId, now, offset)) c.evening++; else c.other++;
+  if (rallyActions.get(b) === 'surprise') c.surprise = (c.surprise ?? 0) + 1;
+  else if (allianceRallyEvening(s, leaderId, now, offset)) c.evening++; else c.other++;
   // Gradually forget older rallies so changing alliances are reflected.
-  if (c.evening + c.other > 80) {
+  if (c.evening + c.other + (c.surprise ?? 0) > 80) {
     c.evening = Math.round(c.evening / 2);
     c.other = Math.round(c.other / 2);
+    if (c.surprise !== undefined) c.surprise = Math.round(c.surprise / 2);
   }
 }
 
@@ -716,8 +865,17 @@ export function routineAllowsAttack(s: GameState, owner: string, targetId: strin
   const b = s.bots.find((x) => x.id === owner);
   const r = b?.routine;
   if (!b || !r) return true;
+  const rallyMode = rallyActions.get(b);
+  if (rallyMode === 'surprise') {
+    if (dailyAttacksExhausted(r, now)) return false;
+    if (humanTargetIsAway(s, targetId, now)) return false;
+    return targetPresenceAllowed(s, b, targetId, now);
+  }
   if (botRoutineStatus(b, now) !== 'free') return false;
   if (quickActions.has(b)) return false;
+  if (rallyMode === 'rally') {
+    return !dailyAttacksExhausted(r, now) && targetPresenceAllowed(s, b, targetId, now);
+  }
   if ((r.attackUntil ?? 0) < now || dailyAttacksExhausted(r, now)) return false;
   if ((r.sessionAttacks ?? 0) === 0 && r.lastAttackAt !== undefined && now - r.lastAttackAt < PERSONA_ACTIVITY[r.persona].attackGap) return false;
   return targetPresenceAllowed(s, b, targetId, now);
