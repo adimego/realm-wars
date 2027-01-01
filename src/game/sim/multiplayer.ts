@@ -226,7 +226,7 @@ function remapGeneric(value: unknown, map: Record<string, string>): void {
 function cloneProjection(s: GameState): GameState {
   const src = s as unknown as Record<string, unknown>;
   const hidden = src.bots;
-  const omitted = ['botGrowth', 'botRoutineV1', 'botHumanPresence', 'botArena', 'botCastleLimits', 'diplomaticConflicts', 'rankings'].filter((k) => Object.prototype.hasOwnProperty.call(src, k));
+  const omitted = ['botGrowth', 'botRoutineV1', 'botHumanPresence', 'botRallyTimes', 'botArena', 'botCastleLimits', 'diplomaticConflicts', 'rankings'].filter((k) => Object.prototype.hasOwnProperty.call(src, k));
   const saved = omitted.map((k) => src[k]);
   let view: GameState;
   try {
@@ -1216,6 +1216,7 @@ export function projectStateForPlayer(world: MultiplayerWorld, userId: string): 
     delete view.botCastleLimits;
     delete view.botRoutineV1;
     delete view.botHumanPresence;
+    delete view.botRallyTimes;
     delete view.diplomaticConflicts;
     {
       const viewer = world.players[userId];

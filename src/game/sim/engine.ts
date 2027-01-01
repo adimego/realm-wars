@@ -1,8 +1,8 @@
-import { withRoutineTime, routineNow, routineAllowsGrowth, migrateBotRoutines, botRoutineStatus, routineIsSleeping, workBreakCheck, nextRoutineLogin, chooseBotSession, routineRoll, routineAllowsAttack, recordRoutineAttack, PERSONA_ACTIVITY, targetAbsence } from './botRoutine';
+import { routineQuickDue, beginQuickSession, finishRoutineLogin, withRoutineQuickAction, withRoutineTime, routineNow, routineAllowsGrowth, migrateBotRoutines, botRoutineStatus, routineIsSleeping, workBreakCheck, nextRoutineLogin, chooseBotSession, routineRoll, routineAllowsAttack, recordRoutineAttack, PERSONA_ACTIVITY, targetAbsence } from './botRoutine';
 import { battleCasualties, tierCasualties, retreatSurvivors, CASUALTY_ORDER_TEXT } from './tierCasualties';
 import { reconcileJoinMoves, migrateStarterAllianceMoves } from './allianceJoinMove';
 import { rebalanceResearchCost } from '../config/researchCosts';
-import { embassyRallyMarchMult } from './territory';
+import { embassyRallyMarchMult, botQuickAllianceHelp } from './territory';
 import { sortReports } from './reports';
 import { migrateAllianceHoldings } from './allianceHoldings';
 import { holdsForLord } from './kingdom';
@@ -61,7 +61,7 @@ import { setPalaceAlliance } from './landmarks';
 setPalaceAlliance(allianceKeyOf);
 export * from './landmarks';
 import { ensureTrade, processTrade, tradeNextEvent, botConsiderTrade } from './trade';
-import { botGrowthTurn, processBotGrowth, botSessionNext, botDrivenLoginScale, noteBotProgress, noteBotHuntWin, botHuntRoll, setBotGrowthScout, takeBotFollowUp, botOnExpeditionHero, botMayUpgradeCastle, botCasualArmyFull } from './botGrowth';
+import { botGrowthTurn, processBotGrowth, botSessionNext, botDrivenLoginScale, noteBotProgress, noteBotHuntWin, botHuntRoll, setBotGrowthScout, takeBotFollowUp, botOnExpeditionHero, botMayUpgradeCastle, botCasualArmyFull, botQuickCollect } from './botGrowth';
 import { botConsiderFortressMove, weightedPick, botBuildingWeight, botResearchWeight, botPickGatherNode, botPickMonster } from './botBrain';
 export * from './trade';
 export * from './heroesGear';
@@ -91,6 +91,7 @@ export interface AllianceHooks {
   onPlayerVictory: (s: GameState, enemy: string | null) => void;
   onLandmarkAttack: (s: GameState, attacker: string, lm: Landmark, prevOwner: string | null, now: number) => void;
   botTurn: (s: GameState, botId: string, now: number) => void;
+  botQuickTurn?: (s: GameState, botId: string, now: number) => void;
   process: (s: GameState, now: number) => void;
   nextEvent: (s: GameState, from: number, to: number) => number;
   heroBusy: (s: GameState, heroId: HeroId) => boolean;
@@ -2822,14 +2823,41 @@ function botShortTurn(s: GameState, b: BotMind, now: number) {
   botSocialTurn(s, b, now, 0.6);
 }
 
+function botQuickTurn(s: GameState, b: BotMind, now: number) {
+  const t = townOf(s, b.id);
+  if (!t || t.owner !== b.id) return;
+  withRoutineQuickAction(b, () => {
+    b.lastActionAt = now;
+    botQuickCollect(s, b, now);
+    if (t.healQueue.length === 0 && troopCount(t.wounded) > 0) healWounded(s, b.id, now);
+    AH()?.botQuickTurn?.(s, b.id, now);
+    botQuickAllianceHelp(s, b.id, now, routineRoll(b, now, 'quick-donate') < 0.2);
+    botConsiderAlliance(s, b.id, now);
+    botSocialTurn(s, b, now, 0.9);
+  });
+}
+
 function processBots(s: GameState, now: number) {
-  if (!s.botRoutineV1 || s.bots.some((b) => !b.routine)) migrateBotRoutines(s);
+  if (!s.botRoutineV1 || s.bots.some((b) => !b.routine || b.routine.scheduleVersion !== 2)) migrateBotRoutines(s);
   processBotWarFollowUps(s, now);
   for (const b of s.bots) {
     const r = b.routine;
     if (r) {
       b.groggyWakeAt = null;
       if (now < b.nextLoginAt) continue;
+      if (routineQuickDue(s, b, now)) {
+        const previousSession = r.session;
+        const previousAt = r.sessionAt;
+        const previousMinutes = r.sessionMinutes;
+        if (beginQuickSession(b, now)) {
+          botQuickTurn(s, b, now);
+          // Keep deferred actions from an earlier normal session able to finish.
+          if (previousSession === undefined) delete r.session; else r.session = previousSession;
+          if (previousAt === undefined) delete r.sessionAt; else r.sessionAt = previousAt;
+          if (previousMinutes === undefined) delete r.sessionMinutes; else r.sessionMinutes = previousMinutes;
+        }
+        continue;
+      }
       const status = botRoutineStatus(b, now);
       const work = status === 'work' ? workBreakCheck(b, now) : null;
       if (status !== 'free' && !work) {
@@ -2838,7 +2866,7 @@ function processBots(s: GameState, now: number) {
         for (let t = next; t <= now + 48 * 60 * MIN; t += 20 * MIN) {
           if (botRoutineStatus(b, t) === 'free' || workBreakCheck(b, t)) { next = t; break; }
         }
-        b.nextLoginAt = next;
+        b.nextLoginAt = finishRoutineLogin(b, now, next);
         continue;
       }
       if (work) r.lastWorkCheck = work;
@@ -2868,7 +2896,7 @@ function processBots(s: GameState, now: number) {
       if ((r.sessionAttacks ?? 0) > 0 && (r.attackUntil ?? 0) >= now && status === 'free' && now - s.createdAt >= 120 * MIN) {
         if (!botConsiderKingdom(s, b, now) && !botConsiderLandmark(s, b, now)) botCastleRaid(s, b, now);
       }
-      b.nextLoginAt = nextRoutineLogin(b, now);
+      b.nextLoginAt = finishRoutineLogin(b, now, nextRoutineLogin(b, now));
       continue;
     }
     if (b.groggyWakeAt !== null && !isSleepHour(b, now)) b.groggyWakeAt = null;

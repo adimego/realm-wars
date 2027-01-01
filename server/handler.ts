@@ -121,7 +121,7 @@ export class MultiplayerRealmServer {
       const paused = isMultiplayerWorldPaused(world);
       const needsTerritoryCleanup = !world.mpTerritoryCleanupV1;
       const needsStarterMoves = !world.state.starterAllianceMovesV1;
-      const needsBotRoutines = !world.state.botRoutineV1;
+      const needsBotRoutines = !world.state.botRoutineV1 || world.state.bots.some((b) => !!b.routine && b.routine.scheduleVersion !== 2);
       const mig = migrateMultiplayerWorld(world, paused ? world.state.lastTick : now);
       if ((mig.addedNodes > 0 || mig.addedMonsters > 0) && opts.log) {
         opts.log(`Config top-up on boot: +${mig.addedNodes} nodes, +${mig.addedMonsters} monsters`);

@@ -9,7 +9,7 @@ const HOUR = 60 * MIN;
 export const AWAY_AFTER_MS = 6 * HOUR;
 
 export type BotPersona = 'casual' | 'regular' | 'dedicated';
-export type BotSession = 'idle' | 'social' | 'short' | 'full' | 'break';
+export type BotSession = 'idle' | 'social' | 'short' | 'full' | 'break' | 'quick';
 export type BotRoutineStatus = 'sleep' | 'offline' | 'work' | 'busy' | 'free';
 
 export interface BotRoutine {
@@ -32,6 +32,18 @@ export interface BotRoutine {
   sessionAttacks?: number;
   attackDay?: string;
   dailyAttacks?: number;
+  scheduleVersion?: 2;
+  /** Hours ahead of the world's usual clock. */
+  timeOffset?: number;
+  job?: 'full-time' | 'part-time' | 'flexible';
+  /** Weekday off for lords who work on Saturday (1 = Monday ... 5 = Friday). */
+  weekdayOff?: number;
+  lunchStart?: number;
+  sessionMinutes?: number;
+  mainAt?: number;
+  quickAt?: number;
+  quickResponse?: boolean;
+  lastAllianceResponse?: number;
 }
 
 declare module './types' {
@@ -39,6 +51,7 @@ declare module './types' {
   interface GameState {
     botRoutineV1?: boolean;
     botHumanPresence?: { owner: string; seenAt: number; online: boolean }[];
+    botRallyTimes?: { evening: number; other: number };
   }
 }
 
@@ -96,6 +109,7 @@ export function assignBotRoutine(s: GameState, b: BotMind): void {
   const workStart = 8 + r('work-start');
   const workHours = 8 + r('work-hours');
   b.routine = { version: 1, persona, key, sleepStart, sleepHours, workStart, workHours };
+  migrateRoutineSchedule(s, b);
   if (s.multiplayer) b.routine.timeZone = 'America/New_York';
   b.sleepStart = sleepStart;
   b.sleepEnd = (sleepStart + sleepHours) % 24;
@@ -106,12 +120,65 @@ export function assignBotRoutine(s: GameState, b: BotMind): void {
   }
 }
 
+const scheduleGroups = new Map<string, number[]>();
+/** Deterministic position within a small group, independent for each schedule trait. */
+function scheduleSlot(s: GameState, b: BotMind, size: number, salt: string): number {
+  const m = /^bot(\d+)$/.exec(b.id);
+  if (!m) return routineHash(s.seed + ':' + b.id + ':' + salt) % size;
+  const n = Math.max(0, Number(m[1]) - 1);
+  const key = s.seed + ':' + Math.floor(n / size) + ':' + salt;
+  let order = scheduleGroups.get(key);
+  if (!order) {
+    order = Array.from({ length: size }, (_, i) => i);
+    for (let i = size - 1; i > 0; i--) {
+      const j = routineHash(key + ':' + i) % (i + 1);
+      [order[i], order[j]] = [order[j], order[i]];
+    }
+    if (scheduleGroups.size > 2000) scheduleGroups.clear();
+    scheduleGroups.set(key, order);
+  }
+  return order[n % size];
+}
+
+/** Upgrade an existing routine once, retaining its persona, sleep and activity history. */
+export function migrateRoutineSchedule(s: GameState, b: BotMind): boolean {
+  const r = b.routine;
+  if (!r || r.scheduleVersion === 2) return false;
+  const roll = (name: string) => unit(r.key + ':schedule-v2:' + name);
+  const job = scheduleSlot(s, b, 10, 'job');
+  r.scheduleVersion = 2;
+  r.job = job === 0 ? 'part-time' : job === 1 ? 'flexible' : 'full-time';
+  if (r.job === 'part-time') {
+    r.workHours = 4 + roll('hours') * 2;
+    const shift = roll('shift');
+    r.workStart = shift < 0.4 ? 8 + roll('start') : shift < 0.75 ? 10.5 + roll('start') : 14.5 + roll('start');
+  } else if (r.job === 'flexible') {
+    r.workStart = 8 + roll('start') * 2.5;
+    r.workHours = 6 + roll('hours') * 2;
+  }
+  if (scheduleSlot(s, b, 3, 'saturday') === 0) r.weekdayOff = 1 + Math.floor(roll('day-off') * 5);
+  else delete r.weekdayOff;
+  r.lunchStart = 11.5 + roll('lunch') * 1.5;
+  // Roughly 8% Central, 7% Pacific and 5% European; the rest use the world's usual clock.
+  const zone = scheduleSlot(s, b, 100, 'time-zone');
+  r.timeOffset = (zone < 8 ? -1 : zone < 15 ? -3 : zone < 20 ? (roll('europe') < 0.5 ? 5 : 6) : 0) as BotRoutine['timeOffset'];
+  // Keep the next existing login; quick check-ins are scheduled separately.
+  r.mainAt = b.nextLoginAt;
+  r.quickAt = undefined;
+  r.quickResponse = false;
+  return true;
+}
+
 /** Adds hidden routines without changing castles, resources, troops or alliances. */
 export function migrateBotRoutines(s: GameState): number {
   let n = 0;
   for (const b of s.bots ?? []) {
     if (!b.routine) { assignBotRoutine(s, b); n++; }
-    else if (s.multiplayer && !b.routine.timeZone) b.routine.timeZone = 'America/New_York';
+    else {
+      if (migrateRoutineSchedule(s, b)) n++;
+      if (s.multiplayer && !b.routine.timeZone) b.routine.timeZone = 'America/New_York';
+    }
+    if (b.routine) initializeQuickLogin(b, s.lastTick);
   }
   s.botRoutineV1 = true;
   const w = s.multiplayer ? humanAllianceWorld(s) : undefined;
@@ -134,7 +201,29 @@ interface RoutineDate {
 let eastern: Intl.DateTimeFormat | undefined;
 const zoneCache = new Map<number, RoutineDate>();
 /** Solo uses the player's own clock. The shared realm uses Eastern time unless the host has its own configured clock. */
-function routineDate(r: BotRoutine, ms: number): RoutineDate {
+const shiftedCache = new Map<string, RoutineDate>();
+function shiftClock(d: RoutineDate, offset: number): RoutineDate {
+  const x = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours() + offset, d.getMinutes()));
+  const y = x.getUTCFullYear(), mo = x.getUTCMonth(), da = x.getUTCDate();
+  const h = x.getUTCHours(), mi = x.getUTCMinutes(), day = x.getUTCDay();
+  return {
+    getFullYear: () => y, getMonth: () => mo, getDate: () => da,
+    getHours: () => h, getMinutes: () => mi, getDay: () => day,
+  };
+}
+function routineDate(r: Pick<BotRoutine, 'timeZone' | 'timeOffset'>, ms: number): RoutineDate {
+  if (r.timeOffset) {
+    const key = Math.floor(ms / MIN) + ':' + r.timeOffset + ':' + (r.timeZone ?? '');
+    const cached = shiftedCache.get(key);
+    if (cached) return cached;
+    const value = shiftClock(baseRoutineDate(r, ms), r.timeOffset);
+    if (shiftedCache.size >= 1024) shiftedCache.clear();
+    shiftedCache.set(key, value);
+    return value;
+  }
+  return baseRoutineDate(r, ms);
+}
+function baseRoutineDate(r: Pick<BotRoutine, 'timeZone'>, ms: number): RoutineDate {
   if (!r.timeZone) return new Date(ms);
   const minute = Math.floor(ms / MIN);
   const cached = zoneCache.get(minute);
@@ -160,6 +249,57 @@ function routineDate(r: BotRoutine, ms: number): RoutineDate {
 function dayKey(d: RoutineDate): string {
   return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate();
 }
+const holidays = new Map<number, Set<string>>();
+function nthWeekday(year: number, month: number, weekday: number, n: number): number {
+  const first = new Date(Date.UTC(year, month, 1)).getUTCDay();
+  return 1 + ((weekday - first + 7) % 7) + (n - 1) * 7;
+}
+function holidaysFor(year: number): Set<string> {
+  let set = holidays.get(year);
+  if (set) return set;
+  set = new Set<string>();
+  holidays.set(year, set);
+  const add = (month: number, date: number) => {
+    const d = new Date(Date.UTC(year, month, date));
+    set!.add((d.getUTCMonth() + 1) + '-' + d.getUTCDate());
+  };
+  for (const [month, date] of [[0, 1], [5, 19], [6, 4], [10, 11], [11, 25]]) {
+    if (month === 5 && year < 2021) continue;
+    add(month, date);
+    const weekday = new Date(Date.UTC(year, month, date)).getUTCDay();
+    if (weekday === 6) add(month, date - 1);
+    if (weekday === 0 && !(month === 11 && date === 31)) add(month, date + 1);
+  }
+  // Observed federal holiday when next New Year's Day falls on Saturday.
+  if (new Date(Date.UTC(year + 1, 0, 1)).getUTCDay() === 6) add(11, 31);
+  add(0, nthWeekday(year, 0, 1, 3));
+  add(1, nthWeekday(year, 1, 1, 3));
+  const mayLast = new Date(Date.UTC(year, 4, 31));
+  add(4, 31 - ((mayLast.getUTCDay() + 6) % 7));
+  add(8, nthWeekday(year, 8, 1, 1));
+  add(9, nthWeekday(year, 9, 1, 2));
+  add(10, nthWeekday(year, 10, 4, 4));
+  add(11, 24);
+  add(11, 31);
+  if (holidays.size > 20) holidays.delete(holidays.keys().next().value!);
+  return set;
+}
+
+/** US federal holidays (including observed weekdays), Christmas Eve and New Year's Eve. */
+export function isUSHoliday(year: number, month: number, date: number): boolean {
+  return holidaysFor(year).has((month + 1) + '-' + date);
+}
+export function routineDayOff(r: BotRoutine, ms: number): boolean {
+  return dayOff(r, routineDate(r, ms));
+}
+function dayOff(r: BotRoutine, d: RoutineDate): boolean {
+  const day = d.getDay();
+  if (isUSHoliday(d.getFullYear(), d.getMonth(), d.getDate())) return true;
+  if (day === 0) return true;
+  if (r.weekdayOff !== undefined) return day === r.weekdayOff;
+  return day === 6;
+}
+
 function nightStart(r: BotRoutine, weekday: number): number {
   // Friday and Saturday nights start an hour later.
   return r.sleepStart + (weekday === 5 || weekday === 6 ? 1 : 0);
@@ -179,13 +319,17 @@ export function botRoutineStatus(b: BotMind, ms: number): BotRoutineStatus {
   const r = b.routine;
   if (!r) return 'free';
   const d = routineDate(r, ms);
-  const day = d.getDay();
   const h = d.getHours() + d.getMinutes() / 60;
   if (routineIsSleeping(r, ms)) return 'sleep';
   const key = r.key + ':' + dayKey(d);
   if (unit(key + ':offline') < PERSONA_ACTIVITY[r.persona].offline) return 'offline';
-  const weekend = day === 0 || day === 6;
-  if (!weekend && h >= r.workStart && h < r.workStart + r.workHours) return 'work';
+  const weekend = dayOff(r, d);
+  if (!weekend && h >= r.workStart && h < r.workStart + r.workHours) {
+    // Flexible lords can split their working day with a free period in the afternoon.
+    const flexibleGap = r.job === 'flexible' && h >= r.workStart + r.workHours * 0.55
+      && h < r.workStart + r.workHours * 0.55 + 1.25;
+    if (!flexibleGap) return 'work';
+  }
 
   // Free time is not all spent playing: meals, errands and other plans take some of it.
   const busyA = weekend ? 10.5 + unit(key + ':busy-a') * 5 : 18 + unit(key + ':busy-a') * 2;
@@ -198,19 +342,23 @@ export function botRoutineStatus(b: BotMind, ms: number): BotRoutineStatus {
   return 'free';
 }
 
-/** Index of a rare scheduled break check-in, or null. */
+/** Lunch and shorter breaks during work, scaled by persona. */
 export function workBreakCheck(b: BotMind, ms: number): string | null {
   const r = b.routine;
   if (!r || botRoutineStatus(b, ms) !== 'work') return null;
   const d = routineDate(r, ms);
   const h = d.getHours() + d.getMinutes() / 60;
   const day = dayKey(d);
-  const breaks = [r.workStart + 2.25, r.workStart + 4.25];
+  const lunch = r.lunchStart ?? 12;
+  const breaks = [r.workStart + 2, lunch, r.workStart + r.workHours - 1.75];
+  const chances = r.persona === 'dedicated' ? [0.5, 0.85, 0.5]
+    : r.persona === 'regular' ? [0.35, 0.65, 0.35] : [0.25, 0.45, 0.25];
   for (let i = 0; i < breaks.length; i++) {
     const id = day + ':' + i;
     if (r.lastWorkCheck === id) continue;
-    if (h >= breaks[i] && h < breaks[i] + 0.5 &&
-        unit(r.key + ':' + id + ':work-check') < PERSONA_ACTIVITY[r.persona].workCheck * (i === 1 ? 1 : 0.5)) return id;
+    const chance = Math.min(0.95, chances[i] * (r.job === 'flexible' ? 1.15 : 1));
+    if (h >= breaks[i] && h < breaks[i] + (i === 1 ? 0.5 : 0.4) &&
+        unit(r.key + ':' + id + ':work-check') < chance) return id;
   }
   return null;
 }
@@ -225,9 +373,10 @@ export function nextRoutineLogin(b: BotMind, now: number): number {
   const a = PERSONA_ACTIVITY[r.persona];
   if (r.followUp) return now + (8 + routineRoll(b, now, 'follow') * 10) * MIN;
   const d = routineDate(r, now);
-  const weekend = d.getDay() === 0 || d.getDay() === 6;
+  const weekend = dayOff(r, d);
   let minutes = a.interval[0] + (a.interval[1] - a.interval[0]) * routineRoll(b, now, 'interval');
-  if (weekend) minutes *= 0.8;
+  // Previous weekends used 0.8; shorten intervals by about 17% for a modest increase in visits.
+  if (weekend) minutes *= d.getDay() === r.weekdayOff && !isUSHoliday(d.getFullYear(), d.getMonth(), d.getDate()) ? 0.64 : 0.67;
   if (r.session === 'short') minutes *= 1.15;
 
   // Check occasionally while unavailable so the next free period is not missed by hours.
@@ -245,6 +394,161 @@ export function nextRoutineLogin(b: BotMind, now: number): number {
     }
   }
   return candidate;
+}
+
+function syncRoutineLogin(b: BotMind): void {
+  const r = b.routine!;
+  const expected = Math.min(r.mainAt ?? Infinity, r.quickAt ?? Infinity);
+  if (r.mainAt === undefined || b.nextLoginAt !== expected) r.mainAt = b.nextLoginAt;
+}
+
+function scheduleQuick(b: BotMind, now: number): number {
+  const r = b.routine!;
+  const base = r.persona === 'dedicated' ? [100, 170] : r.persona === 'regular' ? [160, 250] : [230, 350];
+  let minutes = base[0] + (base[1] - base[0]) * unit(r.key + ':' + now + ':' + (r.visits ?? 0) + ':quick-interval');
+  const d = routineDate(r, now);
+  if (dayOff(r, d)) minutes *= d.getDay() === r.weekdayOff ? 0.78 : 0.81;
+  if (r.job === 'flexible' && botRoutineStatus(b, now) === 'work') minutes *= 0.8;
+  // Ordinary quick visits share five-minute boundaries to avoid extra simulation steps.
+  // Responses to alliance rallies still arrive within a minute.
+  return Math.ceil((now + Math.round(minutes * MIN)) / (5 * MIN)) * 5 * MIN;
+}
+
+function initializeQuickLogin(b: BotMind, now: number): void {
+  const r = b.routine!;
+  syncRoutineLogin(b);
+  if (r.quickAt === undefined) {
+    const seed = Math.max(now, 0);
+    r.quickAt = scheduleQuick(b, seed + Math.floor(unit(r.key + ':quick-initial') * 30) * MIN);
+  }
+  b.nextLoginAt = Math.min(r.mainAt!, r.quickAt!);
+}
+
+/** Returns true when this login should be a quick check-in rather than a regular session. */
+export function routineQuickDue(s: GameState, b: BotMind, now: number): boolean {
+  const r = b.routine!;
+  if (r.scheduleVersion !== 2) {
+    migrateRoutineSchedule(s, b);
+    initializeQuickLogin(b, now);
+  }
+  syncRoutineLogin(b);
+  if (r.quickAt === undefined) initializeQuickLogin(b, now);
+  return r.quickAt !== undefined && now >= r.quickAt && now < (r.mainAt ?? Infinity);
+}
+
+/** Schedule a brief response to alliance activity, never during sleep or a full day offline. */
+export function requestRoutineQuickLogin(b: BotMind, now: number): boolean {
+  const r = b.routine;
+  if (!r) return false;
+  const status = botRoutineStatus(b, now);
+  if (status === 'sleep' || status === 'offline') return false;
+  if (r.scheduleVersion !== 2) return false;
+  const chance = r.persona === 'dedicated' ? 0.8 : r.persona === 'regular' ? 0.6 : 0.4;
+  const cooldown = (r.persona === 'dedicated' ? 30 : r.persona === 'regular' ? 60 : 90) * MIN;
+  if (r.lastAllianceResponse !== undefined && now - r.lastAllianceResponse < cooldown) return false;
+  if (unit(r.key + ':' + now + ':alliance-response') >= chance) return false;
+  syncRoutineLogin(b);
+  r.lastAllianceResponse = now;
+  // Human rallies can depart after two minutes, so answer within about a minute.
+  const at = now + Math.round((0.4 + unit(r.key + ':' + now + ':response-delay') * 0.6) * MIN);
+  if ((r.mainAt ?? Infinity) <= at) return false;
+  r.quickAt = Math.min(r.quickAt ?? Infinity, at);
+  r.quickResponse = true;
+  b.nextLoginAt = Math.min(r.mainAt ?? Infinity, r.quickAt);
+  return true;
+}
+
+/** Decide whether a due quick check-in happens; some free-time check-ins are skipped. */
+export function beginQuickSession(b: BotMind, now: number): boolean {
+  const r = b.routine!;
+  const status = botRoutineStatus(b, now);
+  const response = !!r.quickResponse;
+  r.quickResponse = false;
+  r.quickAt = scheduleQuick(b, now);
+  b.nextLoginAt = Math.min(r.mainAt ?? Infinity, r.quickAt);
+  if (status === 'sleep' || status === 'offline') return false;
+  if (status === 'free' && !response && unit(r.key + ':' + now + ':free-quick') >= 0.45) return false;
+  r.visits = (r.visits ?? 0) + 1;
+  r.sessionAt = now;
+  r.session = 'quick';
+  r.sessionMinutes = 2 + unit(r.key + ':' + now + ':quick-duration');
+  return true;
+}
+
+/** Store the next regular login and retain the independent quick check-in. */
+export function finishRoutineLogin(b: BotMind, now: number, next: number): number {
+  const r = b.routine!;
+  if (r.scheduleVersion !== 2) return next;
+  r.mainAt = next;
+  if (r.quickAt === undefined || r.quickAt <= now) {
+    r.quickAt = scheduleQuick(b, now);
+    r.quickResponse = false;
+  }
+  return Math.min(next, r.quickAt);
+}
+
+const quickActions = new WeakSet<BotMind>();
+export function routineQuickActive(b: BotMind | undefined): boolean {
+  return !!b && quickActions.has(b);
+}
+export function withRoutineQuickAction(b: BotMind, action: () => void): void {
+  quickActions.add(b);
+  try { action(); } finally { quickActions.delete(b); }
+}
+export function routineCanHelpAlliance(b: BotMind, now: number): boolean {
+  const status = botRoutineStatus(b, now);
+  return status === 'free' || (quickActions.has(b) && (status === 'work' || status === 'busy'));
+}
+
+/** Clock offset shared by the largest group of an alliance's members. Human members use the world's clock. */
+export function allianceRoutineOffset(s: GameState, leaderId: string, members: string[]): number {
+  const counts = new Map<number, number>();
+  const ids = new Set([leaderId, ...members]);
+  const bots = new Map(s.bots.map((b) => [b.id, b]));
+  for (const id of ids) {
+    const offset = bots.get(id)?.routine?.timeOffset ?? 0;
+    counts.set(offset, (counts.get(offset) ?? 0) + 1);
+  }
+  const leader = bots.get(leaderId)?.routine?.timeOffset ?? 0;
+  let best = leader;
+  for (const [offset, n] of counts) {
+    if (n > (counts.get(best) ?? 0)) best = offset;
+  }
+  return best;
+}
+
+export function allianceRallyEvening(s: GameState, leaderId: string, now: number, offset: number): boolean {
+  const b = s.bots.find((x) => x.id === leaderId);
+  const d = routineDate({ timeZone: b?.routine?.timeZone, timeOffset: offset as BotRoutine['timeOffset'] }, now);
+  const h = d.getHours() + d.getMinutes() / 60;
+  return h >= 18 && h < 22;
+}
+
+/** Prefer the alliance's evening peak for bot-led alliance rallies. */
+export function routineRallyTimeAllowed(s: GameState, leaderId: string, now: number, members: string[]): boolean {
+  const b = s.bots.find((x) => x.id === leaderId);
+  if (!b?.routine) return true;
+  const offset = allianceRoutineOffset(s, leaderId, members);
+  if (allianceRallyEvening(s, leaderId, now, offset)) return true;
+  const c = s.botRallyTimes ?? { evening: 0, other: 0 };
+  const evening = c.evening + 3, total = c.evening + c.other + 4;
+  const share = evening / total;
+  // Stable throughout one session, including a scout returning later.
+  const allowance = share >= 0.78 ? 0.35 : share >= 0.72 ? 0.15 : share >= 0.65 ? 0.08 : 0.03;
+  return unit(b.routine.key + ':' + (b.routine.sessionAt ?? now) + ':rally-time') < allowance;
+}
+
+export function recordRoutineRallyTime(s: GameState, leaderId: string, now: number, members: string[]): void {
+  const b = s.bots.find((x) => x.id === leaderId);
+  if (!b?.routine) return;
+  const c = (s.botRallyTimes ??= { evening: 0, other: 0 });
+  const offset = allianceRoutineOffset(s, leaderId, members);
+  if (allianceRallyEvening(s, leaderId, now, offset)) c.evening++; else c.other++;
+  // Gradually forget older rallies so changing alliances are reflected.
+  if (c.evening + c.other > 80) {
+    c.evening = Math.round(c.evening / 2);
+    c.other = Math.round(c.other / 2);
+  }
 }
 
 const clocks = new WeakMap<GameState, number>();
@@ -397,7 +701,7 @@ export function targetPresenceAllowed(s: GameState, b: BotMind, targetId: string
 
 function dailyAttackLimit(r: BotRoutine, day: string): number {
   const base = r.persona === 'dedicated' ? 3 : r.persona === 'regular' ? 2 : 1;
-  return base + (unit(r.key + ':' + day + ':daily-attacks') < 0.55 ? 1 : 0);
+  return base + (unit(r.key + ':' + day + ':daily-attacks') < 0.35 ? 1 : 0);
 }
 function attacksToday(r: BotRoutine, now: number): number {
   return r.attackDay === dayKey(routineDate(r, now)) ? (r.dailyAttacks ?? 0) : 0;
@@ -413,6 +717,7 @@ export function routineAllowsAttack(s: GameState, owner: string, targetId: strin
   const r = b?.routine;
   if (!b || !r) return true;
   if (botRoutineStatus(b, now) !== 'free') return false;
+  if (quickActions.has(b)) return false;
   if ((r.attackUntil ?? 0) < now || dailyAttacksExhausted(r, now)) return false;
   if ((r.sessionAttacks ?? 0) === 0 && r.lastAttackAt !== undefined && now - r.lastAttackAt < PERSONA_ACTIVITY[r.persona].attackGap) return false;
   return targetPresenceAllowed(s, b, targetId, now);
@@ -450,6 +755,11 @@ export function chooseBotSession(_s: GameState, b: BotMind, now: number, isBreak
   if (isBreak) {
     r.session = 'break';
     r.followUp = false;
+    const d = routineDate(r, now);
+    const h = d.getHours() + d.getMinutes() / 60;
+    const lunch = r.lunchStart ?? 12;
+    r.sessionMinutes = h >= lunch && h < lunch + 0.5 ? 5 + routineRoll(b, now, 'lunch-duration') * 3
+      : 2 + routineRoll(b, now, 'break-duration');
     return 'break';
   }
   const a = PERSONA_ACTIVITY[r.persona];
@@ -458,10 +768,13 @@ export function chooseBotSession(_s: GameState, b: BotMind, now: number, isBreak
     : roll < a.idle + a.social ? 'social'
     : roll < a.idle + a.social + a.short ? 'short' : 'full';
 
+  // Keep the additional visits from raising the approved weekly development pace.
+  if ((session === 'full' || session === 'short') && routineRoll(b, now, 'development-balance') < 0.3) session = 'social';
   r.session = session;
+  delete r.sessionMinutes;
   const ready = !dailyAttacksExhausted(r, now) && (r.lastAttackAt === undefined || now - r.lastAttackAt >= a.attackGap);
   const pending = previousUntil >= now && ready;
-  if (session !== 'idle' && ready && (pending || routineRoll(b, now, 'attack') < a.attack * (session === 'social' ? 0.6 : 1))) {
+  if (session !== 'idle' && ready && (pending || routineRoll(b, now, 'attack') < a.attack * (session === 'social' ? 0.6 : 1) * (dayOff(r, routineDate(r, now)) ? 0.6 : 0.8))) {
     r.attackUntil = now + 3 * HOUR;
     r.sessionAttacks = pending && r.sessionAttacks ? r.sessionAttacks : 0;
   }
@@ -474,6 +787,7 @@ export function routineAllowsGrowth(s: GameState, owner: string, castle = false)
   if (!owner.startsWith('bot')) return true;
   const b = s.bots.find((x) => x.id === owner);
   if (!b?.routine) return true;
+  if (quickActions.has(b)) return false;
   const pace = botPace(s, owner);
   if (!pace.power && !(castle && pace.castle)) return true;
   return routineRoll(b, routineNow(s), castle ? 'limit-castle' : 'limit-growth') < 0.65;

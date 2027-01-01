@@ -1,4 +1,5 @@
-import { botRoutineStatus, targetPresenceAllowed } from './botRoutine';
+import { scoutWorld, switchScoutPerspective } from './multiplayerScout';
+import { targetPresenceAllowed, requestRoutineQuickLogin, routineCanHelpAlliance } from './botRoutine';
 import { battleCasualties, retreatSurvivors, tierCasualties, CASUALTY_ORDER_TEXT } from './tierCasualties';
 import { grantJoinMove, joinMoveAlliance } from './allianceJoinMove';
 import { clearAllianceGeneral } from './allianceGenerals';
@@ -9,7 +10,7 @@ import { attachHoldingToAlliance } from './allianceHoldings';
 import { territoryAssaultBlock, embassyRallyMarchMult } from './territory';
 import { rallyRoom, splitEmbassyTroops } from './embassy';
 import { botJoinCastleRally, botWithdrawFromHumanRally } from './botTactics';
-import { joinHumanRallyAfterScout } from './diplomacy';
+import { joinHumanRallyAfterScout, diplomacyQuickTurn } from './diplomacy';
 import { hospitalize, troopsDiff, sumTroops, mergeTroops, capTroops } from './wounds';
 import { arriveHumanAllyRallyJoin } from './mpAlliance';
 import { foreignAidAt, foreignAidTroops, unboundHostGarrison, applyForeignLosses, sharedInviteBlock } from './mpReinforce';
@@ -381,8 +382,8 @@ export function requestReinforcements(s: GameState, now: number): string | null 
 function nudgeAlly(s: GameState, botId: string, now: number, urgent: boolean) {
   const b = s.bots.find((x) => x.id === botId);
   if (!b) return;
-  // Routine lords answer on their own next check-in instead of being pulled into extra sessions.
-  if (b.routine) return;
+  // Routine lords answer alliance activity with a brief check-in, if they are awake.
+  if (b.routine) { requestRoutineQuickLogin(b, now); return; }
   if (!botIsAsleep(b, now)) b.nextLoginAt = Math.min(b.nextLoginAt, now + rint(s, 1, 3) * MIN);
   else if (urgent && isSleepHour(b, now) && rand(s) < b.wakeOnAlert && b.groggyWakeAt === null) {
     b.groggyWakeAt = now + rint(s, 4, 14) * MIN;
@@ -671,7 +672,7 @@ export function launchRally(s: GameState, targetId: string, troops: Troops, hero
 function allyJoinRally(s: GameState, r: Rally, botId: string, now: number) {
   if (r.handled.includes(botId)) return;
   const joiningMind = s.bots.find((b) => b.id === botId);
-  if (joiningMind?.routine && (botRoutineStatus(joiningMind, now) !== 'free' || !targetPresenceAllowed(s, joiningMind, r.targetId, now))) return;
+  if (joiningMind?.routine && (!routineCanHelpAlliance(joiningMind, now) || !targetPresenceAllowed(s, joiningMind, r.targetId, now))) return;
   const bt = townOf(s, botId);
   const p = playerTown(s);
   if (!bt || !isAlly(s, botId)) return;
@@ -1277,6 +1278,32 @@ const hooks: AllianceHooks = {
     }
     if (prevOwner && isAlly(s, prevOwner) && attacker !== 'player' && playerAidAt(s, lm.id).length) adjustTrust(s, prevOwner, 3);
     if (lm.owner !== prevOwner) for (const aid of playerAidAt(s, lm.id)) returnPlayerAid(s, aid, now);
+  },
+  botQuickTurn(s, botId, now) {
+    const once = () => {
+      const a = s.alliance;
+      if (a && a.members.includes(botId)) {
+        if (a.call && now <= a.call.expiresAt) allyDispatchReinforce(s, botId, now);
+        for (const r of a.rallies) if (r.phase === 'prep' && now < r.departsAt) allyJoinRally(s, r, botId, now);
+      }
+      diplomacyQuickTurn(s, botId, now);
+    };
+    once();
+    const w = scoutWorld(s);
+    if (w) {
+      const previous = w.bound ?? null;
+      for (const id of Object.keys(w.players)) {
+        if (id === previous) continue;
+        const a = w.players[id].alliance;
+        if (!a) continue;
+        const key = allianceKeyOf(s, botId);
+        const relevant = a.members?.includes(botId)
+          || (!!key && (a.coalitions ?? []).some((c) => c.expiresAt > now && c.members.includes(key)));
+        if (!relevant) continue;
+        switchScoutPerspective(s, id);
+        try { once(); } finally { switchScoutPerspective(s, previous); }
+      }
+    }
   },
   botTurn(s, botId, now) {
     const a = s.alliance;

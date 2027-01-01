@@ -632,6 +632,19 @@ export function botGrowthTurn(s: GameState, b: BotMind, now: number, h: GrowthHo
   return true;
 }
 
+/** Collect claimed rewards without building, researching or using speedups. */
+export function botQuickCollect(s: GameState, b: BotMind, now: number): void {
+  const t = townOfBot(s, b.id);
+  if (!t) return;
+  const r = botGrowthOf(s, b.id);
+  seedRecord(s, b.id, t, r);
+  if (now - (r.lastClaimAt ?? -Infinity) >= 120 * MIN) {
+    r.lastClaimAt = now;
+    claimRewards(s, b.id, t, r);
+  }
+  claimBounties(s, b.id, t, r, now);
+}
+
 /** Casual lords keep a smaller army and only train beyond it when food storage is nearly full. */
 export function botCasualArmyFull(s: GameState, owner: string, t: Town): boolean {
   if (troopCount(t.troops) < Math.max(80, t.buildings.castle * 20)) return false;

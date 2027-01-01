@@ -182,6 +182,10 @@ describe('starting free alliance move', () => {
       const t = s.towns.find((x) => x.owner === id)!;
       const bot = s.bots.find((b) => b.id === id)!;
       bot.sleepStart = 22; bot.sleepEnd = 6;
+      if (bot.routine) {
+        bot.routine.timeOffset = 0;
+        delete bot.routine.weekdayOff;
+      }
       const before = { x: t.x, y: t.y };
       expect(nearAllianceTerritory(s, id)).toBe(false);
       let seed = 7;

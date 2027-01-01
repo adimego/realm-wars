@@ -1,4 +1,4 @@
-import { routineAllowsAttack, recordRoutineAttack, botRoutineStatus, targetPresenceAllowed, targetAbsence, routineNow } from './botRoutine';
+import { routineAllowsAttack, recordRoutineAttack, botRoutineStatus, targetPresenceAllowed, targetAbsence, routineNow, routineCanHelpAlliance, requestRoutineQuickLogin, routineRallyTimeAllowed, recordRoutineRallyTime, allianceRoutineOffset, allianceRallyEvening } from './botRoutine';
 import { battleCasualties, CASUALTY_ORDER_TEXT } from './tierCasualties';
 import { UNITS } from '../config/units';
 import { leadsActiveRally, rallyLimitReason } from './rallyLimits';
@@ -758,6 +758,7 @@ export function startAlliedRally(s: GameState, leaderId: string, targetId: strin
   const info = alliedRallyTargetInfo(s, tid, leaderId);
   if (!info || !info.ok) return 'Invalid target.';
   if (!routineAllowsAttack(s, leaderId, tid, now)) return 'The rally leader is unavailable.';
+  if (!routineRallyTimeAllowed(s, leaderId, now, a.members)) return 'Waiting for the alliance evening.';
   const send = spare(lt, 0.5);
   if (troopCount(send) < 10) return 'Not enough troops.';
   const castle = townById(s, tid);
@@ -781,11 +782,17 @@ export function startAlliedRally(s: GameState, leaderId: string, targetId: strin
     }
   }
   addT(lt.troops, send, -1);
+  recordRoutineRallyTime(s, leaderId, now, a.members);
   const r: AlliedRally = {
     id: uid(s, 'q'), leaderId, targetId: tid, targetType: info.type, startedAt: now,
     departsAt: now + ALLIED_RALLY_PREP_MIN * MIN, troops: send, heroId: null, joined: [], handled: [], phase: 'prep', marchId: null,
   };
   a.alliedRallies!.push(r);
+  for (const id of a.members) {
+    if (id === leaderId) continue;
+    const member = s.bots.find((x) => x.id === id);
+    if (member?.routine) requestRoutineQuickLogin(member, now);
+  }
   recordRoutineAttack(s, leaderId, now);
   if (leaderId.startsWith('bot')) noteBotProgress(s, leaderId, 'rallies');
   const text = lordName(s, leaderId) + ' called an Allied Rally against ' + info.name + '. Open Alliance → Rallies to join before it departs.';
@@ -802,7 +809,10 @@ function allyMaybeStartRally(s: GameState, botId: string, now: number) {
   if (a.alliedRallies!.some((r) => r.phase === 'prep')) return;
   if ((a.alliedRallyNextAt ?? 0) > now) return;
   if (a.rallies.some((r) => r.phase === 'prep')) return;
-  if (rand(s) > 0.18) return;
+  const leader = mindOf(s, botId);
+  if (leader?.routine && !routineRallyTimeAllowed(s, botId, now, a.members)) return;
+  const evening = !!leader?.routine && allianceRallyEvening(s, botId, now, allianceRoutineOffset(s, botId, a.members));
+  if (rand(s) > (evening ? 0.45 : 0.18)) return;
   const err = startAlliedRally(s, botId, null, now);
   a.alliedRallyNextAt = now + (err ? 10 : 45) * MIN;
 }
@@ -851,7 +861,7 @@ export const joinHumanRallyAfterScout: { current: null | ((s: GameState, r: Rall
 function allyJoinAlliedRally(s: GameState, r: AlliedRally, botId: string, now: number) {
   if (botId === r.leaderId || r.handled.includes(botId) || !isAlly(s, botId)) return;
   const joining = mindOf(s, botId);
-  if (joining?.routine && (botRoutineStatus(joining, now) !== 'free' || !targetPresenceAllowed(s, joining, r.targetId, now))) return;
+  if (joining?.routine && (!routineCanHelpAlliance(joining, now) || !targetPresenceAllowed(s, joining, r.targetId, now))) return;
   const bt = townOf(s, botId);
   const lt = townOf(s, r.leaderId);
   if (!bt || !lt) return;
@@ -1336,6 +1346,8 @@ export function startCounterRally(s: GameState, c: DefenseCoalition, leaderId: s
   const tid = counterTargetFor(s, c, leaderId);
   if (!tid) return 'No target.';
   if (!routineAllowsAttack(s, leaderId, tid, now)) return 'The rally leader is unavailable.';
+  const counterMembers = c.members.flatMap((k) => membersOfAllianceKey(s, k));
+  if (!routineRallyTimeAllowed(s, leaderId, now, counterMembers)) return 'Waiting for the alliance evening.';
   const send = spare(lt, 0.55);
   if (troopCount(send) < 10) return 'Not enough troops.';
   const castle = townById(s, tid);
@@ -1358,6 +1370,7 @@ export function startCounterRally(s: GameState, c: DefenseCoalition, leaderId: s
     departsAt: now + COUNTER_RALLY_PREP_MIN * MIN, troops: send, heroId: null, joined: [], handled: [], phase: 'prep', marchId: null,
   };
   a.counterRallies!.push(r);
+  recordRoutineRallyTime(s, leaderId, now, counterMembers);
   recordRoutineAttack(s, leaderId, now);
   const text = 'Counter-rally spotted: ' + allianceNameOf(s, allianceKeyOf(s, leaderId)) + ' is gathering against ' + (info?.name ?? 'a holding') + ' held by ' + (c.againstKey === 'player' ? 'your alliance' : allianceNameOf(s, c.againstKey)) + '.';
   pushFeed(s, 'counter', text, now);
@@ -1391,9 +1404,13 @@ function coalitionBotTurn(s: GameState, botId: string, now: number) {
     if ((a.counterNextAt ?? 0) > now) continue;
     if (a.counterRallies!.some((r) => r.coalitionId === c.id && r.phase === 'prep')) continue;
     if (leadsActiveRally(s, botId)) continue;
+    const members = c.members.flatMap((k) => membersOfAllianceKey(s, k));
+    if (!routineRallyTimeAllowed(s, botId, now, members)) continue;
     // A bot with no reachable target must not put the whole coalition on cooldown.
     if (!counterTargetFor(s, c, botId)) continue;
-    if (rand(s) > 0.25) continue;
+    const leader = mindOf(s, botId);
+    const evening = !!leader?.routine && allianceRallyEvening(s, botId, now, allianceRoutineOffset(s, botId, members));
+    if (rand(s) > (evening ? 0.55 : 0.25)) continue;
     const err = startCounterRally(s, c, botId, now);
     a.counterNextAt = now + (err ? 8 : 30) * MIN;
   }
@@ -1429,6 +1446,25 @@ export function diplomacyOnArrive(s: GameState, m: March, now: number): boolean 
   if (m.allianceRole === 'alliedRallyJoin' || m.allianceRole === 'counterJoin') { arriveJoin(s, m, now); return true; }
   if (m.allianceRole === 'alliedRally' || m.allianceRole === 'counterRally') { resolveBotRally(s, m, now); return true; }
   return false;
+}
+
+/** Join existing alliance rallies without starting a new rally or diplomatic action. */
+export function diplomacyQuickTurn(s: GameState, botId: string, now: number): void {
+  const b = s.bots.find((x) => x.id === botId);
+  if (!b || !routineCanHelpAlliance(b, now)) return;
+  const a = ensureDiplomacy(s);
+  if (isAlly(s, botId)) {
+    for (const r of a.alliedRallies ?? []) if (r.phase === 'prep' && now < r.departsAt) allyJoinAlliedRally(s, r, botId, now);
+    return;
+  }
+  const key = allianceKeyOf(s, botId);
+  if (!key || key === 'player') return;
+  for (const c of a.coalitions ?? []) {
+    if (c.expiresAt <= now || !c.members.includes(key)) continue;
+    const open = (a.counterRallies ?? []).find((r) => r.phase === 'prep' && r.coalitionId === c.id
+      && r.leaderId !== botId && !r.handled.includes(botId) && now < r.departsAt);
+    if (open && targetPresenceAllowed(s, b, open.targetId, now)) joinBotAfterScout(s, botId, open.id, now);
+  }
 }
 
 export function diplomacyBotTurn(s: GameState, botId: string, now: number) {

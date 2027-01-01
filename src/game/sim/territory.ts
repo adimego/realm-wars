@@ -2580,6 +2580,36 @@ function aiDonate(s: GameState, key: string, now: number) {
   }
 }
 
+/** A single lord briefly helps its alliance with a modest donation or defensive reinforcement. */
+export function botQuickAllianceHelp(s: GameState, botId: string, now: number, donate: boolean): void {
+  const key = allianceKeyOf(s, botId);
+  if (!key) return;
+  const a = allianceTerritory(s, key);
+  const t = s.towns.find((x) => x.owner === botId);
+  if (!a || !t) return;
+  for (const st of a.structures) {
+    const threatened = projects(st) && s.marches.some((m) => m.targetId === st.id && m.kind === 'attack'
+      && m.phase === 'outbound' && allianceKeyOf(s, m.owner) !== key);
+    if (st.status !== 'burning' && !threatened) continue;
+    if (countT(t.troops) < 60 || countT(st.garrison) >= 150) continue;
+    if (s.marches.some((m) => m.owner === botId && m.targetId === st.id)) continue;
+    const send: Troops = {};
+    for (const u of UNIT_IDS) { const n = Math.floor((t.troops[u] ?? 0) * 0.2); if (n > 0) send[u] = n; }
+    if (countT(send) < 10) continue;
+    const probe = structureCombatHook.current?.validate;
+    if (probe && probe(s, botId, { kind: 'reinforce', targetId: st.id, troops: send, heroId: null }) !== null) continue;
+    if (startBotStructureMarch(s, botId, 'reinforce', st.id, send, now)) return;
+  }
+  if (donate) {
+    const give: Treasury = { wood: 0, stone: 0, gold: 0 };
+    for (const k of ['wood', 'stone', 'gold'] as const) {
+      const spare = t.resources[k] - 5000;
+      if (spare > 0) give[k] = Math.floor(Math.min(150, spare * 0.03));
+    }
+    if (give.wood || give.stone || give.gold) donateToTreasury(s, botId, give, now);
+  }
+}
+
 function aiDefend(s: GameState, key: string, now: number): boolean {
   const a = allianceTerritory(s, key);
   if (!a) return false;
