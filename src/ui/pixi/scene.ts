@@ -195,6 +195,7 @@ export class WorldScene {
   private territoryDyn: { st: string; ring: Graphics; flame: Container; bar: Graphics; startedAt: number; endsAt: number; move?: { root: Container; tag: Container; text: string; top: number } }[] = [];
   private routes = new Graphics();
   private routeGlow = new Graphics();
+  private calmRouteSig: string | null = null;
   private objects = new Container();
   private labels = new Container();
   private strategicLayer = new Container();
@@ -1078,8 +1079,21 @@ export class WorldScene {
 
   private animateRoutes(s: GameState, time: number) {
     const g = this.routeGlow;
-    g.clear();
     const strategic = this.viewZoom < 0.35;
+    if (this.reducedMotion) {
+      // Static routes do not need to be triangulated again on every frame.
+      let sig = strategic ? 'S' : 'N';
+      const c = this.cull;
+      if (c) sig += '|' + c.x0 + ',' + c.y0 + ',' + c.x1 + ',' + c.y1;
+      for (const m of s.marches) {
+        if (m.phase === 'gathering' || m.phase === 'besieging') continue;
+        sig += '|' + m.owner + ',' + m.phase + ',' + (m.owner !== 'player' && isAlly(s, m.owner) ? 'A' : '') + ',' + m.sx + ',' + m.sy + ',' + m.tx + ',' + m.ty;
+        if (m.path && m.path.length >= 2) for (const p of m.path) sig += ',' + p.x + ',' + p.y;
+      }
+      if (sig === this.calmRouteSig) return;
+      this.calmRouteSig = sig;
+    } else this.calmRouteSig = null;
+    g.clear();
     const step = strategic ? 70 : 28;
     const off = this.reducedMotion ? 0 : (time / 1100) * step;
     for (const m of s.marches) {
@@ -1090,6 +1104,18 @@ export class WorldScene {
       if (strategic && !mine && !ally) continue;
       const color = mine ? (m.phase === 'returning' ? 0x8fd3ff : 0xffd23a) : ally ? 0x5eead4 : 0xff9a80;
       const pts = m.path && m.path.length >= 2 ? m.path : [{ x: m.sx, y: m.sy }, { x: m.tx, y: m.ty }];
+      const c = this.cull;
+      if (c) {
+        let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+        for (const p of pts) {
+          if (p.x < x0) x0 = p.x;
+          if (p.x > x1) x1 = p.x;
+          if (p.y < y0) y0 = p.y;
+          if (p.y > y1) y1 = p.y;
+        }
+        // Bounding box includes wide strokes and arrowheads; discard only fully off-screen routes.
+        if (x1 < c.x0 - 100 || x0 > c.x1 + 100 || y1 < c.y0 - 100 || y0 > c.y1 + 100) continue;
+      }
       const totalLen = pathLength(pts) || 1;
       // Stroke full polyline through every gate waypoint
       g.moveTo(pts[0].x, pts[0].y);
@@ -1099,6 +1125,7 @@ export class WorldScene {
       if (!strategic) {
         for (let d = (off % step); d < totalLen; d += step) {
           const pt = pointAlongPath(pts, d / totalLen);
+          if (c && (pt.x < c.x0 - 10 || pt.x > c.x1 + 10 || pt.y < c.y0 - 10 || pt.y > c.y1 + 10)) continue;
           g.circle(pt.x, pt.y, mine ? 4.5 : 3).fill({ color, alpha: 0.98 });
         }
       }

@@ -55,6 +55,27 @@ export function publicHumanAlliances(w: WorldLike): PublicHumanAlliance[] {
   return out;
 }
 
+/** Find the first human alliance containing a lord without building public alliance lists. */
+export function humanAllianceContaining(s: GameState, lord: string): string | undefined {
+  const w = worlds.get(s);
+  if (!w) return (s.mpAlliances ?? []).find((a) => a.members.includes(lord))?.id;
+  for (const al of w.alliances) {
+    for (const uid of al.members) {
+      const p = w.players[uid];
+      if (p && p.allianceId === al.id && p.ownerKey === lord) return al.id;
+    }
+    if (lord !== 'player' && !lord.startsWith('mp:')) {
+      for (const uid of al.members) {
+        const p = w.players[uid];
+        if (!p || p.allianceId !== al.id) continue;
+        const a = w.bound === uid ? w.state.alliance : p.alliance;
+        if (a?.members?.includes(lord)) return al.id;
+      }
+    }
+  }
+  return undefined;
+}
+
 /** Alliance of a non-viewer Multiplayer lord. Avoid allocating: called very frequently by the simulation. */
 export function humanAllianceKeyOf(s: GameState, owner: string): string | null {
   if (!s.multiplayer) return null;

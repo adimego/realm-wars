@@ -164,11 +164,48 @@ const clone = <T,>(v: T): T => structuredClone(v);
 
 /** Replace exact string values (and object keys) using `map`, throughout a JSON-like tree. */
 function remap(value: unknown, map: Record<string, string>): void {
+  const mk = Object.keys(map);
+  if (mk.length === 2 && Object.prototype.hasOwnProperty.call(map, mk[0]) && Object.prototype.hasOwnProperty.call(map, mk[1])) {
+    remapTwo(value, map, mk[0], mk[1], map[mk[0]], map[mk[1]]);
+    return;
+  }
+  remapGeneric(value, map);
+}
+
+/** Same traversal as remapGeneric, specialized for the two ids used when binding a lord. */
+function remapTwo(value: unknown, map: Record<string, string>, a: string, b: string, av: string, bv: string): void {
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i++) {
+      const v = value[i];
+      if (typeof v === 'string') {
+        if (v === a) value[i] = av;
+        else if (v === b) value[i] = bv;
+      } else if (v && typeof v === 'object') remapTwo(v, map, a, b, av, bv);
+    }
+    return;
+  }
+  if (!value || typeof value !== 'object') return;
+  const obj = value as Record<string, unknown>;
+  for (const k of Object.keys(obj)) {
+    if (k === 'botGrowth' && Array.isArray(obj.towns) && Array.isArray(obj.bots)) continue;
+    const v = obj[k];
+    if (typeof v === 'string') {
+      if (v === a) obj[k] = av;
+      else if (v === b) obj[k] = bv;
+    } else if (v && typeof v === 'object') remapTwo(v, map, a, b, av, bv);
+    if (k === a || k === b) {
+      const m = k === a ? av : bv;
+      if (m !== undefined && m !== k) { obj[m] = obj[k]; delete obj[k]; }
+    }
+  }
+}
+
+function remapGeneric(value: unknown, map: Record<string, string>): void {
   if (Array.isArray(value)) {
     for (let i = 0; i < value.length; i++) {
       const v = value[i];
       if (typeof v === 'string') { if (map[v] !== undefined) value[i] = map[v]; }
-      else if (v && typeof v === 'object') remap(v, map);
+      else if (v && typeof v === 'object') remapGeneric(v, map);
     }
     return;
   }
@@ -179,9 +216,28 @@ function remap(value: unknown, map: Record<string, string>): void {
     if (k === 'botGrowth' && Array.isArray(obj.towns) && Array.isArray(obj.bots)) continue;
     const v = obj[k];
     if (typeof v === 'string') { if (map[v] !== undefined) obj[k] = map[v]; }
-    else if (v && typeof v === 'object') remap(v, map);
+    else if (v && typeof v === 'object') remapGeneric(v, map);
     if (map[k] !== undefined && map[k] !== k) { obj[map[k]] = obj[k]; delete obj[k]; }
   }
+}
+
+/** Copy the world for one viewer without first copying data that every projection removes. */
+function cloneProjection(s: GameState): GameState {
+  const src = s as unknown as Record<string, unknown>;
+  const hidden = src.bots;
+  const omitted = ['botGrowth', 'botArena', 'botCastleLimits', 'diplomaticConflicts', 'rankings'].filter((k) => Object.prototype.hasOwnProperty.call(src, k));
+  const saved = omitted.map((k) => src[k]);
+  let view: GameState;
+  try {
+    src.bots = Array.isArray(hidden) ? [] : hidden;
+    for (const k of omitted) src[k] = undefined;
+    view = clone(s);
+  } finally {
+    src.bots = hidden;
+    omitted.forEach((k, i) => { src[k] = saved[i]; });
+  }
+  if (Array.isArray(hidden)) view.bots = redactBots(hidden as GameState['bots']);
+  return view;
 }
 
 function scoutables(s: GameState): { id: string; scouted?: boolean }[] {
@@ -1123,7 +1179,7 @@ export function projectStateForPlayer(world: MultiplayerWorld, userId: string): 
   if (!world.players[userId]) throw new Error('Unknown player.');
   unbind(world);
   return withPlayer(world, userId, (s) => {
-    const view = clone(s);
+    const view = cloneProjection(s);
   delete view.rankings;
     {
       // Aggregate power is public, as in Rankings. Private troops and resources remain hidden.

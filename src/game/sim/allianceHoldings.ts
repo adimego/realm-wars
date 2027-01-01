@@ -4,18 +4,12 @@
 // capturer later leaves it. Pure TypeScript; must not import engine.ts.
 import type { GameState } from './types';
 import { allianceKeyOf, setHoldingResolver } from './kingdom';
-import { humanAllianceWorld, isAllianceKey, publicHumanAlliances, type PublicHumanAlliance } from './humanAlliances';
+import { humanAllianceWorld, isAllianceKey, humanAllianceContaining } from './humanAlliances';
 
 export interface AllianceHolding {
   owner: string | null;
   /** Stable key of the alliance (or solo lord) the capture attached to. Absent on saves from before this rule. */
   allianceHolder?: string | null;
-}
-
-function humanAlliancesOf(s: GameState): PublicHumanAlliance[] {
-  const w = humanAllianceWorld(s);
-  if (w) return publicHumanAlliances(w as Parameters<typeof publicHumanAlliances>[0]);
-  return s.mpAlliances ?? [];
 }
 
 /** Stable owner key of the bound Multiplayer lord ('player' -> 'mp:<id>'), or the id unchanged. */
@@ -50,8 +44,8 @@ export function stableAllianceOfLord(s: GameState, lord: string): string {
     return ai?.id ?? lord;
   }
   const id = stableLord(s, lord);
-  const humans = humanAlliancesOf(s);
-  for (const al of humans) if (al.members.includes(id)) return al.id;
+  const human = humanAllianceContaining(s, id);
+  if (human !== undefined) return human;
   // On a client projection the viewer's own id is 'player' and is not listed; their alliance id is mpAllianceId.
   if (lord === 'player' && !humanAllianceWorld(s) && s.mpAllianceId) return s.mpAllianceId;
   if (lord !== 'player' && !lord.startsWith('mp:') && s.alliance?.founded && s.alliance.members.includes(lord)) {
@@ -65,7 +59,10 @@ export function stableAllianceOfLord(s: GameState, lord: string): string {
 function allianceExists(s: GameState, key: string): boolean {
   if (key === 'player') return !!s.alliance?.founded;
   if (s.kingdom?.aiAlliances.some((a) => a.id === key)) return true;
-  if (key.startsWith('mpa_')) return humanAlliancesOf(s).some((a) => a.id === key);
+  if (key.startsWith('mpa_')) {
+    const w = humanAllianceWorld(s);
+    return w ? w.alliances.some((a) => a.id === key) : (s.mpAlliances ?? []).some((a) => a.id === key);
+  }
   return false;
 }
 

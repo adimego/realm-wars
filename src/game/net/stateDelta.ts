@@ -30,7 +30,47 @@ function keyed(arr: unknown[]): Map<string, Obj> | null {
 }
 
 function sameJson(a: unknown, b: unknown): boolean {
-  return a === b || JSON.stringify(a) === JSON.stringify(b);
+  if (a === b) return true;
+  if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) {
+    if (a !== null && b !== null && typeof a !== 'object' && typeof b !== 'object' && a !== undefined && b !== undefined && a !== a === (b !== b)) {
+      // Primitive values serialize identically only when both are null-like non-finite numbers.
+      if (typeof a === 'number' && typeof b === 'number' && !Number.isFinite(a) && !Number.isFinite(b)) return true;
+      return false;
+    }
+    return JSON.stringify(a) === JSON.stringify(b);
+  }
+  if (Array.isArray(a) && Array.isArray(b)) {
+    if (a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) {
+      const x = a[i], y = b[i];
+      if (x === y) continue;
+      if (x === undefined || y === undefined || (x !== null && typeof x === 'object' && 'toJSON' in x) || (y !== null && typeof y === 'object' && 'toJSON' in y)) {
+        return JSON.stringify(a) === JSON.stringify(b);
+      }
+      if (!sameJson(x, y)) return false;
+    }
+    return true;
+  }
+  if (isObj(a) && isObj(b)) {
+    if ('toJSON' in a || 'toJSON' in b) return JSON.stringify(a) === JSON.stringify(b);
+    const ak = Object.keys(a), bk = Object.keys(b);
+    let j = 0;
+    for (let i = 0; i < ak.length; i++) {
+      const k = ak[i], x = a[k];
+      if (x === undefined || typeof x === 'function' || typeof x === 'symbol') return JSON.stringify(a) === JSON.stringify(b);
+      if (ak[i] !== bk[j]) return diffJson(a, b);
+      const y = b[bk[j++]];
+      if (y === undefined || typeof y === 'function' || typeof y === 'symbol') return JSON.stringify(a) === JSON.stringify(b);
+      if (x !== y && !sameJson(x, y)) return false;
+    }
+    return j === bk.length || diffJson(a, b);
+  }
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
+/** Conservative fallback when object shapes differ (JSON omits undefined properties). */
+function diffJson(a: unknown, b: unknown): boolean {
+  return JSON.stringify(a) === JSON.stringify(b);
 }
 
 /** Delta from prev to next, or undefined if they are identical. */
