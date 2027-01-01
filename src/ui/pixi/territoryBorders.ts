@@ -1,5 +1,5 @@
 import { holdingAllianceKey } from '../../game/sim/kingdom';
-import { gateTerritoryNodes, territoryExtent, gateTerritoryVisibleAt, OBJECTIVE_NEUTRAL_RADIUS, territoryVisualSampler, territoryOwnerAt, TERRITORY_JOIN_RADIUS } from '../../game/sim/territory';
+import { gateTerritoryNodes, landmarkTerritoryNodes, territoryExtent, gateTerritoryVisibleAt, OBJECTIVE_NEUTRAL_RADIUS, territoryVisualSampler, territoryOwnerAt, TERRITORY_JOIN_RADIUS } from '../../game/sim/territory';
 import { gateShape, copyGateShape, insideGateCorridor } from '../../game/sim/gateShape';
 import { zoneAt, type Gate } from '../../game/sim/kingdom';
 import { isAllianceKey } from '../../game/sim/humanAlliances';
@@ -40,7 +40,7 @@ function partition(structs: TerritoryStructure[], labelCount: number, sample: (x
   const active = new Uint8Array(GW * GH);
   const cells: number[] = [];
   for (const st of structs) {
-    const r = territoryExtent(st) + (smooth && st.gateRing ? TERRITORY_JOIN_RADIUS : 0);
+    const r = territoryExtent(st) + (smooth && (st.gateRing || st.landmarkRing) ? TERRITORY_JOIN_RADIUS : 0);
     const x0 = Math.max(0, Math.floor((st.x - r) / C) - 1), x1 = Math.min(GW - 1, Math.floor((st.x + r) / C) + 1);
     const y0 = Math.max(0, Math.floor((st.y - r) / C) - 1), y1 = Math.min(GH - 1, Math.floor((st.y + r) / C) + 1);
     for (let cy = y0; cy <= y1; cy++) for (let cx = x0; cx <= x1; cx++) {
@@ -237,7 +237,9 @@ function updateTerritory(s: GameState) {
   const gateNodes = gateTerritoryNodes(s);
   const keys = [...(ts?.alliances ?? []).map((a) => a.allianceKey)];
   for (const g of gateNodes) if (!keys.includes(g.allianceKey)) keys.push(g.allianceKey);
-  const live = [...(ts?.alliances ?? []).flatMap((a) => a.structures.filter(projects)), ...gateNodes];
+  const landmarkNodes = landmarkTerritoryNodes(s);
+  for (const l of landmarkNodes) if (!keys.includes(l.allianceKey)) keys.push(l.allianceKey);
+  const live = [...(ts?.alliances ?? []).flatMap((a) => a.structures.filter(projects)), ...gateNodes, ...landmarkNodes];
   const sample = territoryVisualSampler(s, keys);
   const corridors = gateNodes.map((g) => ({ g, reach: gateShape(g).extent ** 2, label: keys.indexOf(g.allianceKey) * 2 }));
   const preserveCorridor = (x: number, y: number): number => {
@@ -259,7 +261,7 @@ function updateTerritory(s: GameState) {
 }
 
 export function territoryOutlines(s: GameState): AllianceOutline[] {
-  if (!s.territory && !gateTerritoryNodes(s).length) return [];
+  if (!s.territory && !gateTerritoryNodes(s).length && !landmarkTerritoryNodes(s).length) return [];
   return updateTerritory(s).value;
 }
 
@@ -307,7 +309,7 @@ function neutralOutline(s: GameState, gate: Gate, territory: ReturnType<typeof u
   for (const a of s.territory?.alliances ?? []) for (const st of a.structures) {
     if (projects(st) && Math.hypot(st.x - gate.x, st.y - gate.y) <= territoryExtent(st) + reach) nearby.push(st);
   }
-  for (const st of gateTerritoryNodes(s)) {
+  for (const st of [...gateTerritoryNodes(s), ...landmarkTerritoryNodes(s)]) {
     if (Math.hypot(st.x - gate.x, st.y - gate.y) <= territoryExtent(st) + reach) nearby.push(st);
   }
   const objectives = [...(s.landmarks ?? []), ...(s.trade?.docks ?? [])]

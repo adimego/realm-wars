@@ -108,7 +108,7 @@ function collectTroops(s: GameState, count: Counter, weight: UnitWeight): Map<st
 
   for (const a of s.territory?.alliances ?? []) {
     for (const st of a.structures) {
-      if (st.gateRing) continue;
+      if (st.gateRing || st.landmarkRing) continue;
       let assigned = 0;
       for (const g of st.garrisonBy ?? []) {
         const n = count(g.troops);

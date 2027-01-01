@@ -18,7 +18,7 @@ import {
   type Gate,
 } from './kingdom';
 import { humanAllianceByKey, allHumanAllianceKeys, isAllianceKey } from './humanAlliances';
-import { landmarksOf, landmarkTreasuryIncomePerHour } from './landmarks';
+import { landmarksOf, landmarkDef, landmarkTreasuryIncomePerHour } from './landmarks';
 import {
   ALLIANCE_RESEARCH_BY_ID, isAllianceResearchId, allianceResearchCost, allianceResearchDurationMs,
   allianceWatchpostCapBonus, allianceBuildSpeedMult, allianceTreasuryIncomeMult,
@@ -36,6 +36,8 @@ export const FORTRESS_RADIUS = 400;
 export const WATCHPOST_RADIUS = 300;
 /** Radius of the former circular gate ring. The inner core keeps its previous ownership priority; shapes now have two lobes. */
 export const GATE_TERRITORY_RADIUS = WATCHPOST_RADIUS;
+/** Territory around a Dock or Shrine held by an alliance: the same as a gate's central radius. */
+export const LANDMARK_TERRITORY_RADIUS = GATE_TERRITORY_RADIUS;
 /** Legacy v1 radii used only for grandfathered links on pre-v2 structures. */
 export const LEGACY_FORTRESS_RADIUS = 560;
 export const LEGACY_WATCHPOST_RADIUS = 460;
@@ -113,6 +115,8 @@ export interface TerritoryStructure {
   linkedGateId: string | null;
   /** Derived territory node of a captured gate. Never stored in saves. */
   gateRing?: { id: string; a: number; b: number };
+  /** Derived territory node of a captured Dock or Shrine. Never stored in saves. */
+  landmarkRing?: { id: string };
   /** Saved links preserving territory that previously depended on removed gate footholds. */
   preservedGateLinks?: string[];
   /** Structure existed before gate lobes; keeps its land and its former circular gate links. */
@@ -428,6 +432,8 @@ interface Field {
   objectives: { x: number; y: number }[];
   gateSig: string;
   gateRings: Claim[];
+  landmarkRings: Claim[];
+  landmarkSig: string;
   neutralGates?: Gate[];
   multi: boolean;
   links: Map<TerritoryStructure, Map<TerritoryStructure, boolean>>;
@@ -553,14 +559,47 @@ export function gateTerritoryNodes(s: GameState, key?: string): TerritoryStructu
   return out;
 }
 
+function landmarkFieldSig(s: GameState): string {
+  let sig = '';
+  for (const l of landmarksOf(s)) {
+    if (l.owner === null || landmarkDef(l).tier !== 'shrine') continue;
+    sig += l.id + ',' + l.x + ',' + l.y + ',' + (holdingAllianceKey(s, l) ?? '') + ',' + (l.capturedAt ?? 0) + ';';
+  }
+  for (const d of s.trade?.docks ?? []) {
+    if (d.owner === null) continue;
+    sig += d.id + ',' + d.x + ',' + d.y + ',' + d.zoneId + ',' + (holdingAllianceKey(s, d) ?? '') + ',' + (d.capturedAt ?? 0) + ';';
+  }
+  return sig;
+}
+
+/** Derived territory of Docks and Shrines, owned by the alliance recorded for the holding. */
+export function landmarkTerritoryNodes(s: GameState, key?: string): TerritoryStructure[] {
+  const out: TerritoryStructure[] = [];
+  const add = (h: { id: string; x: number; y: number; owner: string | null; allianceHolder?: string | null; capturedAt: number | null }, zone: number) => {
+    if (h.owner === null) return;
+    const holder = holdingAllianceKey(s, h);
+    if (!holder || !isAllianceKey(s, holder) || (key !== undefined && holder !== key)) return;
+    out.push({
+      id: 'landmark-ring:' + h.id, allianceKey: holder, kind: 'watchpost', x: h.x, y: h.y, zone,
+      status: 'intact', buildStartedAt: 0, buildEndsAt: 0, builders: [], garrison: {}, garrisonBy: [],
+      burnEndsAt: null, burnStartedAt: null, disconnectedAt: null, footholdUntil: null, linkedGateId: null,
+      cost: zeroT(), placedAt: h.capturedAt ?? 0, landmarkRing: { id: h.id },
+    });
+  };
+  for (const l of landmarksOf(s)) if (l.owner !== null && landmarkDef(l).tier === 'shrine') add(l, zoneAt(l.x, l.y));
+  for (const d of s.trade?.docks ?? []) if (d.owner !== null) add(d, d.zoneId ?? zoneAt(d.x, d.y));
+  return out.sort((a, b) => (a.placedAt || 0) - (b.placedAt || 0) || cmp(a.id, b.id));
+}
+
 function fieldOf(s: GameState): Field {
   if (s.territory && s.territory.version < 2) migrateTerritoryV2(s);
   if (s.territory && !s.territory.gateLobesV1) migrateGateLobes(s);
   const old = fields.get(s);
   const alliances = s.territory?.alliances;
   const gateSig = gateFieldSig(s);
+  const landmarkSig = landmarkFieldSig(s);
   if (old) {
-    let i = 0, same = old.gateSig === gateSig && old.allianceCount === (alliances?.length ?? 0) && old.dockSig === objectivesSig(s);
+    let i = 0, same = old.gateSig === gateSig && old.landmarkSig === landmarkSig && old.allianceCount === (alliances?.length ?? 0) && old.dockSig === objectivesSig(s);
     if (same && alliances) {
       outer: for (const a of alliances) {
         for (const st of a.structures) {
@@ -578,7 +617,8 @@ function fieldOf(s: GameState): Field {
   for (const d of s.trade?.docks ?? []) objectives.push({ x: d.x, y: d.y });
   ensureGateShapes(s);
   const gateRings: Claim[] = gateTerritoryNodes(s).map((st) => ({ st, key: st.allianceKey, rank: 0 }));
-  const f: Field = { gateSig, gateRings, dockSig: objectivesSig(s), snaps: [], allianceCount: alliances?.length ?? 0, claims: [], buckets: [], objectives, multi: false, links: new Map(), conn: new Map(), present: new Set() };
+  const landmarkRings: Claim[] = landmarkTerritoryNodes(s).map((st) => ({ st, key: st.allianceKey, rank: 0 }));
+  const f: Field = { gateSig, gateRings, landmarkRings, landmarkSig, dockSig: objectivesSig(s), snaps: [], allianceCount: alliances?.length ?? 0, claims: [], buckets: [], objectives, multi: false, links: new Map(), conn: new Map(), present: new Set() };
   let first: string | null = null;
   for (const a of alliances ?? []) {
     for (const st of a.structures) {
@@ -590,7 +630,7 @@ function fieldOf(s: GameState): Field {
       else if (first !== a.allianceKey) f.multi = true;
     }
   }
-  for (const c of gateRings) {
+  for (const c of [...gateRings, ...landmarkRings]) {
     f.claims.push(c);
     if (first === null) first = c.key;
     else if (first !== c.key) f.multi = true;
@@ -637,7 +677,7 @@ function covers(st: TerritoryStructure, x: number, y: number, zone: number): boo
 /** True when (x, y) lies inside the neutral contested ring around any Gate or Landmark. */
 export function inObjectiveNeutralRing(s: GameState, x: number, y: number): boolean {
   const f = fieldOf(s);
-  return !gateClaimAt(f, x, y) && inFieldNeutralRing(f, x, y);
+  return !gateClaimAt(f, x, y) && !(f.landmarkRings.length && landmarkClaimAt(f, x, y)) && inFieldNeutralRing(f, x, y);
 }
 
 /** Visible extent of one gate's own ring, excluding landmarks' and Docks' neutral rings and territory preserved for others. */
@@ -658,8 +698,23 @@ function objectiveRingAt(f: Field, x: number, y: number): boolean {
   return false;
 }
 
+/** Captured Docks and Shrines claim their own formerly neutral centre; outer areas keep earlier rival land. */
+function landmarkClaimAt(f: Field, x: number, y: number): Claim | null {
+  let outer: Claim | null = null;
+  for (const c of f.landmarkRings) {
+    const dx = c.st.x - x, dy = c.st.y - y;
+    const d2 = dx * dx + dy * dy;
+    if (d2 > LANDMARK_TERRITORY_RADIUS * LANDMARK_TERRITORY_RADIUS) continue;
+    const z = zoneAt(x, y);
+    if (c.st.zone !== z) continue;
+    if (d2 < OBJECTIVE_NEUTRAL_RADIUS * OBJECTIVE_NEUTRAL_RADIUS) return c;
+    if (!outer && !objectiveRingAt(f, x, y) && !inFieldNeutralRing(f, x, y) && !preservedUnderGate(f, c, x, y, z)) outer = c;
+  }
+  return outer;
+}
+
 function normalCovers(st: TerritoryStructure, x: number, y: number, zone: number): boolean {
-  if (st.gateRing) return false;
+  if (st.gateRing || st.landmarkRing) return false;
   if (st.zone !== undefined && st.zone !== zone) return false;
   const dx = st.x - x, dy = st.y - y;
   const r = st.kind === 'fortress' ? FORTRESS_RADIUS : WATCHPOST_RADIUS;
@@ -716,6 +771,10 @@ function inFieldNeutralRing(f: Field, x: number, y: number, extra?: TerritoryStr
 function winnerAt(f: Field, x: number, y: number, extra?: TerritoryStructure): Claim | null {
   const gate = gateClaimAt(f, x, y);
   if (gate) return gate;
+  if (f.landmarkRings.length) {
+    const landmark = landmarkClaimAt(f, x, y);
+    if (landmark) return landmark;
+  }
   if (inFieldNeutralRing(f, x, y, extra)) return null;
   return normalWinnerAt(f, x, y, extra);
 }
@@ -728,7 +787,7 @@ function normalWinnerAt(f: Field, x: number, y: number, extra?: TerritoryStructu
   for (let i = 0; i < list.length; i++) {
     const c = list[i];
     const st = c.st;
-    if (st.gateRing) continue;
+    if (st.gateRing || st.landmarkRing) continue;
     if (st.zone !== undefined && st.zone !== zone) continue;
     const dx = st.x - x, dy = st.y - y;
     const r = st.kind === 'fortress' ? FORTRESS_RADIUS : WATCHPOST_RADIUS;
@@ -788,21 +847,23 @@ export function territoryVisualSampler(s: GameState, keys: readonly string[]): (
   const connected = new Map<string, Set<string>>();
   for (const key of index.keys()) connected.set(key, connectivityOf(s, key).connected);
   const coloredGates = new Map<string, TerritoryStructure[]>();
-  for (const c of f.gateRings) {
+  const derived = f.landmarkRings.length ? [...f.gateRings, ...f.landmarkRings] : f.gateRings;
+  for (const c of derived) {
     const list = coloredGates.get(c.key);
     if (list) list.push(c.st); else coloredGates.set(c.key, [c.st]);
   }
   const joins = new Map<number, Part[]>();
   const shapeCache = new Map<TerritoryStructure, ReturnType<typeof gateShape>>();
-  if (f.gateRings.length) {
+  if (derived.length) {
     for (const c of f.claims) {
       const i = index.get(c.key);
       const gates = coloredGates.get(c.key);
       if (i === undefined || !gates) continue;
-      if (!c.st.gateRing && !connected.get(c.key)!.has(c.st.id)) continue;
+      const isDerived = !!(c.st.gateRing || c.st.landmarkRing);
+      if (!isDerived && !connected.get(c.key)!.has(c.st.id)) continue;
       const r = territoryExtent(c.st);
       // Include only structures close enough to blend with one of this owner's gates.
-      if (!c.st.gateRing && !gates.some((g) => Math.hypot(g.x - c.st.x, g.y - c.st.y) <= territoryExtent(g) + r + TERRITORY_JOIN_RADIUS)) continue;
+      if (!isDerived && !gates.some((g) => Math.hypot(g.x - c.st.x, g.y - c.st.y) <= territoryExtent(g) + r + TERRITORY_JOIN_RADIUS)) continue;
       if (c.st.gateRing) shapeCache.set(c.st, gateShape(c.st));
       const reach = r + TERRITORY_JOIN_RADIUS;
       const x0 = Math.max(0, Math.floor((c.st.x - reach) / BUCKET)), x1 = Math.min(BW - 1, Math.floor((c.st.x + reach) / BUCKET));
@@ -818,8 +879,10 @@ export function territoryVisualSampler(s: GameState, keys: readonly string[]): (
   // Only buckets containing both a gate and friendly structures can contain a blended join.
   for (const [k, list] of joins) {
     const gateLabels = new Set<number>(), normalLabels = new Set<number>();
-    for (const p of list) (p.st.gateRing ? gateLabels : normalLabels).add(p.label);
+    for (const p of list) (p.st.gateRing || p.st.landmarkRing ? gateLabels : normalLabels).add(p.label);
     const useful = new Set([...gateLabels].filter((l) => normalLabels.has(l)));
+    // Captured Docks and Shrines also blend with friendly captured gates and other Docks or Shrines.
+    for (const p of list) if (p.st.landmarkRing && list.filter((q) => q.label === p.label).length > 1) useful.add(p.label);
     if (!useful.size) joins.delete(k);
     else joins.set(k, list.filter((p) => useful.has(p.label)));
   }
@@ -834,7 +897,7 @@ export function territoryVisualSampler(s: GameState, keys: readonly string[]): (
     if (w) {
       const i = index.get(w.key);
       if (i === undefined) return -1;
-      if (w.st.gateRing || connected.get(w.key)!.has(w.st.id)) return i * 2;
+      if (w.st.gateRing || w.st.landmarkRing || connected.get(w.key)!.has(w.st.id)) return i * 2;
       const zone = zoneAt(x, y);
       for (const st of conn.get(w.key)!) if (covers(st, x, y, zone)) return i * 2;
       return i * 2 + 1;
@@ -847,7 +910,7 @@ export function territoryVisualSampler(s: GameState, keys: readonly string[]): (
     // Circle distances are cheap; evaluate the more expensive gate shapes only near a friendly circle.
     for (const p of parts) {
       const st = p.st;
-      if (st.gateRing || (st.zone !== undefined && st.zone !== zone)) continue;
+      if (st.gateRing || st.landmarkRing || (st.zone !== undefined && st.zone !== zone)) continue;
       const dx = x - st.x, dy = y - st.y;
       const r = radiusOf(st), reach = r + TERRITORY_JOIN_RADIUS;
       const d2 = dx * dx + dy * dy;
@@ -857,16 +920,45 @@ export function territoryVisualSampler(s: GameState, keys: readonly string[]): (
       if (g) g.normal = Math.min(g.normal, d);
       else groups.set(p.label, { gate: Infinity, normal: d });
     }
-    if (!groups.size) return -1;
+    // Blend between captured Docks/Shrines and other friendly territory, never a single region with itself.
+    let landmarkBest = -1, landmarkBestD = Infinity;
+    if (f.landmarkRings.length) {
+      const blendDistance = (st: TerritoryStructure): number => {
+        if (st.gateRing) {
+          const sh = shapeCache.get(st)!;
+          if (zone !== sh.a && zone !== sh.b) return Infinity;
+          return Math.min(gateSideDistance(sh.sides[0], x, y), gateSideDistance(sh.sides[1], x, y));
+        }
+        if (st.zone !== undefined && st.zone !== zone) return Infinity;
+        return Math.hypot(x - st.x, y - st.y) - radiusOf(st);
+      };
+      for (let i = 0; i < parts.length; i++) {
+        const a = parts[i];
+        if (!a.st.landmarkRing) continue;
+        const da = blendDistance(a.st);
+        if (da > TERRITORY_JOIN_RADIUS * 0.25) continue;
+        for (let j = 0; j < parts.length; j++) {
+          if (i === j) continue;
+          const b = parts[j];
+          if (b.label !== a.label || (b.st.landmarkRing && j < i)) continue;
+          const db = blendDistance(b.st);
+          if (db > TERRITORY_JOIN_RADIUS * 0.25) continue;
+          const h = Math.max(TERRITORY_JOIN_RADIUS - Math.abs(da - db), 0) / TERRITORY_JOIN_RADIUS;
+          const d = Math.min(da, db) - h * h * TERRITORY_JOIN_RADIUS * 0.25;
+          if (d <= 0 && d < landmarkBestD) { landmarkBest = a.label; landmarkBestD = d; }
+        }
+      }
+    }
+    if (!groups.size && landmarkBest < 0) return -1;
     for (const p of parts) {
       const st = p.st;
       if (!st.gateRing) continue;
       const g = groups.get(p.label);
       if (!g) continue;
-      const sh = shapeCache.get(st)!;
-      if (zone !== sh.a && zone !== sh.b) continue;
       // A blend can only fill a point within a quarter of the blending radius of both shapes.
       if (g.normal > TERRITORY_JOIN_RADIUS * 0.25) continue;
+      const sh = shapeCache.get(st)!;
+      if (zone !== sh.a && zone !== sh.b) continue;
       const d = Math.min(gateSideDistance(sh.sides[0], x, y), gateSideDistance(sh.sides[1], x, y));
       g.gate = Math.min(g.gate, d);
     }
@@ -877,6 +969,7 @@ export function territoryVisualSampler(s: GameState, keys: readonly string[]): (
       const d = Math.min(g.gate, g.normal) - h * h * TERRITORY_JOIN_RADIUS * 0.25;
       if (d <= 0 && d < bestD) { best = label; bestD = d; }
     }
+    if (landmarkBest >= 0 && landmarkBestD < bestD) { best = landmarkBest; bestD = landmarkBestD; }
     if (best < 0) return -1;
     if (inFieldNeutralRing(f, x, y)) return -1;
     // Keep independent neutral gate regions visually distinct.
@@ -1000,6 +1093,15 @@ function rivalSeparates(f: Field, a: TerritoryStructure, b: TerritoryStructure, 
 
 function linkWith(s: GameState, a: TerritoryStructure, b: TerritoryStructure, extra?: TerritoryStructure): boolean {
   if (a.allianceKey !== b.allianceKey) return false;
+  if (a.landmarkRing || b.landmarkRing) {
+    // Captured Docks and Shrines link on touching or overlapping territory, like captured gates.
+    const l = a.landmarkRing ? a : b;
+    const o = l === a ? b : a;
+    if (o.gateRing ? l.zone !== o.gateRing.a && l.zone !== o.gateRing.b : l.zone !== o.zone) return false;
+    if (dist(a.x, a.y, b.x, b.y) > territoryExtent(a) + territoryExtent(b)) return false;
+    if (territoryStructuresGap(a, b) > 0) return false;
+    return !rivalSeparates(fieldOf(s), a, b, extra);
+  }
   if (a.gateRing || b.gateRing) {
     const d = dist(a.x, a.y, b.x, b.y);
     if (a.gateRing && b.preservedGateLinks?.includes(a.gateRing.id)) return true;
@@ -1067,7 +1169,8 @@ function connectivityOfUncached(s: GameState, key: string): Connectivity {
   if (!a) return { connected, fortress: null };
   const fort = a.structures.find((x) => x.kind === 'fortress') ?? null;
   if (!fort || !projects(fort)) return { connected, fortress: fort };
-  const live = [...a.structures.filter(projects), ...fieldOf(s).gateRings.map((c) => c.st).filter((g) => g.allianceKey === a.allianceKey && isAllianceKey(s, a.allianceKey))];
+  const f = fieldOf(s);
+  const live = [...a.structures.filter(projects), ...[...f.gateRings, ...f.landmarkRings].map((c) => c.st).filter((g) => g.allianceKey === a.allianceKey && isAllianceKey(s, a.allianceKey))];
   connected.add(fort.id);
   const queue = [fort];
   for (let qi = 0; qi < queue.length; qi++) {
@@ -1096,7 +1199,8 @@ export function connectedTerritoryNodes(s: GameState, key: string): TerritoryStr
   const real = connectedStructures(s, key);
   if (!real.length) return real;
   const c = connectivityOf(s, key).connected;
-  return [...real, ...fieldOf(s).gateRings.map((x) => x.st).filter((g) => g.allianceKey === key && c.has(g.id))];
+  const f = fieldOf(s);
+  return [...real, ...[...f.gateRings, ...f.landmarkRings].map((x) => x.st).filter((g) => g.allianceKey === key && c.has(g.id))];
 }
 
 /** True if (x, y) lies inside the alliance's connected territory. */
@@ -1261,10 +1365,10 @@ export function wouldConnect(s: GameState, key: string, x: number, y: number): b
   if (!conn.length) return false;
   // Structures already in the field were validated unchanged by connectedStructures above.
   const fake = previewStructure(key, 'watchpost', x, y);
-  for (const c of conn) if (c.gateRing && linkWith(s, c, fake, fake)) return true;
+  for (const c of conn) if ((c.gateRing || c.landmarkRing) && linkWith(s, c, fake, fake)) return true;
   // Prefer links whose current straight line is clear, then check with the new structure's own claim.
   const f = fieldOf(s);
-  const candidates = conn.filter((c) => !c.gateRing && dist(c.x, c.y, fake.x, fake.y) <= radiusOf(c) + radiusOf(fake) - LINK_OVERLAP);
+  const candidates = conn.filter((c) => !c.gateRing && !c.landmarkRing && dist(c.x, c.y, fake.x, fake.y) <= radiusOf(c) + radiusOf(fake) - LINK_OVERLAP);
   candidates.sort((a, b) => dist(a.x, a.y, fake.x, fake.y) - dist(b.x, b.y, fake.x, fake.y));
   for (const c of candidates) if (!rivalSeparates(f, c, fake, fake)) return true;
   return false;
