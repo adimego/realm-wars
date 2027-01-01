@@ -1,3 +1,4 @@
+import { recallVassalGuard } from './vassals';
 import { UNIT_IDS, UNITS, type UnitId } from '../config/units';
 import type { GameState, Troops } from './types';
 import { recallLandmarkGarrison, recallStronghold } from './engine';
@@ -7,11 +8,12 @@ import { strongholdById } from './kingdom';
 import { landmarksOf } from './landmarks';
 import { recallPooledShare } from './defenseReports';
 
-export type RecallKind = 'structure' | 'landmark' | 'stronghold' | 'ally';
+export type RecallKind = 'structure' | 'landmark' | 'stronghold' | 'ally' | 'vassal';
 
 const count = (t: Troops) => UNIT_IDS.reduce((n, u) => n + (t[u] ?? 0), 0);
 
 export function recallableTroops(s: GameState, owner: string, kind: RecallKind, id: string): Troops {
+  if (kind === 'vassal') return { ...(s.towns.find((t) => t.id === id)?.vassalGuard?.find((g) => g.owner === owner)?.troops ?? {}) };
   if (kind === 'structure') return { ...(structureById(s, id)?.garrisonBy.find((g) => g.owner === owner)?.troops ?? {}) };
   if (kind === 'ally') {
     const out: Troops = {};
@@ -49,6 +51,22 @@ function split(available: Troops, selected: Troops): { take: Troops; rest: Troop
 /** Recall only the selected troops. Ownership and return marches remain those of the ordinary recall. */
 export function recallSelectedGarrison(s: GameState, owner: string, kind: RecallKind, id: string, selected: Troops, now: number): string | null {
   const available = recallableTroops(s, owner, kind, id);
+  if (kind === 'vassal') {
+    const t = s.towns.find((t) => t.id === id);
+    const g = t?.vassalGuard?.find((x) => x.owner === owner);
+    if (!t || !g || !count(g.troops)) return 'You have no troops stationed here.';
+    const bad = validate(selected, available);
+    if (bad) return bad;
+    const original = g.troops;
+    const index = t.vassalGuard!.indexOf(g);
+    const { take, rest } = split(original, selected);
+    g.troops = take;
+    const err = recallVassalGuard(s, owner, id, now);
+    if (err) { g.troops = original; return err; }
+    if (count(rest)) { g.troops = rest; t.vassalGuard!.splice(Math.min(index, t.vassalGuard!.length), 0, g); }
+    return null;
+  }
+
   if (kind === 'structure') {
     const st = structureById(s, id);
     if (!st) return 'Structure not found.';

@@ -530,7 +530,7 @@ export default function App() {
       <div className="stage">
         {screen === 'city' && <CityView s={state} now={now} open={(id) => setPanel({ kind: 'building', id })} highlight={cityHighlight} threat={threats.length > 0} />}
         {screen === 'map' && <MapView s={state} now={now} openTarget={(targetId, targetType) => setPanel(targetType === 'landmark' ? { kind: 'landmark', id: targetId } : targetType === 'gate' || targetType === 'tower' || targetType === 'dock' ? { kind: 'stronghold', id: targetId } : targetType === 'territory' ? { kind: 'territory', id: targetId } : { kind: 'march', targetId, targetType: targetType as 'node' | 'monster' | 'town' })} act={act} dispatchAction={dispatchAction} highlightId={mapHighlight?.id ?? mapHighlightId} focusReq={focusReq} reloc={reloc} setReloc={setReloc} relocFocus={relocReq} placeMode={placeMode} setPlaceMode={setPlaceMode} requestRelocZone={setRelocReq} />}
-        {screen === 'army' && <ArmyScreen s={state} now={now} />}
+        {screen === 'army' && <ArmyScreen s={state} now={now} act={act} />}
         {screen === 'heroes' && <HeroesScreen s={state} act={act} dispatchAction={dispatchAction} />}
         {screen === 'quests' && <QuestsScreen s={state} dispatchAction={dispatchAction} />}
         {screen === 'reports' && <ReportsScreen s={state} now={now} act={act}

@@ -53,6 +53,7 @@ const ACTIONS: Record<RecallKind, string> = {
   landmark: 'recall_landmark_garrison',
   stronghold: 'recall_stronghold',
   ally: 'recall_ally_reinforcement',
+  vassal: 'recall_vassal_guard',
 };
 
 export function RecallGarrison({ s, kind, id, act, label = 'Recall', className = 'btn small gold', disabled = false, initialOpen = false }: {

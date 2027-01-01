@@ -1,3 +1,5 @@
+import { recallArmyMarch, withdrawArmyRally, recallArmyExpedition } from './armyRecall';
+import { recallVassalGuard } from './vassals';
 import { recallSelectedGarrison } from './partialRecall';
 // Validated bridge that lets the multiplayer server run the same engine actions Solo mode runs locally.
 // The client only names an allowlisted action and passes structural arguments; the server supplies the time,
@@ -82,6 +84,10 @@ export const GAME_ACTIONS: Record<string, Spec[]> = {
   launch_rally: ['id', 'troops', 'heroOrNull', 'int'],
   join_allied_rally: ['id', 'troops', 'heroOrNull'],
   cancel_rally: ['id'],
+  recall_army_march: ['id'],
+  withdraw_army_rally: ['id'],
+  recall_army_expedition: ['int'],
+  recall_vassal_guard: ['id'],
   dismiss_alert: ['id'],
   // Stage 8: alliance management and diplomacy
   rename_alliance: ['str', 'str'],
@@ -168,7 +174,7 @@ export function parseGameAction(raw: unknown): { ok: true; command: GameActionCo
   if (Object.keys(c).some((k) => k !== 'type' && k !== 'action' && k !== 'args')) return { ok: false, error: 'Unexpected action fields.' };
   const args = c.args === undefined ? [] : c.args;
   // Confirmed purchases include the quote shown to the player; older clients may send only the listing id.
-  const recallAction = ['recall_ally_reinforcement', 'recall_structure_garrison', 'recall_landmark_garrison', 'recall_stronghold'].includes(c.action);
+  const recallAction = ['recall_ally_reinforcement', 'recall_structure_garrison', 'recall_landmark_garrison', 'recall_stronghold', 'recall_vassal_guard'].includes(c.action);
   const spec: Spec[] = c.action === 'market_buy' && Array.isArray(args) && args.length === 2 ? ['id', 'quote']
     : recallAction && Array.isArray(args) && args.length === 2 ? ['id', 'troops'] : GAME_ACTIONS[c.action];
   if (!Array.isArray(args) || args.length !== spec.length) return { ok: false, error: 'Invalid action arguments.' };
@@ -251,6 +257,10 @@ export function runGameAction(s: GameState, cmd: GameActionCommand, now: number,
       return joinAlliedRally(s, S(0), a[1] as unknown as Troops, a[2] as unknown as HeroId | null, now);
     }
     case 'cancel_rally': return cancelRally(s, S(0), now);
+    case 'recall_army_march': return recallArmyMarch(s, S(0), now);
+    case 'withdraw_army_rally': return withdrawArmyRally(s, S(0), now);
+    case 'recall_army_expedition': return recallArmyExpedition(s, a[0] as number, now);
+    case 'recall_vassal_guard': return a.length > 1 ? recallSelectedGarrison(s, 'player', 'vassal', S(0), a[1] as unknown as Troops, now) : recallVassalGuard(s, 'player', S(0), now);
     case 'dismiss_alert': dismissAllianceAlert(s, S(0)); return null;
     case 'rename_alliance': return renameAlliance(s, S(0), S(1));
     case 'dismiss_ally': {
