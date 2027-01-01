@@ -36,7 +36,7 @@ export function ExpeditionPanel({ s, now, act }: { s: GameState; now: number; ac
   return (
     <div className="expeditions">
       <h3 style={{ margin: '6px 0' }}>🧭 Hero Expeditions</h3>
-      <p className="muted" style={{ fontSize: 12 }}>Send a hero with real troops from your garrison on a timed expedition (timed missions). On return the squad fights with the full combat formula — hero, all six gear slots, skills, research and class counters. On a win, losses are wounded and go to the Hospital; on a defeat, 75% of losses are wounded and the rest are lost. Wounded beyond the Hospital's free beds are lost. Cleared stages can be repeated after a cooldown for half rewards.</p>
+      <p className="muted" style={{ fontSize: 12 }}>Send a hero with real troops from your garrison on a timed expedition. On return the squad fights with the full combat formula — hero, all six gear slots, skills, research and class counters. On a win, losses are wounded and go to the Hospital; on a defeat, 75% of losses are wounded and the rest are lost. Wounded beyond the Hospital's free beds are lost. Cleared stages can be repeated after a cooldown for half rewards.</p>
       {why && <div className="card">{why}</div>}
       <div className="card expedition-slots" style={{ fontSize: 12 }}>
         <div><b>Expedition slots:</b> {underway.length}/{slots} · <b>Duration:</b> {Math.round(expeditionDurationMs(s, EXPEDITIONS[0]) / 60000 * 10) / 10} min for Stage 1</div>

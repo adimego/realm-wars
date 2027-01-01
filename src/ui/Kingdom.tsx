@@ -1,3 +1,5 @@
+import { AllianceJoinMoveNotice } from './AllianceJoinMoveNotice';
+import { activeJoinMove } from '../game/sim/allianceJoinMove';
 import { MarchTime, RecallGarrison } from './AttackGarrison';
 import { holdsForLord } from '../game/sim/kingdom';
 import { territoryAssaultBlock, holdingBenefitStatus } from '../game/sim/territory';
@@ -127,6 +129,7 @@ export function KingdomOverview({ s, now, onGo, close, onRelocate }: { s: GameSt
       </div>
       <div className="ko-path" aria-label="Kingdom progression">① Corner Start → ② Middle Zone → ③ Promised Land</div>
       <div className="ko-legend"><span><i style={{ background: '#3f6fa8' }} />Your alliance</span><span><i style={{ background: '#2f8f8a' }} />Ally</span><span><i style={{ background: '#a8432f' }} />Rival</span><span><i style={{ background: '#b89a62' }} />Neutral</span></div>
+      {onRelocate && activeJoinMove(s, 'player', now ?? s.lastTick) && <AllianceJoinMoveNotice s={s} now={now ?? s.lastTick} />}
       <div className="muted ko-palace">👑 Grand Palace: <b>{palace ? holderLabelOf(s, palace.owner) : 'Neutral'}</b> · dots are gates, colored by holder. Tap a zone to travel there. <b>Relocate Here</b> moves your castle into a zone you can reach.</div>
     </div>
   );
@@ -249,7 +252,7 @@ export function StrongholdPanel({ s, now, id, close, act, onShowGate, nav }: { s
             {gate && <span className="pill">{zoneById(gate.a).name} ↔ {zoneById(gate.b).name}</span>}
           </div>
           <DurabilityBar s={s} now={now} id={sh.id} />
-          <div className="card lm-buff">{gate ? <><b>Passage:</b> only members of the alliance holding this gate may march troops between {zoneById(gate.a).name} and {zoneById(gate.b).name}. Capturing this gate claims the territory ring around it, which links the holder's territory like a Watchpost. To attack it, your connected territory must touch that ring.</> : dock ? <><b>Cross-zone trade only (no armies):</b> Marketplace trades and allied aid that travel by sea through this Dock pay its tariff into the holding alliance&apos;s treasury. Land deliveries pay the tariff of each held gate they pass.</> : <><b>Siege bonus:</b> each Watch-Tower held by an alliance grants +6% Palace Attack & Defense during the Sunday Siege Day.</>}</div>
+          <div className="card lm-buff">{gate ? <><b>Passage:</b> only members of the alliance holding this gate may march troops between {zoneById(gate.a).name} and {zoneById(gate.b).name}. Capturing this gate claims the territory ring around it, which links the holder's territory like a Watchpost. To attack it, your connected territory must touch that ring.</> : dock ? <><b>Cross-zone trade only (no armies):</b> Marketplace trades and allied aid that travel by sea through this Dock pay its tariff into that alliance&apos;s Alliance Treasury. Land deliveries pay the tariff of each held gate they pass.</> : <><b>Siege bonus:</b> each Watch-Tower held by an alliance grants +6% Palace Attack & Defense during the Sunday Siege Day.</>}</div>
           {dock && (
             <div className="card">
               <div className="row between" style={{ fontSize: 12, marginBottom: 4 }}>
@@ -296,7 +299,7 @@ export function StrongholdPanel({ s, now, id, close, act, onShowGate, nav }: { s
           {dock && <div className="card lm-buff" title="Anyone in this zone can attack this Dock without connecting Watchposts. Other zones require gates controlled by your alliance.">
             {!mine && !allied && !block && <div>⚑ Ready to Assault</div>}
             {holdingBenefitStatus(s, dock) && <div><b>{holdingBenefitStatus(s, dock)}</b></div>}
-            <div className="muted" style={{ fontSize: 12 }}>Any lord in this zone can attack this Dock; attacks from other zones require open gates. Tariffs reach the alliance treasury only while the holding alliance's territory connects to it.</div>
+            <div className="muted" style={{ fontSize: 12 }}>Any lord in this zone can attack this Dock; attacks from other zones require open gates. Tariffs reach the Alliance Treasury only while the holding alliance's territory connects to it.</div>
           </div>}
           {block && <GateBlockNotice s={s} x={sh.x} y={sh.y} targetId={sh.id} onShowGate={onShowGate} />}
           <div className="card">

@@ -1,3 +1,4 @@
+import { grantJoinMove, joinMoveAlliance } from './allianceJoinMove';
 import { clearAllianceGeneral } from './allianceGenerals';
 import { rallyLimitReason } from './rallyLimits';
 import { sortReports } from './reports';
@@ -173,7 +174,7 @@ export function createAlliance(s: GameState, name = DEFAULT_ALLIANCE_NAME, tag =
   if (t.length !== 3) return 'The alliance tag must be 3 letters.';
   a.founded = true; a.name = n; a.tag = t;
   const lvl = embassyLevel(s);
-  report(s, 'info', 'Alliance founded: [' + t + '] ' + n, ['Send gifts to build trust with neighbouring lords, then invite Friendly lords to join.', 'Embassy Lv ' + lvl + ' can host ' + embassyAllySlots(lvl, s) + ' allied lord(s) and garrison ' + embassyGarrisonCap(lvl) + ' reinforcement population.'], now);
+  report(s, 'info', 'Alliance founded: [' + t + '] ' + n, ['Send gifts to build trust with neighbouring lords, then invite Friendly lords to join.', 'Embassy Lv ' + lvl + ' can host ' + embassyAllySlots(lvl, s) + (embassyAllySlots(lvl, s) === 1 ? ' allied lord' : ' allied lords') + ' and garrison ' + embassyGarrisonCap(lvl) + ' reinforcement population.'], now);
   return null;
 }
 
@@ -232,6 +233,7 @@ export function inviteToAlliance(s: GameState, botId: string, now: number): stri
   if (why) return why;
   const a = allianceOf(s);
   a.members.push(botId);
+  grantJoinMove(s, botId, now);
   const bt = townOf(s, botId)!;
   report(s, 'info', bt.name + ' joined [' + a.tag + '] ' + a.name, [bt.name + ' accepted your invitation.', 'Allies will not attack your castle or your landmarks, and will answer reinforcement calls and rallies when they can.'], now);
   return null;
@@ -241,6 +243,8 @@ function removeAlly(s: GameState, botId: string, now: number, why: string) {
   const a = allianceOf(s);
   if (!a.members.includes(botId)) return;
   a.members = a.members.filter((m) => m !== botId);
+  const leftTown = s.towns.find((x) => x.owner === botId);
+  if (leftTown?.allianceJoinMove?.available && joinMoveAlliance(s, botId) !== leftTown.allianceJoinMove.alliance) leftTown.allianceJoinMove.available = false;
   clearAllianceGeneral(s, botId);
   for (const g of a.embassyGarrison.filter((g) => g.from === botId)) sendGarrisonHome(s, g, now);
   for (const aid of a.playerAid.filter((x) => x.ally === botId)) returnPlayerAid(s, aid, now);

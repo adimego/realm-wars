@@ -1,3 +1,4 @@
+import { grantJoinMove } from './allianceJoinMove';
 import { sortReports } from './reports';
 // Organic rival alliances: AI lords found, join and grow alliances during play on the same rules as the player
 // (Castle Lv 5+ and Embassy Lv 1+), then raise their Alliance Fortress with the real construction timer.
@@ -320,6 +321,7 @@ function attachPersonalHoldings(s: GameState, ids: string[]) {
 
 function join(s: GameState, ai: AiAlliance, id: string, now: number) {
   ai.members.push(id);
+  grantJoinMove(s, id, now);
   current?.members.set(id, ai);
   delete politics(s, now).invites[id];
   attachPersonalHoldings(s, [id]);
@@ -436,6 +438,11 @@ function merge(s: GameState, a: AiAlliance, b: AiAlliance, now: number) {
   for (const h of allHoldings(s)) if (h.owner !== null && holdingAllianceKey(s, h) === from) h.allianceHolder = to;
   const capacity = Math.min(AI_ALLIANCE_MEMBER_MAX, Math.max(aiAllianceCapacity(s, a), aiAllianceCapacity(s, b), a.members.length + b.members.length));
   winner.members.push(...loser.members.filter((m) => !winner.members.includes(m)));
+  for (const t of s.towns) {
+    if (t.allianceJoinMove?.available && t.allianceJoinMove.alliance === 'alliance:' + from && loser.members.includes(t.owner)) {
+      t.allianceJoinMove.alliance = 'alliance:' + to;
+    }
+  }
   winner.founder = leader(winner);
   const wg = growthOf(s, winner, now);
   wg.capacity = capacity;

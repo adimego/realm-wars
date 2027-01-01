@@ -267,7 +267,7 @@ export function RalliesTab({ s, now, act, focusMap, focusRallyId, browseTargets,
         <h3 className="ally-h" style={{ margin: 0 }}>⚔️ Allied Rallies</h3>
         <button className="btn small blue" onClick={browseTargets}>🗺️ Browse Targets / Launch Rally</button>
       </div>
-      {!a.founded || a.members.length === 0 ? <p className="muted diplo-note">Join or invite allies on the Members tab to rally together.</p> : null}
+      {!a.founded || a.members.length === 0 ? <p className="muted diplo-note">{s.multiplayer ? 'Join or invite allies on the Members tab to rally together.' : 'Invite allies on the Members tab to rally together.'}</p> : null}
       {allied.length === 0 && <p className="muted diplo-note">No allied rallies right now. Allied lords call rallies you can join here.</p>}
       {focusRallyId && ![...allied, ...mine, ...counters].some((r) => r.id === focusRallyId) && <div className="card diplo-card" role="status">That rally has ended or is no longer available.</div>}
       {allied.map((r) => {

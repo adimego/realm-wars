@@ -324,7 +324,7 @@ export const PixiWorldMap = forwardRef<PixiWorldMapHandle, Props>(function PixiW
     <div ref={hostRef} className="pixi-map-host" aria-label="World Map">
       <canvas ref={canvasRef} className="pixi-map" />
       {s.multiplayer && (
-        <div className="mp-human-legend" title="Castles of other real players are shown in yellow. AI castles keep their usual colours.">
+        <div className="mp-human-legend" title="Castles of other players are shown in yellow.">
           <i />Yellow = player
         </div>
       )}

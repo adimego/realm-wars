@@ -251,7 +251,7 @@ export function sharedInviteBlock(s: GameState): string | null {
   if (!w || !w.bound) return null;
   const al = sharedOf(w, w.bound);
   if (!al) return null;
-  return sharedAllianceSize(w, al.id) >= allianceMemberMax(w, al.id) ? 'Your alliance already has ' + allianceMemberMax(w, al.id) + ' lords (players and AI allies combined).' : null;
+  return sharedAllianceSize(w, al.id) >= allianceMemberMax(w, al.id) ? 'Your alliance already has ' + allianceMemberMax(w, al.id) + ' lords, which is the current limit.' : null;
 }
 
 /**

@@ -67,7 +67,7 @@ export function AllianceTradeTab({ s, now, act, isLeader = true, focusMap }: All
         {titheMult !== 1 && <div className="muted" style={{ fontSize: 11, marginTop: 6 }}>Includes +{Math.round((titheMult - 1) * 100)}% from Guild Tithes. Dock and gate tariffs are not affected.</div>}
         {heldLandmarks.length === 0 ? (
           <p className="muted" style={{ fontSize: 12, marginTop: 6 }}>
-            Capture Shrines, Sanctums, or the Sovereign Citadel and connect them to your alliance territory to generate hourly resources for your Alliance Treasury.
+            Capture Shrines, Sanctums, or the Grand Palace and connect them to your alliance territory to generate hourly resources for your Alliance Treasury.
           </p>
         ) : (
           <div style={{ marginTop: 8, display: 'flex', flexDirection: 'column', gap: 6 }}>

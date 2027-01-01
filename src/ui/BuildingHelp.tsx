@@ -62,12 +62,12 @@ export function ResearchCostHelp() {
               for (let l = tier.min; l <= tier.max; l++) for (const r of RESEARCH_IDS) if (l <= RESEARCH[r].maxLevel) costs.push(researchCost(r, l));
               return <tr key={tier.min}><th scope="row">Lv {tier.min}–{tier.max}</th>{mixPercentages(costs).map((v, i) => <td key={MIX_KEYS[i]}>{v}</td>)}</tr>;
             })}
-            <tr><th scope="row">Alliance research</th>{mixPercentages(alliance).map((v, i) => <td key={MIX_KEYS[i]}>{v}</td>)}</tr>
+            <tr><th scope="row">Alliance Research</th>{mixPercentages(alliance).map((v, i) => <td key={MIX_KEYS[i]}>{v}</td>)}</tr>
           </tbody>
         </table>
       </div>
       <p className="muted" style={{ fontSize: 12, margin: '6px 0 0' }}>
-        Alliance research uses the Alliance Treasury and is about {Math.round(ALLIANCE_RESEARCH_GOLD_SHARE * 100)}% gold, with the rest wood and stone.
+        Alliance Research uses the Alliance Treasury. About {Math.round(ALLIANCE_RESEARCH_GOLD_SHARE * 100)}% of its value is paid in gold, with the rest in wood and stone.
         Each held gate adds {INCOME_GATE.wood} wood, {INCOME_GATE.stone} stone and {INCOME_GATE.gold} gold per hour;
         each connected Shrine adds {LANDMARK_TREASURY_INCOME.shrine.wood} wood, {LANDMARK_TREASURY_INCOME.shrine.stone} stone and {LANDMARK_TREASURY_INCOME.shrine.gold} gold per hour, before alliance bonuses.
       </p>

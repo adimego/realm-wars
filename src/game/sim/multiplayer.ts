@@ -1,3 +1,4 @@
+import { grantJoinMove, reconcileJoinMoves, joinMoveTimeLeft, JOIN_MOVE_COOLDOWN_MS } from './allianceJoinMove';
 import { multiplayerAllianceReadIds, multiplayerIncomingRallies } from './pushAllianceView';
 import { migrateAllianceHoldings } from './allianceHoldings';
 import { holdsForLord } from './kingdom';
@@ -718,6 +719,7 @@ export function tickMultiplayerWorld(world: MultiplayerWorld, dtSeconds: number)
   for (const id of ids) {
     if (world.players[id].tutorial?.active) withPlayer(world, id, (s) => { syncTutorialProgress(s); });
   }
+  reconcileJoinMoves(world.state, world.state.lastTick);
   attachRankingsWorld(world);
   refreshRankings(world.state, world.state.lastTick);
   pruneMultiplayerWarAlertsRead(world);
@@ -853,6 +855,9 @@ export function applyPlayerCommand(world: MultiplayerWorld, userId: string, comm
   const now = world.state.lastTick;
   try {
     const result = applyPlayerCommandInner(world, userId, command, rec, now);
+    if (result.ok && (command.type === 'join_alliance' || command.type === 'leave_alliance' || command.type === 'create_alliance' || command.type === 'game_action')) {
+      if (!world.bound) reconcileJoinMoves(world.state, now);
+    }
     if (rec.tutorial?.active) withPlayer(world, userId, (s) => { syncTutorialProgress(s); });
     if (command.type !== 'mark_war_alerts_read') pruneMultiplayerWarAlertsRead(world);
     return result;
@@ -1013,7 +1018,22 @@ function applyPlayerCommandInner(world: MultiplayerWorld, userId: string, comman
         rec.allianceId = al.id;
         al.members.push(userId);
         appendAllianceChat(al, { id: 'c_' + world.nextSeq++, userId, lordName: rec.lordName, text: rec.lordName + ' joined the alliance.', at: now });
-        withPlayer(world, userId, (s) => syncAllianceView(world, userId, s));
+        withPlayer(world, userId, (s) => {
+          syncAllianceView(world, userId, s);
+          const granted = grantJoinMove(s, 'player', now);
+          const move = s.towns.find((t) => t.owner === 'player')?.allianceJoinMove;
+          if (granted) {
+            s.reports.unshift({ id: 'r' + (s.nextId++).toString(36), at: now, kind: 'info', title: 'Free alliance move available',
+              lines: ['You have one free castle move into your alliance’s connected territory.', 'Open your castle and choose Relocate Castle within 24 hours. This move works regardless of who holds the gates.'] });
+            sortReports(s.reports);
+            if (s.reports.length > 200) s.reports.length = 200;
+          } else if (move) {
+            s.reports.unshift({ id: 'r' + (s.nextId++).toString(36), at: now, kind: 'info', title: 'Joined the alliance',
+              lines: ['Your next free alliance move will be available when you join an alliance after ' + joinMoveTimeLeft(move.grantedAt + JOIN_MOVE_COOLDOWN_MS - now) + '.'] });
+            sortReports(s.reports);
+            if (s.reports.length > 200) s.reports.length = 200;
+          }
+        });
         return ok;
       }
       case 'leave_alliance': {
@@ -1115,6 +1135,7 @@ export function projectStateForPlayer(world: MultiplayerWorld, userId: string): 
     const humanKeys = new Set(Object.values(world.players).map((p) => p.ownerKey));
     for (const t of view.towns) {
       if (t.owner === 'player') continue;
+      delete t.allianceJoinMove;
       // Other humans never reveal private stores, queues or garrisons. Bot towns keep the same public fields solo mode shows.
       if (humanKeys.has(t.owner)) hideTownPrivate(t);
     }

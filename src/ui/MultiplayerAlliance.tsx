@@ -284,7 +284,7 @@ export function MultiplayerAlliancePanel({
             <div className="card">
               <h2 style={{ margin: '0 0 6px' }}>🤝 Multiplayer Alliances</h2>
               <p className="muted" style={{ margin: 0 }}>
-                Form or join an alliance with other human lords in the live realm. Starts at 5 lords and scales up to 10 with Alliance Research.
+                Form or join an alliance with other lords in the live realm. Starts at 5 lords and scales up to 10 with Alliance Research.
               </p>
             </div>
 
@@ -320,8 +320,9 @@ export function MultiplayerAlliancePanel({
 
             <div className="card">
               <h3 style={{ margin: '0 0 8px' }}>Realm Alliances ({alliances.length})</h3>
+              <p className="muted" style={{ fontSize: 13, marginTop: 0 }}>Joining an alliance gives you one free castle move into its connected territory, available for 24 hours and once every 3 days.</p>
               {alliances.length === 0 ? (
-                <div className="muted">No human alliances founded yet. Be the first!</div>
+                <div className="muted">No alliances founded yet. Be the first!</div>
               ) : (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                   {alliances.map((al) => (

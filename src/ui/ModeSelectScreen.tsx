@@ -120,7 +120,7 @@ export function ModeSelectScreen({ manager, enterSolo, enterMultiplayer }: { man
           <section className="mode-card mode-choice" aria-label="Solo Kingdom">
             <div className="mode-choice-icon" aria-hidden="true">🏰</div>
             <h2>Solo Kingdom</h2>
-            <p>Your own realm against rival computer lords. Play as a guest or sign in to sync across devices.</p>
+            <p>Your own realm against rival lords. Play as a guest or sign in to sync across devices.</p>
             <div className="mode-summary">
               {solo.exists
                 ? <>Saved kingdom: <b>{solo.lordName}</b> · Castle Lv {solo.castleLevel}</>

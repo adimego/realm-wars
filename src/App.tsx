@@ -1,3 +1,6 @@
+import { AllianceJoinMoveNotice } from './ui/AllianceJoinMoveNotice';
+import { usesJoinMove } from './game/sim/relocation';
+import { activeJoinMove } from './game/sim/allianceJoinMove';
 import { MarchTime, RecallGarrison } from './ui/AttackGarrison';
 import { holdingBenefitStatus, holdingBenefitsActive } from './game/sim/territory';
 import { marketTaxRate, marketMaxPerTrade, dailyTradeLimit, maxOpenListings } from './game/config/marketplace';
@@ -642,7 +645,7 @@ export default function App() {
                 {mpClientRef.current && <PushNotificationSettings key={mpSnap?.userId ?? ''} snap={mpSnap} send={(command) => mpClientRef.current?.sendCommand(command) ?? Promise.resolve({ ok: false, error: 'Not connected to the server.' })} />}
               </>
             ) : (
-              <><p>Realm Wars is a strategy game. In Solo mode, rival castles are run by computer players. There are no purchases: every speedup and boost is earned by hunting monsters, completing quests and winning battles.</p><SoloNotificationSettings /></>
+              <><p>Realm Wars is a strategy game. In Solo mode, you build your kingdom alongside rival lords. There are no purchases: every speedup and boost is earned by hunting monsters, completing quests and winning battles.</p><SoloNotificationSettings /></>
             )}
             <p className="muted">World speed: Standard (1 real minute = {state.speed} game minutes). Progress continues while you are away.</p>
             <div className="row">
@@ -724,7 +727,7 @@ function TutorialBanner({ s, screen, onNext, onSkip, onFocus, canFocus, onFinish
       if (screen !== 'city') text = <>Head back to the <b>City</b> tab. {text}</>;
       break;
     case 3:
-      text = <>Now let&apos;s scout the realm! Tap <b>World Map</b> below.</>;
+      text = <>Now let&apos;s scout the realm! Tap <b>Map</b> below.</>;
       break;
     case 4:
       text = <>Tap any <b>resource node</b> (grain, timber, stone or gold) on the map and send troops to gather.</>;
@@ -803,7 +806,7 @@ const CONSTRUCT_UNLOCKS: Partial<Record<BuildingId, string>> = {
   marketplace: 'trading with other lords and instant system exchange.',
   smithy: 'discounted hero gear forging.',
   tavern: 'Hero Expeditions: send a hero and troops on timed missions for XP, forging materials, resources and speedups.',
-  embassy: 'Allied reinforcements, larger rallies and faster alliance marches.',
+  embassy: 'allied reinforcements, larger rallies and faster alliance marches.',
   siegeWorkshop: 'building Battering Rams and Catapults.',
   heroMonument: 'Hero Trials and the hero power aura.',
 };
@@ -1507,7 +1510,7 @@ function HeroHallPanel({ s, now, dispatchAction }: { s: GameState; now: number; 
         );
       })}
       <TrainingArena s={s} now={now} dispatchAction={dispatchAction} />
-      <p className="muted">Open the Heroes tab to level details, unlock heroes and craft gear. Hero Hall level {p.buildings.herohall}.</p>
+      <p className="muted">Open the Heroes tab to see hero details, unlock heroes and craft gear. Hero Hall level {p.buildings.herohall}.</p>
     </>
   );
 }
@@ -1529,6 +1532,7 @@ function RelocateBanner({ s, now, pick, onCancel, onConfirm, onTerritory, onFoot
   const block = relocationBlockReason(s, 'player', now);
   const chk = pick && !block ? canRelocateTo(s, 'player', pick.x, pick.y, now) : null;
   const valid = !!chk && chk.ok;
+  const joinMove = !!pick && valid && usesJoinMove(s, 'player', pick.x, pick.y, now);
   let status: string;
   let tone = '';
   if (block) { status = block; tone = ' bad'; }
@@ -1538,16 +1542,17 @@ function RelocateBanner({ s, now, pick, onCancel, onConfirm, onTerritory, onFoot
   return (
     <div className="reloc-banner" role="region" aria-label="Relocate Castle" onPointerDown={(e) => e.stopPropagation()}>
       <div className="reloc-title"><b>🏰 Relocate Castle</b>{!pick && !block ? <span> — Tap an open spot to place</span> : null}</div>
+      <AllianceJoinMoveNotice s={s} now={now} selected={joinMove} />
       {(!pick && !block) ? null : <div className={'reloc-status' + tone} aria-live="polite">{status}</div>}
       <div className="reloc-actions">
-        <button type="button" className="btn gold small" disabled={!valid} onClick={onConfirm}>Confirm Relocation</button>
+        <button type="button" className="btn gold small" disabled={!valid} onClick={onConfirm}>{joinMove ? 'Use Free Alliance Move' : 'Confirm Relocation'}</button>
         <button type="button" className="btn small" onClick={onCancel}>Cancel</button>
       </div>
       <div className="reloc-actions">
         {onTerritory && connectedStructures(s, 'player').length > 0 && <button type="button" className="btn small blue" onClick={onTerritory}>🗺️ Move to Alliance Territory</button>}
         {onFoothold && activeBreaches(s, 'player', now).length > 0 && <button type="button" className="btn small gold" onClick={onFoothold}>⚑ Jump to New Foothold (Free!)</button>}
       </div>
-      {!block && <div className="reloc-note muted">Free · 4h game-time cooldown (2h inside alliance territory) · green ring = open spot</div>}
+      {!block && <div className="reloc-note muted">{joinMove ? 'Free alliance move · green ring = open spot' : activeJoinMove(s, 'player', now) ? 'Outside alliance territory: normal relocation cooldown applies · green ring = open spot' : 'Free · 4h game-time cooldown (2h inside alliance territory) · green ring = open spot'}</div>}
     </div>
   );
 }
@@ -1594,7 +1599,8 @@ function MapView({ s, now, openTarget, act, dispatchAction, highlightId, focusRe
     if (!reloc.pick) return;
     const { x, y } = reloc.pick;
     let ok = false;
-    const err = act((st, t) => { const r = relocateTown(st, 'player', x, y, t); ok = r.ok; return r.ok ? null : r.reason; }, 'Castle relocated', { type: 'game_action', action: 'relocate', args: [x, y] });
+    const freeAlliance = usesJoinMove(s, 'player', x, y, now);
+    const err = act((st, t) => { const r = relocateTown(st, 'player', x, y, t, freeAlliance); ok = r.ok; return r.ok ? null : r.reason; }, 'Castle relocated', { type: 'game_action', action: freeAlliance ? 'relocate_alliance' : 'relocate', args: [x, y] });
     if (!err && ok) { playBuild(); setReloc({ active: false, pick: null }); mapRef.current?.focus(x, y, 0.8); }
   };
   return (
@@ -1617,7 +1623,7 @@ function MapView({ s, now, openTarget, act, dispatchAction, highlightId, focusRe
       <div className="march-tray">
         {myMarches.map((m) => (
           <div className="queue-chip row" key={m.id}>
-            <span>{m.kind} · {m.phase} · {m.phase === 'gathering' && m.gatherDoneAt ? dur(m.gatherDoneAt - now) : dur(m.arriveAt - now)}</span>
+            <span>{({ gather: 'Gathering army', hunt: 'Hunting army', attack: 'Attacking army', siege: 'Siege army', reinforce: 'Reinforcements', scout: 'Scouts', capture: 'Capture army' } as const)[m.kind]} · {({ outbound: 'Marching', gathering: 'Gathering', returning: 'Returning', besieging: 'Besieging' } as const)[m.phase]} · {m.phase === 'gathering' && m.gatherDoneAt ? dur(m.gatherDoneAt - now) : dur(m.arriveAt - now)}</span>
             {m.phase !== 'returning' && <button className="btn small red" onPointerDown={(e) => e.stopPropagation()} onClick={() => dispatchAction({ type: 'recall_march', marchId: m.id }, (st, t) => recallMarch(st, 'player', m.id, t))}>Recall</button>}
           </div>
         ))}
@@ -1713,7 +1719,8 @@ function TargetPanel({ s, now, targetId, targetType, close, act, dispatchAction,
         return (
           <div className="card reloc-card">
             <b>🏰 Relocate Castle</b>
-            <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>Move your castle to any open spot in {zoneLabel(zoneAt(town.x, town.y))}{zones.length ? ', or into ' + zones.map(zoneLabel).join(', ') + ' (opened by your alliance gates)' : ''}. Free, with a 4h game-time cooldown.</div>
+            <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>Move your castle to any open spot in {zoneLabel(zoneAt(town.x, town.y))}{zones.length ? ', or into ' + zones.map(zoneLabel).join(', ') + (activeJoinMove(s, 'player', now) ? ' (within your alliance’s territory or opened by its gates)' : ' (opened by your alliance gates)') : ''}. Free, with a 4h game-time cooldown.</div>
+            <AllianceJoinMoveNotice s={s} now={now} />
             <div className="row" style={{ marginTop: 6 }}>
               <button type="button" className="btn gold small" disabled={!!why} onClick={onRelocate}>Relocate Castle</button>
             </div>
@@ -1800,7 +1807,7 @@ function TargetPanel({ s, now, targetId, targetType, close, act, dispatchAction,
           </div>
           {mon && <RallyLauncher s={s} targetId={mon.id} troops={chosen} heroId={hero} act={act} onLaunched={close} />}
           {town && !mine && !isAlly(s, town.owner) && <RallyLauncher s={s} targetId={town.id} troops={chosen} heroId={hero} act={act} onLaunched={close} />}
-          {town && !mine && isAlly(s, town.owner) && <p className="muted">🤝 This lord is your ally. Send reinforcements to help defend their castle; recall them anytime.</p>}
+          {town && !mine && isAlly(s, town.owner) && <p className="muted">🤝 This lord is your ally. Send reinforcements to help defend their castle; you can recall some or all of them anytime.</p>}
           {town && !mine && !isAlly(s, town.owner) && <p className="muted">Attacks and rallies are fought the moment your army arrives. Win the battle to plunder the castle's stores; resources protected by its Warehouse cannot be taken.</p>}
         </>
       )}
@@ -1853,7 +1860,7 @@ function LandmarkPanel({ s, now, id, close, act, dispatchAction, showGate, nav }
       <div className="card lm-buff" title="Any lord whose castle is in this zone can attack this landmark without connecting Watchposts. Attacks from other zones must pass through gates controlled by the attacker's alliance."><b>Buff while held:</b> {def.buffText}{(mine || allyHeld) ? <span className="lm-active"> · Active for your realm</span> : null}
         <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>Anyone in this zone can attack without connecting Watchposts. Attacks from other zones require open gates.</div>
         {holdingBenefitStatus(s, lm, true) && <div style={{ marginTop: 4, fontWeight: 600 }}>{holdingBenefitStatus(s, lm, true)}</div>}
-        <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>Buffs always apply to the holding alliance, or only to a holder without an alliance. Treasury income applies only while the holding alliance's territory connects to this landmark.</div>
+        <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>Buffs always apply to the holding alliance, or only to a holder without an alliance. Alliance Treasury income applies only while the holding alliance's territory connects to this landmark.</div>
       </div>
       <DurabilityBar s={s} now={now} id={lm.id} />
       {(() => {
@@ -1863,7 +1870,7 @@ function LandmarkPanel({ s, now, id, close, act, dispatchAction, showGate, nav }
         return (
           <div className="card lm-income">
             <b>Alliance Treasury income while held:</b> +{fmt(inc.wood)} wood · +{fmt(inc.stone)} stone · +{fmt(inc.gold)} gold / hr
-            {(mine || allyHeld) ? <span className="lm-active"> · {holdingBenefitsActive(s, lm.owner, lm.x, lm.y, lm) ? 'Paying into your alliance treasury' : holdingBenefitStatus(s, lm, true)}</span> : null}
+            {(mine || allyHeld) ? <span className="lm-active"> · {holdingBenefitsActive(s, lm.owner, lm.x, lm.y, lm) ? 'Paying into your Alliance Treasury' : holdingBenefitStatus(s, lm, true)}</span> : null}
           </div>
         );
       })()}
@@ -1924,7 +1931,7 @@ function LandmarkPanel({ s, now, id, close, act, dispatchAction, showGate, nav }
       <MarchTime s={s} targetId={lm.id} kind={action} troops={chosen} hero={hero} />
       {allyHeld && <AllyAidStatus s={s} targetId={lm.id} act={act} />}
       {!mine && !allyHeld && <RallyLauncher s={s} targetId={lm.id} troops={chosen} heroId={hero} act={act} onLaunched={close} />}
-      {mine && <p className="muted lm-recall-note">Recall Garrison sends your stationed troops home. You keep the landmark: a small local watch holds it until an enemy defeats it.</p>}
+      {mine && <p className="muted lm-recall-note">Recall Garrison lets you bring home some or all of your stationed troops, here or from the Army screen. You keep the landmark: a small local watch holds it until an enemy defeats it.</p>}
       <div className="row target-actions">
         {!mine && !allyHeld && <button className="btn red" onClick={send}>⚔️ {lm.owner === null ? 'Capture' : 'Attack'}</button>}
         {mine && <button className="btn blue" onClick={send}>Reinforce</button>}
@@ -2064,7 +2071,7 @@ function ScoutReportCard({ intel, now, act, jump, report, shared = false, s }: {
       {intel.resources && (
         <div className="scout-res">
           {RES.map((k) => <span key={k}><img src={asset(RES_ICON[k])} alt={k} /> {approx(intel.resources![k], intel.resourcesApprox)}</span>)}
-          {intel.plunderable !== undefined && <span className="muted">Plunderable: {approx(intel.plunderable, intel.resourcesApprox)}{intel.storehouseProtection ? ' (Storehouse protects ' + fmt(intel.storehouseProtection) + ' each)' : ''}</span>}
+          {intel.plunderable !== undefined && <span className="muted">Plunderable: {approx(intel.plunderable, intel.resourcesApprox)}{intel.storehouseProtection ? ' (Warehouse protects ' + fmt(intel.storehouseProtection) + ' each)' : ''}</span>}
         </div>
       )}
       {intel.garrison && <div className="scout-units">{intel.garrison.length ? intel.garrison.map((g) => <span key={g.unit} className="pill">{g.approx ? '~' : ''}{fmt(g.count)} {g.name}</span>) : <span className="muted">No defenders</span>}</div>}
@@ -2314,7 +2321,7 @@ function ResourceDetail({ s, now, which, close }: { s: GameState; now: number; w
         {(p.buildings.warehouse ?? 0) > 0 && <div className="detail-row"><span>Warehouse storage bonus</span><b>+{fmt(warehouseStorageAt(p.buildings.warehouse))}</b></div>}
         <div className="detail-row"><span>Warehouse protection</span><b>{fmt(prot)} safe from raids</b></div>
         <div className="detail-row"><span>{BUILDINGS[b].name} Lv {lvl} (base)</span><b>+{fmt(base)}/h</b></div>
-        <div className="detail-row"><span>{RESEARCH[tech as ResearchId]?.name ?? tech} Lv {techLvl}</span><b>+{+( (techMult - 1) * 100 ).toFixed(1)}%</b></div>
+        <div className="detail-row"><span>{RESEARCH[tech as ResearchId]?.name ?? 'Research'} Lv {techLvl}</span><b>+{+( (techMult - 1) * 100 ).toFixed(1)}%</b></div>
         {s.speed !== 1 && <div className="detail-row"><span>World speed</span><b>×{s.speed}</b></div>}
         {heroProd > 0 && <div className="detail-row"><span>Hero skills (at home)</span><b>+{+(heroProd * 100).toFixed(1)}%</b></div>}
         {landmarkBuffs(s, 'player').production > 0 && <div className="detail-row"><span>Landmarks held</span><b>+{Math.round(landmarkBuffs(s, 'player').production * 100)}%</b></div>}
@@ -2351,7 +2358,7 @@ function LandmarkBuffPill({ s }: { s: GameState }) {
             const holder = lm.owner === null ? 'Neutral' : lm.owner === 'player' ? 'You' : 'Rival Lord';
             return <div key={lm.id} className={'detail-row' + (lm.owner === 'player' ? ' lm-held' : '')}><span>{def.icon} {def.name}<br /><small className="muted">{def.buffText}</small>{lm.owner !== null && <><br /><small className="muted">{holdingBenefitStatus(s, lm, true)}</small></>}</span><b>{holder}</b></div>;
           })}
-          {held.length === 0 && <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>Capture Shrines, Sanctums or the Sovereign Citadel to gain realm-wide buffs.</div>}
+          {held.length === 0 && <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>Capture Shrines, Sanctums or the Grand Palace to gain realm-wide buffs.</div>}
         </div>
       )}
     </div>

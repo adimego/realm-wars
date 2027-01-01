@@ -66,7 +66,7 @@ export const FORTRESS_BUILD_GAME_MIN = 1200; // 60 real min at Standard speed
 export const WATCHPOST_BUILD_GAME_MIN = 500; // 25 real min
 export const WATCHPOST_BUILD_STEP_GAME_MIN = 50; // +2.5 real min per existing post
 export const WATCHPOST_BUILD_CAP_GAME_MIN = 1000; // 50 real min
-export const WATCHPOST_COST_BASE = { wood: 2400, stone: 2700, gold: 750 };
+export const WATCHPOST_COST_BASE = { wood: 2200, stone: 2450, gold: 1000 };
 export const WATCHPOST_COST_GROWTH = 1.14;
 export const BUILDER_CUT = 0.10;
 export const BUILDER_MAX_ALLIES = 4;
@@ -1336,9 +1336,9 @@ export function gateTerritoryPlacementReason(s: GameState, x: number, y: number)
 function clearOfTargets(s: GameState, x: number, y: number): string | null {
   const gateTerritory = gateTerritoryPlacementReason(s, x, y);
   if (gateTerritory) return gateTerritory;
-  for (const g of gatesOf(s)) if (dist(g.x, g.y, x, y) < GATE_STRUCTURE_CLEARANCE) return 'Too close to a gate — step slightly back from the gate\'s neutral zone.';
-  for (const l of landmarksOf(s)) if (dist(l.x, l.y, x, y) < STRUCTURE_CLEARANCE) return 'Too close to a landmark — step slightly back from the landmark\'s neutral zone.';
-  for (const d of s.trade?.docks ?? []) if (dist(d.x, d.y, x, y) < STRUCTURE_CLEARANCE) return 'Too close to a dock — step slightly back from the dock\'s neutral zone.';
+  for (const g of gatesOf(s)) if (dist(g.x, g.y, x, y) < GATE_STRUCTURE_CLEARANCE) return 'Too close to a Mountain Pass Gate. Move a bit further away.';
+  for (const l of landmarksOf(s)) if (dist(l.x, l.y, x, y) < STRUCTURE_CLEARANCE) return 'Too close to a landmark. Move a bit further away.';
+  for (const d of s.trade?.docks ?? []) if (dist(d.x, d.y, x, y) < STRUCTURE_CLEARANCE) return 'Too close to a Dock. Move a bit further away.';
   return null;
 }
 
@@ -1663,7 +1663,7 @@ function startBurning(s: GameState, st: TerritoryStructure, attacker: string, no
     const name = st.kind === 'fortress' ? 'Alliance Fortress' : 'Frontier Watchpost';
     treport(s, name + ' is burning!', [mine
       ? 'An enemy broke the garrison. Reinforce it before the fire consumes it to extinguish the flames.'
-      : 'The garrison was defeated and the ' + name.toLowerCase() + ' of ' + allianceNameOf(s, st.allianceKey) + ' is burning.'], now);
+      : 'The garrison was defeated and the ' + name + ' of ' + allianceNameOf(s, st.allianceKey) + ' is burning.'], now);
   }
 }
 
@@ -2014,7 +2014,7 @@ function noteSpend(a: AllianceTerritory, c: Treasury) {
 export function emergencyRepairCost(st: TerritoryStructure, s?: GameState): Treasury {
   const base = st.status === 'ruined'
     ? fortressRebuildCost()
-    : (st.kind === 'fortress' ? { wood: 2400, stone: 2900, gold: 900 } : { wood: 1200, stone: 1450, gold: 400 });
+    : (st.kind === 'fortress' ? { wood: 2200, stone: 2650, gold: 1150 } : { wood: 1080, stone: 1300, gold: 550 });
   const mult = s ? allianceRepairCostMult(allianceResearchLevels(s, st.allianceKey)) : 1;
   if (mult === 1) return base;
   return { wood: Math.round(base.wood * mult), stone: Math.round(base.stone * mult), gold: Math.round(base.gold * mult) };

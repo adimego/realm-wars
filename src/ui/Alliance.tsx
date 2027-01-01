@@ -212,7 +212,7 @@ export function AllianceEmbassy({ s, now, act, focusMap, openAlliance }: { s: Ga
       ))}
 
       <h3 className="ally-h">🕊️ Diplomacy</h3>
-      <p className="muted" style={{ fontSize: 12, margin: '2px 0 6px' }}>Send gifts ({RES.filter((k) => GIFT_COST[k]).map((k) => GIFT_COST[k] + ' ' + k).join(', ')}) to build trust. Friendly lords accept alliance invitations. Trading at the Marketplace and defeating common enemies also improve trust; attacking a lord lowers it.</p>
+      <p className="muted" style={{ fontSize: 12, margin: '2px 0 6px' }}>Send gifts ({RES.filter((k) => GIFT_COST[k]).map((k) => GIFT_COST[k] + ' ' + k).join(', ')}) to build trust. Friendly lords accept alliance invitations. Defeating common enemies also improves trust; attacking a lord lowers it.</p>
       {others.slice(0, lordLimit).map((r) => (
         <div className={'card ally-card ' + r.standing.toLowerCase()} key={r.botId}>
           <div className="row between">

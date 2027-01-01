@@ -62,6 +62,7 @@ export const GAME_ACTIONS: Record<string, Spec[]> = {
   swap_gear: ['hero', 'hero', 'gear'],
   // Stage 3: relocation
   relocate: ['coord', 'coord'],
+  relocate_alliance: ['coord', 'coord'],
   // Stage 4: reinforcements
   request_reinforcements: [],
   send_allies_home: ['idOrNull'],
@@ -220,10 +221,11 @@ export function runGameAction(s: GameState, cmd: GameActionCommand, now: number,
     case 'equip_gear': return equipGear(s, S(0) as HeroId, S(1));
     case 'unequip_gear': return unequipGear(s, S(0) as HeroId, S(1) as GearSlot);
     case 'swap_gear': return swapGearBetweenHeroes(s, S(0) as HeroId, S(1) as HeroId, S(2) as GearSlot);
-    case 'relocate': {
+    case 'relocate':
+    case 'relocate_alliance': {
       const x = a[0] as unknown as number, y = a[1] as unknown as number;
-      if (tooCloseToGate(x, y, 'castle', MP_GATE_CLEARANCE_RELOC)) return 'Castles must stay farther from Mountain Pass Gates in the Multiplayer Realm.';
-      const r = relocateTown(s, 'player', x, y, now);
+      if (tooCloseToGate(x, y, 'castle', MP_GATE_CLEARANCE_RELOC)) return 'Too close to a Mountain Pass Gate. Move a bit further away.';
+      const r = relocateTown(s, 'player', x, y, now, cmd.action === 'relocate_alliance');
       if (r.ok && s.multiplayer) returnAidOnRelocation(s, now);
       return r.ok ? null : r.reason;
     }

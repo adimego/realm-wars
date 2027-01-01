@@ -142,7 +142,7 @@ export function TerritoryPlaceBanner({ s, now, mode, onCancel, onConfirm }: { s:
     <div className="reloc-banner territory-banner" role="region" aria-label="Place alliance structure" onPointerDown={(e) => e.stopPropagation()}>
       <div className="reloc-title"><b>{mode.moving ? '🏰 Move Alliance Fortress' : mode.kind === 'fortress' ? '🏰 Place Alliance Fortress' : '🗼 Place Frontier Watchpost'}</b>{!pick ? <span>{mode.moving ? ' — Tap an open spot inside your territory' : ' — Tap an open spot'}</span> : null}</div>
       {pick && chk && <div className={'reloc-status' + (ok ? ' good' : ' bad')} aria-live="polite">{ok ? '✓ Valid spot' + (mode.kind === 'watchpost' ? (linked ? ' · connected to ' + (near ? nameOf(near) : 'your network') : '') : '') : chk.ok ? '' : chk.reason}</div>}
-      {pick && reach.length > 0 && <div className="reloc-note">Reaches {reach.filter((r) => r.kind === 'gate').length} gate(s) and {reach.filter((r) => r.kind === 'landmark').length} landmark(s){reach.some((r) => r.kind === 'dock') ? ' and ' + reach.filter((r) => r.kind === 'dock').length + ' dock(s)' : ''} within assault range.</div>}
+      {pick && reach.length > 0 && <div className="reloc-note">Within assault range: {[(['gate', 'landmark', 'dock'] as const).map((kind) => { const n = reach.filter((r) => r.kind === kind).length; const label = kind === 'dock' ? 'Dock' : kind; return n ? n + ' ' + label + (n === 1 ? '' : 's') : ''; }).filter(Boolean)].flat().join(', ')}.</div>}
       {mode.moving && cut > 0 && <div className="reloc-note">⚠ {cut} Watchpost{cut === 1 ? '' : 's'} would become disconnected and stop giving territory and income.</div>}
       <div className="reloc-actions">
         <button type="button" className="btn gold small" disabled={!ok} onClick={onConfirm}>{mode.moving ? 'Move Fortress' : 'Confirm'}</button>
@@ -222,7 +222,7 @@ export function TerritorySection({ s, now, act, focusMap, onPlace }: { s: GameSt
         {sum.structures.map((st) => (
           <div key={st.id} style={{ display: 'flex', gap: 4, alignItems: 'stretch' }}>
           <button type="button" className="btn small" style={{ display: 'block', marginTop: 3, textAlign: 'left', flex: 1, minWidth: 0 }} onClick={() => focusMap(st.x, st.y, st.id)}>
-            {st.kind === 'fortress' ? '🏰 Alliance Fortress' : '🗼 Frontier Watchpost'} · {zoneLabel(zoneAt(st.x, st.y))} · {st.status === 'intact' ? (st.connected ? 'Connected' : 'Disconnected') : st.status}{st.foothold ? ' · Foothold' : ''}{st.status === 'building' ? ' · ' + dur(Math.max(0, st.buildEndsAt - now)) : ''}{st.status === 'burning' && st.burnEndsAt ? ' · ' + dur(Math.max(0, st.burnEndsAt - now)) : ''}
+            {st.kind === 'fortress' ? '🏰 Alliance Fortress' : '🗼 Frontier Watchpost'} · {zoneLabel(zoneAt(st.x, st.y))} · {st.status === 'intact' ? (st.connected ? 'Connected' : 'Disconnected') : ({ building: 'Under construction', burning: 'Burning', ruined: 'Burned down', intact: 'Connected' } as const)[st.status]}{st.foothold ? ' · Foothold' : ''}{st.status === 'building' ? ' · ' + dur(Math.max(0, st.buildEndsAt - now)) : ''}{st.status === 'burning' && st.burnEndsAt ? ' · ' + dur(Math.max(0, st.burnEndsAt - now)) : ''}
             </button>
             {leader && st.kind === 'watchpost' && (() => {
               const full = structureById(s, st.id);
@@ -262,7 +262,7 @@ export function TerritorySection({ s, now, act, focusMap, onPlace }: { s: GameSt
         );
       })()}
       <AllianceHoldingsCard s={s} focusMap={focusMap} />
-      <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>Extend connected territory to a gate's ring to assault that gate. Shrines and Docks in your zone can be attacked directly; connect your territory to earn their income. Shrine buffs apply even when disconnected.</div>
+      <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>Extend connected territory to a gate's ring to assault that gate. Shrines and Docks in your zone can be attacked directly. Captured gates, Docks and Shrines extend your alliance's territory into their area once connected to your network. Every held gate pays the Alliance Treasury each hour; other holdings pay while connected to your territory. Shrine buffs apply even when disconnected.</div>
     </div>
   );
 }

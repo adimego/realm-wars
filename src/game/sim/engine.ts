@@ -1,3 +1,4 @@
+import { reconcileJoinMoves } from './allianceJoinMove';
 import { rebalanceResearchCost } from '../config/researchCosts';
 import { embassyRallyMarchMult } from './territory';
 import { sortReports } from './reports';
@@ -1564,7 +1565,7 @@ function resList(r: Res): string {
   return parts.length ? parts.join(', ') : 'nothing';
 }
 const isPlayer = (o: string) => o === 'player';
-const townName = (s: GameState, owner: string) => townOf(s, owner)?.name ?? owner;
+const townName = (s: GameState, owner: string) => townOf(s, owner)?.name ?? 'A rival lord';
 
 
 /** Wall / Watchtower / research / allied garrison facts for a defended castle. */
@@ -3191,6 +3192,7 @@ export function tick(s: GameState, now: number): void {
   processEvents(s, now);
   s.lastTick = now;
   if (!s.multiplayer) {
+    reconcileJoinMoves(s, now);
     refreshRankings(s, now);
     pruneSoloWarAlertsRead(s);
   }
@@ -3616,7 +3618,7 @@ function arriveStrongholdInner(s: GameState, m: March, now: number) {
     if (kind === 'gate') {
       const g = gateByIdSafe(s, sh.id);
       if (g) lines.push(`Members of ${holderLabelOf(s, m.owner) === 'You' ? 'your alliance' : 'the holding alliance'} can now march between ${zoneLabelSafe(g.a)} and ${zoneLabelSafe(g.b)}.`);
-    } else if (kind === 'dock') lines.push('Cross-zone trades routed through this Dock now pay tariff into the holding alliance\'s treasury.'); else lines.push('Each Palace Watch-Tower held grants the alliance +6% Palace Attack & Defense during the Siege Day.');
+    } else if (kind === 'dock') lines.push('Cross-zone trades routed through this Dock now pay tariff into that alliance\'s Alliance Treasury.'); else lines.push('Each Palace Watch-Tower held grants the alliance +6% Palace Attack & Defense during the Siege Day.');
     if (isPlayer(m.owner)) lines.push(`Your losses: ${troopList(atkLoss)} (${al.wounded} wounded).`);
     if (isPlayer(m.owner) || isPlayer(prevOwner ?? '')) report(s, 'battle', `Captured: ${sh.name}`, lines, now, isPlayer(m.owner));
     if (!isPlayer(m.owner)) progressBotHero(s, m.owner);
