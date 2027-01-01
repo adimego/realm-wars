@@ -2621,7 +2621,7 @@ function botAct(s: GameState, b: BotMind, now: number) {
   b.pendingAlerts = [];
 
   const offensive = !b.routine || ((b.routine.attackUntil ?? 0) >= now
-    && (b.routine.lastAttackAt === undefined || now - b.routine.lastAttackAt >= PERSONA_ACTIVITY[b.routine.persona].attackGap));
+    && ((b.routine.sessionAttacks ?? 0) > 0 || b.routine.lastAttackAt === undefined || now - b.routine.lastAttackAt >= PERSONA_ACTIVITY[b.routine.persona].attackGap));
   // landmarks: sometimes march to capture a nearby neutral or weakly held landmark
   if (offensive && botConsiderLandmark(s, b, now)) { /* marched on a landmark this visit */ }
   // gates / palace: awake rivals push on gates and the Sunday siege
@@ -2849,7 +2849,12 @@ function processBots(s: GameState, now: number) {
         r.session = 'short';
       }
       if (session === 'idle') b.lastActionAt = now;
-      else if (session === 'social' || session === 'break') botSocialTurn(s, b, now);
+      else if (session === 'social' || session === 'break') {
+        if (session === 'social' && (r.attackUntil ?? 0) >= now && now - s.createdAt >= 120 * MIN) {
+          if (!botConsiderLandmark(s, b, now) && !botConsiderKingdom(s, b, now)) botCastleRaid(s, b, now);
+        }
+        botSocialTurn(s, b, now);
+      }
       else if (session === 'short') {
         if ((r.attackUntil ?? 0) >= now && now - s.createdAt >= 120 * MIN) {
           if (!botConsiderLandmark(s, b, now) && !botConsiderKingdom(s, b, now)) botCastleRaid(s, b, now);
@@ -2859,6 +2864,9 @@ function processBots(s: GameState, now: number) {
       else {
         botAct(s, b, now);
         takeBotFollowUp(s, b.id);
+      }
+      if ((r.sessionAttacks ?? 0) > 0 && (r.attackUntil ?? 0) >= now && status === 'free' && now - s.createdAt >= 120 * MIN) {
+        if (!botConsiderKingdom(s, b, now) && !botConsiderLandmark(s, b, now)) botCastleRaid(s, b, now);
       }
       b.nextLoginAt = nextRoutineLogin(b, now);
       continue;
@@ -3650,7 +3658,9 @@ function botConsiderLandmark(s: GameState, b: BotMind, now: number): boolean {
   const lms = landmarksOf(s);
   if (!lms.length) return false;
   const p = PERSONALITIES[b.personality];
-  const chance = 0.12 + 0.04 * (p.raid + p.siege);
+  const chance = b.routine
+    ? (b.routine.persona === 'dedicated' ? 0.8 : b.routine.persona === 'regular' ? 0.7 : 0.6)
+    : 0.12 + 0.04 * (p.raid + p.siege);
   if (rand(s) >= chance) return false;
   const busy = s.marches.filter((m) => m.owner === b.id && m.phase !== 'returning').length + s.sieges.filter((g) => g.attacker === b.id).length;
   if (busy >= marchSlots(s, b.id)) return false;
@@ -3864,7 +3874,7 @@ function botConsiderKingdom(s: GameState, b: BotMind, now: number): boolean {
   if (!s.kingdom) return false;
   const t = townOf(s, b.id);
   if (!t) return false;
-  if (rand(s) >= 0.35) return false;
+  if (rand(s) >= (b.routine ? 0.72 : 0.35)) return false;
   const busy = s.marches.filter((m) => m.owner === b.id && m.phase !== 'returning').length + s.sieges.filter((g) => g.attacker === b.id).length;
   if (busy >= marchSlots(s, b.id)) return false;
   const send: Troops = {};

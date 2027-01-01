@@ -95,7 +95,7 @@ describe('hidden daily routines', () => {
     }
     expect([...sessions].sort()).toEqual(['full', 'idle', 'short', 'social']);
     expect(attacks).toBeGreaterThan(0);
-    expect(attacks).toBeLessThan(40);
+    expect(attacks).toBeLessThan(160);
   });
 
   it('migrates existing Solo and Multiplayer worlds once without resetting progress', () => {
@@ -184,11 +184,15 @@ describe('hidden daily routines', () => {
     b.routine!.attackUntil = T0 + 45 * MIN;
     expect(routineAllowsAttack(s, b.id, target.id, T0)).toBe(true);
     recordRoutineAttack(s, b.id, T0);
+    if ((b.routine!.sessionAttacks ?? 0) > 0) {
+      expect(routineAllowsAttack(s, b.id, target.id, T0)).toBe(true);
+      recordRoutineAttack(s, b.id, T0);
+    }
     expect(routineAllowsAttack(s, b.id, target.id, T0)).toBe(false);
     expect(routineAllowsAttack(s, 'player', target.id, T0)).toBe(true);
   });
 
-  it('slows bots at 1.25 times the human median and never takes progress away', () => {
+  it('moderately slows bots well ahead of the human median and never takes progress away', () => {
     const s = solo();
     const b = s.bots[0];
     const t = townOf(s, b.id)!;
@@ -200,12 +204,12 @@ describe('hidden daily routines', () => {
     t.troops = { militia: 1000, archer: 0 };
     s.lastTick += 1;
     const before = powerTotals(s);
-    expect(before.get(b.id)! / humanMedian(s)!.power).toBeLessThan(1.25);
+    expect(before.get(b.id)! / humanMedian(s)!.power).toBeLessThan(3);
     expect(botPace(s, b.id)).toEqual({ power: false, castle: false });
-    t.troops = { militia: 1300, archer: 0 };
-    const high = 1300;
+    t.troops = { militia: 3500, archer: 0 };
+    const high = 3500;
     s.lastTick += 1;
-    expect(powerTotals(s).get(b.id)! / humanMedian(s)!.power).toBeGreaterThan(1.25);
+    expect(powerTotals(s).get(b.id)! / humanMedian(s)!.power).toBeGreaterThan(3);
     expect(botPace(s, b.id)).toEqual({ power: true, castle: false });
 
     let allowed = 0;
@@ -217,13 +221,16 @@ describe('hidden daily routines', () => {
         expect(trainTroops(s, b.id, 'militia', 5, s.lastTick)).not.toBeNull();
         }
     }
-    expect(allowed).toBeGreaterThan(0);
-    expect(allowed).toBeLessThan(30);
+    expect(allowed).toBeGreaterThan(40);
+    expect(allowed).toBeLessThan(85);
     expect(t.buildings.castle).toBe(9);
     expect(t.troops.militia).toBe(high);
 
     t.troops = { militia: 10, archer: 0 };
-    t.buildings.castle = 10;
+    t.buildings.castle = 12;
+    s.lastTick += 1;
+    expect(botPace(s, b.id)).toEqual({ power: false, castle: false });
+    t.buildings.castle = 13;
     s.lastTick += 1;
     expect(botPace(s, b.id)).toEqual({ power: false, castle: true });
     expect(routineAllowsGrowth(s, 'player', true)).toBe(true);

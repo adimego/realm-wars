@@ -29,6 +29,9 @@ export interface BotRoutine {
   lastWorkCheck?: string;
   visits?: number;
   followUp?: boolean;
+  sessionAttacks?: number;
+  attackDay?: string;
+  dailyAttacks?: number;
 }
 
 declare module './types' {
@@ -78,9 +81,9 @@ export const PERSONA_ACTIVITY: Record<BotPersona, {
   interval: [number, number]; idle: number; social: number; short: number;
   attack: number; attackGap: number; offline: number; workCheck: number;
 }> = {
-  casual:    { interval: [80, 150],  idle: 0.16, social: 0.26, short: 0.30, attack: 0.45, attackGap: 8 * HOUR, offline: 0.12, workCheck: 0.20 },
-  regular:   { interval: [50, 100],  idle: 0.12, social: 0.22, short: 0.28, attack: 0.55, attackGap: 5 * HOUR, offline: 0.07, workCheck: 0.30 },
-  dedicated: { interval: [30, 65],   idle: 0.08, social: 0.18, short: 0.28, attack: 0.65, attackGap: 3 * HOUR, offline: 0.03, workCheck: 0.40 },
+  casual:    { interval: [60, 115],  idle: 0.12, social: 0.20, short: 0.30, attack: 0.75, attackGap: 1.5 * HOUR, offline: 0.12, workCheck: 0.20 },
+  regular:   { interval: [40, 80],   idle: 0.08, social: 0.15, short: 0.27, attack: 0.85, attackGap: 1 * HOUR, offline: 0.07, workCheck: 0.30 },
+  dedicated: { interval: [25, 50],   idle: 0.05, social: 0.10, short: 0.25, attack: 0.90, attackGap: 0.5 * HOUR, offline: 0.03, workCheck: 0.40 },
 };
 
 export function assignBotRoutine(s: GameState, b: BotMind): void {
@@ -307,8 +310,8 @@ export function botPace(s: GameState, id: string): { power: boolean; castle: boo
   // Reuse the same cached median, but read the bot's current power only when it can act.
   const power = powerSnapshot(s).get(id) ?? 0;
   return {
-    power: m.power > 0 && power >= m.power * 1.25,
-    castle: m.castle > 0 && (t.buildings.castle ?? 1) >= m.castle * 1.25,
+    power: m.power > 0 && power >= Math.max(m.power * 3, m.power + 900),
+    castle: m.castle > 0 && (t.buildings.castle ?? 1) >= Math.max(m.castle * 1.5, m.castle + 5),
   };
 }
 
@@ -392,29 +395,57 @@ export function targetPresenceAllowed(s: GameState, b: BotMind, targetId: string
   return roll < (absence === 2 ? 0.05 : 0.35);
 }
 
+function dailyAttackLimit(r: BotRoutine, day: string): number {
+  const base = r.persona === 'dedicated' ? 3 : r.persona === 'regular' ? 2 : 1;
+  return base + (unit(r.key + ':' + day + ':daily-attacks') < 0.55 ? 1 : 0);
+}
+function attacksToday(r: BotRoutine, now: number): number {
+  return r.attackDay === dayKey(routineDate(r, now)) ? (r.dailyAttacks ?? 0) : 0;
+}
+function dailyAttacksExhausted(r: BotRoutine, now: number): boolean {
+  const day = dayKey(routineDate(r, now));
+  return r.attackDay === day && (r.dailyAttacks ?? 0) >= dailyAttackLimit(r, day);
+}
+
 export function routineAllowsAttack(s: GameState, owner: string, targetId: string, now: number): boolean {
   if (!owner.startsWith('bot')) return true;
   const b = s.bots.find((x) => x.id === owner);
   const r = b?.routine;
   if (!b || !r) return true;
   if (botRoutineStatus(b, now) !== 'free') return false;
-  if ((r.attackUntil ?? 0) < now) return false;
-  if (r.lastAttackAt !== undefined && now - r.lastAttackAt < PERSONA_ACTIVITY[r.persona].attackGap) return false;
+  if ((r.attackUntil ?? 0) < now || dailyAttacksExhausted(r, now)) return false;
+  if ((r.sessionAttacks ?? 0) === 0 && r.lastAttackAt !== undefined && now - r.lastAttackAt < PERSONA_ACTIVITY[r.persona].attackGap) return false;
   return targetPresenceAllowed(s, b, targetId, now);
 }
 
 export function recordRoutineAttack(s: GameState, owner: string, now: number): void {
   const b = s.bots.find((x) => x.id === owner);
   if (!b?.routine) return;
-  b.routine.lastAttackAt = now;
-  b.routine.attackUntil = 0;
-  b.routine.attackCount = (b.routine.attackCount ?? 0) + 1;
+  const r = b.routine;
+  r.lastAttackAt = now;
+  r.attackCount = (r.attackCount ?? 0) + 1;
+  const today = attacksToday(r, now) + 1;
+  r.attackDay = dayKey(routineDate(r, now));
+  r.dailyAttacks = today;
+  if (dailyAttacksExhausted(r, now)) {
+    r.sessionAttacks = 0;
+    r.attackUntil = 0;
+    return;
+  }
+  const second = r.persona === 'dedicated' ? 0.7 : r.persona === 'regular' ? 0.5 : 0.35;
+  if ((r.sessionAttacks ?? 0) === 0 && routineRoll(b, now, 'second-attack-' + r.attackCount) < second) {
+    r.sessionAttacks = 1;
+  } else {
+    r.sessionAttacks = 0;
+    r.attackUntil = 0;
+  }
 }
 
 export function chooseBotSession(_s: GameState, b: BotMind, now: number, isBreak = false): BotSession {
   const r = b.routine!;
   r.visits = (r.visits ?? 0) + 1;
   r.sessionAt = now;
+  const previousUntil = r.attackUntil ?? 0;
   r.attackUntil = 0;
   if (isBreak) {
     r.session = 'break';
@@ -428,9 +459,13 @@ export function chooseBotSession(_s: GameState, b: BotMind, now: number, isBreak
     : roll < a.idle + a.social + a.short ? 'short' : 'full';
 
   r.session = session;
-  const ready = r.lastAttackAt === undefined || now - r.lastAttackAt >= a.attackGap;
-  if ((session === 'full' || session === 'short') && ready && routineRoll(b, now, 'attack') < a.attack) r.attackUntil = now + 90 * MIN;
-  r.followUp = session === 'full' && r.persona !== 'casual' && routineRoll(b, now, 'another') < (r.persona === 'dedicated' ? 0.35 : 0.15);
+  const ready = !dailyAttacksExhausted(r, now) && (r.lastAttackAt === undefined || now - r.lastAttackAt >= a.attackGap);
+  const pending = previousUntil >= now && ready;
+  if (session !== 'idle' && ready && (pending || routineRoll(b, now, 'attack') < a.attack * (session === 'social' ? 0.6 : 1))) {
+    r.attackUntil = now + 3 * HOUR;
+    r.sessionAttacks = pending && r.sessionAttacks ? r.sessionAttacks : 0;
+  }
+  r.followUp = session === 'full' && r.persona !== 'casual' && routineRoll(b, now, 'another') < (r.persona === 'dedicated' ? 0.45 : 0.25);
   return session;
 }
 
@@ -441,5 +476,5 @@ export function routineAllowsGrowth(s: GameState, owner: string, castle = false)
   if (!b?.routine) return true;
   const pace = botPace(s, owner);
   if (!pace.power && !(castle && pace.castle)) return true;
-  return routineRoll(b, routineNow(s), castle ? 'limit-castle' : 'limit-growth') < 0.12;
+  return routineRoll(b, routineNow(s), castle ? 'limit-castle' : 'limit-growth') < 0.65;
 }

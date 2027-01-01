@@ -149,6 +149,21 @@ export function botCastlePace(s: GameState, owner: string, drive: BotDrive, now:
   }
   if (days > 9) base += (days - 9) * 0.5;
   const gap = Math.min(1, days / 1.5);
+  const persona = s.bots.find((b) => b.id === owner)?.routine?.persona;
+  if (persona) {
+    // Middle ground between the December 31 pace and the slower daily-routine build.
+    const curve: [number, number][] = [[0, 3.5], [0.5, 6.5], [1, 8], [2, 10.5], [3, 12], [4, 13], [5, 13.4], [7, 14.2], [9.5, 14.8], [12, 16.3]];
+    let target = curve[curve.length - 1][1];
+    for (let i = 1; i < curve.length; i++) {
+      const [a, x] = curve[i - 1], [b, y] = curve[i];
+      if (days <= b) { target = x + (y - x) * (days - a) / (b - a); break; }
+    }
+    if (days > 12) target += (days - 12) * 0.4;
+    const spread = Math.min(1, Math.max(0, (days - 1) / 6));
+    const behind = persona === 'dedicated' ? 0 : persona === 'regular' ? 1.6 * spread + 0.5 * gap : 4 * spread + 0.7 * gap;
+    const v = (hash32(s.seed + ':' + owner + ':pace') / 4294967296 - 0.5) * 0.8;
+    return Math.max(2, Math.min(BUILDINGS.castle.maxLevel, Math.floor(target - behind + v)));
+  }
   const offset = drive === 'ambitious' ? 0 : drive === 'steady' ? 2.5 * gap : 5.2 * gap;
   const variation = (hash32(s.seed + ':' + owner + ':pace') / 4294967296 - 0.5) * 0.8;
   return Math.max(2, Math.min(BUILDINGS.castle.maxLevel, Math.floor(base - offset + variation)));
@@ -584,8 +599,11 @@ export function botGrowthTurn(s: GameState, b: BotMind, now: number, h: GrowthHo
   const t = townOfBot(s, b.id);
   if (!t) return false;
   seedRecord(s, b.id, t, r);
-  if (r.drive === 'casual') return false;
-  if (now - (r.lastClaimAt ?? -Infinity) >= (r.drive === 'ambitious' ? 60 : 120) * MIN) {
+  const persona = b.routine?.persona;
+  const drive: BotDrive = !persona ? r.drive
+    : persona === 'casual' && routineRoll(b, now, 'casual-development') < 0.35 ? 'steady' : 'ambitious';
+  if (drive === 'casual') return false;
+  if (now - (r.lastClaimAt ?? -Infinity) >= (drive === 'ambitious' ? 60 : 120) * MIN) {
     r.lastClaimAt = now;
     claimRewards(s, b.id, t, r);
     if (r.chests.includes(1) && !r.claimed.includes('c2_scout') && scoutHook) {
@@ -594,22 +612,23 @@ export function botGrowthTurn(s: GameState, b: BotMind, now: number, h: GrowthHo
     }
   }
   // Bounties are cheap to collect; the more expensive territory-based chapter checks are throttled above.
-  if (r.drive === 'ambitious' || r.lastClaimAt === now) claimBounties(s, b.id, t, r, now);
-  if (botMayUpgradeCastle(s, b.id, t, now)) balanceForCastle(t, r.drive);
-  manageBuild(s, b, t, r.drive, now, h.rand);
+  if (drive === 'ambitious' || r.lastClaimAt === now) claimBounties(s, b.id, t, r, now);
+  if (botMayUpgradeCastle(s, b.id, t, now)) balanceForCastle(t, drive);
+  manageBuild(s, b, t, drive, now, h.rand);
   // Ambitious lords grow their army alongside the city before spending the rest on research.
-  if (r.drive === 'ambitious' || !botMayUpgradeCastle(s, b.id, t, now)) {
-    manageTraining(s, b, t, r.drive, now);
-    manageResearch(s, b, t, r.drive, now, h.rand);
+  if (drive === 'ambitious' || !botMayUpgradeCastle(s, b.id, t, now)) {
+    manageTraining(s, b, t, drive, now);
+    manageResearch(s, b, t, drive, now, h.rand);
   } else {
-    manageResearch(s, b, t, r.drive, now, h.rand);
-    manageTraining(s, b, t, r.drive, now);
+    manageResearch(s, b, t, drive, now, h.rand);
+    manageTraining(s, b, t, drive, now);
   }
-  if (!b.routine || (!botPace(s, b.id).power && !botPace(s, b.id).castle && routineRoll(b, now, 'speedup') < (b.routine.persona === 'dedicated' ? 0.7 : b.routine.persona === 'regular' ? 0.45 : 0.25))) {
-    useBotSpeedups(t, r, now, r.drive, h.rand);
+  if (!b.routine || (!botPace(s, b.id).power && !botPace(s, b.id).castle && routineRoll(b, now, 'speedup') < (b.routine.persona === 'dedicated' ? 1 : b.routine.persona === 'regular' ? 0.75 : 0.45))
+      || ((botPace(s, b.id).power || botPace(s, b.id).castle) && routineRoll(b, now, 'capped-speedup') < 0.2)) {
+    useBotSpeedups(t, r, now, drive, h.rand);
   }
-  if (r.drive === 'ambitious' ? h.rand() < 0.3 : h.rand() < 0.12) startBotExpedition(s, t, r, now);
-  keepGathering(s, b, t, r.drive, now, h.rand, h.dist);
+  if (drive === 'ambitious' ? h.rand() < 0.3 : h.rand() < 0.12) startBotExpedition(s, t, r, now);
+  keepGathering(s, b, t, drive, now, h.rand, h.dist);
   return true;
 }
 
