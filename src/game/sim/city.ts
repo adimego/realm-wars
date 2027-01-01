@@ -643,7 +643,7 @@ export function getBuildingUpgradeEffects(s: GameState, town: Town, buildingId: 
         const from = embassyBonusContribution(a), to = embassyBonusContribution(b);
         out.push({ label: 'Alliance march bonus', from: '+' + embassyPercent(from), to: '+' + embassyPercent(to), delta: to !== from ? '+' + embassyPercent(to - from) : undefined });
       }
-      out.push(num('Allied lord slots', embassyAllySlots(a), embassyAllySlots(b)));
+      out.push(num('Allied lord slots', embassyAllySlots(a, s), embassyAllySlots(b, s)));
       break;
     case 'siegeWorkshop': {
       out.push(percent('Siege attack', 0.04 * a, 0.04 * b));

@@ -16,6 +16,7 @@ export const AI_ALLIANCE_CASTLE_REQ = 5;
 export const AI_ALLIANCE_EMBASSY_REQ = 1;
 /** Rival alliances start with 5 member slots and gradually unlock more, up to the same maximum as human alliances. */
 import { botAllianceMemberMax } from '../config/alliance';
+import { allianceMemberCapBonus } from '../config/allianceResearch';
 export const AI_ALLIANCE_MEMBER_CAP = botAllianceMemberMax();
 export const AI_ALLIANCE_MEMBER_MAX = 10;
 /** Enough separate alliances for competition, without flooding the kingdom. */
@@ -206,7 +207,8 @@ function ambitious(s: GameState, id: string): boolean {
 
 export function aiAllianceCapacity(s: GameState, ai: AiAlliance): number {
   const unlocked = s.kingdom?.aiPolitics?.social?.growth[ai.id]?.capacity ?? AI_ALLIANCE_MEMBER_CAP;
-  return Math.min(AI_ALLIANCE_MEMBER_MAX, Math.max(AI_ALLIANCE_MEMBER_CAP, unlocked));
+  const researched = AI_ALLIANCE_MEMBER_CAP + allianceMemberCapBonus(allianceTerritory(s, ai.id)?.research);
+  return Math.min(AI_ALLIANCE_MEMBER_MAX, Math.max(AI_ALLIANCE_MEMBER_CAP, unlocked, researched));
 }
 function growthOf(s: GameState, ai: AiAlliance, now: number) {
   const p = politics(s, now);

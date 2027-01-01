@@ -261,14 +261,36 @@ type TerrLike = { alliances?: Array<{ allianceKey?: string; research?: AllianceR
 /** Extract an alliance's research levels from either a GameState or a MultiplayerWorld. */
 export function allianceResearchLevelsFromState(stateOrWorld: unknown, allianceKey?: string | null): AllianceResearchLevels {
   if (!stateOrWorld || typeof stateOrWorld !== 'object') return {};
-  const obj = stateOrWorld as { territory?: TerrLike; state?: { territory?: TerrLike }; mpAllianceId?: string | null };
+  const obj = stateOrWorld as {
+    territory?: TerrLike; state?: { territory?: TerrLike }; mpAllianceId?: string | null;
+    bound?: string | null;
+    players?: Record<string, { ownerKey: string; allianceId: string | null }>;
+    alliances?: Array<{ id: string; members: string[] }>;
+  };
   const terr = obj.territory ?? obj.state?.territory;
   const list = terr?.alliances;
   if (!Array.isArray(list)) return {};
-  const keys = [allianceKey, allianceKey === undefined ? 'player' : null, obj.mpAllianceId].filter((k): k is string => !!k);
+  // While a Multiplayer player is bound, their alliance's territory is temporarily keyed 'player'.
+  const rec = obj.bound ? obj.players?.[obj.bound] : undefined;
+  const shared = rec?.allianceId ? obj.alliances?.find((a) => a.id === rec.allianceId && a.members.includes(obj.bound!)) : undefined;
+  const viewedAlliance = shared?.id ?? obj.mpAllianceId ?? null;
+  let key = allianceKey;
+  if (key && viewedAlliance && (key === viewedAlliance || (shared && shared.members.some((m) => obj.players?.[m]?.ownerKey === key)))) {
+    if (list.some((a) => a.allianceKey === 'player')) key = 'player';
+  }
+  const keys = [key, allianceKey, allianceKey === undefined ? 'player' : null, obj.mpAllianceId].filter((k): k is string => !!k);
   for (const k of keys) {
     const found = list.find((a) => a.allianceKey === k);
     if (found?.research) return found.research;
+  }
+  // Older unbound worlds may still store a shared alliance's research under a human member's key.
+  const legacy = allianceKey ? obj.alliances?.find((a) => a.id === allianceKey) : undefined;
+  if (legacy && obj.players) {
+    for (const m of legacy.members) {
+      const owner = obj.players[m]?.ownerKey;
+      const found = owner ? list.find((a) => a.allianceKey === owner) : undefined;
+      if (found?.research) return found.research;
+    }
   }
   return {};
 }

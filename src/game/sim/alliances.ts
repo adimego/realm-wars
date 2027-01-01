@@ -7,7 +7,7 @@ import { botJoinCastleRally, botWithdrawFromHumanRally } from './botTactics';
 import { joinHumanRallyAfterScout } from './diplomacy';
 import { hospitalize, troopsDiff, sumTroops, mergeTroops, capTroops } from './wounds';
 import { arriveHumanAllyRallyJoin } from './mpAlliance';
-import { foreignAidAt, foreignAidTroops, unboundHostGarrison, applyForeignLosses } from './mpReinforce';
+import { foreignAidAt, foreignAidTroops, unboundHostGarrison, applyForeignLosses, sharedInviteBlock } from './mpReinforce';
 // AI Alliances, Embassy diplomacy, reinforcements and coordinated rallies.
 // Pure TypeScript. Bot sleep schedules, active hours and personalities are read here only to decide
 // WHEN an allied lord answers; nothing in this module ever writes them into reports, alerts or UI text.
@@ -171,7 +171,7 @@ export function createAlliance(s: GameState, name = DEFAULT_ALLIANCE_NAME, tag =
   if (t.length !== 3) return 'The alliance tag must be 3 letters.';
   a.founded = true; a.name = n; a.tag = t;
   const lvl = embassyLevel(s);
-  report(s, 'info', 'Alliance founded: [' + t + '] ' + n, ['Send gifts to build trust with neighbouring lords, then invite Friendly lords to join.', 'Embassy Lv ' + lvl + ' can host ' + embassyAllySlots(lvl) + ' allied lord(s) and garrison ' + embassyGarrisonCap(lvl) + ' reinforcement population.'], now);
+  report(s, 'info', 'Alliance founded: [' + t + '] ' + n, ['Send gifts to build trust with neighbouring lords, then invite Friendly lords to join.', 'Embassy Lv ' + lvl + ' can host ' + embassyAllySlots(lvl, s) + ' allied lord(s) and garrison ' + embassyGarrisonCap(lvl) + ' reinforcement population.'], now);
   return null;
 }
 
@@ -216,6 +216,7 @@ export function inviteBlockReason(s: GameState, botId: string): string | null {
   if (embassyLevel(s) < 1) return 'Construct the Embassy first.';
   if (!a.founded) return 'Found your alliance first.';
   if (a.members.includes(botId)) return 'Already an ally.';
+  if (s.multiplayer) { const shared = sharedInviteBlock(s); if (shared) return shared; }
   const slots = embassyAllySlots(embassyLevel(s), s);
   if (a.members.length >= slots) return 'Your alliance is full (' + (slots + 1) + ' lords, leader included).';
   const st = standingOf(diploOf(s, botId).trust);
