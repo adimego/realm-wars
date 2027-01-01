@@ -1,3 +1,4 @@
+import { CASUALTY_ORDER_TEXT } from './game/sim/tierCasualties';
 import { AllianceJoinMoveNotice } from './ui/AllianceJoinMoveNotice';
 import { usesJoinMove } from './game/sim/relocation';
 import { activeJoinMove } from './game/sim/allianceJoinMove';
@@ -2123,7 +2124,7 @@ function ReportsScreen({ s, now, act, jump }: { s: GameState; now: number; act: 
             {open && r.battleDetail && <BattleBreakdown d={r.battleDetail} />}
             {isScoutReport(r)
               ? <ScoutReportCard intel={r.scout} now={now} act={act} jump={jump} report={r} s={s} />
-              : r.lines.filter(Boolean).map((l, i) => <div key={i} style={{ fontSize: 13 }}>{l}</div>)}
+              : r.lines.filter((l) => Boolean(l) && !(open && l === CASUALTY_ORDER_TEXT && r.battleDetail?.notes.includes(CASUALTY_ORDER_TEXT))).map((l, i) => <div key={i} style={{ fontSize: 13 }}>{l}</div>)}
           </div>
         );
       })}

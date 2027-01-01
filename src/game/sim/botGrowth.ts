@@ -1,3 +1,4 @@
+import { battleCasualties } from './tierCasualties';
 // SECRET bot growth: hidden "drive" trait and efficient, human-like development for driven bots.
 // Nothing here is shown to players; the hidden state is stripped before the world is sent to clients.
 import type { GameState, Town, Res, Troops, BotMind } from './types';
@@ -508,10 +509,11 @@ function processBotExpeditionReturn(s: GameState, t: Town, r: BotGrowthRecord, n
   const dp = Math.max(1, expeditionEnemyPower(st));
   const win = ap > dp * 1.05;
   const lossFrac = win ? 0.08 : 0.4;
+  const expeditionLosses = battleCasualties(e.troops, lossFrac);
   for (const u of UNIT_IDS) {
     const n = e.troops[u] ?? 0;
     if (!n) continue;
-    const lost = Math.round(n * lossFrac);
+    const lost = expeditionLosses[u] ?? 0;
     const wounded = Math.round(lost * 0.75);
     t.troops[u] = (t.troops[u] ?? 0) + (n - lost);
     if (wounded > 0) t.wounded[u] = (t.wounded[u] ?? 0) + wounded;

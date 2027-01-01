@@ -1,3 +1,4 @@
+import { battleCasualties, retreatSurvivors, tierCasualties, CASUALTY_ORDER_TEXT } from './tierCasualties';
 import { grantJoinMove, joinMoveAlliance } from './allianceJoinMove';
 import { clearAllianceGeneral } from './allianceGenerals';
 import { rallyLimitReason } from './rallyLimits';
@@ -81,7 +82,7 @@ function resList(r: Partial<Res>): string {
   return parts.length ? parts.join(', ') : 'nothing';
 }
 function report(s: GameState, kind: Report['kind'], title: string, lines: string[], at: number, win?: boolean): Report {
-  const r: Report = { id: uid(s, 'r'), at, kind, title, lines: lines.filter((l) => l !== ''), win };
+  const r: Report = { id: uid(s, 'r'), at, kind, title, lines: kind === 'battle' && !lines.includes(CASUALTY_ORDER_TEXT) ? [...lines.filter((l) => l !== ''), CASUALTY_ORDER_TEXT] : lines.filter((l) => l !== ''), win };
   s.reports.unshift(r);
   if (s.reports.length > 80) { sortReports(s.reports); s.reports.length = 80; }
   return r;
@@ -826,9 +827,7 @@ function contributorLines(s: GameState, leader: Troops, joined: { owner: string;
 }
 
 function splitLosses(t: Troops, frac: number): Troops {
-  const out: Troops = {};
-  for (const u of UNIT_IDS) { const l = Math.min(t[u] ?? 0, Math.round((t[u] ?? 0) * frac)); if (l > 0) out[u] = l; }
-  return out;
+  return battleCasualties(t, frac);
 }
 
 const ownerNameForLandmark = (s: GameState, owner: string | null) => (owner === null ? 'Neutral Garrison' : townOf(s, owner)?.name ?? 'A lord');
@@ -847,6 +846,15 @@ function resolveRallyInner(s: GameState, m: March, now: number) {
   let win = false;
   let lossFrac = 0;
   let leaderStationed = false;
+  const leaderRallyLoss = (): Troops => {
+    const total = splitLosses(combined, lossFrac);
+    const o: Troops = {};
+    for (const u of UNIT_IDS) {
+      const n = combined[u] ?? 0;
+      if (n) { const l = Math.min(leader[u] ?? 0, Math.round((total[u] ?? 0) * (leader[u] ?? 0) / n)); if (l > 0) o[u] = l; }
+    }
+    return o;
+  };
   const rallyAtkWounded: Troops = {}, rallyDefWounded: Troops = {};
   let rallyVsLord = false;
   let territoryCombat = false;
@@ -958,7 +966,13 @@ function resolveRallyInner(s: GameState, m: March, now: number) {
         const defLoss = splitLosses(def, defFrac);
         const victim = town.owner;
         const townBefore: Troops = { ...town.troops };
-        for (const u of UNIT_IDS) { const l = Math.min(town.troops[u] ?? 0, defLoss[u] ?? 0); if (l) { town.troops[u] = (town.troops[u] ?? 0) - l; if (!town.troops[u]) delete town.troops[u]; } }
+        const defenseExtras = defenderExtras(s, town);
+        for (const u of UNIT_IDS) {
+          const total = defLoss[u] ?? 0, extra = defenseExtras[u] ?? 0, before = def[u] ?? 0;
+          const own = extra > 0 && before > 0 ? Math.max(0, total - Math.round(total * Math.min(1, extra / before))) : total;
+          const l = Math.min(town.troops[u] ?? 0, own);
+          if (l) { town.troops[u] = (town.troops[u] ?? 0) - l; if (!town.troops[u]) delete town.troops[u]; }
+        }
         rallyVsLord = true;
         hospitalize(s, victim, troopsDiff(townBefore, town.troops), 'defender', rallyDefWounded);
         lines.push(...applyDefenderLosses(s, town, defLoss, def, now, rallyDefWounded));
@@ -1013,18 +1027,17 @@ function resolveRallyInner(s: GameState, m: March, now: number) {
         title = win ? 'Rally Captured: ' + sh.name : 'Rally Battle at ' + sh.name;
         if (prevOwner !== null && !d.watch) {
           rallyVsLord = true;
-          const fallen: Troops = {};
-          for (const u of UNIT_IDS) { const g = sh.garrison[u] ?? 0; fallen[u] = win ? g - Math.floor(g * 0.5) : g; }
+          const fallen: Troops = win ? tierCasualties(sh.garrison, UNIT_IDS.reduce((sum, u) => { const g = sh.garrison[u] ?? 0; return sum + g - Math.floor(g * 0.5); }, 0)) : { ...sh.garrison };
           if (rd) hospitalizePooled(s, sh, prevOwner, capTroops(rd.defLoss, fallen), rallyDefWounded);
           lines.push('Defending wounded sent to the Hospital: ' + sumTroops(rallyDefWounded) + '.');
         }
         if (win) {
           if (prevOwner !== null && !d.watch) {
             const dt = townOf(s, prevOwner);
-            if (dt) { const back: Troops = {}; for (const u of UNIT_IDS) { const n = Math.floor((sh.garrison[u] ?? 0) * 0.5); if (n > 0) back[u] = n; } if (!returnPooledSurvivors(s, sh, prevOwner, back)) addT(dt.troops, back); }
+            if (dt) { const back: Troops = retreatSurvivors(sh.garrison, UNIT_IDS.reduce((sum, u) => sum + Math.floor((sh.garrison[u] ?? 0) * 0.5), 0)); if (!returnPooledSurvivors(s, sh, prevOwner, back)) addT(dt.troops, back); }
           }
           const survivors = copyT(leader);
-          addT(survivors, splitLosses(leader, lossFrac), -1);
+          addT(survivors, leaderRallyLoss(), -1);
           sh.owner = 'player'; attachHoldingToAlliance(s, sh, 'player'); delete sh.pooledContributors; noteHoldingCaptured(s, 'player', sh.id, now); sh.capturedAt = now; sh.regenAt = null; sh.scouted = false; if (s.multiplayer) invalidateHoldingIntel(s, sh.id);
           sh.garrison = survivors;
           leaderStationed = true;
@@ -1069,18 +1082,17 @@ function resolveRallyInner(s: GameState, m: March, now: number) {
         title = win ? 'Rally Captured: ' + lname : 'Rally Battle at ' + lname;
         if (prevOwner !== null && !d.watch) {
           rallyVsLord = true;
-          const fallen: Troops = {};
-          for (const u of UNIT_IDS) { const g = lm.garrison[u] ?? 0; fallen[u] = win ? g - Math.floor(g * 0.5) : g; }
+          const fallen: Troops = win ? tierCasualties(lm.garrison, UNIT_IDS.reduce((sum, u) => { const g = lm.garrison[u] ?? 0; return sum + g - Math.floor(g * 0.5); }, 0)) : { ...lm.garrison };
           if (rd) hospitalize(s, prevOwner, capTroops(rd.defLoss, fallen), 'defender', rallyDefWounded);
           lines.push('Defending wounded sent to the Hospital: ' + sumTroops(rallyDefWounded) + '.');
         }
         if (win) {
           if (prevOwner) {
             const dt = townOf(s, prevOwner);
-            if (dt) { const back: Troops = {}; for (const u of UNIT_IDS) { const n = Math.floor((lm.garrison[u] ?? 0) * 0.5); if (n > 0) back[u] = n; } addT(dt.troops, back); }
+            if (dt) { const back: Troops = retreatSurvivors(lm.garrison, UNIT_IDS.reduce((sum, u) => sum + Math.floor((lm.garrison[u] ?? 0) * 0.5), 0)); addT(dt.troops, back); }
           }
           const survivors = copyT(leader);
-          addT(survivors, splitLosses(leader, lossFrac), -1);
+          addT(survivors, leaderRallyLoss(), -1);
           lm.owner = 'player'; attachHoldingToAlliance(s, lm, 'player'); noteHoldingCaptured(s, 'player', lm.id, now); lm.capturedAt = now; lm.regenAt = null; lm.scouted = false; if (s.multiplayer) invalidateHoldingIntel(s, lm.id);
           lm.garrison = survivors;
           leaderStationed = true;
@@ -1108,7 +1120,7 @@ function resolveRallyInner(s: GameState, m: March, now: number) {
   const leaderBack = copyT(leader);
   addT(leaderBack, leaderLoss, -1);
   const allyWounded: Troops[] = allies.map((_, i) => territoryAllyWounded[i]);
-  const shownLeaderLoss = territoryCombat ? territoryLeaderLoss : leaderStationed ? splitLosses(leader, lossFrac) : leaderLoss;
+  const shownLeaderLoss = territoryCombat ? territoryLeaderLoss : leaderStationed ? leaderRallyLoss() : leaderLoss;
   if (rallyVsLord && !territoryCombat) {
     hospitalize(s, 'player', shownLeaderLoss, 'attacker', rallyAtkWounded);
     allies.forEach((j, i) => {

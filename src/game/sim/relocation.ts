@@ -10,7 +10,7 @@ import {
 } from '../config/world';
 import { STANDARD_SPEED } from '../config/world';
 import {
-  zoneAt, zoneLabel, zoneById, reachableZones, crossZoneBlock, gatesOf, towersOf, openSpotNear, zoneBounds, tooCloseToGate, GATE_CLEARANCE,
+  zoneAt, zoneLabel, zoneById, reachableZones, crossZoneBlock, gatesOf, towersOf, openSpotNear, zoneBounds, tooCloseToGate,
 } from './kingdom';
 import { landmarksOf } from './landmarks';
 import {

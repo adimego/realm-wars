@@ -1,3 +1,4 @@
+import { battleCasualties, tierCasualties, retreatSurvivors, CASUALTY_ORDER_TEXT } from './tierCasualties';
 import { reconcileJoinMoves } from './allianceJoinMove';
 import { rebalanceResearchCost } from '../config/researchCosts';
 import { embassyRallyMarchMult } from './territory';
@@ -265,6 +266,7 @@ export function productionPerHour(t: Town, res: keyof Res): number {
 }
 
 function report(s: GameState, kind: Report['kind'], title: string, lines: string[], at: number, win?: boolean): Report {
+  if (kind === 'battle' && !lines.includes(CASUALTY_ORDER_TEXT)) lines.push(CASUALTY_ORDER_TEXT);
   const r: Report = { id: uid(s, 'r'), at, kind, title, lines, win };
   s.reports.unshift(r);
   if (s.reports.length > 80) { sortReports(s.reports); s.reports.length = 80; }
@@ -1535,9 +1537,7 @@ export function t5CombatBonus(town: Town | undefined): number { return town && (
 /** City defense fraction from walls, Watchtower and defense research. */
 export function cityDefenseBonus(town: Town): number { return wallsDefenseAt(town.buildings.walls) + researchCityDefenseBonus(town.research) + watchtowerDefenseBonus(town); }
 function splitLosses(t: Troops, frac: number): Troops {
-  const out: Troops = {};
-  for (const u of UNIT_IDS) { const l = Math.min(t[u] ?? 0, Math.round((t[u] ?? 0) * frac)); if (l > 0) out[u] = l; }
-  return out;
+  return battleCasualties(t, frac);
 }
 interface FightHeroes { atk?: HeroBonus; def?: HeroBonus }
 function fight(s: GameState, atk: Troops, def: Troops, atkBonus: number, defBonus: number, siegeBonus = 0, atkResearch?: ResearchLevels, defResearch?: ResearchLevels, heroes?: FightHeroes, t5Atk = 0, t5Def = 0): FightResult {
@@ -1712,7 +1712,7 @@ export function makeBattleDetail(i: DetailInput): BattleDetail {
     defense: { ...dz, ...(i.defense ?? {}) },
     attackerCasualties: casualtyRows(i.attacker.troops, i.attacker.losses, i.attacker.wounded),
     defenderCasualties: casualtyRows(i.defender.troops, i.defender.losses, i.defender.wounded),
-    notes: i.notes ?? [],
+    notes: [...(i.notes ?? []).filter((n) => n !== CASUALTY_ORDER_TEXT), CASUALTY_ORDER_TEXT],
   };
 }
 void r1;
@@ -2081,9 +2081,9 @@ function defenderTroops(s: GameState, town: Town): Troops {
 function wallsExtraAttackerLoss(town: Town, losses: Troops, sent: Troops): Troops {
   const m = wallsAttackerLossMult(town.buildings.walls ?? 0);
   if (m === 1) return losses;
-  const out: Troops = { ...losses };
-  for (const u of UNIT_IDS) { const l = losses[u] ?? 0; if (l > 0) out[u] = Math.min(sent[u] ?? l, Math.round(l * m)); }
-  return out;
+  let total = 0;
+  for (const u of UNIT_IDS) { const l = losses[u] ?? 0; if (l > 0) total += Math.min(sent[u] ?? l, Math.round(l * m)); }
+  return tierCasualties(sent, total);
 }
 
 function arriveAttackInner(s: GameState, m: March, now: number) {
@@ -2099,10 +2099,17 @@ function arriveAttackInner(s: GameState, m: March, now: number) {
   const wallBonus = wallsDefenseAt(town.buildings.walls) * wallIntegrity + researchCityDefenseBonus(town.research) + watchtowerDefenseBonus(town);
   const garrison = homeGarrisonBonus(s, town.owner);
   const res = fight(s, m.troops, def, heroBonus(hero, s).attack + (landmarkBuffs(s, m.owner).armyAttack + royalBuffsFor(s, m.owner).armyAttack), wallBonus + garrison.bonus + (landmarkBuffs(s, town.owner).armyDefense + royalBuffsFor(s, town.owner).armyDefense) + landmarkBuffs(s, town.owner).garrisonDefense + territoryDefenseBonus(s, town), siegeAttackBonus(home), home.research, town.research, { atk: heroBonus(hero, s), def: garrison.hero ? heroBonus(garrison.hero as Hero, s) : undefined }, t5CombatBonus(home), t5CombatBonus(town));
-  // remove defender losses proportionally from garrison (relief ignored for simplicity)
+  // The town and its reinforcements share the losses of each unit.
   const sentA: Troops = { ...m.troops };
   const garrisonLoss: Troops = {};
-  for (const u of UNIT_IDS) garrisonLoss[u] = Math.min(town.troops[u] ?? 0, res.defLoss[u] ?? 0);
+  const defenseExtras = AH()?.defenderExtras(s, town) ?? {};
+  for (const u of UNIT_IDS) {
+    const total = res.defLoss[u] ?? 0;
+    const extra = defenseExtras[u] ?? 0;
+    const before = defBefore[u] ?? 0;
+    const own = extra > 0 && before > 0 ? Math.max(0, total - Math.round(total * Math.min(1, extra / before))) : total;
+    garrisonLoss[u] = Math.min(town.troops[u] ?? 0, own);
+  }
   const dl = applyLosses(s, town, town.troops, garrisonLoss, DEFENDER_WOUNDED_SHARE);
   const allyWounded: Troops = {};
   const allyLines = AH()?.applyDefenderLosses(s, town, res.defLoss, defBefore, now, allyWounded) ?? [];
@@ -3355,8 +3362,7 @@ function arriveCaptureInner(s: GameState, m: March, now: number) {
         let own = capTroops(garrisonShare, landmarkGarrisonBefore);
         if (win) {
           // On capture, half of the holder's original garrison retreats; only the remainder can be hospital casualties.
-          const fallen: Troops = {};
-          for (const u of UNIT_IDS) { const g = landmarkGarrisonBefore[u] ?? 0; fallen[u] = g - Math.floor(g * 0.5); }
+          const fallen: Troops = tierCasualties(landmarkGarrisonBefore, UNIT_IDS.reduce((sum, u) => { const g = landmarkGarrisonBefore[u] ?? 0; return sum + g - Math.floor(g * 0.5); }, 0));
           own = capTroops(own, fallen);
         } else own = capTroops(own, troopsDiff(landmarkGarrisonBefore, lm.garrison));
         dl = hospitalizeIn(dt, own, DEFENDER_WOUNDED_SHARE);
@@ -3405,8 +3411,9 @@ function arriveCaptureInner(s: GameState, m: March, now: number) {
       const dt = townOf(s, prevOwner);
       if (dt && troopCountOf(lm.garrison) > 0) {
         // Half of the remaining garrison escapes home, the rest is lost.
-        const back: Troops = {};
-        for (const u of UNIT_IDS) { const n = Math.floor((lm.garrison[u] ?? 0) * 0.5); if (n > 0) back[u] = n; }
+        const escaped = UNIT_IDS.reduce((sum, u) => sum + Math.floor((lm.garrison[u] ?? 0) * 0.5), 0);
+        // Preserve the surviving higher tiers: earlier battle casualties already removed the lowest tiers.
+        const back: Troops = retreatSurvivors(lm.garrison, escaped);
         addInto(dt.troops, back);
         if (troopCountOf(back) > 0) lines.push(`${townName(s, prevOwner)}'s surviving garrison (${troopList(back)}) retreated home.`);
       }
@@ -3600,8 +3607,14 @@ function arriveStrongholdInner(s: GameState, m: March, now: number) {
     if (prevOwner !== null && !def.watch) {
       const dt = townOf(s, prevOwner);
       if (dt) {
-        const back: Troops = {};
-        for (const u of UNIT_IDS) { const n = Math.floor(((sh.garrison[u] ?? 0) - (defLoss[u] ?? 0)) * 0.5); if (n > 0) back[u] = n; }
+        const remaining: Troops = {};
+        let escaped = 0;
+        for (const u of UNIT_IDS) {
+          const n = Math.max(0, (sh.garrison[u] ?? 0) - (defLoss[u] ?? 0));
+          if (n > 0) remaining[u] = n;
+          escaped += Math.max(0, Math.floor(((sh.garrison[u] ?? 0) - (defLoss[u] ?? 0)) * 0.5));
+        }
+        const back: Troops = retreatSurvivors(remaining, escaped);
         if (!returnPooledSurvivors(s, sh, prevOwner, back)) addTroops(dt.troops, back, 1);
       }
     }

@@ -1,3 +1,4 @@
+import { battleCasualties, CASUALTY_ORDER_TEXT } from './tierCasualties';
 import { sortReports } from './reports';
 // Hero Expeditions: one real hero activity with troops, replacing the instant Tavern Bounties and Hero Stage Trials.
 // Pick a hero and troops, dispatch a timed expedition, and on return the squad fights with the full combat formula.
@@ -323,12 +324,13 @@ export function processExpeditions(s: GameState, now: number, grantXp: (s: GameS
   const woundedByUnit: Troops = {};
   const initialHero = hero ? heroBattleImpact(s, hero, { side: 'attacker', mode: 'attack', troops: a.troops, enemy, research: p.research, mine: true }) : null;
   let wounded = 0;
+  const expeditionLosses = battleCasualties(a.troops, lossFrac);
   const repeat = a.stage <= e.cleared;
   let room = Math.max(0, hospitalCap(p) - troopCount(p.wounded) - p.healQueue.reduce((x, j) => x + troopCount(j.troops), 0));
   for (const u of UNIT_IDS) {
     const n = a.troops[u] ?? 0;
     if (!n) continue;
-    const l = Math.min(n, Math.round(n * lossFrac));
+    const l = expeditionLosses[u] ?? 0;
     if (l > 0) losses[u] = l;
     // Expedition losses are wounded and go to the Hospital (overflow beyond its beds is lost).
     const w = Math.min(room, win ? l : Math.round(l * 0.75));
@@ -339,6 +341,7 @@ export function processExpeditions(s: GameState, now: number, grantXp: (s: GameS
     const back = n - l;
     if (back > 0) p.troops[u] = (p.troops[u] ?? 0) + back;
   }
+  lines.push(CASUALTY_ORDER_TEXT);
   lines.push('Squad losses: ' + (UNIT_IDS.filter((u) => losses[u]).map((u) => losses[u] + ' ' + UNITS[u].name).join(', ') || 'none') + ' (' + wounded + ' wounded sent to the Hospital).');
   if (win) {
     const paid = expeditionRewards(s, a.stage, repeat);

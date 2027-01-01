@@ -1,3 +1,4 @@
+import { CASUALTY_ORDER_TEXT } from './tierCasualties';
 import { sortReports } from './reports';
 import { holdingAllianceKey } from './kingdom';
 import { wallHitLines, wallHitDetail, wallTargetById, wallDurabilityNow } from './wallDurability';
@@ -625,7 +626,7 @@ function finish(tr: Trace, defended: boolean): void {
       defense: { wallsLevel: 0, wallsPct: 0, watchtowerLevel: 0, watchtowerPct: 0, researchPct: 0, alliedTroops: allied, garrisonHeroPct: 0, landmarkAttackPct: 0, landmarkDefensePct: 0, landmarkFortPct: 0, wall: wall ? { ...wall } : undefined },
       attackerCasualties: casualtyRows(atkTroops, r.atkLoss, atk.wounded),
       defenderCasualties: casualtyRows(defTroops, defLostTroops, def.wounded),
-      notes: [status, tr.structure && !t.owner ? 'Neutral garrisons: all defender casualties are lost.' : 'Defenders: 80% of casualties are wounded and 20% die; wounded troops beyond free Hospital beds also die.'].filter(Boolean),
+      notes: [status, tr.structure && !t.owner ? 'Neutral garrisons: all defender casualties are lost.' : 'Defenders: 80% of casualties are wounded and 20% die; wounded troops beyond free Hospital beds also die.', CASUALTY_ORDER_TEXT].filter(Boolean),
     };
   };
 

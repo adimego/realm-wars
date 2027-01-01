@@ -102,7 +102,7 @@ describe('wounded ratios in fights between lords', () => {
     expect(p.wounded.archer ?? 0).toBe(0);
     expect(p.wounded.militia).toBe(Math.round((100 - (p.troops.militia ?? 0)) * 0.8));
 
-    ally.troops = { militia: 100 };
+    ally.troops = { royalGuard: 100 };
     a.playerAid.push({ id: 'a1', ally: 'bot1', targetId: ally.id, targetType: 'town', troops: { spearman: 100 } });
     p.wounded = {};
     march(s, attacker.owner, ally, 'attack', 'town', { militia: 200 });

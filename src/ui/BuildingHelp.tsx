@@ -1,3 +1,4 @@
+import { CASUALTY_ORDER_TEXT } from '../game/sim/tierCasualties';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { BUILDINGS, BUILDING_IDS, type BuildingId } from '../game/config/buildings';
 import { playerTown, researchCost } from '../game/sim/engine';
@@ -133,6 +134,13 @@ export function BuildingHelp({ s }: { s: GameState }) {
   }
   return (
     <div ref={root}>
+      <section style={{ marginBottom: 14 }} data-testid="help-battle-casualties">
+        <h3 style={{ marginTop: 0 }}>Battle casualties</h3>
+        <p className="muted" style={{ fontSize: 12 }}>
+          {CASUALTY_ORDER_TEXT} This applies to attackers and defenders in every battle, including rallies, reinforcement garrisons and expeditions. Lower-tier troops protect your higher-tier troops.
+          In battles between lords, 80% of defender casualties are wounded and 20% die; 40% of attacker casualties are wounded and 60% die. Wounded troops beyond the Hospital's free beds are lost.
+        </p>
+      </section>
       <p style={{ marginTop: 0 }}>Choose a building to see what every level provides.</p>
       <div className="help-list">
         {BUILDING_IDS.map((id) => {

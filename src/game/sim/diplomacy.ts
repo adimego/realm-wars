@@ -1,3 +1,5 @@
+import { battleCasualties, CASUALTY_ORDER_TEXT } from './tierCasualties';
+import { UNITS } from '../config/units';
 import { leadsActiveRally, rallyLimitReason } from './rallyLimits';
 import { sortReports } from './reports';
 import { holdingAllianceKey, holdsForLord } from './kingdom';
@@ -65,9 +67,7 @@ function addT(a: Troops, b: Troops, sign = 1) {
   for (const u of UNIT_IDS) { const v = (a[u] ?? 0) + sign * (b[u] ?? 0); if (v > 0) a[u] = v; else delete a[u]; }
 }
 function splitLosses(t: Troops, frac: number): Troops {
-  const out: Troops = {};
-  for (const u of UNIT_IDS) { const l = Math.min(t[u] ?? 0, Math.round((t[u] ?? 0) * frac)); if (l > 0) out[u] = l; }
-  return out;
+  return battleCasualties(t, frac);
 }
 function report(s: GameState, title: string, lines: string[], at: number, win?: boolean) {
   s.reports.unshift({ id: uid(s, 'r'), at, kind: 'info', title, lines: lines.filter((l) => l !== ''), win });
@@ -1111,13 +1111,14 @@ function fightCombined(s: GameState, leaderId: string, targetId: string, leader:
     }
     lines.push('Defending wounded sent to the Hospital: ' + sumTroops(defWounded) + '.');
   }
-  if (pj) lines.push('Your losses: ' + (troopCount(share(pj.troops)) ? UNIT_IDS.filter((u) => share(pj.troops)[u]).map((u) => share(pj.troops)[u] + ' ' + u).join(', ') : 'none') + '.');
+  if (pj) lines.push('Your losses: ' + (troopCount(share(pj.troops)) ? UNIT_IDS.filter((u) => share(pj.troops)[u]).map((u) => share(pj.troops)[u] + ' ' + UNITS[u].name).join(', ') : 'none') + '.');
   if (joined.length) lines.push('Rally members: ' + lordName(s, leaderId) + ' (leader), ' + joined.map((j) => lordName(s, j.owner)).join(', ') + '.');
   const facts = rallyTownDefense ?? reportedHolding;
   if (!calledOff && facts) {
     defenseResult(s, { win, ap: facts.ap, dp: facts.dp, atkLoss: losses, defLoss: facts.defLoss, defTroops: facts.defTroops, wall: wallHit ?? undefined });
     defenseLegacyTitle(s, title);
   }
+  if (!calledOff) lines.push(CASUALTY_ORDER_TEXT);
   return { win, title, lines, captured, calledOff, leaderBack: captured ? {} : leaderBack, joinerBack };
 }
 

@@ -1,3 +1,4 @@
+import { battleCasualties, CASUALTY_ORDER_TEXT } from './tierCasualties';
 import { allianceBuildBlock, allianceRank, processBotGenerals, allianceDevelopmentActor } from './allianceGenerals';
 import { leadsActiveRally } from './rallyLimits';
 import { sortReports } from './reports';
@@ -1709,9 +1710,11 @@ function resolveStructureAttackInner(s: GameState, attacker: string, structureId
     const ratio = ap / Math.max(1, dp);
     const atkFrac = win ? Math.max(0.03, Math.min(0.6, 0.35 / Math.max(0.2, ratio))) : Math.max(0.45, Math.min(0.9, 0.45 + 0.2 / Math.max(0.2, ratio)));
     const defFrac = win ? Math.max(0.3, Math.min(1, 0.5 * ratio)) : Math.max(0.05, Math.min(0.5, 0.3 * ratio));
+    const fallbackAtk = battleCasualties(troops, atkFrac);
+    const fallbackDef = battleCasualties(def.troops, defFrac);
     for (const u of UNIT_IDS) {
-      if (troops[u]) { const l = Math.min(troops[u]!, Math.round(troops[u]! * atkFrac)); if (l > 0) { atkLoss[u] = l; troops[u] = troops[u]! - l; if (!troops[u]) delete troops[u]; } }
-      if (def.troops[u]) { const l = Math.min(def.troops[u]!, Math.round(def.troops[u]! * defFrac)); if (l > 0) defLoss[u] = l; }
+      if (fallbackAtk[u]) { const l = fallbackAtk[u]!; atkLoss[u] = l; troops[u] = (troops[u] ?? 0) - l; if (!troops[u]) delete troops[u]; }
+      if (fallbackDef[u]) defLoss[u] = fallbackDef[u];
     }
   }
   const defWounded: Troops = {};
@@ -1742,7 +1745,7 @@ function resolveStructureAttackInner(s: GameState, attacker: string, structureId
       lines: ['Attack power ' + Math.round(ap) + ' vs defense ' + Math.round(dp) + (def.watch ? ' (small local watch)' : '') + '.', win ? (burning ? 'The garrison was defeated — the structure is burning.' : 'The attackers won.') : 'The garrison held.',
         ...(!opts?.deferAttackerWounds && sumTroops(atkLoss) > 0 ? ['Attackers lost ' + sumTroops(atkLoss) + ' troops (' + sumTroops(atkWounded) + ' wounded).'] : []),
         ...(!def.watch && sumTroops(defLoss) > 0 ? ['Defenders lost ' + sumTroops(defLoss) + ' troops (' + sumTroops(defWounded) + ' wounded).'] : []),
-        ...wallHitLines(wallHit)],
+        ...wallHitLines(wallHit), CASUALTY_ORDER_TEXT],
       win: attacker === 'player' ? win : !win,
     });
     if (s.reports.length > 200) { sortReports(s.reports); s.reports.length = 200; }
