@@ -1,3 +1,4 @@
+import { setRallyWorldLookup } from './rallyLimits';
 import { sortReports } from './reports';
 // Server-side context that lets the shared engine scout other humans without exposing their private state.
 // The world is held in a WeakMap, so it is never serialized or sent to a client.
@@ -247,3 +248,5 @@ export function processOtherHumanAlliances(s: GameState, now: number, process: (
     try { process(); } finally { switchScoutPerspective(s, previous); }
   }
 }
+
+setRallyWorldLookup(scoutWorld);

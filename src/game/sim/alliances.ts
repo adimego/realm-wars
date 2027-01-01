@@ -1,3 +1,4 @@
+import { rallyLimitReason } from './rallyLimits';
 import { sortReports } from './reports';
 import { holdingAllianceKey, holdsForLord } from './kingdom';
 import { attachHoldingToAlliance } from './allianceHoldings';
@@ -591,8 +592,9 @@ export function rallyTargetInfo(s: GameState, targetId: string): { type: RallyTa
 
 export function rallyBlockReason(s: GameState, targetId: string): string | null {
   const a = allianceOf(s);
+  const limit = rallyLimitReason(s, 'player');
+  if (limit) return limit;
   if (!a.founded || a.members.length === 0) return 'You need at least one allied lord to launch a rally.';
-  if (a.rallies.some((r) => r.phase === 'prep')) return 'A rally is already gathering.';
   const info = rallyTargetInfo(s, targetId);
   if (!info) return 'Target not found.';
   if (info.why) return info.why;

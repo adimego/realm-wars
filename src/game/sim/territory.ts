@@ -1,3 +1,4 @@
+import { leadsActiveRally } from './rallyLimits';
 import { sortReports } from './reports';
 import { holdingAllianceKey } from './kingdom';
 import { embassyBonusContribution, EMBASSY_ALLIANCE_BONUS_CAP } from './embassy';
@@ -2850,7 +2851,8 @@ function aiAttackTerritory(s: GameState, key: string, botId: string, now: number
   const march = [...s.marches].reverse().find((m) => m.owner === botId && m.targetId === st.id && m.kind === 'attack');
   if (!march) return false;
   // Rally: a second awake member contributes troops to the same strike.
-  if (trand(s) < 0.45) {
+  const rallyRoll = trand(s);
+  if (rallyRoll < 0.45 && !leadsActiveRally(s, botId)) {
     for (const id of membersOfKey(s, key)) {
       if (id === botId || !isBotLord(s, id)) continue;
       if (!botAwake(s, id, now)) continue;

@@ -1,3 +1,4 @@
+import { leadsActiveRally, rallyLimitReason } from './rallyLimits';
 import { sortReports } from './reports';
 import { holdingAllianceKey, holdsForLord } from './kingdom';
 import { attachHoldingToAlliance } from './allianceHoldings';
@@ -740,6 +741,8 @@ function pickAlliedRallyTarget(s: GameState, leaderId: string): { id: string } |
 export function startAlliedRally(s: GameState, leaderId: string, targetId: string | null, now: number): string | null {
   const a = ensureDiplomacy(s);
   if (!isAlly(s, leaderId)) return 'Only allied lords lead allied rallies.';
+  const limit = rallyLimitReason(s, leaderId);
+  if (limit) return limit;
   if (a.alliedRallies!.some((r) => r.phase === 'prep')) return 'An allied rally is already gathering.';
   const lt = townOf(s, leaderId);
   if (!lt) return 'Leader not found.';
@@ -786,7 +789,7 @@ export function startAlliedRally(s: GameState, leaderId: string, targetId: strin
 
 function allyMaybeStartRally(s: GameState, botId: string, now: number) {
   const a = ensureDiplomacy(s);
-  if (!a.founded || !isAlly(s, botId)) return;
+  if (!a.founded || !isAlly(s, botId) || leadsActiveRally(s, botId)) return;
   if (a.alliedRallies!.some((r) => r.phase === 'prep')) return;
   if ((a.alliedRallyNextAt ?? 0) > now) return;
   if (a.rallies.some((r) => r.phase === 'prep')) return;
@@ -1303,6 +1306,8 @@ function counterTargetFor(s: GameState, c: DefenseCoalition, leaderId: string): 
 }
 
 export function startCounterRally(s: GameState, c: DefenseCoalition, leaderId: string, now: number): string | null {
+  const limit = rallyLimitReason(s, leaderId);
+  if (limit) return limit;
   const a = ensureDiplomacy(s);
   const lt = townOf(s, leaderId);
   if (!lt) return 'Leader not found.';
@@ -1361,6 +1366,7 @@ function coalitionBotTurn(s: GameState, botId: string, now: number) {
     }
     if ((a.counterNextAt ?? 0) > now) continue;
     if (a.counterRallies!.some((r) => r.coalitionId === c.id && r.phase === 'prep')) continue;
+    if (leadsActiveRally(s, botId)) continue;
     // A bot with no reachable target must not put the whole coalition on cooldown.
     if (!counterTargetFor(s, c, botId)) continue;
     if (rand(s) > 0.25) continue;
