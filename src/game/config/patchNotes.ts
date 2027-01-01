@@ -17,6 +17,26 @@ export const PATCH_NOTE_GROUPS: readonly PatchNoteGroup[] = ['New', 'Changes', '
  * Keep these notes about gameplay, without behind-the-scenes details. */
 export const PATCH_NOTES: readonly PatchNotes[] = [
   {
+    "id": "2027-01-01-smooth-marches",
+    "name": "Smoother Marches",
+    "date": "2027-01-01",
+    "notes": {
+      "New": [
+        "Every lord now starts with one free alliance move that teleports your castle into your alliance's territory, no matter who holds the gates. It waits until you're in an alliance.",
+        "Joining an alliance now gives you one free castle move into its territory, usable for 24 hours. You can receive this move once every 3 days."
+      ],
+      "Changes": [
+        "Alliance Treasury income has been rebalanced so it keeps up with building and research at every stage. Each type of holding now favors different resources, and connected Docks pay hourly income.",
+        "Battle losses now fall on your lowest troop tiers first, protecting your higher-tier troops. Battle strength and the split between wounded and killed troops are unchanged.",
+        "After an Emergency Repair, that structure must wait 30 minutes before it can be repaired again. Rebuilding a burned-down Fortress is not affected.",
+        "The map now opens and scrolls faster, and screens switch more quickly."
+      ],
+      "Fixes": [
+        "Help, reports and other game text have been clarified and now match how the game works."
+      ]
+    }
+  },
+  {
     id: '2027-01-01-alliances-rising',
     name: 'Alliances Rising',
     date: '2027-01-01',

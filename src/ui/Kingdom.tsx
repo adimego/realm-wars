@@ -129,7 +129,7 @@ export function KingdomOverview({ s, now, onGo, close, onRelocate }: { s: GameSt
       </div>
       <div className="ko-path" aria-label="Kingdom progression">① Corner Start → ② Middle Zone → ③ Promised Land</div>
       <div className="ko-legend"><span><i style={{ background: '#3f6fa8' }} />Your alliance</span><span><i style={{ background: '#2f8f8a' }} />Ally</span><span><i style={{ background: '#a8432f' }} />Rival</span><span><i style={{ background: '#b89a62' }} />Neutral</span></div>
-      {onRelocate && activeJoinMove(s, 'player', now ?? s.lastTick) && <AllianceJoinMoveNotice s={s} now={now ?? s.lastTick} />}
+      {onRelocate && (activeJoinMove(s, 'player', now ?? s.lastTick) || s.towns.find((t) => t.owner === 'player')?.starterAllianceMove?.available) && <AllianceJoinMoveNotice s={s} now={now ?? s.lastTick} />}
       <div className="muted ko-palace">👑 Grand Palace: <b>{palace ? holderLabelOf(s, palace.owner) : 'Neutral'}</b> · dots are gates, colored by holder. Tap a zone to travel there. <b>Relocate Here</b> moves your castle into a zone you can reach.</div>
     </div>
   );

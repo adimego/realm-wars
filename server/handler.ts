@@ -119,6 +119,7 @@ export class MultiplayerRealmServer {
       world = existing;
       const paused = isMultiplayerWorldPaused(world);
       const needsTerritoryCleanup = !world.mpTerritoryCleanupV1;
+      const needsStarterMoves = !world.state.starterAllianceMovesV1;
       const mig = migrateMultiplayerWorld(world, paused ? world.state.lastTick : now);
       if ((mig.addedNodes > 0 || mig.addedMonsters > 0) && opts.log) {
         opts.log(`Config top-up on boot: +${mig.addedNodes} nodes, +${mig.addedMonsters} monsters`);
@@ -126,7 +127,7 @@ export class MultiplayerRealmServer {
       const gapSec = Math.max(0, (now - world.state.lastTick) / 1000);
       // Cap offline catch-up to 24h on boot so a long outage doesn't stall startup.
       if (!paused && gapSec > 1) tickMultiplayerWorld(world, Math.min(gapSec, 86_400));
-      if (needsTerritoryCleanup) {
+      if (needsTerritoryCleanup || needsStarterMoves) {
         await opts.store.saveWorld(world);
       }
     } else {

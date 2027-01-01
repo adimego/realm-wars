@@ -361,6 +361,8 @@ describe('territory: relocation & bots', () => {
 
   it('uses a 6 real-minute cooldown inside alliance territory', () => {
     const s = withPlayerAlliance();
+    // Normal relocation cooldown after the starting alliance move has been used.
+    playerTown(s).starterAllianceMove!.available = false;
     const spot = openInTerritory(s, 'player', T0);
     expect(spot).toBeTruthy();
     playerTown(s).lastRelocatedAt = T0 - 7 * MIN;

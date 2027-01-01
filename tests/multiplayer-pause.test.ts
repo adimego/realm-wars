@@ -73,7 +73,14 @@ describe('multiplayer world paused until the first player joins', () => {
     expect(w.state.bots.map((b) => b.nextLoginAt)).toEqual(before.state.bots.map((b) => b.nextLoginAt + delta));
     expect(w.state.monsters.map((m) => m.roamAt)).toEqual(before.state.monsters.map((m) => m.roamAt == null ? m.roamAt : m.roamAt + delta));
     expect(w.state.kingdom!.event.lastAccruedAt).toBe(before.state.kingdom!.event.lastAccruedAt + delta);
-    expect(w.state.towns.filter((t) => !t.owner.startsWith('mp:'))).toEqual(before.state.towns);
+    const expectedTowns = before.state.towns.map((t) => {
+      if (t.starterAllianceMove) {
+        t.starterAllianceMove.grantedAt += delta;
+        if (t.starterAllianceMove.botMoveAt !== undefined) t.starterAllianceMove.botMoveAt += delta;
+      }
+      return t;
+    });
+    expect(w.state.towns.filter((t) => !t.owner.startsWith('mp:'))).toEqual(expectedTowns);
 
     c.advance(1000);
     server.stepTick();

@@ -1,4 +1,4 @@
-import { grantJoinMove, reconcileJoinMoves, joinMoveTimeLeft, JOIN_MOVE_COOLDOWN_MS } from './allianceJoinMove';
+import { grantJoinMove, reconcileJoinMoves, joinMoveTimeLeft, JOIN_MOVE_COOLDOWN_MS, grantStarterAllianceMove, migrateStarterAllianceMoves } from './allianceJoinMove';
 import { multiplayerAllianceReadIds, multiplayerIncomingRallies } from './pushAllianceView';
 import { migrateAllianceHoldings } from './allianceHoldings';
 import { holdsForLord } from './kingdom';
@@ -627,6 +627,7 @@ export function joinMultiplayerWorld(world: MultiplayerWorld, opts: { userId: st
     buildQueue: [], trainQueue: [], healQueue: [], researchQueue: [], research: {}, siegeId: null,
   };
   seedTownScouts(town);
+  grantStarterAllianceMove(town, s.lastTick);
   s.towns.push(town);
   const priv = clone(world.host);
   priv.reports = [];
@@ -1083,6 +1084,11 @@ function applyPlayerCommandInner(world: MultiplayerWorld, userId: string, comman
               lines: ['You have one free castle move into your alliance’s connected territory.', 'Open your castle and choose Relocate Castle within 24 hours. This move works regardless of who holds the gates.'] });
             sortReports(s.reports);
             if (s.reports.length > 200) s.reports.length = 200;
+          } else if (s.towns.find((t) => t.owner === 'player')?.starterAllianceMove?.available) {
+            s.reports.unshift({ id: 'r' + (s.nextId++).toString(36), at: now, kind: 'info', title: 'Free alliance move available',
+              lines: ['You still have your starting free castle move into your alliance’s connected territory.', 'Open your castle and choose Relocate Castle whenever you want to use it. This move works regardless of who holds the gates.'] });
+            sortReports(s.reports);
+            if (s.reports.length > 200) s.reports.length = 200;
           } else if (move) {
             s.reports.unshift({ id: 'r' + (s.nextId++).toString(36), at: now, kind: 'info', title: 'Joined the alliance',
               lines: ['Your next free alliance move will be available when you join an alliance after ' + joinMoveTimeLeft(move.grantedAt + JOIN_MOVE_COOLDOWN_MS - now) + '.'] });
@@ -1192,6 +1198,7 @@ export function projectStateForPlayer(world: MultiplayerWorld, userId: string): 
     for (const t of view.towns) {
       if (t.owner === 'player') continue;
       delete t.allianceJoinMove;
+      delete t.starterAllianceMove;
       // Other humans never reveal private stores, queues or garrisons. Bot towns keep the same public fields solo mode shows.
       if (humanKeys.has(t.owner)) hideTownPrivate(t);
     }
@@ -1466,6 +1473,7 @@ export function migrateMultiplayerWorld(world: MultiplayerWorld, now = Date.now(
   attachPowerWorld(world);
   migrateWorldRankings(world);
   if (!world.rankings?.snapshot) refreshRankings(world.state, world.state.lastTick);
+  migrateStarterAllianceMoves(world.state, world.state.lastTick);
 
   return topped;
 }

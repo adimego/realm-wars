@@ -12,12 +12,54 @@ export interface AllianceJoinMove {
   grantedAt: number;
   expiresAt: number;
   available: boolean;
+  /** The lord's starting move, which does not expire. */
+  starter?: boolean;
+}
+
+export interface StarterAllianceMove {
+  available: boolean;
+  grantedAt: number;
+  /** Hidden timing for computer-controlled lords. */
+  botAlliance?: string;
+  botMoveAt?: number;
 }
 
 declare module './types' {
   interface Town {
     allianceJoinMove?: AllianceJoinMove;
+    starterAllianceMove?: StarterAllianceMove;
   }
+  interface GameState {
+    starterAllianceMovesV1?: boolean;
+  }
+}
+
+/** A lord receives this starting move only once, at creation or through the one-time migration. */
+export function grantStarterAllianceMove(t: Town, now: number): void {
+  if (t.starterAllianceMove) return;
+  t.starterAllianceMove = { available: true, grantedAt: now };
+  // At most one free alliance move can be available. Keep any existing join cooldown.
+  if (t.allianceJoinMove) t.allianceJoinMove.available = false;
+}
+
+export function migrateStarterAllianceMoves(s: GameState, now = s.lastTick): number {
+  if (s.starterAllianceMovesV1) {
+    grantNewLordsStarterMoves(s, now);
+    return 0;
+  }
+  s.starterAllianceMovesV1 = true;
+  return grantNewLordsStarterMoves(s, now);
+}
+
+export function grantNewLordsStarterMoves(s: GameState, now = s.lastTick): number {
+  let n = 0;
+  for (const t of s.towns) {
+    if (t.starterAllianceMove) continue;
+    if (s.multiplayer && (t.owner === 'mp:__host__' || t.id === 'town_host')) continue;
+    grantStarterAllianceMove(t, now);
+    n++;
+  }
+  return n;
 }
 
 /** Stable identity of the alliance a lord currently belongs to. */
@@ -54,12 +96,25 @@ export function cancelJoinMove(s: GameState, owner: string): void {
   if (t?.allianceJoinMove) t.allianceJoinMove.available = false;
 }
 
+export function consumeAllianceMove(t: Town): void {
+  if (t.starterAllianceMove?.available) {
+    t.starterAllianceMove.available = false;
+    delete t.starterAllianceMove.botAlliance;
+    delete t.starterAllianceMove.botMoveAt;
+  } else if (t.allianceJoinMove) t.allianceJoinMove.available = false;
+}
+
 /** Called only when a lord successfully joins an existing alliance. */
 export function grantJoinMove(s: GameState, owner: string, now: number): boolean {
   const t: Town | undefined = s.towns.find((x) => x.owner === owner);
   const alliance = joinMoveAlliance(s, owner);
   if (!t || !alliance) return false;
   const prev = t.allianceJoinMove;
+  // The unused starting move already covers this join; never stack a second move.
+  if (t.starterAllianceMove?.available) {
+    if (prev) prev.available = false;
+    return false;
+  }
   if (prev && now < prev.grantedAt + JOIN_MOVE_COOLDOWN_MS) {
     prev.available = false;
     return false;
@@ -70,6 +125,11 @@ export function grantJoinMove(s: GameState, owner: string, now: number): boolean
 
 export function activeJoinMove(s: GameState, owner: string, now: number): AllianceJoinMove | null {
   const t = s.towns.find((x) => x.owner === owner);
+  const starter = t?.starterAllianceMove;
+  if (starter?.available) {
+    const alliance = joinMoveAlliance(s, owner);
+    return alliance ? { alliance, grantedAt: starter.grantedAt, expiresAt: Infinity, available: true, starter: true } : null;
+  }
   const m = t?.allianceJoinMove;
   if (!m || !m.available || now >= m.expiresAt) return null;
   return joinMoveAlliance(s, owner) === m.alliance ? m : null;
@@ -86,6 +146,8 @@ export function joinMoveTimeLeft(ms: number): string {
 
 /** Leaving or changing alliances ends an unused welcome move; the cooldown remains. */
 export function reconcileJoinMoves(s: GameState, now = s.lastTick): void {
+  if (!s.starterAllianceMovesV1) migrateStarterAllianceMoves(s, now);
+  else grantNewLordsStarterMoves(s, now);
   for (const t of s.towns) {
     const m = t.allianceJoinMove;
     if (!m) continue;

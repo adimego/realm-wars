@@ -3,6 +3,7 @@ import { pruneSoloWarAlertsRead } from '../sim/allianceWarAlerts';
 import { migrateWallDurability } from '../sim/wallDurability';
 import { reconcileMarchRoutes } from '../sim/engine';
 import type { GameState } from '../sim/types';
+import { migrateStarterAllianceMoves } from '../sim/allianceJoinMove';
 // Load through the engine so alliance hooks are initialised in the correct order.
 import { ensureBotOffers, newGame, tick, sanitizeMapPlacement, migrateMonsterRoster, migrateResearchTree, migrateHuntProgress, ensureProgressiveApexBosses, migrateMonsterRoam, migrateHeroesGear, migrateLandmarks, migrateAlliances, migrateKingdom, topUpMapResources, migrateRoyal, migrateTrade, migrateOverhaul, bootstrapTerritory, migrateCastleSieges } from '../sim/engine';
 import { seedAllianceTerritory, migrateTerritoryV2, migrateGateWatchposts } from '../sim/territory';
@@ -108,6 +109,7 @@ export function loadGame(storage: StorageLike, now: number): { state: GameState;
   reconcileMarchRoutes(s, s.lastTick);
   refreshRankings(s, s.lastTick);
   pruneSoloWarAlertsRead(s);
+  migrateStarterAllianceMoves(s, now);
   return { state: s, offlineMs, fresh: false };
 }
 

@@ -15,6 +15,28 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  slow-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        file:
+          - tests/organic-alliances-slow.test.ts
+          - tests/organic-alliances-natural-slow.test.ts
+          - tests/hunt-odds.test.ts
+          - tests/hunt-odds-slow.test.ts
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run test:slow
+        env:
+          RW_SLOW_TEST_FILE: ${{ matrix.file }}
+
   build:
     runs-on: ubuntu-latest
     steps:
@@ -24,7 +46,7 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: npm test
+      - run: npm run test:main
       - run: npm run build
       - run: cp dist/index.html dist/404.html
       - uses: actions/configure-pages@v5
@@ -33,7 +55,7 @@ jobs:
           path: dist
 
   deploy:
-    needs: build
+    needs: [build, slow-tests]
     runs-on: ubuntu-latest
     environment:
       name: github-pages

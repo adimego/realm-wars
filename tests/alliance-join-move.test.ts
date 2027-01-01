@@ -45,6 +45,8 @@ function solo(botId?: string) {
   p.buildings.castle = 8; p.buildings.embassy = 5;
   expect(createAlliance(s, 'Test Alliance', 'TST', T0)).toBeNull();
   seedAllianceTerritory(s, 'player', T0);
+  // These tests cover the separate welcome move after the starting move has been used.
+  for (const town of s.towns) town.starterAllianceMove = { available: false, grantedAt: T0 };
   const id = botId ?? s.bots.find((b, i) => i >= 0 && !s.kingdom!.aiAlliances.some((a) => a.members.includes(b.id)))!.id;
   return { s, id };
 }
@@ -60,6 +62,7 @@ function multi() {
   bootstrapTerritory(w.state, T0);
   joinMultiplayerWorld(w, { userId: 'u1', lordName: 'Leader', now: T0 });
   joinMultiplayerWorld(w, { userId: 'u2', lordName: 'Member', now: T0 });
+  for (const town of w.state.towns) town.starterAllianceMove = { available: false, grantedAt: T0 };
   const t1 = w.state.towns.find((t) => t.id === w.players.u1.townId)!;
   t1.buildings.castle = 8; t1.buildings.embassy = 5;
   expect(applyPlayerCommand(w, 'u1', { type: 'create_alliance', name: 'Solar', tag: 'SLR' }).ok).toBe(true);

@@ -1,5 +1,5 @@
 import { sortReports } from './reports';
-import { activeJoinMove } from './allianceJoinMove';
+import { activeJoinMove, consumeAllianceMove, joinMoveAlliance } from './allianceJoinMove';
 // Castle Relocation & Forward Staging.
 // Free (no items, no paywall): move your castle to an open spot in your current zone, or into a higher zone
 // your alliance has opened by holding the connecting gates. A 4 game-hour cooldown applies.
@@ -14,7 +14,7 @@ import {
 } from './kingdom';
 import { landmarksOf } from './landmarks';
 import {
-  activeBreaches, allianceTerritory, inConnectedTerritory, freeBreachAt, connectedStructures, radiusOf,
+  territoryGapTo, activeBreaches, allianceTerritory, inConnectedTerritory, freeBreachAt, connectedStructures, radiusOf,
   TERRITORY_RELOCATE_COOLDOWN_GAME_MIN, rivalTerritoryReason, connectedTerritoryNodes,
 } from './territory';
 import { allianceKeyOf } from './kingdom';
@@ -223,7 +223,7 @@ export function relocateTown(s: GameState, owner: string, x: number, y: number, 
   const ox = t.x, oy = t.y;
   const fromZone = zoneAt(ox, oy);
   t.x = Math.round(x); t.y = Math.round(y);
-  if (joinMove && t.allianceJoinMove) t.allianceJoinMove.available = false;
+  if (joinMove) consumeAllianceMove(t);
   else t.lastRelocatedAt = now;
   if (owner === 'player') noteChapterEvent(s, 'relocations');
   retargetMarches(s, t, ox, oy);
@@ -272,26 +272,72 @@ export const BOT_FORWARD_STAGE_CHANCE = 0.12;
  * AI Forward Staging: an awake bot whose alliance opened a higher-tier zone sometimes moves its castle
  * forward into a valid open spot there, under exactly the same rules and cooldown as the player.
  */
-/** Awake allied lords settle near their new alliance after a short, varied delay. */
-function botConsiderJoinMove(s: GameState, owner: string, now: number, rng: () => number): boolean {
-  const m = activeJoinMove(s, owner, now);
-  if (!m) return false;
-  let h = 0;
-  for (const c of owner) h = (h * 31 + c.charCodeAt(0)) % 1009;
-  const delay = (2 + (h % 11)) * MIN;
-  if (now < m.grantedAt + delay) return false;
-  const bot = s.bots.find((b) => b.id === owner);
-  if (!bot) return false;
-  const mem = bot as BotMind & { joinMoveCheckAt?: number };
-  if ((mem.joinMoveCheckAt ?? 0) > now && (mem.joinMoveCheckAt ?? 0) <= m.expiresAt) return false;
-  mem.joinMoveCheckAt = now + (3 + rng() * 5) * MIN;
+/** A castle within this distance of its alliance's territory edge counts as next to it. */
+export const BOT_NEAR_ALLIANCE_GAP = 200;
+
+export function nearAllianceTerritory(s: GameState, owner: string): boolean {
   const t = s.towns.find((x) => x.owner === owner);
   const key = allianceKeyOf(s, owner);
   if (!t || !key) return false;
-  if (inConnectedTerritory(s, key, t.x, t.y) || h % 7 === 0) {
-    // Already among allies, or content to stay where they are.
-    m.available = false;
-    return false;
+  if (inConnectedTerritory(s, key, t.x, t.y)) return true;
+  return territoryGapTo(s, key, t.x, t.y) <= BOT_NEAR_ALLIANCE_GAP;
+}
+
+function starterBotDelay(owner: string, alliance: string): number {
+  let h = 2166136261;
+  const text = owner + '|' + alliance;
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  // Between 20 minutes and 8 hours, different for each lord.
+  return Math.round((20 + ((h >>> 0) / 4294967296) * 460) * MIN);
+}
+
+/** Awake allied lords settle in their alliance territory after a varied delay. */
+function botConsiderJoinMove(s: GameState, owner: string, now: number, rng: () => number): boolean {
+  const m = activeJoinMove(s, owner, now);
+  if (!m) return false;
+  const bot = s.bots.find((b) => b.id === owner);
+  if (!bot) return false;
+  const t = s.towns.find((x) => x.owner === owner);
+  const key = allianceKeyOf(s, owner);
+  if (!t || !key) return false;
+  let h = 0;
+  for (const c of owner) h = (h * 31 + c.charCodeAt(0)) % 1009;
+  const mem = bot as BotMind & { joinMoveCheckAt?: number };
+
+  if (m.starter && t.starterAllianceMove) {
+    const starter = t.starterAllianceMove;
+    const alliance = joinMoveAlliance(s, owner)!;
+    if (!connectedTerritoryNodes(s, key).length) return false;
+    if (starter.botAlliance !== alliance || starter.botMoveAt === undefined) {
+      starter.botAlliance = alliance;
+      starter.botMoveAt = now + starterBotDelay(owner, alliance);
+      return false;
+    }
+    if (now < starter.botMoveAt) return false;
+    const d = new Date(now);
+    const hour = d.getHours() + d.getMinutes() / 60;
+    const asleep = bot.sleepStart <= bot.sleepEnd ? hour >= bot.sleepStart && hour < bot.sleepEnd : hour >= bot.sleepStart || hour < bot.sleepEnd;
+    if (asleep) return false;
+    if ((mem.joinMoveCheckAt ?? 0) > now && (mem.joinMoveCheckAt ?? 0) - now <= 60 * MIN) return false;
+    if (nearAllianceTerritory(s, owner)) {
+      // Save the starting move. Recheck much later in case the alliance's territory changes.
+      mem.joinMoveCheckAt = now + (30 + rng() * 30) * MIN;
+      return false;
+    }
+    mem.joinMoveCheckAt = now + (10 + rng() * 20) * MIN;
+  } else {
+    const delay = (2 + (h % 11)) * MIN;
+    if (now < m.grantedAt + delay) return false;
+    if ((mem.joinMoveCheckAt ?? 0) > now && (mem.joinMoveCheckAt ?? 0) <= m.expiresAt) return false;
+    mem.joinMoveCheckAt = now + (3 + rng() * 5) * MIN;
+    if (inConnectedTerritory(s, key, t.x, t.y) || h % 7 === 0) {
+      // Already among allies, or content to stay where they are.
+      if (t.allianceJoinMove) t.allianceJoinMove.available = false;
+      return false;
+    }
   }
   if (relocationStateBlock(s, owner, now)) return false;
   const nodes = connectedTerritoryNodes(s, key);
@@ -311,6 +357,13 @@ function botConsiderJoinMove(s: GameState, owner: string, now: number, rng: () =
   return false;
 }
 
+/** Other automated relocations must not spend a saved starting move or skip its waiting period. */
+function botRelocateOtherwise(s: GameState, owner: string, x: number, y: number, now: number): boolean {
+  const t = s.towns.find((o) => o.owner === owner);
+  if (t?.starterAllianceMove?.available && usesJoinMove(s, owner, x, y, now)) return false;
+  return relocateTown(s, owner, x, y, now).ok;
+}
+
 export function botConsiderRelocation(s: GameState, owner: string, now: number, rng: () => number): boolean {
   if (!s.kingdom) return false;
   if (botConsiderJoinMove(s, owner, now, rng)) return true;
@@ -327,7 +380,7 @@ export function botConsiderRelocation(s: GameState, owner: string, now: number, 
   if (rng() >= BOT_FORWARD_STAGE_CHANCE) return false;
   for (const z of zones) {
     const spot = territorial ? findTerritorySpot(s, owner, z, key!, now, rng) : findRelocationSpot(s, owner, z, now, rng);
-    if (spot) return relocateTown(s, owner, spot.x, spot.y, now).ok;
+    if (spot) return botRelocateOtherwise(s, owner, spot.x, spot.y, now);
   }
   return false;
 }
@@ -356,7 +409,7 @@ function botConsiderLocalRelocation(s: GameState, owner: string, now: number, rn
     if (inConnectedTerritory(s, key, t.x, t.y)) return false;
     const spot = findTerritorySpot(s, owner, zone, key, now, rng);
     if (!spot) return false;
-    return relocateTown(s, owner, spot.x, spot.y, now).ok;
+    return botRelocateOtherwise(s, owner, spot.x, spot.y, now);
   }
   const nodes = s.nodes.filter((n) => n.respawnAt === null && zoneAt(n.x, n.y) === zone);
   if (nodes.length < 3) return false;
@@ -379,7 +432,7 @@ function botConsiderLocalRelocation(s: GameState, owner: string, now: number, rn
     bn = near(spot.x, spot.y);
     best = spot;
   }
-  return best ? relocateTown(s, owner, best.x, best.y, now).ok : false;
+  return best ? botRelocateOtherwise(s, owner, best.x, best.y, now) : false;
 }
 
 // A destination itself and a few nearby offsets. Local bot moves use the same spacing as player relocation.

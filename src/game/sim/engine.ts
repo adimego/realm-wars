@@ -1,5 +1,5 @@
 import { battleCasualties, tierCasualties, retreatSurvivors, CASUALTY_ORDER_TEXT } from './tierCasualties';
-import { reconcileJoinMoves } from './allianceJoinMove';
+import { reconcileJoinMoves, migrateStarterAllianceMoves } from './allianceJoinMove';
 import { rebalanceResearchCost } from '../config/researchCosts';
 import { embassyRallyMarchMult } from './territory';
 import { sortReports } from './reports';
@@ -706,6 +706,7 @@ export function newGame(now: number, seed = Math.floor(Math.random() * 1e9)): Ga
   s.reportsSeenIds = s.reports.map((r) => r.id);
   migrateHeroesGear(s);
   migrateTrainedScouts(s);
+  migrateStarterAllianceMoves(s, now);
   return s;
 }
 
