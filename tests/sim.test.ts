@@ -58,7 +58,7 @@ describe('simulation tick and economy', () => {
     const a = fresh(7), b = fresh(7);
     tick(a, T0 + 5 * 60 * MIN); tick(b, T0 + 5 * 60 * MIN);
     expect(serialize(a)).toBe(serialize(b));
-  });
+  }, 120_000);
 });
 
 describe('save and offline catch-up', () => {

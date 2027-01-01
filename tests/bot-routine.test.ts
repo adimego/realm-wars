@@ -12,7 +12,7 @@ import {
 import type { GameState } from '../src/game/sim/types';
 
 const MIN = 60_000, HOUR = 60 * MIN;
-const T0 = new Date(2026, 5, 1, 18, 0).getTime(); // Monday evening
+const T0 = Date.parse('2026-06-01T18:00:00-04:00'); // Monday evening, Eastern time
 
 function solo(): GameState {
   const s = newGame(T0, 5);
