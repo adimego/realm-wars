@@ -1,4 +1,10 @@
-import { describe, it, expect } from 'vitest';
+// These tests exercise individual game mechanics independently of the daily bot routine,
+// which is covered separately in tests/bot-routine.test.ts.
+vi.mock('../src/game/sim/botRoutine', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/game/sim/botRoutine')>();
+  return { ...actual, assignBotRoutine: () => {}, migrateBotRoutines: () => 0 };
+});
+import { describe, it, expect, vi } from 'vitest';
 import { newGame, tick, startMarch, beginReturn, playerTown, reconcileMarchRoutes } from '../src/game/sim/engine';
 import { allianceKeyOf, computeMarchPathForState, findMarchPathForState, gatesOf, zoneAt, zoneCenter } from '../src/game/sim/kingdom';
 import { isAllianceKey } from '../src/game/sim/humanAlliances';

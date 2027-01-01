@@ -1,3 +1,4 @@
+import { setHumanPresence } from './game/sim/botRoutine';
 import { CASUALTY_ORDER_TEXT } from './game/sim/tierCasualties';
 import { AllianceJoinMoveNotice } from './ui/AllianceJoinMoveNotice';
 import { usesJoinMove } from './game/sim/relocation';
@@ -245,16 +246,33 @@ export default function App() {
 
   // simulation loop
   useEffect(() => {
+    const soloPresence = (online: boolean) => {
+      const s = stateRef.current;
+      if (s.multiplayer) return;
+      const previous = s.botHumanPresence?.find((p) => p.owner === 'player');
+      if (online) {
+        if (!previous || !previous.online || s.lastTick - previous.seenAt >= 60_000) setHumanPresence(s, 'player', s.lastTick, true);
+      } else if (!previous || previous.online) {
+        setHumanPresence(s, 'player', s.lastTick, false);
+      }
+    };
     const iv = window.setInterval(() => {
       const t = Date.now();
-      if (modeRef.current !== 'solo') { setNow(t); return; }
+      if (modeRef.current !== 'solo') { soloPresence(false); setNow(t); return; }
+      // Apply visibility to the upcoming simulation tick before advancing it.
+      soloPresence(document.visibilityState !== 'hidden');
       tick(stateRef.current, t);
+      soloPresence(document.visibilityState !== 'hidden');
       syncTutorialProgress(stateRef.current, screenRef.current);
       setNow(t);
       force((x) => x + 1);
     }, 500);
     const save = window.setInterval(() => { if (modeRef.current !== 'solo') return; saveGame(localStorage, soloStateRef.current); cloud.markDirty(); }, 5000);
-    const onHide = () => { if (modeRef.current !== 'solo') return; saveGame(localStorage, soloStateRef.current); cloud.markDirty(); };
+    const onHide = () => {
+      if (modeRef.current !== 'solo') return;
+      setHumanPresence(soloStateRef.current, 'player', soloStateRef.current.lastTick, false);
+      saveGame(localStorage, soloStateRef.current); cloud.markDirty();
+    };
     const onVis = () => { if (document.visibilityState === 'hidden') { onHide(); cloud.flush(); } };
     const onPageHide = () => { onHide(); cloud.flush(); };
     const onOnline = () => cloud.onOnline();

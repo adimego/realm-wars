@@ -1,5 +1,11 @@
+// These tests exercise individual game mechanics independently of the daily bot routine,
+// which is covered separately in tests/bot-routine.test.ts.
+vi.mock('../src/game/sim/botRoutine', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/game/sim/botRoutine')>();
+  return { ...actual, assignBotRoutine: () => {}, migrateBotRoutines: () => 0 };
+});
 import { newGame, tick, storageCap, rand } from '../src/game/sim/engine';
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { botCastlePace, botGrowthOf, botGrowthTurn, botMayUpgradeCastle, driveFor } from '../src/game/sim/botGrowth';
 import { createMultiplayerWorld, joinMultiplayerWorld, projectStateForPlayer, tickMultiplayerWorld } from '../src/game/sim/multiplayer';
 import type { GameState } from '../src/game/sim/types';

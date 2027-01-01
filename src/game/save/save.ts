@@ -1,3 +1,4 @@
+import { migrateBotRoutines, setHumanPresence } from '../sim/botRoutine';
 import { migrateAllianceHoldings } from '../sim/allianceHoldings';
 import { pruneSoloWarAlertsRead } from '../sim/allianceWarAlerts';
 import { migrateWallDurability } from '../sim/wallDurability';
@@ -61,6 +62,13 @@ export function loadGame(storage: StorageLike, now: number): { state: GameState;
     seededLegacy = true;
   }
   const offlineMs = Math.max(0, now - s.lastTick);
+  migrateBotRoutines(s);
+  if (!s.multiplayer) {
+    const previous = s.botHumanPresence?.find((p) => p.owner === 'player');
+    // The saved owner is absent while missed time is simulated. Preserve an earlier departure.
+    const seen = previous && !previous.online ? previous.seenAt : s.lastTick;
+    setHumanPresence(s, 'player', seen, false);
+  }
   if (s.alliance) ensureBotOffers(s, s.lastTick);
   reconcileMarchRoutes(s, s.lastTick);
   tick(s, now);
@@ -110,6 +118,8 @@ export function loadGame(storage: StorageLike, now: number): { state: GameState;
   refreshRankings(s, s.lastTick);
   pruneSoloWarAlertsRead(s);
   migrateStarterAllianceMoves(s, now);
+  migrateBotRoutines(s);
+  if (!s.multiplayer) setHumanPresence(s, 'player', s.lastTick, true);
   return { state: s, offlineMs, fresh: false };
 }
 

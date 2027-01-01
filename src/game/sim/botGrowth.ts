@@ -1,3 +1,4 @@
+import { botPace, routineRoll, routineAllowsGrowth } from './botRoutine';
 import { battleCasualties } from './tierCasualties';
 // SECRET bot growth: hidden "drive" trait and efficient, human-like development for driven bots.
 // Nothing here is shown to players; the hidden state is stripped before the world is sent to clients.
@@ -154,6 +155,7 @@ export function botCastlePace(s: GameState, owner: string, drive: BotDrive, now:
 }
 
 export function botMayUpgradeCastle(s: GameState, owner: string, t: Town, now: number): boolean {
+  if (owner.startsWith('bot') && !routineAllowsGrowth(s, owner, true)) return false;
   const r = botGrowthOf(s, owner);
   let projected = t.buildings.castle;
   for (const j of t.buildQueue) if (j.building === 'castle') projected = Math.max(projected, j.toLevel);
@@ -603,7 +605,9 @@ export function botGrowthTurn(s: GameState, b: BotMind, now: number, h: GrowthHo
     manageResearch(s, b, t, r.drive, now, h.rand);
     manageTraining(s, b, t, r.drive, now);
   }
-  useBotSpeedups(t, r, now, r.drive, h.rand);
+  if (!b.routine || (!botPace(s, b.id).power && !botPace(s, b.id).castle && routineRoll(b, now, 'speedup') < (b.routine.persona === 'dedicated' ? 0.7 : b.routine.persona === 'regular' ? 0.45 : 0.25))) {
+    useBotSpeedups(t, r, now, r.drive, h.rand);
+  }
   if (r.drive === 'ambitious' ? h.rand() < 0.3 : h.rand() < 0.12) startBotExpedition(s, t, r, now);
   keepGathering(s, b, t, r.drive, now, h.rand, h.dist);
   return true;

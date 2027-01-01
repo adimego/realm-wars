@@ -1,3 +1,4 @@
+import { botRoutineStatus } from './botRoutine';
 import { sortReports } from './reports';
 import { activeJoinMove, consumeAllianceMove, joinMoveAlliance } from './allianceJoinMove';
 // Castle Relocation & Forward Staging.
@@ -319,7 +320,7 @@ function botConsiderJoinMove(s: GameState, owner: string, now: number, rng: () =
     if (now < starter.botMoveAt) return false;
     const d = new Date(now);
     const hour = d.getHours() + d.getMinutes() / 60;
-    const asleep = bot.sleepStart <= bot.sleepEnd ? hour >= bot.sleepStart && hour < bot.sleepEnd : hour >= bot.sleepStart || hour < bot.sleepEnd;
+    const asleep = bot.routine ? botRoutineStatus(bot, now) !== 'free' : (bot.sleepStart <= bot.sleepEnd ? hour >= bot.sleepStart && hour < bot.sleepEnd : hour >= bot.sleepStart || hour < bot.sleepEnd);
     if (asleep) return false;
     if ((mem.joinMoveCheckAt ?? 0) > now && (mem.joinMoveCheckAt ?? 0) - now <= 60 * MIN) return false;
     if (nearAllianceTerritory(s, owner)) {

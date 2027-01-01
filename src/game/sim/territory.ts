@@ -1,3 +1,4 @@
+import { routineAllowsAttack, targetAbsence } from './botRoutine';
 import { battleCasualties, CASUALTY_ORDER_TEXT } from './tierCasualties';
 import { allianceBuildBlock, allianceRank, processBotGenerals, allianceDevelopmentActor } from './allianceGenerals';
 import { leadsActiveRally } from './rallyLimits';
@@ -2918,7 +2919,14 @@ function aiAttackTerritory(s: GameState, key: string, botId: string, now: number
   const chance = pers === 'raider' ? 0.55 : pers === 'claimant' ? 0.4 : pers === 'castellan' ? 0.2 : 0.1;
   if (trand(s) >= chance) return false;
   if (s.marches.some((m) => m.owner === botId && m.targetType === 'territory' && m.phase === 'outbound')) return false;
-  const targets = enemyStructureTargets(s, key, t);
+  const mind = s.bots.find((b) => b.id === botId);
+  let targets = enemyStructureTargets(s, key, t);
+  if (mind?.routine) {
+    targets = targets.filter((c) => routineAllowsAttack(s, botId, c.st.id, now));
+    if (targets.some((c) => targetAbsence(s, c.st.id, now) > 0)) {
+      targets = [...targets].sort((a, c) => targetAbsence(s, a.st.id, now) - targetAbsence(s, c.st.id, now));
+    }
+  }
   if (!targets.length) return false;
   const share = pers === 'raider' || pers === 'claimant' ? 0.6 : 0.45;
   const send: Troops = {};

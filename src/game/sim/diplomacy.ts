@@ -1,3 +1,4 @@
+import { routineAllowsAttack, recordRoutineAttack, botRoutineStatus, targetPresenceAllowed, targetAbsence, routineNow } from './botRoutine';
 import { battleCasualties, CASUALTY_ORDER_TEXT } from './tierCasualties';
 import { UNITS } from '../config/units';
 import { leadsActiveRally, rallyLimitReason } from './rallyLimits';
@@ -718,6 +719,12 @@ function pickAlliedRallyTarget(s: GameState, leaderId: string): { id: string } |
     if (dist(lt.x, lt.y, t.x, t.y) > 2200) continue;
     cands.push({ id: t.id, score: 1.2 - dist(lt.x, lt.y, t.x, t.y) / 3000 });
   }
+  const leader = mindOf(s, leaderId);
+  if (leader?.routine) for (const c of cands) c.score -= targetAbsence(s, c.id, routineNow(s)) * 10;
+  if (leader?.routine) {
+    const allowed = cands.filter((c) => routineAllowsAttack(s, leaderId, c.id, routineNow(s)));
+    cands.splice(0, cands.length, ...allowed);
+  }
   cands.sort((a, b) => b.score - a.score);
   const b = mindOf(s, leaderId);
   if (!b) return cands[0] ?? null;
@@ -750,6 +757,7 @@ export function startAlliedRally(s: GameState, leaderId: string, targetId: strin
   if (!tid) return 'No suitable target.';
   const info = alliedRallyTargetInfo(s, tid, leaderId);
   if (!info || !info.ok) return 'Invalid target.';
+  if (!routineAllowsAttack(s, leaderId, tid, now)) return 'The rally leader is unavailable.';
   const send = spare(lt, 0.5);
   if (troopCount(send) < 10) return 'Not enough troops.';
   const castle = townById(s, tid);
@@ -778,6 +786,7 @@ export function startAlliedRally(s: GameState, leaderId: string, targetId: strin
     departsAt: now + ALLIED_RALLY_PREP_MIN * MIN, troops: send, heroId: null, joined: [], handled: [], phase: 'prep', marchId: null,
   };
   a.alliedRallies!.push(r);
+  recordRoutineAttack(s, leaderId, now);
   if (leaderId.startsWith('bot')) noteBotProgress(s, leaderId, 'rallies');
   const text = lordName(s, leaderId) + ' called an Allied Rally against ' + info.name + '. Open Alliance → Rallies to join before it departs.';
   pushFeed(s, 'rally', text, now);
@@ -841,6 +850,8 @@ export const joinHumanRallyAfterScout: { current: null | ((s: GameState, r: Rall
 
 function allyJoinAlliedRally(s: GameState, r: AlliedRally, botId: string, now: number) {
   if (botId === r.leaderId || r.handled.includes(botId) || !isAlly(s, botId)) return;
+  const joining = mindOf(s, botId);
+  if (joining?.routine && (botRoutineStatus(joining, now) !== 'free' || !targetPresenceAllowed(s, joining, r.targetId, now))) return;
   const bt = townOf(s, botId);
   const lt = townOf(s, r.leaderId);
   if (!bt || !lt) return;
@@ -1125,6 +1136,16 @@ function fightCombined(s: GameState, leaderId: string, targetId: string, leader:
 function departBotRally(s: GameState, r: AlliedRally | CounterRally, now: number, role: 'alliedRally' | 'counterRally', joinRole: 'alliedRallyJoin' | 'counterJoin') {
   if (holdForJoiners(s, r, joinRole, now)) return;
   const lt = townOf(s, r.leaderId);
+  const leader = mindOf(s, r.leaderId);
+  if (leader?.routine && (botRoutineStatus(leader, now) !== 'free' || !targetPresenceAllowed(s, leader, r.targetId, now))) {
+    turnBackJoiners(s, joinRole, r.id, now);
+    if (lt) {
+      addT(lt.troops, r.troops, 1);
+      for (const j of r.joined) sendHome(s, j.owner, lt, j.troops, now, 'Rally contingent returning');
+    }
+    r.phase = 'marching'; r.marchId = null; r.troops = {}; r.joined = [];
+    return;
+  }
   if (lt && townById(s, r.targetId) && mindOf(s, r.leaderId)) {
     const joinedTroops = mergeBotTroops({}, ...r.joined.map((j) => j.troops));
     const decision = botRallyDeparture(s, r.leaderId, r.id, r.targetId, mergeBotTroops(r.troops, joinedTroops), r.heroId, now);
@@ -1314,6 +1335,7 @@ export function startCounterRally(s: GameState, c: DefenseCoalition, leaderId: s
   if (!lt) return 'Leader not found.';
   const tid = counterTargetFor(s, c, leaderId);
   if (!tid) return 'No target.';
+  if (!routineAllowsAttack(s, leaderId, tid, now)) return 'The rally leader is unavailable.';
   const send = spare(lt, 0.55);
   if (troopCount(send) < 10) return 'Not enough troops.';
   const castle = townById(s, tid);
@@ -1336,6 +1358,7 @@ export function startCounterRally(s: GameState, c: DefenseCoalition, leaderId: s
     departsAt: now + COUNTER_RALLY_PREP_MIN * MIN, troops: send, heroId: null, joined: [], handled: [], phase: 'prep', marchId: null,
   };
   a.counterRallies!.push(r);
+  recordRoutineAttack(s, leaderId, now);
   const text = 'Counter-rally spotted: ' + allianceNameOf(s, allianceKeyOf(s, leaderId)) + ' is gathering against ' + (info?.name ?? 'a holding') + ' held by ' + (c.againstKey === 'player' ? 'your alliance' : allianceNameOf(s, c.againstKey)) + '.';
   pushFeed(s, 'counter', text, now);
   if (c.againstKey === 'player' && info) {

@@ -1,3 +1,4 @@
+import { routineAllowsAttack, targetPresenceAllowed, targetAbsence, routineNow } from './botRoutine';
 import { sortReports } from './reports';
 import { bringSiegeEngines } from './wallDurability';
 // SECRET bot war planning. All memory written here must stay out of client projections.
@@ -90,7 +91,9 @@ export function botTargetFilter(s: GameState, botId: string, now: number): (targ
   }
   const home = townOf(s, botId);
   const reach = home && s.kingdom ? reachableZones(s, botId, zoneAt(home.x, home.y)) : null;
+  const mind = mindOf(s, botId);
   return (target: Town) => {
+    if (mind?.routine && !targetPresenceAllowed(s, mind, target.id, now)) return false;
     if (!target.owner || target.siegeId || target.owner === 'mp:__host__') return false;
     if (!(allianceHooks.current?.allowsBotTarget(s, botId, target.owner) ?? true)) return false;
     const normalized = w ? stableOwner(w, target.owner) : target.owner;
@@ -476,6 +479,7 @@ function scoreIntel(s: GameState, b: BotMind, home: Town, plan: BotAttackPlan): 
   return 1.4 / (1 + strength / 1500)
     + 0.8 * (1 - Math.min(1, dist(home, t) / 1500))
     + 0.9 * Math.min(1, loot / 2000)
+    - (b.routine ? targetAbsence(s, t.id, routineNow(s)) * 3 : 0)
     + revenge;
 }
 
@@ -486,6 +490,7 @@ function scoreIntel(s: GameState, b: BotMind, home: Town, plan: BotAttackPlan): 
 export function botCastleRaid(s: GameState, b: BotMind, now: number, followUp = false): boolean {
   const home = townOf(s, b.id);
   if (!home || botIsAsleep(b, now)) return false;
+  if (b.routine && (b.routine.attackUntil ?? 0) < now) return false;
   if (now - s.createdAt < 120 * MIN) return false;
   const memory = mem(b);
   memory.avoid = memory.avoid.filter((a) => a.until > now);
@@ -534,6 +539,7 @@ export function botCastleRaid(s: GameState, b: BotMind, now: number, followUp = 
     score: -dist(home, t) / 1000
       + Math.max(-6, Math.min(6, (home.buildings.castle ?? 1) - (t.buildings.castle ?? 1))) * 0.08
       + (memory.revenge?.targetId === t.id && memory.revenge.until > now ? 0.8 : 0)
+      - (b.routine ? targetAbsence(s, t.id, now) * 3 : 0)
       + rand(s) * 0.45,
   })).sort((a, c) => c.score - a.score);
 
@@ -653,6 +659,7 @@ export function prepareBotCastleRally(s: GameState, leaderId: string, target: To
   const b = mindOf(s, leaderId);
   if (!b) return null;
   if (!botCastleRallyFree(s, leaderId, target, now)) return 'Target is unavailable.';
+  if (b.routine && !routineAllowsAttack(s, b.id, target.id, routineNow(s))) return 'The rally leader is unavailable.';
   const i = botIntel(s, b, target, now);
   if (!i || now - i.at > BOT_INTEL_FRESH_MS) {
     if (scoutFor && !b.war?.pending) sendBotScout(s, b, target, now, scoutFor);

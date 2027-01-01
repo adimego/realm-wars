@@ -1,3 +1,4 @@
+import { migrateBotRoutines, setHumanPresence } from './botRoutine';
 import { grantJoinMove, reconcileJoinMoves, joinMoveTimeLeft, JOIN_MOVE_COOLDOWN_MS, grantStarterAllianceMove, migrateStarterAllianceMoves } from './allianceJoinMove';
 import { multiplayerAllianceReadIds, multiplayerIncomingRallies } from './pushAllianceView';
 import { migrateAllianceHoldings } from './allianceHoldings';
@@ -225,7 +226,7 @@ function remapGeneric(value: unknown, map: Record<string, string>): void {
 function cloneProjection(s: GameState): GameState {
   const src = s as unknown as Record<string, unknown>;
   const hidden = src.bots;
-  const omitted = ['botGrowth', 'botArena', 'botCastleLimits', 'diplomaticConflicts', 'rankings'].filter((k) => Object.prototype.hasOwnProperty.call(src, k));
+  const omitted = ['botGrowth', 'botRoutineV1', 'botHumanPresence', 'botArena', 'botCastleLimits', 'diplomaticConflicts', 'rankings'].filter((k) => Object.prototype.hasOwnProperty.call(src, k));
   const saved = omitted.map((k) => src[k]);
   let view: GameState;
   try {
@@ -480,6 +481,8 @@ function bindOwnTerritoryKeys(w: MultiplayerWorld, userId: string | null): void 
 export function createMultiplayerWorld(seed = Math.floor(Math.random() * 1e9), now = Date.now()): MultiplayerWorld {
   const s = newGame(now, seed);
   s.multiplayer = true;
+  s.botHumanPresence = [];
+  for (const b of s.bots) if (b.routine) b.routine.timeZone = 'America/New_York';
   const hostTown = s.towns.find((t) => t.owner === 'player')!;
   const host = takePrivate(s);
   s.towns = s.towns.filter((t) => t !== hostTown);
@@ -575,6 +578,7 @@ export function removeMultiplayerPlayer(world: MultiplayerWorld, userId: string)
     }
   }
   delete world.players[userId];
+  if (s.botHumanPresence) s.botHumanPresence = s.botHumanPresence.filter((p) => p.owner !== rec.ownerKey);
   if (world.push) delete world.push[userId];
   return true;
 }
@@ -646,6 +650,7 @@ export function joinMultiplayerWorld(world: MultiplayerWorld, opts: { userId: st
   world.players[userId] = {
     ...priv, userId, lordName: town.name, ownerKey: town.owner, townId: town.id, joinedAt: s.lastTick, allianceId: null,
   };
+  setHumanPresence(s, town.owner, s.lastTick, false);
   withPlayer(world, userId, (st) => {
     st.reports = [{ id: 'r_welcome_' + seq, at: st.lastTick, kind: 'info', title: 'Welcome to the Multiplayer Realm', lines: ['Build up your castle, gather, hunt and meet the other lords of the realm.'] }];
     st.reportsSeenIds = st.reports.map((r) => r.id);
@@ -695,6 +700,7 @@ function nextHumanMarchEvent(w: MultiplayerWorld, ids: string[], target: number)
 export function tickMultiplayerWorld(world: MultiplayerWorld, dtSeconds: number): void {
   if (isMultiplayerWorldPaused(world)) return;
   unbind(world);
+  if (!world.state.botRoutineV1) migrateBotRoutines(world.state);
   clearHumanVassalage(world);
   const s = world.state;
   const ids = Object.keys(world.players);
@@ -1208,6 +1214,8 @@ export function projectStateForPlayer(world: MultiplayerWorld, userId: string): 
     hideBotArena(view);
     hideBotGrowth(view);
     delete view.botCastleLimits;
+    delete view.botRoutineV1;
+    delete view.botHumanPresence;
     delete view.diplomaticConflicts;
     {
       const viewer = world.players[userId];
@@ -1474,6 +1482,7 @@ export function migrateMultiplayerWorld(world: MultiplayerWorld, now = Date.now(
   migrateWorldRankings(world);
   if (!world.rankings?.snapshot) refreshRankings(world.state, world.state.lastTick);
   migrateStarterAllianceMoves(world.state, world.state.lastTick);
+  migrateBotRoutines(world.state);
 
   return topped;
 }

@@ -1,4 +1,10 @@
-import { describe, it, expect } from 'vitest';
+// These tests exercise individual game mechanics independently of the daily bot routine,
+// which is covered separately in tests/bot-routine.test.ts.
+vi.mock('../src/game/sim/botRoutine', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/game/sim/botRoutine')>();
+  return { ...actual, assignBotRoutine: () => {}, migrateBotRoutines: () => 0 };
+});
+import { describe, it, expect, vi } from 'vitest';
 import { newGame, tick, playerTown, townOf, troopCount, startMarch, crossZoneBlock } from '../src/game/sim/engine';
 import { botCastleRaid, botIntel, botJoinCastleRally, planBotAttack, processBotWarFollowUps } from '../src/game/sim/botTactics';
 import { createAlliance, inviteToAlliance, diploOf, allianceOf } from '../src/game/sim/alliances';

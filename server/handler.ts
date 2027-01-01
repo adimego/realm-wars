@@ -1,3 +1,4 @@
+import { setHumanPresence } from '../src/game/sim/botRoutine';
 import {
   allianceMemberMax,
   allianceChatFor,
@@ -120,14 +121,17 @@ export class MultiplayerRealmServer {
       const paused = isMultiplayerWorldPaused(world);
       const needsTerritoryCleanup = !world.mpTerritoryCleanupV1;
       const needsStarterMoves = !world.state.starterAllianceMovesV1;
+      const needsBotRoutines = !world.state.botRoutineV1;
       const mig = migrateMultiplayerWorld(world, paused ? world.state.lastTick : now);
       if ((mig.addedNodes > 0 || mig.addedMonsters > 0) && opts.log) {
         opts.log(`Config top-up on boot: +${mig.addedNodes} nodes, +${mig.addedMonsters} monsters`);
       }
+      // Connections do not survive a server restart.
+      for (const p of world.state.botHumanPresence ?? []) p.online = false;
       const gapSec = Math.max(0, (now - world.state.lastTick) / 1000);
       // Cap offline catch-up to 24h on boot so a long outage doesn't stall startup.
       if (!paused && gapSec > 1) tickMultiplayerWorld(world, Math.min(gapSec, 86_400));
-      if (needsTerritoryCleanup || needsStarterMoves) {
+      if (needsTerritoryCleanup || needsStarterMoves || needsBotRoutines) {
         await opts.store.saveWorld(world);
       }
     } else {
@@ -179,16 +183,38 @@ export class MultiplayerRealmServer {
     }
   }
 
+  private syncHumanPresence(): void {
+    const s = this.world.state;
+    for (const rec of Object.values(this.world.players)) {
+      let online = false;
+      for (const c of this.conns.values()) {
+        if (c.userId === rec.userId && !c.hidden) { online = true; break; }
+      }
+      const owner = this.world.bound === rec.userId ? 'player' : rec.ownerKey;
+      const p = s.botHumanPresence?.find((x) => x.owner === owner);
+      if (online) {
+        if (!p || !p.online) setHumanPresence(s, owner, s.lastTick, true);
+        else if (s.lastTick - p.seenAt >= 60_000) p.seenAt = s.lastTick;
+      } else if (p?.online) {
+        setHumanPresence(s, owner, s.lastTick, false);
+      } else if (!p) {
+        setHumanPresence(s, owner, s.lastTick, false);
+      }
+    }
+  }
+
   stepTick(): void {
     const t = this.now();
     if (isMultiplayerWorldPaused(this.world)) {
       this.lastTickWall = t;
       return;
     }
+    this.syncHumanPresence();
     const dtSec = Math.max(0, Math.min(30, (t - this.lastTickWall) / 1000));
     this.lastTickWall = t;
     if (dtSec > 0) {
       tickMultiplayerWorld(this.world, dtSec);
+      this.syncHumanPresence();
       this.worldDirty = true;
       this.flushPush();
     }
@@ -238,6 +264,7 @@ export class MultiplayerRealmServer {
     const state = this.conns.get(socket);
     if (state?.authTimer) clearTimeout(state.authTimer);
     this.conns.delete(socket);
+    if (state?.userId) this.syncHumanPresence();
   }
 
   async handleRawMessage(socket: ClientSocket, rawText: string): Promise<void> {
@@ -254,6 +281,7 @@ export class MultiplayerRealmServer {
       if (conn.userId) {
         const wasHidden = !!conn.hidden;
         conn.hidden = !msg.visible;
+        this.syncHumanPresence();
         // A tab that becomes visible again gets the latest state straight away.
         if (wasHidden && !conn.hidden && conn.dirty) this.pushStateTo(conn);
       }
@@ -289,6 +317,7 @@ export class MultiplayerRealmServer {
         now: joinedAt,
       });
       if (firstPlayer) this.lastTickWall = joinedAt;
+      this.syncHumanPresence();
       this.worldDirty = true;
       this.send(socket, {
         type: 'welcome',

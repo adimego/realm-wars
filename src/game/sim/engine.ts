@@ -1,3 +1,4 @@
+import { withRoutineTime, routineNow, routineAllowsGrowth, migrateBotRoutines, botRoutineStatus, routineIsSleeping, workBreakCheck, nextRoutineLogin, chooseBotSession, routineRoll, routineAllowsAttack, recordRoutineAttack, PERSONA_ACTIVITY, targetAbsence } from './botRoutine';
 import { battleCasualties, tierCasualties, retreatSurvivors, CASUALTY_ORDER_TEXT } from './tierCasualties';
 import { reconcileJoinMoves, migrateStarterAllianceMoves } from './allianceJoinMove';
 import { rebalanceResearchCost } from '../config/researchCosts';
@@ -707,6 +708,7 @@ export function newGame(now: number, seed = Math.floor(Math.random() * 1e9)): Ga
   migrateHeroesGear(s);
   migrateTrainedScouts(s);
   migrateStarterAllianceMoves(s, now);
+  migrateBotRoutines(s);
   return s;
 }
 
@@ -1039,11 +1041,13 @@ export function localHour(ms: number): number {
   return d.getHours() + d.getMinutes() / 60;
 }
 export function isSleepHour(b: BotMind, ms: number): boolean {
+  if (b.routine) return routineIsSleeping(b.routine, ms);
   const h = localHour(ms);
   return b.sleepStart <= b.sleepEnd ? h >= b.sleepStart && h < b.sleepEnd : h >= b.sleepStart || h < b.sleepEnd;
 }
 /** True if the bot is currently asleep (sleeping hours and not groggily woken). */
 export function botIsAsleep(b: BotMind, ms: number): boolean {
+  if (b.routine) return botRoutineStatus(b, ms) !== 'free';
   if (!isSleepHour(b, ms)) return false;
   return !(b.groggyWakeAt !== null && ms >= b.groggyWakeAt);
 }
@@ -1158,9 +1162,22 @@ function targetPos(s: GameState, kind: MarchKind, targetId: string): { x: number
   const t = townById(s, targetId); return t ? { x: t.x, y: t.y, type: 'town' } : null;
 }
 
+function counterRallyJoin(s: GameState, owner: string, req: MarchRequest): boolean {
+  if (req.kind !== 'attack') return false;
+  const counters = s.alliance?.counterRallies ?? [];
+  return counters.some((r) => {
+    if (r.phase !== 'prep' || r.leaderId === owner) return false;
+    return townOf(s, r.leaderId)?.id === req.targetId;
+  });
+}
+
 export function validateMarch(s: GameState, owner: string, req: MarchRequest): string | null {
   const town = townOf(s, owner);
   if (!town) return 'No town.';
+  if (owner.startsWith('bot') && (req.kind === 'attack' || req.kind === 'siege' || req.kind === 'capture')
+      && !counterRallyJoin(s, owner, req) && !routineAllowsAttack(s, owner, req.targetId, routineNow(s))) {
+    return 'This lord is not ready to attack right now.';
+  }
   const total = troopCount(req.troops);
   const trained = req.kind === 'scout' && req.scouts !== undefined;
   if (trained) {
@@ -1282,6 +1299,9 @@ export function startMarch(s: GameState, owner: string, req: MarchRequest, now: 
   };
   AH()?.tagMarch(s, owner, m);
   s.marches.push(m);
+  if (owner.startsWith('bot') && (req.kind === 'attack' || req.kind === 'siege' || req.kind === 'capture') && !counterRallyJoin(s, owner, req)) {
+    recordRoutineAttack(s, owner, now);
+  }
   if (owner === 'player' && req.kind === 'scout' && tp.type === 'town') noteChapterEvent(s, 'scouts');
   if (owner.startsWith('bot') && req.kind === 'scout' && tp.type === 'town' && !req.scoutStation) noteBotProgress(s, owner, 'scouts');
   if (owner === 'player' && (tp.type === 'tower' || req.targetId === 'lm_citadel') && req.kind !== 'scout') noteChapterEvent(s, 'palaceFights');
@@ -2232,6 +2252,7 @@ export function buildQueueLockReason(t: Town, b: BuildingId, projected: boolean)
 
 export function upgradeBuilding(s: GameState, owner: string, b: BuildingId, now: number): string | null {
   now = Math.max(now, s.lastTick);
+  if (owner.startsWith('bot') && !routineAllowsGrowth(s, owner, b === 'castle')) return 'This lord is not developing the city right now.';
   const t = townOf(s, owner); if (!t) return 'No town.';
   if (!Object.prototype.hasOwnProperty.call(BUILDINGS, b)) return 'Choose a building.';
   const active = t.buildQueue.length > 0;
@@ -2283,6 +2304,7 @@ function trainHallMissing(t: Town, u: UnitId): string | null {
 
 export function trainTroops(s: GameState, owner: string, u: UnitId, count: number, now: number): string | null {
   now = Math.max(now, s.lastTick);
+  if (owner.startsWith('bot') && !routineAllowsGrowth(s, owner)) return 'This lord is not developing the city right now.';
   const t = townOf(s, owner); if (!t) return 'No town.';
   if (!Object.prototype.hasOwnProperty.call(UNITS, u)) return 'Choose troops to train.';
   count = Math.floor(count);
@@ -2429,6 +2451,7 @@ export function researchQueueLockReason(t: Town, r: ResearchId): string | null {
 
 export function startResearch(s: GameState, owner: string, r: ResearchId, now: number): string | null {
   now = Math.max(now, s.lastTick);
+  if (owner.startsWith('bot') && !routineAllowsGrowth(s, owner)) return 'This lord is not developing the city right now.';
   const t = townOf(s, owner); if (!t) return 'No town.';
   if (!Object.prototype.hasOwnProperty.call(RESEARCH, r)) return 'Choose a research.';
   if (t.buildings.academy <= 0) return 'Build the Academy first.';
@@ -2597,10 +2620,12 @@ function botAct(s: GameState, b: BotMind, now: number) {
 
   b.pendingAlerts = [];
 
+  const offensive = !b.routine || ((b.routine.attackUntil ?? 0) >= now
+    && (b.routine.lastAttackAt === undefined || now - b.routine.lastAttackAt >= PERSONA_ACTIVITY[b.routine.persona].attackGap));
   // landmarks: sometimes march to capture a nearby neutral or weakly held landmark
-  if (botConsiderLandmark(s, b, now)) { /* marched on a landmark this visit */ }
+  if (offensive && botConsiderLandmark(s, b, now)) { /* marched on a landmark this visit */ }
   // gates / palace: awake rivals push on gates and the Sunday siege
-  botConsiderKingdom(s, b, now);
+  if (!b.routine || (b.routine.attackUntil ?? 0) >= now) botConsiderKingdom(s, b, now);
   // forward staging: sometimes move the castle into a higher zone the alliance opened
   botConsiderRelocation(s, b.id, now, () => rand(s));
   // rival alliances: found, join or recruit organically once Embassy-ready
@@ -2672,8 +2697,12 @@ function botAct(s: GameState, b: BotMind, now: number) {
     let roll = rand(s) * total;
     let action: 'farm' | 'hunt' | 'raid' | 'siege' = 'farm';
     for (const a of ['farm', 'hunt', 'raid', 'siege'] as const) { roll -= p[a]; if (roll <= 0) { action = a; break; } }
+    if (b.routine) {
+      if ((b.routine.attackUntil ?? 0) >= now) action = 'raid';
+      else if (action === 'raid' || action === 'siege') action = 'farm';
+    }
     // A bot that was recently attacked may consider revenge, using the same scouting rules.
-    if (action !== 'raid' && action !== 'siege' && b.war?.revenge && b.war.revenge.until > now && now - s.createdAt >= 120 * MIN && rand(s) < 0.4) action = 'raid';
+    if ((action !== 'raid' && action !== 'siege') && (!b.routine || (b.routine.attackUntil ?? 0) >= now) && b.war?.revenge && b.war.revenge.until > now && now - s.createdAt >= 120 * MIN && rand(s) < 0.4) action = 'raid';
     if (action === 'farm') {
       const n = botPickGatherNode(s, b.id, t, s.nodes, storageCap(t), b.personality, rand(s), dist);
       if (n) {
@@ -2732,9 +2761,108 @@ function botPeacefulFallback(s: GameState, b: BotMind, now: number) {
   }
 }
 
+function botSocialTurn(s: GameState, b: BotMind, now: number, collectOnlyChance = 0.75) {
+  const t = townOf(s, b.id);
+  if (!t || t.owner !== b.id) return;
+  b.lastActionAt = now;
+  const busy = s.marches.some((m) => m.owner === b.id && m.kind === 'gather' && m.phase !== 'returning');
+  if (!busy && troopCount(t.troops) > 15 && routineRoll(b, now, 'collect') < collectOnlyChance) {
+    const n = botPickGatherNode(s, b.id, t, s.nodes, storageCap(t), b.personality, routineRoll(b, now, 'node'), dist);
+    if (n) {
+      const send: Troops = {};
+      for (const u of UNIT_IDS) {
+        const c = Math.floor((t.troops[u] ?? 0) * 0.25);
+        if (c > 0 && UNITS[u].siege === 0) send[u] = c;
+      }
+      if (troopCount(send) > 0) startMarch(s, b.id, { kind: 'gather', targetId: n.id, troops: send, heroId: null }, now);
+    }
+  }
+}
+
+function botShortTurn(s: GameState, b: BotMind, now: number) {
+  const t = townOf(s, b.id);
+  if (!t || t.owner !== b.id) return;
+  b.lastActionAt = now;
+  if (!routineAllowsGrowth(s, b.id)) {
+    botSocialTurn(s, b, now);
+    return;
+  }
+  if (t.healQueue.length === 0 && troopCount(t.wounded) > 0) healWounded(s, b.id, now);
+  const castleOk = botMayUpgradeCastle(s, b.id, t, now);
+  const options = BUILDING_IDS.filter((id) => projectedBuilding(t, id) < BUILDINGS[id].maxLevel
+    && buildQueueLockReason(t, id, t.buildQueue.length > 0) === null
+    && (id !== 'castle' || castleOk)
+    && canAfford(t.resources, buildingCost(id, t.buildings[id] + 1)));
+  if (t.buildQueue.length === 0 && options.length) {
+    const chosen = options.includes('embassy') && (t.buildings.embassy ?? 0) === 0 ? 'embassy'
+      : options.includes('castle') && routineRoll(b, now, 'short-build') < 0.45 ? 'castle'
+      : weightedPick(options, (id) => botBuildingWeight(t, id, b.personality, storageCap(t)), routineRoll(b, now, 'short-choice'));
+    upgradeBuilding(s, b.id, chosen, now);
+  } else if (t.researchQueue.length === 0) {
+    const research = RESEARCH_IDS.filter((id) => researchLockReason(t, id) === null && canAfford(t.resources, researchCost(id, (t.research[id] ?? 0) + 1, t)));
+    if (research.length) {
+      const id = weightedPick(research, (r) => botResearchWeight(t, r, b.personality, storageCap(t)), routineRoll(b, now, 'short-research'));
+      startResearch(s, b.id, id, now);
+    }
+  }
+  if (t.trainQueue.length === 0 && !t.trainNext && !botCasualArmyFull(s, b.id, t)
+      && routineRoll(b, now, 'short-train') < (b.routine?.persona === 'dedicated' ? 0.8 : b.routine?.persona === 'regular' ? 0.6 : 0.45)) {
+    const units = UNIT_IDS.filter((u) => unitUnlocked(t, u) && UNITS[u].siege === 0 && canAfford(t.resources, UNITS[u].cost, 15));
+    if (units.length) {
+      const u = units[Math.floor(routineRoll(b, now, 'short-unit') * units.length)];
+      const count = b.routine?.persona === 'dedicated' ? 35 : b.routine?.persona === 'regular' ? 25 : 15;
+      trainTroops(s, b.id, u, canAfford(t.resources, UNITS[u].cost, count) ? count : 15, now);
+    }
+  }
+  if (!(s.alliance?.founded && s.alliance.members.includes(b.id)) && !s.kingdom?.aiAlliances.some((a) => a.members.includes(b.id))
+      && routineRoll(b, now, 'short-alliance') < 0.3) {
+    botConsiderAlliance(s, b.id, now);
+  }
+  if (routineRoll(b, now, 'short-relocate') < 0.5) botConsiderRelocation(s, b.id, now, () => rand(s));
+  botSocialTurn(s, b, now, 0.6);
+}
+
 function processBots(s: GameState, now: number) {
+  if (!s.botRoutineV1 || s.bots.some((b) => !b.routine)) migrateBotRoutines(s);
   processBotWarFollowUps(s, now);
   for (const b of s.bots) {
+    const r = b.routine;
+    if (r) {
+      b.groggyWakeAt = null;
+      if (now < b.nextLoginAt) continue;
+      const status = botRoutineStatus(b, now);
+      const work = status === 'work' ? workBreakCheck(b, now) : null;
+      if (status !== 'free' && !work) {
+        r.followUp = false;
+        let next = now + (20 + routineRoll(b, now, 'wait') * 30) * MIN;
+        for (let t = next; t <= now + 48 * 60 * MIN; t += 20 * MIN) {
+          if (botRoutineStatus(b, t) === 'free' || workBreakCheck(b, t)) { next = t; break; }
+        }
+        b.nextLoginAt = next;
+        continue;
+      }
+      if (work) r.lastWorkCheck = work;
+      const previousFollowUp = !!r.followUp;
+      const session = previousFollowUp && status === 'free' ? 'short' : chooseBotSession(s, b, now, !!work);
+      if (previousFollowUp) {
+        r.followUp = false;
+        r.session = 'short';
+      }
+      if (session === 'idle') b.lastActionAt = now;
+      else if (session === 'social' || session === 'break') botSocialTurn(s, b, now);
+      else if (session === 'short') {
+        if ((r.attackUntil ?? 0) >= now && now - s.createdAt >= 120 * MIN) {
+          if (!botConsiderLandmark(s, b, now) && !botConsiderKingdom(s, b, now)) botCastleRaid(s, b, now);
+        }
+        botShortTurn(s, b, now);
+      }
+      else {
+        botAct(s, b, now);
+        takeBotFollowUp(s, b.id);
+      }
+      b.nextLoginAt = nextRoutineLogin(b, now);
+      continue;
+    }
     if (b.groggyWakeAt !== null && !isSleepHour(b, now)) b.groggyWakeAt = null;
     if (now < b.nextLoginAt) {
       if (b.groggyWakeAt !== null && now >= b.groggyWakeAt && b.nextLoginAt > b.groggyWakeAt) b.nextLoginAt = b.groggyWakeAt;
@@ -2966,6 +3094,9 @@ function nextEventTime(s: GameState, from: number, to: number): number {
 }
 
 function processEvents(s: GameState, now: number) {
+  withRoutineTime(s, now, () => processEventSteps(s, now));
+}
+function processEventSteps(s: GameState, now: number) {
   reconcileMarchRoutes(s, now);
   settleTraining(s, now);
   if (s.multiplayer) settleOtherTraining(s, now);
@@ -3541,7 +3672,8 @@ function botConsiderLandmark(s: GameState, b: BotMind, now: number): boolean {
     if (ap < dp * 1.15) continue;
     // Prefer neutral Heartland shrines and sanctums, then weaker rival holdings.
     const tier = landmarkDef(lm).tier;
-    const score = (lm.owner === null ? 3 : 1) + (tier === 'shrine' ? 1.5 : tier === 'sanctum' ? 1 : 0.5) - d / 1500;
+    const absence = targetAbsence(s, lm.id, routineNow(s));
+    const score = (lm.owner === null ? 3 : 1) + (tier === 'shrine' ? 1.5 : tier === 'sanctum' ? 1 : 0.5) - d / 1500 - (absence === 2 ? 10 : absence === 1 ? 3 : 0);
     if (score > bestScore) { bestScore = score; best = lm; }
   }
   if (!best) return false;

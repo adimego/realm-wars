@@ -1,3 +1,4 @@
+import { botRoutineStatus } from './botRoutine';
 import { grantJoinMove } from './allianceJoinMove';
 import { sortReports } from './reports';
 // Organic rival alliances: AI lords found, join and grow alliances during play on the same rules as the player
@@ -179,6 +180,7 @@ function awake(b: BotMind | undefined, now: number): boolean {
   const d = new Date(now);
   const h = d.getHours() + d.getMinutes() / 60;
   const sleeping = b.sleepStart <= b.sleepEnd ? h >= b.sleepStart && h < b.sleepEnd : h >= b.sleepStart || h < b.sleepEnd;
+  if (b.routine) return botRoutineStatus(b, now) === 'free';
   return !sleeping || (b.groggyWakeAt !== null && now >= b.groggyWakeAt);
 }
 

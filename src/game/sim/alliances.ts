@@ -1,3 +1,4 @@
+import { botRoutineStatus, targetPresenceAllowed } from './botRoutine';
 import { battleCasualties, retreatSurvivors, tierCasualties, CASUALTY_ORDER_TEXT } from './tierCasualties';
 import { grantJoinMove, joinMoveAlliance } from './allianceJoinMove';
 import { clearAllianceGeneral } from './allianceGenerals';
@@ -380,6 +381,8 @@ export function requestReinforcements(s: GameState, now: number): string | null 
 function nudgeAlly(s: GameState, botId: string, now: number, urgent: boolean) {
   const b = s.bots.find((x) => x.id === botId);
   if (!b) return;
+  // Routine lords answer on their own next check-in instead of being pulled into extra sessions.
+  if (b.routine) return;
   if (!botIsAsleep(b, now)) b.nextLoginAt = Math.min(b.nextLoginAt, now + rint(s, 1, 3) * MIN);
   else if (urgent && isSleepHour(b, now) && rand(s) < b.wakeOnAlert && b.groggyWakeAt === null) {
     b.groggyWakeAt = now + rint(s, 4, 14) * MIN;
@@ -667,6 +670,8 @@ export function launchRally(s: GameState, targetId: string, troops: Troops, hero
 
 function allyJoinRally(s: GameState, r: Rally, botId: string, now: number) {
   if (r.handled.includes(botId)) return;
+  const joiningMind = s.bots.find((b) => b.id === botId);
+  if (joiningMind?.routine && (botRoutineStatus(joiningMind, now) !== 'free' || !targetPresenceAllowed(s, joiningMind, r.targetId, now))) return;
   const bt = townOf(s, botId);
   const p = playerTown(s);
   if (!bt || !isAlly(s, botId)) return;
