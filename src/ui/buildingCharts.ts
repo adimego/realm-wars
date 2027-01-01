@@ -25,7 +25,7 @@ export const BUILDING_HOW_IT_WORKS: Partial<Record<BuildingId, string>> = {
   goldmine: 'Production reflects your current world speed and city bonuses.',
   barracks: 'Some troops also require research before you can train them.',
   hospital: 'If the Hospital is full, additional wounded troops are lost.',
-  academy: 'Upgrading the Academy unlocks research and lets scholars finish it faster.',
+  academy: 'Upgrading the Academy unlocks research and lets scholars finish it faster. Early research uses mostly food and wood; higher research levels require a larger share of gold.',
   herohall: 'Idle heroes assigned to the Training Arena gain XP each hour, and the Hall boosts all hero XP. Heroes are unlocked with Hero Medals and Apex Boss victories.',
   walls: 'Walls strengthen the troops defending your city against enemy attacks. Wall durability grows with the Walls level (600 + 180 per level + 30 per level squared). Each enemy siege engine deals fixed wall damage at the start of a battle, and the Walls defense bonus is scaled by the share of durability left, down to none when breached. Damaged walls repair themselves fully in 5 hours.',
   warehouse: 'Total storage includes your Castle; enemy raiders cannot steal protected resources.',

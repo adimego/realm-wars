@@ -1,3 +1,4 @@
+import { clearAllianceGeneral } from './allianceGenerals';
 import { rallyLimitReason } from './rallyLimits';
 import { sortReports } from './reports';
 import { holdingAllianceKey, holdsForLord } from './kingdom';
@@ -240,6 +241,7 @@ function removeAlly(s: GameState, botId: string, now: number, why: string) {
   const a = allianceOf(s);
   if (!a.members.includes(botId)) return;
   a.members = a.members.filter((m) => m !== botId);
+  clearAllianceGeneral(s, botId);
   for (const g of a.embassyGarrison.filter((g) => g.from === botId)) sendGarrisonHome(s, g, now);
   for (const aid of a.playerAid.filter((x) => x.ally === botId)) returnPlayerAid(s, aid, now);
   for (const m of s.marches) if (m.owner === botId && (m.allianceRole === 'rallyJoin' || m.allianceRole === 'embassy') && m.phase === 'outbound') {
@@ -267,6 +269,7 @@ export function leaveAlliance(s: GameState, now: number): string | null {
   for (const m of [...a.members]) removeAlly(s, m, now, 'The alliance was disbanded.');
   for (const r of [...a.rallies]) if (r.phase === 'prep') cancelRally(s, r.id, now);
   a.founded = false;
+  delete a.generals;
   a.call = null;
   return null;
 }

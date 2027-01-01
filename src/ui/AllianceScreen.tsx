@@ -1,3 +1,6 @@
+import { allianceResearchBadgeId, diplomacyBadgeId, isWarAlertRead, rallyBadgeId, visibleAllianceRallies, warAlerts } from '../game/sim/allianceWarAlerts';
+import { useAllianceBadgeState, useReadVisibleAlerts } from './AllianceWarAlerts';
+import { AllianceRankBadge, AllianceRankButton, AllianceRankSummary } from './AllianceRanks';
 import { lordPower } from '../game/sim/power';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { GameState } from '../game/sim/types';
@@ -5,7 +8,7 @@ import { playerTown, troopCount, zoneAt, zoneLabel } from '../game/sim/engine';
 import {
   allianceOf, embassyLevel, embassyAllySlots, diplomacyRoster, createAlliance, sendGift, inviteToAlliance,
   dismissAlly, leaveAlliance, embassyGarrisonPop, activeRallies, rallyTargetInfo, rallyCombinedTroops,
-  cancelRally, activeAlliedRallies, alliedRallyCombined, activeCounterRallies, isAlly,
+  cancelRally, alliedRallyCombined, isAlly,
   DEFAULT_ALLIANCE_NAME, DEFAULT_ALLIANCE_TAG,
 } from '../game/sim/alliances';
 import { embassyGarrisonCap } from '../game/sim/city';
@@ -20,7 +23,6 @@ import { LordLink, AllianceLink, type ProfileNav } from './Profiles';
 import { allianceKeyOf } from '../game/sim/kingdom';
 import { TerritorySection } from './Territory';
 import { AllianceResearchSection } from './AllianceResearch';
-import { activeAllianceResearch } from '../game/sim/territory';
 
 import { AllianceTradeTab } from './AllianceTrade';
 
@@ -41,25 +43,31 @@ export interface RallyListEntry { id: string; kind: RallyListKind; status: 'Gath
  */
 export function allianceRallyList(s: GameState, now: number): RallyListEntry[] {
   const out: RallyListEntry[] = [];
-  for (const r of activeAlliedRallies(s)) {
+  const visible = visibleAllianceRallies(s);
+  for (const r of visible.allied) {
     const joined = r.joined.some((j) => j.owner === 'player')
       || !!rallyJoinMarches(s, r.id);
     out.push({ id: r.id, kind: 'allied', status: r.phase === 'prep' ? 'Gathering' : 'Marching', joinable: r.phase === 'prep' && r.departsAt > now && !joined });
   }
   for (const r of activeRallies(s)) out.push({ id: r.id, kind: 'mine', status: r.phase === 'prep' ? 'Gathering' : 'Marching', joinable: false });
-  for (const r of activeCounterRallies(s)) out.push({ id: r.id, kind: 'incoming', status: 'Incoming', joinable: false });
+  for (const r of visible.incoming) out.push({ id: r.id, kind: 'incoming', status: 'Incoming', joinable: false });
   return out;
 }
 
-/** Rallies sub-tab badge: exactly the number of rally cards shown in the Rallies view. */
+/** Rallies sub-tab badge: rallies not yet viewed by this player. */
 export function allianceRalliesBadge(s: GameState, now: number): number {
-  return allianceUnlocked(s) ? allianceRallyList(s, now).length : 0;
+  return allianceUnlocked(s) ? new Set(allianceRallyList(s, now).map((r) => rallyBadgeId(r.id)).filter((id) => !isWarAlertRead(s, id))).size : 0;
 }
 
-/** Diplomacy sub-tab badge: pending incoming pact offers. */
+/** Diplomacy sub-tab badge: incoming pact offers not yet viewed. */
 export function allianceDiplomacyBadge(s: GameState): number {
   if (!allianceUnlocked(s)) return 0;
-  return (s.alliance?.pactProposals ?? []).filter((p) => p.direction === 'incoming').length;
+  return (s.alliance?.pactProposals ?? []).filter((p) => p.direction === 'incoming' && !isWarAlertRead(s, diplomacyBadgeId(p.id))).length;
+}
+
+export function allianceResearchBadge(s: GameState): number {
+  const id = allianceResearchBadgeId(s);
+  return id && !isWarAlertRead(s, id) ? 1 : 0;
 }
 
 /** Alliance nav badge: Rallies badge + Diplomacy badge. */
@@ -80,6 +88,9 @@ export interface AllianceScreenProps {
 
 export function AllianceScreen(props: AllianceScreenProps) {
   const { s, sub, setSub, goCity } = props;
+  const badgeState = useAllianceBadgeState(s);
+  const researchId = allianceResearchBadgeId(s);
+  useReadVisibleAlerts(sub === 'research' && allianceUnlocked(s) && s.alliance?.founded && researchId ? [researchId] : []);
   if (!allianceUnlocked(s)) {
     return (
       <div className="list-screen alliance-screen">
@@ -92,9 +103,9 @@ export function AllianceScreen(props: AllianceScreenProps) {
       </div>
     );
   }
-  const rallyBadge = allianceRalliesBadge(s, props.now);
-  const diploBadge = allianceDiplomacyBadge(s);
-  const activeRes = activeAllianceResearch(s, 'player');
+  const rallyBadge = allianceRalliesBadge(badgeState, props.now);
+  const diploBadge = allianceDiplomacyBadge(badgeState);
+  const activeRes = allianceResearchBadge(badgeState) > 0;
   return (
     <div className="list-screen alliance-screen">
       <div className="alliance-subtabs" role="tablist" aria-label="Alliance sections">
@@ -161,6 +172,7 @@ function MembersTab({ s, now, act, focusMap, reinforce, nav }: AllianceScreenPro
 
 
       <h3 className="ally-h">👥 Roster</h3>
+      <AllianceRankSummary s={s} />
       <div className="card ally-card allied member-card">
         <div className="row between">
           <span>{a.founded && <span className="ally-tag mine">[{a.tag}]</span>} <LordLink owner="player" nav={nav}><b>{p.name}</b></LordLink> <span className="muted">· You · Castle Lv {p.buildings.castle}</span></span>
@@ -174,11 +186,12 @@ function MembersTab({ s, now, act, focusMap, reinforce, nav }: AllianceScreenPro
           <div className="card ally-card allied member-card" key={r.botId}>
             <div className="row between">
               <span><span className="ally-tag">[{a.tag}]</span> <LordLink owner={r.botId} nav={nav}><b>{r.name}</b></LordLink> <span className="muted">· Castle Lv {r.castleLevel}</span></span>
-              <span className="standing friendly">Ally · Trust {r.trust}</span>
+              <span style={{ display: 'flex', gap: 6, alignItems: 'center' }}><AllianceRankBadge s={s} member={r.botId} /><span className="standing friendly">Ally · Trust {r.trust}</span></span>
             </div>
             <div className="muted member-meta">Power {fmt(lordPower(s, r.botId))} · {zoneLabel(zoneAt(r.x, r.y))} · {marches > 0 ? marches + ' march' + (marches === 1 ? '' : 'es') + ' on the map' : 'No marches out'}</div>
             <div className="row member-actions">
               <button className="btn small blue" onClick={() => focusMap(r.x, r.y, r.townId)}>🗺️ Jump to Castle</button>
+              <AllianceRankButton s={s} member={r.botId} name={r.name} act={act} />
               <button className="btn small" onClick={() => reinforce(r.townId)}>🛡️ Reinforce</button>
               <button className="btn small gold" disabled={!market} title={market ? 'Send ' + ALLY_RESOURCE_GIFT + ' of each resource' : 'Build the Marketplace to send resources'} onClick={() => act((st, t) => sendAllyResources(st, r.botId, t), '🎁 Resources sent to ' + r.name, { type: 'game_action', action: 'send_ally_resources', args: [r.botId] })}>🎁 Send Resources</button>
               <button className="btn small red" onClick={() => act((st, t) => dismissAlly(st, r.botId, t), 'Ally dismissed', { type: 'game_action', action: 'dismiss_ally', args: [r.botId] })}>Dismiss</button>
@@ -234,9 +247,12 @@ function FoundCard({ act, lvl, name, tag, setName, setTag }: { s: GameState; act
 }
 
 export function RalliesTab({ s, now, act, focusMap, focusRallyId, browseTargets, nav }: AllianceScreenProps) {
-  const allied = activeAlliedRallies(s);
-  const mine = activeRallies(s);
-  const counters = activeCounterRallies(s);
+  const { allied, mine, incoming: counters } = visibleAllianceRallies(s);
+  const shownRallies = new Set([...allied, ...mine, ...counters].map((r) => r.id));
+  useReadVisibleAlerts([
+    ...[...shownRallies].map(rallyBadgeId),
+    ...warAlerts(s).filter((a) => a.rallyId && shownRallies.has(a.rallyId)).map((a) => a.id),
+  ]);
   const refs = useRef<Record<string, HTMLDivElement | null>>({});
   useEffect(() => {
     if (!focusRallyId) return;

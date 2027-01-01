@@ -185,7 +185,9 @@ describe('joining allied rallies', () => {
     }
     {
       const { s, a, r } = solo(); a.members = ['bot2'];
-      expect(html(s, r.id)).toContain('That lord is no longer your ally.');
+      expect(html(s, r.id)).not.toContain('data-rally-card="' + r.id + '"');
+      expect(html(s, r.id)).toContain('That rally has ended or is no longer available.');
+      expect(joinAlliedRally(s, r.id, { militia: 1 }, null, T0)).not.toBeNull();
     }
     {
       const { s, p, r } = solo();

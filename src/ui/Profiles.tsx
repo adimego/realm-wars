@@ -119,7 +119,6 @@ function PlayerProfileBody(p: ProfileOverlayProps & { owner: string }) {
         <div><small>Walls Lv</small><b>{vm.wallsLevel}</b></div>
         <div><small>Power</small><b>{fmt(vm.power)}</b></div>
       </div>
-      {!vm.powerIncludesTroops && <div className="muted profile-note">Power is based on the public Castle level. Scout this castle to learn its army strength.</div>}
 
       <div className="profile-relation-row">
         <span className="muted">Diplomatic standing</span>
@@ -137,7 +136,7 @@ function PlayerProfileBody(p: ProfileOverlayProps & { owner: string }) {
   );
 }
 
-function AllianceProfileBody(p: ProfileOverlayProps & { akey: string }) {
+export function AllianceProfileBody(p: ProfileOverlayProps & { akey: string }) {
   const { s, now, akey } = p;
   const vm = allianceProfile(s, akey, now);
   if (!vm) return <p className="muted">This alliance no longer exists.</p>;

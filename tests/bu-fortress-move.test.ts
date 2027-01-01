@@ -60,7 +60,7 @@ describe('moving the Alliance Fortress', () => {
     const p = spot(s);
     const before = { ...al(s).treasury };
     expect(T.moveFortress(s, 'player', p.x, p.y, T0)).toBeNull();
-    expect(al(s).treasury).toEqual({ wood: before.wood - 1000, stone: before.stone - 1000, gold: before.gold - 500 });
+    expect(al(s).treasury).toEqual({ wood: before.wood - 850, stone: before.stone - 1125, gold: before.gold - 500 });
     expect(al(s).fortressMove!.endsAt - T0).toBe(30 * MIN);
 
     const r = solo();

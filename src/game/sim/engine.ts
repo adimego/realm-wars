@@ -1,3 +1,4 @@
+import { rebalanceResearchCost } from '../config/researchCosts';
 import { embassyRallyMarchMult } from './territory';
 import { sortReports } from './reports';
 import { migrateAllianceHoldings } from './allianceHoldings';
@@ -2330,9 +2331,18 @@ export function researchBaseCost(r: ResearchId): number {
   if (r === 'marching') return 60;
   return Math.max(60, Math.min(110, Math.round(sum * 0.15 / 5) * 5));
 }
-export function researchCost(r: ResearchId, toLevel: number, t?: Town): Res {
+function previousResearchCost(r: ResearchId, toLevel: number): Res {
   const total = cleanRound(researchBaseCost(r) * interpGeo(RESEARCH_COST_ANCHORS, Math.max(1, toLevel)));
-  const out = splitByMix(total, RESEARCH[r].baseCost);
+  return splitByMix(total, RESEARCH[r].baseCost);
+}
+/** Original cost, used only to refund very old research jobs that did not record what was paid. */
+function legacyResearchRefund(r: ResearchId, toLevel: number, t: Town): Res {
+  return discountedResearchCost(previousResearchCost(r, toLevel), t);
+}
+export function researchCost(r: ResearchId, toLevel: number, t?: Town): Res {
+  return discountedResearchCost(rebalanceResearchCost(previousResearchCost(r, toLevel), RESEARCH[r].baseCost, toLevel), t);
+}
+function discountedResearchCost(out: Res, t?: Town): Res {
   const disc = t ? academyCostDiscount(t.buildings.academy) : 0;
   if (disc > 0) for (const k of RES_KEYS) out[k] = Math.floor(out[k] * (1 - disc) + 1e-9);
   return out;
@@ -2438,7 +2448,7 @@ export function cancelQueueJob(s: GameState, kind: QueueKind, slot: 0 | 1, now: 
   if (slot === 1) {
     if (kind === 'build') { if (!t.buildNext) return 'Nothing queued.'; refund(t, t.buildNext.paid ?? buildingCost(t.buildNext.building, t.buildNext.toLevel), 1); t.buildNext = null; }
     if (kind === 'train') { if (!t.trainNext) return 'Nothing queued.'; refund(t, t.trainNext.paid ?? trainCost(t, t.trainNext.unit, t.trainNext.count), 1); t.trainNext = null; }
-    if (kind === 'research') { if (!t.researchNext) return 'Nothing queued.'; refund(t, t.researchNext.paid ?? researchCost(t.researchNext.research, t.researchNext.toLevel, t), 1); t.researchNext = null; }
+    if (kind === 'research') { if (!t.researchNext) return 'Nothing queued.'; refund(t, t.researchNext.paid ?? legacyResearchRefund(t.researchNext.research, t.researchNext.toLevel, t), 1); t.researchNext = null; }
     return null;
   }
   if (kind === 'build') {
@@ -2451,7 +2461,7 @@ export function cancelQueueJob(s: GameState, kind: QueueKind, slot: 0 | 1, now: 
     t.trainQueue = [];
   } else {
     const j = t.researchQueue[0]; if (!j) return 'Nothing in progress.';
-    refund(t, j.paid ?? researchCost(j.research, j.toLevel, t), 0.5);
+    refund(t, j.paid ?? legacyResearchRefund(j.research, j.toLevel, t), 0.5);
     t.researchQueue = [];
   }
   startNextJobs(s, t, now, now);

@@ -78,9 +78,9 @@ describe('Academy research to Lv 25', () => {
     const s = fresh(); const p = rich(s);
     expect(total(researchCost('farming', 1))).toBe(60);
     expect(total(researchCost('farming', 5))).toBe(190);
-    expect(total(researchCost('farming', 10))).toBe(720);
-    expect(total(researchCost('farming', 20))).toBe(4300);
-    expect(total(researchCost('farming', 25))).toBe(19800);
+    expect(total(researchCost('farming', 10))).toBe(636);
+    expect(total(researchCost('farming', 20))).toBe(3245);
+    expect(total(researchCost('farming', 25))).toBe(14189);
     const mins = (l: number) => researchTimeMs(s, p, 'farming', l) / MIN;
     expect(mins(1)).toBeCloseTo(1, 1);
     expect(mins(21)).toBeCloseTo(4 * 60, 0);

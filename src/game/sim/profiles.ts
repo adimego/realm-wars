@@ -1,8 +1,9 @@
+import { allianceRank, type AllianceRank } from './allianceGenerals';
 // Public profile view models for lords (Player Profile) and alliances (Alliance Profile).
 // Only public information is copied here: never read or expose the secret bot mind
 // (personality, sleep schedule, login times, alarm habits) or internal AI cadence timers.
 import type { GameState, Town } from './types';
-import { lordPower, POWER_WEIGHTS } from './power';
+import { lordPower, powerTotals } from './power';
 import { allianceOf, isAlly, standingOf, embassyLevel } from './alliances';
 import { allianceKeyOf, zoneAt, zoneLabel } from './kingdom';
 import { humanAllianceByKey } from './humanAlliances';
@@ -36,7 +37,7 @@ export interface PlayerProfileVM {
   castleLevel: number;
   wallsLevel: number;
   power: number;
-  /** True when the power figure includes garrison troops (you, allies, or a castle you scouted). */
+  /** True when the power figure includes all healthy troops. */
   powerIncludesTroops: boolean;
   relation: DiploRelation;
   relationDetail: string | null;
@@ -51,7 +52,7 @@ export interface PlayerProfileVM {
 export interface AllianceMemberVM {
   owner: string;
   name: string;
-  role: 'Leader' | 'Member';
+  role: AllianceRank;
   castleLevel: number;
   power: number;
   royalTitle: string | null;
@@ -116,28 +117,14 @@ function trustWith(s: GameState, botId: string): number {
   return Math.round(d?.trust ?? 40);
 }
 
-/** Latest scout report for a rival castle, if the player has scouted it (garrison intel becomes public). */
-function scoutedTown(s: GameState, townId: string): boolean {
-  return s.reports.some((r) => {
-    const sc = (r as { scout?: { targetId?: string; targetType?: string } }).scout;
-    return r.kind === 'scout' && !!sc && sc.targetId === townId;
-  });
-}
-
 /**
- * Lord power, matching the Alliance roster: owned healthy troops, buildings, research and heroes.
- * Rival strength is hidden until scouted, so for unscouted rivals only the public Castle level counts.
+ * Public lord power, matching Rankings and the Alliance roster: owned healthy troops (home and away),
+ * buildings, research and heroes. Only the aggregate is public; troop details still require scouting.
  */
 export function profileLordPower(s: GameState, owner: string): { power: number; includesTroops: boolean } {
   const t = townOfOwner(s, owner);
   if (!t) return { power: 0, includesTroops: false };
-  const own = owner === 'player' || isAlly(s, owner) || scoutedTown(s, t.id);
-  return { power: own ? lordPower(s, owner) : publicCastlePower(s, owner), includesTroops: own };
-}
-
-function publicCastlePower(s: GameState, owner: string): number {
-  const t = townOfOwner(s, owner);
-  return t ? Math.round((t.buildings.castle ?? 0) * POWER_WEIGHTS.castle) : 0;
+  return { power: lordPower(s, owner), includesTroops: true };
 }
 
 /** The alliance a lord belongs to, or null when the lord is independent. */
@@ -228,14 +215,17 @@ export function allianceProfile(s: GameState, key: string, now: number): Allianc
   const name = mine ? (a.founded ? a.name : 'Your Realm') : ai ? ai.name : lone!.name;
   const tag = mine ? (a.founded ? a.tag : '') : ai ? ai.tag : '';
   const ids = membersForKey(s, key);
+  // One pass for the whole roster; Multiplayer uses the server's authoritative aggregates.
+  const totals = s.multiplayer && s.mpPower && ids.every((id) => s.mpPower![id] !== undefined)
+    ? null : powerTotals(s);
   const rows = ids.map((id) => {
     const t = townOfOwner(s, id)!;
     return {
       owner: id,
       name: t.name,
-      role: 'Member' as 'Leader' | 'Member',
+      role: 'Member' as AllianceRank,
       castleLevel: t.buildings.castle,
-      power: profileLordPower(s, id).power,
+      power: (s.multiplayer ? s.mpPower?.[id] : undefined) ?? totals?.get(id) ?? 0,
       royalTitle: titleOf(s, id),
       relation: playerRelation(s, id, now).relation,
     };
@@ -247,8 +237,22 @@ export function allianceProfile(s: GameState, key: string, now: number): Allianc
     const sorted = [...rows].sort((x, y) => y.castleLevel - x.castleLevel || y.power - x.power || x.name.localeCompare(y.name));
     leaderId = sorted[0]?.owner ?? null;
   }
-  for (const r of rows) if (r.owner === leaderId) r.role = 'Leader';
-  rows.sort((x, y) => (x.role === 'Leader' ? -1 : 0) - (y.role === 'Leader' ? -1 : 0) || y.power - x.power || x.name.localeCompare(y.name));
+  if (mine && s.multiplayer && s.mpAllianceId) {
+    const shared = s.mpAlliances?.find((al) => al.id === s.mpAllianceId);
+    if (s.mpIsAllianceLeader === false) {
+      const actual = shared ? rows.find((r) => r.owner === shared.leader || allianceRank(s, r.owner, 'player') === 'Leader') : undefined;
+      const serverLeader = rows.find((r) => allianceRank(s, r.owner, 'player') === 'Leader');
+      leaderId = (actual ?? serverLeader)?.owner ?? null;
+    }
+  }
+  for (const r of rows) {
+    if (r.owner === leaderId) r.role = 'Leader';
+    else if (a.founded || !mine) {
+      if (allianceRank(s, r.owner, mine ? 'player' : key) === 'General') r.role = 'General';
+    }
+  }
+  const order = (role: AllianceRank) => role === 'Leader' ? 0 : role === 'General' ? 1 : 2;
+  rows.sort((x, y) => order(x.role) - order(y.role) || y.power - x.power || x.name.localeCompare(y.name));
   const leaderRow = rows.find((r) => r.owner === leaderId) ?? null;
 
   const holdings: AllianceHoldingVM[] = [];

@@ -1,10 +1,16 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { BUILDINGS, BUILDING_IDS, type BuildingId } from '../game/config/buildings';
-import { playerTown } from '../game/sim/engine';
+import { playerTown, researchCost } from '../game/sim/engine';
+import { RESEARCH, RESEARCH_IDS } from '../game/config/research';
+import { RESEARCH_COST_TIERS, ALLIANCE_RESEARCH_GOLD_SHARE } from '../game/config/researchCosts';
+import { MARKET_REF_VALUE } from '../game/config/marketValues';
+import { ALLIANCE_RESEARCH_LIST, ALLIANCE_RESEARCH_IDS, allianceResearchCost } from '../game/config/allianceResearch';
 import type { GameState } from '../game/sim/types';
 import { asset, RES_ICON } from './assets';
 import { BUILDING_HOW_IT_WORKS, chartCostEntries, chartTimeText, chartUnlockText, getBuildingChart } from './buildingCharts';
 import { Updates, UpdatesDot } from './Updates';
+import { INCOME_GATE } from '../game/sim/territory';
+import { LANDMARK_TREASURY_INCOME } from '../game/sim/landmarks';
 import './help.css';
 
 export function SettingsTabs({ s, children }: { s: GameState; children: ReactNode }) {
@@ -18,6 +24,54 @@ export function SettingsTabs({ s, children }: { s: GameState; children: ReactNod
       </div>
       <div role="tabpanel">{tab === 'general' ? children : tab === 'help' ? <BuildingHelp s={s} /> : <Updates />}</div>
     </>
+  );
+}
+
+const MIX_KEYS = ['food', 'wood', 'stone', 'gold'] as const;
+function mixPercentages(costs: Partial<Record<(typeof MIX_KEYS)[number], number>>[]): string[] {
+  const sums = MIX_KEYS.map((k) => costs.reduce((n, c) => n + (c[k] ?? 0), 0));
+  const total = sums.reduce((a, b) => a + b, 0);
+  const raw = sums.map((n) => total ? 100 * n / total : 0);
+  const rounded = raw.map(Math.floor);
+  let left = total ? 100 - rounded.reduce((a, b) => a + b, 0) : 0;
+  const order = raw.map((_, i) => i).sort((a, b) => (raw[b] - rounded[b]) - (raw[a] - rounded[a]));
+  for (const i of order) { if (left <= 0) break; rounded[i]++; left--; }
+  return rounded.map((n) => n + '%');
+}
+
+export function ResearchCostHelp() {
+  const alliance: { wood: number; stone: number; gold: number }[] = [];
+  for (const id of ALLIANCE_RESEARCH_IDS) {
+    const def = ALLIANCE_RESEARCH_LIST.find((r) => r.id === id)!;
+    for (let l = 1; l <= def.maxLevel; l++) alliance.push(allianceResearchCost(id, l));
+  }
+  return (
+    <section style={{ marginTop: 14 }} aria-label="Research cost mix">
+      <h3 style={{ margin: '10px 0 6px' }}>Research costs</h3>
+      <p className="muted" style={{ fontSize: 12, margin: '0 0 6px' }}>
+        Average share of each resource. Early research uses mostly food and wood; higher levels use more gold.
+        Because gold is scarcer, higher levels take fewer resources overall than they would with the early-level mix. Marketplace values: food {MARKET_REF_VALUE.food}, wood {MARKET_REF_VALUE.wood}, stone {MARKET_REF_VALUE.stone}, gold {MARKET_REF_VALUE.gold}.
+        The exact mix varies by research.
+      </p>
+      <div className="help-chart-scroll" tabIndex={0} role="region" aria-label="Research cost mix chart">
+        <table className="help-chart">
+          <thead><tr><th scope="col">Research</th><th scope="col">Food</th><th scope="col">Wood</th><th scope="col">Stone</th><th scope="col">Gold</th></tr></thead>
+          <tbody>
+            {RESEARCH_COST_TIERS.map((tier) => {
+              const costs = [];
+              for (let l = tier.min; l <= tier.max; l++) for (const r of RESEARCH_IDS) if (l <= RESEARCH[r].maxLevel) costs.push(researchCost(r, l));
+              return <tr key={tier.min}><th scope="row">Lv {tier.min}–{tier.max}</th>{mixPercentages(costs).map((v, i) => <td key={MIX_KEYS[i]}>{v}</td>)}</tr>;
+            })}
+            <tr><th scope="row">Alliance research</th>{mixPercentages(alliance).map((v, i) => <td key={MIX_KEYS[i]}>{v}</td>)}</tr>
+          </tbody>
+        </table>
+      </div>
+      <p className="muted" style={{ fontSize: 12, margin: '6px 0 0' }}>
+        Alliance research uses the Alliance Treasury and is about {Math.round(ALLIANCE_RESEARCH_GOLD_SHARE * 100)}% gold, with the rest wood and stone.
+        Each held gate adds {INCOME_GATE.wood} wood, {INCOME_GATE.stone} stone and {INCOME_GATE.gold} gold per hour;
+        each connected Shrine adds {LANDMARK_TREASURY_INCOME.shrine.wood} wood, {LANDMARK_TREASURY_INCOME.shrine.stone} stone and {LANDMARK_TREASURY_INCOME.shrine.gold} gold per hour, before alliance bonuses.
+      </p>
+    </section>
   );
 }
 
@@ -56,6 +110,7 @@ export function BuildingHelpChart({ s, id }: { s: GameState; id: BuildingId }) {
           </tbody>
         </table>
       </div>
+      {id === 'academy' && <ResearchCostHelp />}
     </div>
   );
 }

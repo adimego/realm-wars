@@ -196,7 +196,7 @@ describe('Multiplayer alliance alerts', () => {
       const v = projectStateForPlayer(w, id);
       expect(warAlerts(v), id).toEqual([expect.objectContaining({ type: 'rally', rallyId: r.id, canOpenRally: true, joinable: id !== 'leader' })]);
     }
-    expect(warAlerts(projectStateForPlayer(w, 'enemy'))).toEqual([]);
+    expect(warAlerts(projectStateForPlayer(w, 'enemy'))).toEqual([expect.objectContaining({ id: 'war:incoming-rally:' + r.id, type: 'castle', rallyId: r.id, joinable: false })]);
     w.players.leader.alliance!.rallies[0].joined.push({ owner: w.players.member.ownerKey, troops: { militia: 5 }, heroId: null });
     const joinedView = warAlerts(projectStateForPlayer(w, 'member'))[0];
     expect(joinedView.joinable).toBe(false);

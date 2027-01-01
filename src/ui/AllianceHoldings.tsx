@@ -2,7 +2,7 @@ import type { GameState } from '../game/sim/types';
 import { holdingAllianceKey, zoneAt, zoneLabel } from '../game/sim/kingdom';
 import { landmarkDef, landmarkBuffs, landmarkTreasuryIncome, LANDMARK_TIER_NAMES, type LandmarkBuffs } from '../game/sim/landmarks';
 import { docksOf, effectiveDockTariffPct } from '../game/sim/trade';
-import { holdingBenefitsActive, allianceResearchLevels, connectedStructures, INCOME_GATE } from '../game/sim/territory';
+import { holdingBenefitsActive, allianceResearchLevels, INCOME_GATE } from '../game/sim/territory';
 import { allianceTreasuryIncomeMult } from '../game/config/allianceResearch';
 import { fmt } from './format';
 
@@ -26,7 +26,6 @@ export function AllianceHoldingsCard({ s, focusMap }: { s: GameState; focusMap: 
   const gates = held(s.kingdom?.gates);
   const mult = allianceTreasuryIncomeMult(allianceResearchLevels(s, key));
   const scale = (t: Tres): Tres => ({ wood: Math.round(t.wood * mult), stone: Math.round(t.stone * mult), gold: Math.round(t.gold * mult) });
-  const gatePays = connectedStructures(s, key).length > 0;
   const total: Tres = { wood: 0, stone: 0, gold: 0 };
   const add = (t: Tres) => { total.wood += t.wood; total.stone += t.stone; total.gold += t.gold; };
   const lmRows = landmarks.map((lm) => {
@@ -36,7 +35,7 @@ export function AllianceHoldingsCard({ s, focusMap }: { s: GameState; focusMap: 
     return { lm, active, inc };
   });
   const gateRows = gates.map((g) => {
-    const inc = gatePays ? scale(INCOME_GATE) : { wood: 0, stone: 0, gold: 0 };
+    const inc = scale(INCOME_GATE);
     add(inc);
     return { g, inc };
   });
@@ -91,7 +90,7 @@ export function AllianceHoldingsCard({ s, focusMap }: { s: GameState; focusMap: 
             <div>
               <span>🚪 <b>{g.name}</b></span>
               <div className="muted" style={{ fontSize: 11 }}>{zoneLabel(g.a)} ↔ {zoneLabel(g.b)} · alliance armies and scouts can pass</div>
-              <div style={{ fontSize: 11 }}>{gatePays ? <>Alliance income: {tres(inc)}</> : <span className="muted">No connected territory · no gate income</span>}</div>
+              <div style={{ fontSize: 11 }}>Alliance income: {tres(inc)}</div>
             </div>
             <button type="button" className="btn small" onClick={() => focusMap(g.x, g.y, g.id)}>Map</button>
           </div>

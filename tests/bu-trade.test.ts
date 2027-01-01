@@ -14,10 +14,12 @@ import {
 const HOUR = 60 * 60_000;
 
 describe('Shrine income', () => {
-  it('orders Shrine < Sanctum < Citadel treasury income and adds it to alliance treasury in Solo', () => {
+  it('orders landmark wood and stone income, gives Shrines extra gold, and adds income to alliance treasury in Solo', () => {
     expect(LANDMARK_TREASURY_INCOME.shrine.wood).toBeLessThan(LANDMARK_TREASURY_INCOME.sanctum.wood);
     expect(LANDMARK_TREASURY_INCOME.sanctum.wood).toBeLessThan(LANDMARK_TREASURY_INCOME.citadel.wood);
-    expect(LANDMARK_TREASURY_INCOME.shrine.gold).toBeLessThan(LANDMARK_TREASURY_INCOME.sanctum.gold);
+    expect(LANDMARK_TREASURY_INCOME.shrine.stone).toBeLessThan(LANDMARK_TREASURY_INCOME.sanctum.stone);
+    expect(LANDMARK_TREASURY_INCOME.sanctum.stone).toBeLessThan(LANDMARK_TREASURY_INCOME.citadel.stone);
+    expect(LANDMARK_TREASURY_INCOME.shrine.gold).toBe(320);
     expect(LANDMARK_TREASURY_INCOME.sanctum.gold).toBeLessThan(LANDMARK_TREASURY_INCOME.citadel.gold);
 
     const t0 = 1_700_000_000_000;

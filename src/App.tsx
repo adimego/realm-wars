@@ -3,7 +3,7 @@ import { holdingBenefitStatus, holdingBenefitsActive } from './game/sim/territor
 import { marketTaxRate, marketMaxPerTrade, dailyTradeLimit, maxOpenListings } from './game/config/marketplace';
 import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { WarAlertBanner, WarAlertCards, WarAlertContext } from './ui/AllianceWarAlerts';
-import { warAlerts, unreadAllianceAlertCount, isSupersededRallyAlert } from './game/sim/allianceWarAlerts';
+import { warAlerts, unreadAllianceAlertCount, visibleAllianceAlerts, visibleAllianceRallies } from './game/sim/allianceWarAlerts';
 import { useWarAlertReads } from './ui/useWarAlertReads';
 import { SettingsTabs } from './ui/BuildingHelp';
 import { UpdatesDot } from './ui/Updates';
@@ -73,7 +73,7 @@ import { AllianceEmbassy, CastleDiplomacy, RallyLauncher, AllyAidStatus, Request
 import { embassyRallyCap, embassyBonusContribution, embassyPercent, EMBASSY_ALLIANCE_BONUS_CAP } from './game/sim/embassy';
 import { embassyGarrisonPop } from './game/sim/alliances';
 import { allianceEmbassyBonus } from './game/sim/territory';
-import { isAlly, landmarkHeldByAlly, allianceTag, activeAlliedRallies, rallyTargetInfo } from './game/sim/alliances';
+import { isAlly, landmarkHeldByAlly, allianceTag, rallyTargetInfo } from './game/sim/alliances';
 import { PixiWorldMap, type PixiWorldMapHandle, type RelocateView, type PlaceView } from './ui/PixiWorldMap';
 import { TerritoryPanel, TerritoryPlaceBanner, placeHere, territoryPickCheck, type PlaceMode, type PlaceChoice } from './ui/Territory';
 import { territoryPreview } from './ui/pixi/territoryBorders';
@@ -340,7 +340,6 @@ export default function App() {
     !(isMp && reportReads && reportReads.client === mpClientRef.current && reportReads.ids.has(r.id)));
   const unreadCount = unreadList.length;
   const unclaimed = claimableChapterCount(state);
-  const allianceBadge = allianceAttentionCount(state, now);
   const threats = incomingThreats(state);
 
   // Reports that arrive while the player is viewing the Reports screen count as read (and stay read after reload).
@@ -687,7 +686,7 @@ export default function App() {
             {id === 'quests' && unclaimed > 0 && <span className="badge report-badge" aria-hidden="true">{unclaimed > 9 ? '9+' : unclaimed}</span>}
             {id === 'city' && threats.length > 0 && <span className="badge">!</span>}
             {id === 'reports' && unreadCount > 0 && <span className="badge report-badge" aria-hidden="true">{unreadCount > 9 ? '9+' : unreadCount}</span>}
-            {id === 'alliance' && allianceBadge > 0 && <span className="badge report-badge alliance-badge" aria-hidden="true">{allianceBadge > 9 ? '9+' : allianceBadge}</span>}
+            {id === 'alliance' && allianceAttentionCount(alertReads.view, now) > 0 && <span className="badge report-badge alliance-badge" aria-hidden="true">{allianceAttentionCount(alertReads.view, now) > 9 ? '9+' : allianceAttentionCount(alertReads.view, now)}</span>}
           </button>
         ))}
       </div>
@@ -1269,7 +1268,7 @@ function EmbassyPanel({ s, now, act, focusMap, openAlliance }: { s: GameState; n
         <div className="muted" style={{ marginTop: 4, fontSize: 12 }}>Every member's Embassy adds 0.1% march speed per level, on top of the normal territory bonus, for marches starting or ending in your alliance's connected territory. Your own troops do not count against your rally's joining capacity.</div>
       </div>
       {openAlliance && (() => {
-        const joinable = activeAlliedRallies(s).filter((r) => r.phase === 'prep');
+        const joinable = visibleAllianceRallies(s).allied.filter((r) => r.phase === 'prep' && r.departsAt > s.lastTick);
         return (
           <div className="card embassy-alliance-link">
             <div className="row between"><b>🤝 Alliance Hall</b><span className="muted">{joinable.length ? joinable.length + ' allied rall' + (joinable.length === 1 ? 'y' : 'ies') + ' gathering' : 'Members · Rallies · Diplomacy'}</span></div>
@@ -2180,10 +2179,10 @@ function ActivityHud({ s, now, open, setOpen, openBuilding, speedup, focusMarch,
   const p = playerTown(s);
   const marches = s.marches.filter((m) => m.owner === 'player');
   const allyRallies = (s.alliance?.rallies ?? []).length;
-  const alliedCalls = activeAlliedRallies(s).filter((r) => r.phase === 'prep');
+  const alliedCalls = visibleAllianceRallies(s).allied.filter((r) => r.phase === 'prep');
   const alertNav = useContext(WarAlertContext);
   const alertState = alertNav?.state ?? s;
-  const allyAlerts = warAlerts(s).length + (s.alliance?.alerts ?? []).filter((al) => !isSupersededRallyAlert(al)).length;
+  const allyAlerts = warAlerts(s).length + visibleAllianceAlerts(s).length;
   // Read alerts remain listed while active, but no longer count as notifications.
   const unreadAllyAlerts = unreadAllianceAlertCount(alertState);
   const active = p.buildQueue.length + p.researchQueue.length + p.trainQueue.length + p.healQueue.length + marches.length + allyRallies + unreadAllyAlerts + alliedCalls.length;

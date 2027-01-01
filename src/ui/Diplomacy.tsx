@@ -1,9 +1,11 @@
+import { diplomacyBadgeId, visibleAllianceRallies } from '../game/sim/allianceWarAlerts';
+import { useReadVisibleAlerts } from './AllianceWarAlerts';
 import type { GameState } from '../game/sim/types';
 import { troopCount } from '../game/sim/engine';
 import {
-  embassyLevel, activeRallies, rallyTargetInfo, rallyCombinedTroops,
+  embassyLevel, rallyTargetInfo, rallyCombinedTroops,
   ensureDiplomacy, rivalAllianceRows, rivalAllianceName, proposeNap, respondNapProposal, withdrawNapProposal, breakNap,
-  diplomacyFeed, activeAlliedRallies, alliedRallyCombined, activeCoalitions, activeCounterRallies,
+  diplomacyFeed, alliedRallyCombined, activeCoalitions,
 } from '../game/sim/alliances';
 import { allianceKeyOf, allianceNameOf } from '../game/sim/kingdom';
 import type { Act, FocusMap } from './Alliance';
@@ -21,11 +23,10 @@ export function DiplomacyPanel({ s, now, act, focusMap, hideRallies, nav }: { s:
   const pacts = rows.filter((r) => r.pact);
   const incoming = (s.alliance?.pactProposals ?? []).filter((p) => p.direction === 'incoming');
   const rivals = rows.filter((r) => !r.pact);
-  const allied = activeAlliedRallies(s);
-  const mine = activeRallies(s);
+  const { allied, mine, incoming: counters } = visibleAllianceRallies(s);
+  useReadVisibleAlerts(lvl >= 1 ? incoming.map((p) => diplomacyBadgeId(p.id)) : []);
   const coalitions = activeCoalitions(s, now);
-  const counters = activeCounterRallies(s);
-  const feed = diplomacyFeed(s);
+  const feed = diplomacyFeed(s).filter((f) => f.kind !== 'counter' || f.text.includes(' held by your alliance.'));
   if (lvl < 1) return null;
 
   return (

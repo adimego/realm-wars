@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import type { GameState } from '../game/sim/types';
 import type { MultiplayerClient } from '../game/net/mpClient';
 import {
-  activeAllianceAlertIds, markWarAlertsRead, mergeWarAlertReads, warAlerts, WAR_ALERT_READ_BATCH,
+  allianceReadIds, markWarAlertsRead, mergeWarAlertReads, WAR_ALERT_READ_BATCH,
 } from '../game/sim/allianceWarAlerts';
 
 interface Tracking {
@@ -43,7 +43,7 @@ export function useWarAlertReads(opts: {
     if (!t || t.pending || latest.current.mode !== 'multiplayer') return;
     const snap = t.client.getSnapshot();
     if (!snap.state) return;
-    const active = new Set(activeAllianceAlertIds(warAlerts(snap.state), snap.state.alliance?.alerts));
+    const active = new Set(allianceReadIds(snap.state));
     const confirmed = new Set(snap.state.warAlertsRead ?? []);
     for (const id of t.ids) {
       if (!active.has(id) || confirmed.has(id)) { t.ids.delete(id); t.sent.delete(id); }

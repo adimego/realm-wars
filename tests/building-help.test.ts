@@ -35,7 +35,9 @@ describe.each(modes)('Building help charts in %s', (_mode, make) => {
       expect(chart.columns.length).toBeGreaterThan(0);
       expect(chart.rows.map((r) => r.level)).toEqual(Array.from({ length: BUILDINGS[id].maxLevel }, (_, i) => i + 1));
       const html = renderToStaticMarkup(createElement(BuildingHelpChart, { s, id }));
-      expect((html.match(/<th scope="row"/g) ?? []).length).toBe(BUILDINGS[id].maxLevel);
+      const upgradeChart = html.split('</table>')[0];
+      expect((upgradeChart.match(/<th scope="row"/g) ?? []).length).toBe(BUILDINGS[id].maxLevel);
+      expect(html.includes('aria-label="Research cost mix"')).toBe(id === 'academy');
     }
   });
 

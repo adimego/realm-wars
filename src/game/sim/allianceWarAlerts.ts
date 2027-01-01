@@ -1,6 +1,6 @@
 // Live alliance alerts, derived from current rallies and marches. Nothing here runs in the simulation tick.
 import type { GameState, March, Town } from './types';
-import type { AlliedRally, Rally } from './allianceTypes';
+import type { AlliedRally, AllianceAlert, Rally } from './allianceTypes';
 import { WATCH_INTEL_LEVELS } from './city';
 import { landmarkDef, landmarksOf } from './landmarks';
 import { zoneAt, zoneLabel } from './kingdom';
@@ -29,6 +29,56 @@ declare module './types' {
   }
 }
 
+function rallyViewerMembers(s: GameState): Set<string> {
+  return new Set<string>(['player', ...(s.alliance?.founded || s.mpAllianceId ? s.alliance?.members ?? [] : [])]);
+}
+
+function holdingFriendly(s: GameState, h: { owner: string | null; allianceHolder?: string | null }, members: Set<string>): boolean {
+  if (!h.owner) return false;
+  const k = h.allianceHolder;
+  if (k) {
+    if ((!s.multiplayer && k === 'player') || (s.multiplayer && !!s.mpAllianceId && k === s.mpAllianceId)) return true;
+    if (k.startsWith('mpa_') || s.kingdom?.aiAlliances.some((a) => a.id === k)) return false;
+  }
+  return members.has(h.owner);
+}
+
+function rallyTargetLookup(s: GameState): (id: string) => Target | null {
+  const members = rallyViewerMembers(s);
+  const cache = new Map<string, Target | null>();
+  const findTown = (id: string) => s.towns.find((t) => t.id === id);
+  const where = (x: number, y: number) => zoneLabel(zoneAt(x, y));
+  const target = (id: string): Target | null => {
+    if (cache.has(id)) return cache.get(id)!;
+    let t: Target | null = null;
+    const town = findTown(id);
+    if (town) t = { id, name: town.name, x: town.x, y: town.y, friendly: members.has(town.owner), castle: true, owner: town.owner };
+    if (!t) for (const territory of s.territory?.alliances ?? []) {
+      const st = territory.structures.find((x) => x.id === id);
+      if (!st) continue;
+      const key = s.multiplayer ? territory.allianceKey : (territory.allianceKey ?? st.allianceKey);
+      t = { id, name: (st.kind === 'fortress' ? 'Alliance Fortress' : 'Frontier Watchpost') + ' · ' + where(st.x, st.y), x: st.x, y: st.y,
+        friendly: (key === 'player' || (!!s.mpAllianceId && key === s.mpAllianceId)) && st.status !== 'ruined', castle: false };
+      break;
+    }
+    if (!t) {
+      const lm = landmarksOf(s).find((l) => l.id === id);
+      if (lm) t = { id, name: landmarkDef(lm).name, x: lm.x, y: lm.y, friendly: holdingFriendly(s, lm as any, members), castle: false };
+    }
+    if (!t) {
+      const held = s.kingdom?.gates.find((h) => h.id === id) ?? s.kingdom?.towers.find((h) => h.id === id) ?? s.trade?.docks?.find((h) => h.id === id);
+      if (held) t = { id, name: held.name, x: held.x, y: held.y, friendly: holdingFriendly(s, held as any, members), castle: false };
+    }
+    if (!t) {
+      const mon = s.monsters?.find((m) => m.id === id);
+      if (mon) t = { id, name: mon.name + ' Lv ' + mon.level, x: mon.x, y: mon.y, friendly: false, castle: false };
+    }
+    cache.set(id, t);
+    return t;
+  };
+  return target;
+}
+
 export interface ExtraAllianceRallies {
   leader: string | null;
   rallies?: Rally[];
@@ -51,7 +101,7 @@ export function warAlerts(s: GameState): WarAlert[] {
 export function deriveWarAlerts(s: GameState, extra: ExtraAllianceRallies[] = []): WarAlert[] {
   const a = s.alliance;
   if (!a?.founded) return EMPTY;
-  const members = new Set<string>(['player', ...(a.members ?? [])]);
+  const members = rallyViewerMembers(s);
   let towns: Map<string, Town> | null = null;
   let byOwner: Map<string, Town> | null = null;
   const townIndex = () => {
@@ -60,40 +110,9 @@ export function deriveWarAlerts(s: GameState, extra: ExtraAllianceRallies[] = []
       for (const t of s.towns) { towns.set(t.id, t); byOwner.set(t.owner, t); }
     }
   };
-  const findTown = (id: string) => { townIndex(); return towns!.get(id); };
   const lord = (owner: string) => { townIndex(); return byOwner!.get(owner); };
   const name = (owner: string) => lord(owner)?.name ?? 'Unknown lord';
-  const where = (x: number, y: number) => zoneLabel(zoneAt(x, y));
-  const cache = new Map<string, Target | null>();
-
-  const target = (id: string): Target | null => {
-    if (cache.has(id)) return cache.get(id)!;
-    let t: Target | null = null;
-    const town = findTown(id);
-    if (town) t = { id, name: town.name, x: town.x, y: town.y, friendly: members.has(town.owner), castle: true, owner: town.owner };
-    if (!t) for (const territory of s.territory?.alliances ?? []) {
-      const st = territory.structures.find((x) => x.id === id);
-      if (!st) continue;
-      const key = s.multiplayer ? territory.allianceKey : (territory.allianceKey ?? st.allianceKey);
-      t = { id, name: (st.kind === 'fortress' ? 'Alliance Fortress' : 'Frontier Watchpost') + ' · ' + where(st.x, st.y), x: st.x, y: st.y,
-        friendly: (key === 'player' || (!!s.mpAllianceId && key === s.mpAllianceId)) && st.status !== 'ruined', castle: false };
-      break;
-    }
-    if (!t) {
-      const lm = landmarksOf(s).find((l) => l.id === id);
-      if (lm) t = { id, name: landmarkDef(lm).name, x: lm.x, y: lm.y, friendly: !!lm.owner && members.has(lm.owner), castle: false };
-    }
-    if (!t) {
-      const held = s.kingdom?.gates.find((h) => h.id === id) ?? s.kingdom?.towers.find((h) => h.id === id) ?? s.trade?.docks?.find((h) => h.id === id);
-      if (held) t = { id, name: held.name, x: held.x, y: held.y, friendly: !!held.owner && members.has(held.owner), castle: false };
-    }
-    if (!t) {
-      const mon = s.monsters?.find((m) => m.id === id);
-      if (mon) t = { id, name: mon.name + ' Lv ' + mon.level, x: mon.x, y: mon.y, friendly: false, castle: false };
-    }
-    cache.set(id, t);
-    return t;
-  };
+  const target = rallyTargetLookup(s);
 
   const out = new Map<string, WarAlert>();
   const me = lord('player');
@@ -174,7 +193,95 @@ export function deriveWarAlerts(s: GameState, extra: ExtraAllianceRallies[] = []
       rallyId: m.rallyId, canOpenRally: viewable.has(m.rallyId), mine: m.owner === 'player',
     });
   }
+  // Enemy rallies gathering against this alliance are warnings too, even before they depart.
+  for (const r of visibleAllianceRallies(s).incoming) {
+    if (r.phase !== 'prep' || r.departsAt <= s.lastTick) continue;
+    const t = target(r.targetId);
+    if (!t?.friendly) continue;
+    const id = 'war:incoming-rally:' + r.id;
+    out.set(id, {
+      id, type: t.castle ? 'castle' : 'structure',
+      title: t.castle ? (t.owner === 'player' ? 'Rally against your castle' : 'Rally against ally: ' + t.name) : 'Rally against alliance structure',
+      text: (knowAttacker ? name(r.leaderId) : 'An unknown attacker') + ' is gathering a rally against ' + t.name + '.',
+      targetId: t.id, x: t.x, y: t.y, at: r.startedAt, deadline: r.departsAt, phase: 'prep',
+      rallyId: r.id, canOpenRally: true, joinable: false,
+    });
+  }
   return [...out.values()].sort((x, y) => Number(x.type === 'rally') - Number(y.type === 'rally') || x.deadline - y.deadline);
+}
+
+export type EnemyRally = AlliedRally;
+
+/** Only the viewer's own alliance rallies and enemy rallies against that alliance are visible. */
+export function visibleAllianceRallies(s: GameState): { mine: Rally[]; allied: AlliedRally[]; incoming: EnemyRally[] } {
+  const a = s.alliance;
+  const members = rallyViewerMembers(s);
+  const target = rallyTargetLookup(s);
+  const allied = (a?.alliedRallies ?? []).filter((r) => members.has(r.leaderId));
+  const mine = a?.rallies ?? [];
+  const incoming: EnemyRally[] = [];
+  const seen = new Set<string>();
+  const add = (r: EnemyRally) => {
+    if (seen.has(r.id) || members.has(r.leaderId)) return;
+    seen.add(r.id);
+    const t = target(r.targetId);
+    if (!t?.friendly) return;
+    if (r.phase === 'marching' && !(s.marches ?? []).some((m) =>
+      (m.phase === 'outbound' || m.phase === 'besieging') && m.owner === r.leaderId &&
+      (m.id === r.marchId || m.rallyId === r.id))) return;
+    incoming.push(r);
+  };
+  for (const r of a?.counterRallies ?? []) add(r);
+  for (const r of a?.alliedRallies ?? []) if (!members.has(r.leaderId)) add(r);
+  for (const m of s.marches ?? []) {
+    if (m.phase !== 'outbound' || !isRallyMarch(m) || !m.rallyId || members.has(m.owner)) continue;
+    if (seen.has(m.rallyId)) continue;
+    add({
+      id: m.rallyId, leaderId: m.owner, targetId: m.targetId, targetType: (m.targetType ?? 'town') as Rally['targetType'],
+      startedAt: m.departAt, departsAt: m.departAt, troops: m.troops, heroId: null,
+      joined: [], handled: [], phase: 'marching', marchId: m.id,
+    });
+  }
+  return { mine, allied, incoming };
+}
+
+export function visibleAllianceAlerts(s: GameState, stored: AllianceAlert[] | undefined = s.alliance?.alerts): AllianceAlert[] {
+  const target = rallyTargetLookup(s);
+  return (stored ?? []).filter((al) => {
+    if (isSupersededRallyAlert(al)) return false;
+    if (al.title === 'Counter-rally spotted') return !!al.targetId && !!target(al.targetId)?.friendly;
+    return true;
+  });
+}
+
+export const rallyBadgeId = (id: string) => 'tab:rally:' + id;
+export const diplomacyBadgeId = (id: string) => 'tab:diplomacy:' + id;
+
+export const researchBadgeId = (r: { id: string; targetLevel: number; startedAt: number }) => 'tab:research:' + r.id + ':' + r.targetLevel + ':' + r.startedAt;
+
+declare module './types' {
+  interface GameState {
+    /** Projected ids for unread-capable alliance chat messages. Never stored. */
+    mpAllianceChatBadgeIds?: string[];
+  }
+}
+
+export function allianceResearchBadgeId(s: GameState): string | null {
+  const r = s.territory?.alliances.find((t) => t.allianceKey === 'player')?.activeResearch;
+  return r ? researchBadgeId({ id: r.id, targetLevel: r.targetLevel, startedAt: r.startedAt }) : null;
+}
+
+/** Saved per-player badges for the Rallies and Diplomacy tabs. */
+export function allianceTabAlertIds(s: GameState): string[] {
+  const a = s.alliance;
+  if (!a) return [];
+  const v = visibleAllianceRallies(s);
+  return [...new Set([
+    ...[...v.allied, ...v.mine, ...v.incoming].map((r) => rallyBadgeId(r.id)),
+    ...(a.pactProposals ?? []).filter((p) => p.direction === 'incoming').map((p) => diplomacyBadgeId(p.id)),
+    ...(allianceResearchBadgeId(s) ? [allianceResearchBadgeId(s)!] : []),
+    ...(s.mpAllianceChatBadgeIds ?? []),
+  ])];
 }
 
 /** Old stored rally notices are replaced by the live alerts above. */
@@ -200,11 +307,16 @@ type StoredAlert = { id: string; title: string };
 /** Older stored alliance notices appear in the same list as live alerts. */
 export const legacyAlertId = (id: string) => "legacy:" + id;
 
-export function activeAllianceAlertIds(alerts: WarAlert[], stored: StoredAlert[] | undefined): string[] {
+export function activeAllianceAlertIds(alerts: WarAlert[], stored: StoredAlert[] | undefined, tabs: string[] = []): string[] {
   return [
     ...alerts.map((a) => a.id),
     ...(stored ?? []).filter((a) => !isSupersededRallyAlert(a)).map((a) => legacyAlertId(a.id)),
+    ...tabs,
   ];
+}
+
+export function allianceReadIds(s: GameState): string[] {
+  return activeAllianceAlertIds(warAlerts(s), visibleAllianceAlerts(s), allianceTabAlertIds(s));
 }
 
 export function retainedWarAlertReads(previous: string[] | undefined, active: string[], requested: string[] = []): string[] {
@@ -228,12 +340,12 @@ export function unreadWarAlerts(s: GameState): WarAlert[] {
 
 export function unreadAllianceAlertCount(s: GameState): number {
   const read = new Set(Array.isArray(s.warAlertsRead) ? s.warAlertsRead : []);
-  return [...new Set(activeAllianceAlertIds(warAlerts(s), s.alliance?.alerts))].filter((id) => !read.has(id)).length;
+  return [...new Set(activeAllianceAlertIds(warAlerts(s), visibleAllianceAlerts(s)))].filter((id) => !read.has(id)).length;
 }
 
 /** Mark active alerts read in Solo. Unknown and ended ids are ignored. */
 export function markWarAlertsRead(s: GameState, ids: string[]): boolean {
-  const next = retainedWarAlertReads(s.warAlertsRead, activeAllianceAlertIds(warAlerts(s), s.alliance?.alerts), ids);
+  const next = retainedWarAlertReads(s.warAlertsRead, allianceReadIds(s), ids);
   if (sameAlertIds(s.warAlertsRead, next)) return false;
   if (next.length) s.warAlertsRead = next; else delete s.warAlertsRead;
   return true;
@@ -245,5 +357,5 @@ export function pruneSoloWarAlertsRead(s: GameState): void {
 
 /** Show local Multiplayer reads immediately while the server records them. */
 export function mergeWarAlertReads(s: GameState, ids: Iterable<string>): GameState {
-  return { ...s, warAlertsRead: retainedWarAlertReads(s.warAlertsRead, activeAllianceAlertIds(warAlerts(s), s.alliance?.alerts), [...ids]) };
+  return { ...s, warAlertsRead: retainedWarAlertReads(s.warAlertsRead, allianceReadIds(s), [...ids]) };
 }

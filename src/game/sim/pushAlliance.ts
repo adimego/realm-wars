@@ -23,7 +23,8 @@ export function pushCategoryOf(a: WarAlert): PushCategory | null {
   if (a.type === 'rally') return a.mine ? null : 'alliedRallies';
   if (a.type === 'structure') return 'structures';
   // Attacks on the viewer's own castle already use the existing 'attacks' notification.
-  return a.targetId === 'town_player' ? null : 'allyAttacks';
+  if (a.targetId === 'town_player') return a.phase === 'prep' ? 'attacks' : null;
+  return 'allyAttacks';
 }
 
 export function rememberAlliancePush(st: AlliancePushState, id: string): boolean {
@@ -43,7 +44,7 @@ function remaining(ms: number): string {
 function eligible(a: WarAlert, prefs: Partial<Record<PushCategory, boolean>>, now: number): boolean {
   const c = pushCategoryOf(a);
   if (!c || prefs[c] === false) return false;
-  if (a.type === 'rally' && (a.phase !== 'prep' || a.deadline <= now)) return false;
+  if (a.type === 'rally' && (a.phase !== 'prep' || a.deadline <= now || !a.joinable)) return false;
   return true;
 }
 
@@ -130,7 +131,7 @@ export function collectAlliancePush(w: MultiplayerWorld, now: number, active: (u
           payload: {
             category: pushCategoryOf(a)!,
             title: (a.type === 'rally' ? '⚔️ ' : a.type === 'castle' ? '⚠️ ' : '🛡️ ') + a.title,
-            body: a.text + (a.type === 'rally' ? ' ' + left + ' left to join.' : ' Arrives in ' + left + '.'),
+            body: a.text + (a.type === 'rally' ? ' ' + left + ' left to join.' : a.phase === 'prep' ? ' Departs in ' + left + '.' : ' Arrives in ' + left + '.'),
             tag: 'realm-wars-' + a.id, url: '/realm-wars/',
           },
         });

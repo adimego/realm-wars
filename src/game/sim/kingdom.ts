@@ -177,6 +177,10 @@ export interface WatchTower {
 
 export interface AiAlliance {
   id: string; name: string; tag: string; members: string[];
+  generals?: string[];
+  /** Internal promotion schedule and membership observations. */
+  nextGeneralAt?: number;
+  generalSince?: Record<string, number>;
   /** Founded organically during play (builds its own Fortress). Absent on legacy pre-built alliances. */
   organic?: boolean;
   foundedAt?: number;

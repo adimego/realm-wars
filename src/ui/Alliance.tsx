@@ -19,7 +19,7 @@ import {
 import { dur, fmt } from './format';
 import { WarAlertCards, WarAlertContext, useAlertRead } from './AllianceWarAlerts';
 import { useContext } from 'react';
-import { warAlerts, isSupersededRallyAlert, legacyAlertId } from '../game/sim/allianceWarAlerts';
+import { warAlerts, visibleAllianceAlerts, visibleAllianceRallies, legacyAlertId } from '../game/sim/allianceWarAlerts';
 import { DiplomacyPanel, CastlePactActions } from './Diplomacy';
 import { RallyTroopPicker, cleanTroops, shareOfGarrison } from './RallyTroops';
 
@@ -49,7 +49,7 @@ export function RequestReinforcementsButton({ s, now, act, small }: { s: GameSta
 }
 
 export function AllianceAlertsList({ s, now, act, focusMap, openRally }: { s: GameState; now: number; act: Act; focusMap?: FocusMap; openRally?: (rallyId: string | null) => void }) {
-  const alerts = allianceAlerts(s).filter((al) => !isSupersededRallyAlert(al));
+  const alerts = visibleAllianceAlerts(s, allianceAlerts(s));
   const live = warAlerts(s);
   const isRead = useAlertRead();
   const nav = useContext(WarAlertContext);
@@ -65,7 +65,7 @@ export function AllianceAlertsList({ s, now, act, focusMap, openRally }: { s: Ga
           <div className="muted">{al.text}</div>
           <div className="row" style={{ marginTop: 4 }}>
             {openRally && al.title.startsWith('Allied Rally') && (() => {
-              const r = (s.alliance?.alliedRallies ?? []).find((x) => x.targetId === al.targetId && x.phase === 'prep');
+              const r = visibleAllianceRallies(s).allied.find((x) => x.targetId === al.targetId && x.phase === 'prep');
               return r ? <button className="btn small" onClick={() => openRally(r.id)}>⚔️ Join Rally</button> : null;
             })()}
             {focusMap && <button className="btn small blue" onClick={() => focusMap(al.x, al.y, al.targetId)}>🗺️ Show on map</button>}

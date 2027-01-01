@@ -66,7 +66,7 @@ describe('Territory v2 and trade integration', () => {
     shrine.owner = null;
     const boosted0 = T.treasuryIncomePerHour(s, 'player');
     expect(Math.abs((boosted1.wood - boosted0.wood) - (base1.wood - base0.wood) * 1.6)).toBeLessThanOrEqual(1);
-    expect(base1.wood - base0.wood).toBe(240);
+    expect(base1.wood - base0.wood).toBe(300);
 
     const d = E.docksOf(s)[0];
     d.owner = 'player';

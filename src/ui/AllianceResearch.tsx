@@ -12,6 +12,7 @@ import {
 } from '../game/sim/territory';
 import { dur, fmt } from './format';
 import type { Act } from './Alliance';
+import { ALLIANCE_RESEARCH_GOLD_SHARE } from '../game/config/researchCosts';
 
 const tres = (t: Treasury) => `🪵${fmt(Math.floor(t.wood))} · 🪨${fmt(Math.floor(t.stone))} · 🪙${fmt(Math.floor(t.gold))}`;
 
@@ -45,7 +46,7 @@ export function AllianceResearchSection({
           <div>
             <h3 style={{ margin: '0 0 2px' }}>🔬 Alliance Research</h3>
             <div className="muted" style={{ fontSize: 12 }}>
-              Funded from the Alliance Treasury · One project at a time
+              Alliance Treasury: ~{Math.round(ALLIANCE_RESEARCH_GOLD_SHARE * 100)}% gold, rest wood and stone · One project at a time
             </div>
           </div>
           {onGoTerritory && (
@@ -59,7 +60,7 @@ export function AllianceResearchSection({
         </div>
         <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>
           Income: +{tres(inc)}/h
-          {!isLeader && ' · Only the alliance leader can start research.'}
+          {!isLeader && ' · Only the alliance leader or a General can start research.'}
         </div>
       </div>
 
@@ -106,7 +107,7 @@ export function AllianceResearchSection({
                     : active
                       ? 'Busy'
                       : !isLeader
-                        ? 'Leader only'
+                        ? 'Leader or General'
                         : !affordable
                           ? 'Need Treasury'
                           : `Research Lv ${nextLv}`;

@@ -547,8 +547,12 @@ describe('power counts every owned healthy troop', () => {
     expect(profileLordPower(allyView, owner.ownerKey).power).toBe(expected);
     expect(allyView.towns.find((x) => x.owner === owner.ownerKey)!.troops).toEqual({});
     const rivalView = projectStateForPlayer(w, 'enemy');
-    expect(rivalView.mpPower?.[owner.ownerKey]).toBeUndefined();
-    expect(profileLordPower(rivalView, owner.ownerKey).includesTroops).toBe(false);
+    expect(rivalView.mpPower?.[owner.ownerKey]).toBe(expected);
+    expect(profileLordPower(rivalView, owner.ownerKey).power).toBe(expected);
+    expect(profileLordPower(rivalView, owner.ownerKey).includesTroops).toBe(true);
+    const rivalTown = rivalView.towns.find((x) => x.owner === owner.ownerKey)!;
+    expect(rivalTown.troops).toEqual({});
+    expect(rivalTown.resources).toEqual({ food: 0, wood: 0, stone: 0, gold: 0 });
   });
 
   it('weights troops by strength and adds buildings, research, unlocked heroes and equipped gear', () => {

@@ -1,3 +1,10 @@
+import { allianceResearchBadge } from './AllianceScreen';
+import { allianceResearchBadgeId, isWarAlertRead } from '../game/sim/allianceWarAlerts';
+import { useAllianceBadgeState, useReadVisibleAlerts } from './AllianceWarAlerts';
+import { allianceRank } from '../game/sim/allianceGenerals';
+import { lordPower } from '../game/sim/power';
+import { canManageAllianceDevelopment } from '../game/sim/allianceGenerals';
+import { AllianceRankBadge, AllianceRankButton, AllianceRankSummary } from './AllianceRanks';
 import { TerritorySection } from './Territory';
 import { AllianceResearchSection } from './AllianceResearch';
 import { AllianceAlertsList, type Act } from './Alliance';
@@ -5,14 +12,13 @@ import { DiplomacyPanel } from './Diplomacy';
 import { allianceRalliesBadge, allianceDiplomacyBadge, RalliesTab } from './AllianceScreen';
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { scoutLines, type ScoutIntel } from '../game/sim/scout';
-import { dur } from './format';
+import { dur, fmt } from './format';
 import type { GameState } from '../game/sim/types';
 import type { AllianceChatMessage, CommandResult, PlayerCommand } from '../game/sim/multiplayer';
 import type { PublicAllianceSummary } from '../../server/protocol';
 import { diplomacyFeed } from '../game/sim/diplomacy';
 import { playerTown } from '../game/sim/engine';
 import { allianceMemberMax } from '../game/config/alliance';
-import { activeAllianceResearch } from '../game/sim/territory';
 
 type ScoutJump = (x: number, y: number, id: string | null, open: boolean) => void;
 
@@ -87,9 +93,17 @@ export function MultiplayerAlliancePanel({
   const embassy = buildings?.embassy ?? 0;
   const maxMembers = allianceMemberMax(s, 'player');
   const isLeader = s.mpIsAllianceLeader ?? true;
-  const activeRes = activeAllianceResearch(s, 'player');
-  const rBadge = allianceRalliesBadge(s, now);
-  const dBadge = allianceDiplomacyBadge(s);
+  const badgeState = useAllianceBadgeState(s);
+  const activeRes = allianceResearchBadge(badgeState);
+  const rBadge = allianceRalliesBadge(badgeState, now);
+  const dBadge = allianceDiplomacyBadge(badgeState);
+  const researchId = allianceResearchBadgeId(s);
+  const chatId = (c: AllianceChatMessage) => 'tab:chat:' + (s.mpAllianceId ?? '') + ':' + c.id;
+  const unreadChat = chat.filter((c) => !isWarAlertRead(badgeState, chatId(c)));
+  useReadVisibleAlerts(
+    sub === 'research' && researchId ? [researchId] :
+    sub === 'chat' ? chat.map(chatId) : []
+  );
   const requirement = embassy >= 1 ? null : castle < 5
     ? 'Upgrade your Castle to Lv 5 (now Lv ' + castle + '), then build an Embassy to found an alliance.'
     : 'Build an Embassy (Lv 1) in your City to found an alliance.';
@@ -133,7 +147,7 @@ export function MultiplayerAlliancePanel({
                 <div>
                   <h2 style={{ margin: 0, fontSize: 18 }}>🤝 [{a!.tag}] {a!.name}</h2>
                   <div className="muted" style={{ fontSize: 12.5 }}>
-                    Members: {1 + (a!.members?.length ?? 0)} / {maxMembers}{isLeader ? ' · Leader' : ''}
+                    Members: {1 + (a!.members?.length ?? 0)} / {maxMembers}{isLeader ? ' · Leader' : allianceRank(s, 'player', 'player') === 'General' ? ' · General' : ''}
                   </div>
                 </div>
                 <button
@@ -163,7 +177,7 @@ export function MultiplayerAlliancePanel({
                 ⚔️ Rallies{rBadge > 0 ? <span className="badge report-badge subtab-badge" aria-label={rBadge + ' rallies'}>{rBadge}</span> : null}
               </button>
               <button type="button" role="tab" aria-selected={sub === 'chat'} className={'alliance-subtab' + (sub === 'chat' ? ' active' : '')} onClick={() => setSub('chat')}>
-                💬 Chat{chat.length > 0 ? <span className="badge report-badge subtab-badge" aria-label={chat.length + ' messages'}>{chat.length}</span> : null}
+                💬 Chat{unreadChat.length > 0 ? <span className="badge report-badge subtab-badge" aria-label={unreadChat.length + ' messages'}>{unreadChat.length}</span> : null}
               </button>
               {renderTradeTab && (
                 <button type="button" role="tab" aria-selected={sub === 'trade'} className={'alliance-subtab' + (sub === 'trade' ? ' active' : '')} onClick={() => setSub('trade')}>
@@ -176,13 +190,22 @@ export function MultiplayerAlliancePanel({
               <>
                 <div className="card">
                   <h3 style={{ margin: '0 0 8px' }}>👥 Alliance Roster ({1 + (a!.members?.length ?? 0)} / {maxMembers})</h3>
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                  <AllianceRankSummary s={s} />
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                     {s.towns
                       .filter((t) => t.owner === 'player' || (a!.members ?? []).includes(t.owner))
                       .map((t) => (
-                        <span key={t.id} className="pill" style={{ padding: '4px 10px', borderRadius: 999, background: 'rgba(122,74,18,0.12)', fontSize: 13 }}>
-                          🏰 {t.name} (Lv {t.buildings.castle})
-                        </span>
+                        <div key={t.id} className="row between" style={{ padding: '7px 10px', borderRadius: 8, background: 'rgba(122,74,18,0.08)', fontSize: 13, flexWrap: 'wrap', gap: 6 }}>
+                          <span>
+                            <b>🏰 {t.name}</b>{t.owner === 'player' ? ' · You' : ''}
+                            <span className="muted"> · Castle Lv {t.buildings.castle} · Power {fmt(lordPower(s, t.owner))}</span>
+                          </span>
+                          <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                            <AllianceRankBadge s={s} member={t.owner} />
+                            <AllianceRankButton s={s} member={t.owner} name={t.name} act={act}
+                              send={(member, promote) => { void sendCommand({ type: 'game_action', action: 'set_alliance_general', args: [member, promote] }, 'Alliance rank updated.'); }} />
+                          </span>
+                        </div>
                       ))}
                   </div>
                   <div className="muted" style={{ fontSize: 12, marginTop: 8 }}>
@@ -210,7 +233,7 @@ export function MultiplayerAlliancePanel({
             )}
 
             {sub === 'research' && (
-              <AllianceResearchSection s={s} now={now} act={act} isLeader={isLeader} onGoTerritory={() => setSub('territory')} />
+              <AllianceResearchSection s={s} now={now} act={act} isLeader={isLeader || canManageAllianceDevelopment(s)} onGoTerritory={() => setSub('territory')} />
             )}
 
             {sub === 'diplomacy' && (

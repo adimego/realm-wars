@@ -1,7 +1,7 @@
+import { multiplayerAllianceReadIds, multiplayerIncomingRallies } from './pushAllianceView';
 import { migrateAllianceHoldings } from './allianceHoldings';
 import { holdsForLord } from './kingdom';
-import { activeAllianceAlertIds, retainedWarAlertReads, sameAlertIds, validWarAlertIds } from './allianceWarAlerts';
-import { multiplayerWarAlerts } from './pushAllianceView';
+import { allianceReadIds, retainedWarAlertReads, sameAlertIds, validWarAlertIds, type EnemyRally } from './allianceWarAlerts';
 import { hideBotGrowth } from './botGrowth';
 import { UNITS } from '../config/units';
 import { unitUnlocked, unitLockText } from './city';
@@ -38,7 +38,7 @@ import { migrateReportsSeen, sortReports, validReportIds } from './reports';
 import { migrateTrainedScouts, seedTownScouts } from './trainedScouts';
 import { migrateTutorial, syncTutorialProgress, completedTutorial } from './tutorial';
 import { claimChapterObjective, claimChapterChest, type ChapterState } from './chapters';
-import { createAlliance, leaveAlliance, allianceOf, isAlly } from './alliances';
+import { createAlliance, leaveAlliance, allianceOf } from './alliances';
 import {   zoneAt, zoneBounds, OUTER_ZONE_IDS, tooCloseToGate, gatesOf, towersOf,
   footprintNearBlocked, CASTLE_TERRAIN_MARGIN, topUpMapResources,
 } from './kingdom';
@@ -94,6 +94,8 @@ export interface MultiplayerAlliance {
   leaderId: string;
   /** Human userIds. */
   members: string[];
+  /** Stable owner keys or allied lord ids appointed as Generals. */
+  generals?: string[];
   chat: AllianceChatMessage[];
   createdAt: number;
 }
@@ -834,8 +836,7 @@ function playerPushRecord(world: MultiplayerWorld, userId: string) {
 export function pruneMultiplayerWarAlertsRead(world: MultiplayerWorld): void {
   for (const rec of Object.values(world.players)) {
     if (!rec.warAlertsRead) continue;
-    const stored = world.bound === rec.userId ? world.state.alliance : rec.alliance;
-    const active = activeAllianceAlertIds(multiplayerWarAlerts(world, rec.userId), stored?.alerts);
+    const active = multiplayerAllianceReadIds(world, rec.userId);
     const next = retainedWarAlertReads(rec.warAlertsRead, active);
     if (!sameAlertIds(rec.warAlertsRead, next)) {
       if (next.length) rec.warAlertsRead = next; else delete rec.warAlertsRead;
@@ -967,7 +968,7 @@ function applyPlayerCommandInner(world: MultiplayerWorld, userId: string, comman
       }
       case 'mark_war_alerts_read': {
         if (!validWarAlertIds(command.alertIds)) return fail('Invalid alliance alert ids.');
-        const active = activeAllianceAlertIds(multiplayerWarAlerts(world, userId), rec.alliance?.alerts);
+        const active = multiplayerAllianceReadIds(world, userId);
         const next = retainedWarAlertReads(rec.warAlertsRead, active, command.alertIds);
         if (next.length) rec.warAlertsRead = next; else delete rec.warAlertsRead;
         // Drop pushes that have not been delivered yet. Already delivered pushes are left alone.
@@ -1008,6 +1009,7 @@ function applyPlayerCommandInner(world: MultiplayerWorld, userId: string, comman
         if (rec.allianceId === al.id) return fail('You are already in this alliance.');
         if (rec.allianceId) return fail('Leave your current alliance first.');
         if (sharedAllianceSize(world, al.id) >= allianceMemberMax(world, al.id)) return fail('That alliance is full.');
+        if (al.generals) al.generals = al.generals.filter((m) => m !== rec.ownerKey);
         rec.allianceId = al.id;
         al.members.push(userId);
         appendAllianceChat(al, { id: 'c_' + world.nextSeq++, userId, lordName: rec.lordName, text: rec.lordName + ' joined the alliance.', at: now });
@@ -1021,6 +1023,7 @@ function applyPlayerCommandInner(world: MultiplayerWorld, userId: string, comman
         const former = al ? [...al.members] : [userId];
         if (al) {
           al.members = al.members.filter((m) => m !== userId);
+          if (al.generals) al.generals = al.generals.filter((m) => m !== rec.ownerKey && m !== world.players[al.leaderId]?.ownerKey);
           if (!al.members.length) world.alliances = world.alliances.filter((x) => x !== al);
           else if (al.leaderId === userId) al.leaderId = al.members[0];
         }
@@ -1103,16 +1106,10 @@ export function projectStateForPlayer(world: MultiplayerWorld, userId: string): 
     const view = clone(s);
   delete view.rankings;
     {
+      // Aggregate power is public, as in Rankings. Private troops and resources remain hidden.
       const owned = powerTotals(s);
-      const scouted = new Set<string>();
-      for (const r of s.reports) {
-        const sc = (r as { scout?: { targetId?: string } }).scout;
-        if (r.kind === 'scout' && sc?.targetId) scouted.add(sc.targetId);
-      }
       const powers: Record<string, number> = {};
-      for (const t of s.towns) {
-        if (t.owner === 'player' || isAlly(s, t.owner) || scouted.has(t.id)) powers[t.owner] = owned.get(t.owner) ?? 0;
-      }
+      for (const t of s.towns) powers[t.owner] = owned.get(t.owner) ?? 0;
       view.mpPower = powers;
     }
     const humanKeys = new Set(Object.values(world.players).map((p) => p.ownerKey));
@@ -1133,6 +1130,13 @@ export function projectStateForPlayer(world: MultiplayerWorld, userId: string): 
       const sharedAlliance = viewer.allianceId ? world.alliances.find((x) => x.id === viewer.allianceId && x.members.includes(userId)) : undefined;
       view.mpAllianceId = sharedAlliance?.id ?? null;
       view.mpAlliances = publicHumanAlliances(world);
+      for (const al of view.mpAlliances) {
+        if (al.generals) al.generals = al.generals.map((m) => m === viewer.ownerKey ? 'player' : m);
+      }
+      for (const ai of view.kingdom?.aiAlliances ?? []) {
+        delete ai.nextGeneralAt;
+        delete ai.generalSince;
+      }
       for (const a of view.territory?.alliances ?? []) {
         if (a.allianceKey === 'player' || world.alliances.some((al) => al.id === a.allianceKey)) {
           for (const st of a.structures) st.allianceKey = a.allianceKey;
@@ -1208,8 +1212,21 @@ export function projectStateForPlayer(world: MultiplayerWorld, userId: string): 
         if (!p || p.allianceId !== shared.id || !p.alliance) continue;
         extra.push({ leader: p.ownerKey, rallies: p.alliance.rallies, alliedRallies: p.alliance.alliedRallies, id: toViewer });
       }
+      if (view.alliance) {
+        const incoming = multiplayerIncomingRallies(world, userId);
+        if (incoming.length) {
+          const existing = view.alliance.counterRallies ?? [];
+          const ids = new Set(existing.map((r) => r.id));
+          view.alliance.counterRallies = [
+            ...existing,
+            ...incoming.filter((r) => !ids.has(r.id)).map((r: EnemyRally) => ({ ...r, coalitionId: '' })),
+          ];
+        }
+      }
+      delete view.mpAllianceChatBadgeIds;
+      if (shared) view.mpAllianceChatBadgeIds = shared.chat.map((c) => 'tab:chat:' + shared.id + ':' + c.id);
       view.mpWarAlerts = deriveWarAlerts(view, extra);
-      const read = retainedWarAlertReads(viewer.warAlertsRead, activeAllianceAlertIds(view.mpWarAlerts, view.alliance?.alerts));
+      const read = retainedWarAlertReads(viewer.warAlertsRead, allianceReadIds(view));
       if (read.length) view.warAlertsRead = read; else delete view.warAlertsRead;
     }
     return view;

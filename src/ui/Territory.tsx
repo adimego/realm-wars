@@ -1,3 +1,4 @@
+import { canManageAllianceDevelopment } from '../game/sim/allianceGenerals';
 import type { HeroId } from '../game/config/heroes';
 import { MarchTime, RecallGarrison, AttackHeroPicker } from './AttackGarrison';
 import { AllianceHoldingsCard } from './AllianceHoldings';
@@ -99,7 +100,7 @@ export function TerritoryPanel({ s, now, id, close, act, onRelocateHere }: { s: 
               <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
                 {st.status === 'building' && <button type="button" className="btn small" disabled={st.builders.includes('player') || st.builders.length >= 4} onClick={() => act((stt, t) => sendBuilders(stt, 'player', st.id, t), '🔨 Builders sent (−10% remaining time)', { type: 'game_action', action: 'send_builders', args: [st.id] })}>🔨 Send Builders</button>}
                 {st.status === 'burning' && <button type="button" className="btn small" onClick={() => act((stt, t) => extinguishStructure(stt, 'player', st.id, t), 'Fire extinguished', { type: 'game_action', action: 'extinguish_structure', args: [st.id] })}>🧯 Extinguish</button>}
-                {st.status === 'ruined' && <button type="button" className="btn gold small" onClick={() => act((stt, t) => rebuildFortress(stt, 'player', t), 'Fortress rebuild started', { type: 'game_action', action: 'rebuild_fortress', args: [] })}>🔧 Repair Fortress ({tres(fortressRebuildCost())})</button>}
+                {st.status === 'ruined' && canManageAllianceDevelopment(s) && <button type="button" className="btn gold small" onClick={() => act((stt, t) => rebuildFortress(stt, 'player', t), 'Fortress rebuild started', { type: 'game_action', action: 'rebuild_fortress', args: [] })}>🔧 Repair Fortress ({tres(fortressRebuildCost())})</button>}
                 {myStationed && <RecallGarrison s={s} kind="structure" id={st.id} act={act} label="Recall my troops" className="btn small" />}
                 {st.kind === 'watchpost' && (!s.multiplayer || (s.mpIsAllianceLeader ?? true)) && <button type="button" className="btn small red" onClick={() => { if (confirm('Dismantle this Frontier Watchpost? ' + (watchpostDismantleRefund(st).wood + watchpostDismantleRefund(st).stone + watchpostDismantleRefund(st).gold > 0 ? tres(watchpostDismantleRefund(st)) + ' (50%) will return to the Alliance Treasury.' : 'This free Watchpost gives no refund.'))) { act((stt, t) => demolishStructure(stt, 'player', st.id, t), 'Watchpost dismantled', { type: 'game_action', action: 'demolish_structure', args: [st.id] }); close(); } }}>Dismantle (50% refund)</button>}
                 {onRelocateHere && conn && st.status !== 'building' && <button type="button" className="btn small blue" onClick={() => { close(); onRelocateHere(st.x, st.y); }}>🏰 Relocate Here</button>}
@@ -210,8 +211,10 @@ export function TerritorySection({ s, now, act, focusMap, onPlace }: { s: GameSt
       <div style={{ marginTop: 6 }}>Frontier Watchposts: <b>{sum.count} / {sum.cap}</b> · next costs {tres(watchpostCost(s, 'player'))}</div>
       {!hasFort && <div className="muted" style={{ fontSize: 13, marginTop: 6 }}>Choose a spot on the map for your free Alliance Fortress. It takes 60 minutes to build; after that you can build Watchposts.</div>}
       <div className="row" style={{ gap: 6, marginTop: 4, flexWrap: 'wrap' }}>
-        {!hasFort && <button type="button" className="btn small gold" onClick={() => onPlace('fortress')}>🏰 Place Fortress</button>}
-        <button type="button" className="btn small gold" disabled={!hasFort} onClick={() => onPlace('watchpost')}>🗼 Place Watchpost</button>
+        {canManageAllianceDevelopment(s) ? <>
+          {!hasFort && <button type="button" className="btn small gold" onClick={() => onPlace('fortress')}>🏰 Place Fortress</button>}
+          <button type="button" className="btn small gold" disabled={!hasFort} onClick={() => onPlace('watchpost')}>🗼 Place Watchpost</button>
+        </> : <div className="muted" style={{ fontSize: 12 }}>Only the alliance leader or a General can construct alliance buildings.</div>}
         {hasFort && leader && <button type="button" className="btn small gold" disabled={!!moveBlock} title={moveBlock ?? undefined} onClick={() => onPlace('move')}>🏰 Move Fortress</button>}
       </div>
       {hasFort && <FortressMoveInfo s={s} now={now} act={act} focusMap={focusMap} />}

@@ -17,6 +17,7 @@ const icon = (a: WarAlert) => a.type === 'rally' ? '⚔️' : a.type === 'castle
 
 export function warAlertTime(a: WarAlert, now: number): string {
   const left = dur(Math.max(0, a.deadline - now));
+  if (a.phase === 'prep' && a.type !== 'rally') return a.deadline > now ? 'Departs in ' + left : 'Departing soon';
   if (a.phase === 'prep') return a.deadline > now ? left + ' left to join' : 'Departing soon';
   return 'arrives in ' + left;
 }
@@ -64,6 +65,13 @@ export function useReadVisibleAlerts(ids: string[]) {
     const list = JSON.parse(signature) as string[];
     if (list.length) mark.current(list);
   }, [signature, visible]);
+}
+
+/** Overlay optimistic Multiplayer reads so badges disappear immediately. */
+export function useAllianceBadgeState(s: GameState): GameState {
+  const nav = useContext(WarAlertContext);
+  if (!nav?.state || !s.multiplayer) return s;
+  return { ...s, warAlertsRead: nav.state.warAlertsRead };
 }
 
 export function useAlertRead(): (id: string) => boolean {

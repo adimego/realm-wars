@@ -66,11 +66,11 @@ export const LANDMARK_TIER_NAMES: Record<LandmarkTier, string> = { shrine: 'Shri
 
 export interface LandmarkTreasuryIncome { wood: number; stone: number; gold: number }
 
-/** Hourly Alliance Treasury income paid by held landmarks (Fortress is 300w/200s/100g). */
+/** Hourly Alliance Treasury income paid by held landmarks (Fortress is 360w/150s/100g). */
 export const LANDMARK_TREASURY_INCOME: Record<LandmarkTier, LandmarkTreasuryIncome> = {
-  shrine: { wood: 240, stone: 160, gold: 80 },
-  sanctum: { wood: 420, stone: 280, gold: 150 },
-  citadel: { wood: 700, stone: 500, gold: 300 },
+  shrine: { wood: 300, stone: 110, gold: 320 },
+  sanctum: { wood: 540, stone: 180, gold: 150 },
+  citadel: { wood: 880, stone: 350, gold: 300 },
 };
 
 export function landmarkTreasuryIncome(lm: Pick<Landmark, 'id'>): LandmarkTreasuryIncome {

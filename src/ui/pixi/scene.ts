@@ -295,6 +295,8 @@ export class WorldScene {
     if (sig !== this.staticSig) { this.staticSig = sig; this.rebuildStatic(inp); this.buildStrategicBadges(inp.s); }
     const rs = routesSig(inp.s);
     if (rs !== this.routeSig) { this.routeSig = rs; this.drawRoutes(inp.s); }
+    // Draw saved fire and construction progress immediately, including the first state after reopening.
+    this.animateTerritory(inp.s, inp.now);
     this.syncMarches(inp);
     this.collectSieges(inp.s);
     this.syncHighlight(inp);
@@ -834,7 +836,18 @@ export class WorldScene {
         continue;
       }
       const st = structureById(s, d.st);
-      if (!st) continue;
+      if (!st) {
+        d.flame.visible = false;
+        d.bar.visible = false;
+        continue;
+      }
+      const burning = st.status === 'burning';
+      d.flame.visible = burning;
+      d.bar.visible = burning;
+      if (burning) {
+        d.startedAt = st.burnStartedAt ?? d.startedAt;
+        d.endsAt = st.burnEndsAt ?? d.endsAt;
+      }
       const f = Math.max(0, Math.min(1, (now - d.startedAt) / Math.max(1, d.endsAt - d.startedAt)));
       if (st.status === 'building') {
         const r = radiusOf(st) * 0.22;
@@ -1545,7 +1558,7 @@ function staticSig(inp: SceneInput) {
   for (const g of gatesOf(s)) out += '+g' + g.id + ',' + g.x + ',' + g.y + ',' + (g.owner ?? 'n') + ',' + (g.barrierType ?? '');
   for (const t of towersOf(s)) out += '+w' + t.id + ',' + t.x + ',' + t.y + ',' + (t.owner ?? 'n');
   for (const dk of docksOf(s)) out += '+d' + dk.id + ',' + dk.x + ',' + dk.y + ',' + (dk.owner ?? 'n') + ',' + dk.tariffPct;
-  for (const st of allStructures(s)) out += '+T' + st.id + ',' + st.x + ',' + st.y + ',' + st.status + ',' + (st.disconnectedAt ?? '') + ',' + st.allianceKey;
+  for (const st of allStructures(s)) out += '+T' + st.id + ',' + st.x + ',' + st.y + ',' + st.status + ',' + (st.disconnectedAt ?? '') + ',' + st.allianceKey + ',' + (st.burnStartedAt ?? '') + ',' + (st.burnEndsAt ?? '');
   for (const a of s.territory?.alliances ?? []) if (a.fortressMove) out += '+FM' + a.fortressMove.id + ',' + a.fortressMove.x + ',' + a.fortressMove.y + ',' + a.allianceKey;
   for (const g of gatesOf(s)) { const q = gateTerritoryStatus(s, g.id); out += q.touching && q.label ? 'R' : ''; }
   if (s.mpAlliances) out += JSON.stringify(s.mpAlliances.map((a) => [a.id, a.name, a.tag, a.members]));

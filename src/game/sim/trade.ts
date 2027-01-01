@@ -1,3 +1,4 @@
+import { MARKET_REF_VALUE } from '../config/marketValues';
 import { holdingAllianceKey, holdsForLord } from './kingdom';
 import { holdingBenefitsActive } from './territory';
 import { humanAllianceByKey } from './humanAlliances';
@@ -26,13 +27,7 @@ const DAY = 24 * HOUR;
 export type ResKey = keyof Res;
 export const TRADE_RES_KEYS: ResKey[] = ['food', 'wood', 'stone', 'gold'];
 
-/** Reference unit values used for the ±30% anti-abuse price band and daily trade volume. */
-export const MARKET_REF_VALUE: Record<ResKey, number> = {
-  food: 1.0,
-  wood: 1.0,
-  stone: 1.2,
-  gold: 2.0,
-};
+export { MARKET_REF_VALUE };
 
 export const MARKET_MIN_CASTLE = 5;
 export const MARKET_MIN_AMOUNT = 50;

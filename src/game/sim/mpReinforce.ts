@@ -1,3 +1,4 @@
+import { clearAllianceGeneral } from './allianceGenerals';
 import { allianceMemberMax } from '../config/alliance';
 import { hospitalize } from './wounds';
 // Multiplayer: reinforcements that one human lord stations at another human ally's castle live in the sender's
@@ -277,6 +278,7 @@ export function dismissBorrowedAiAlly(s: GameState, botId: string, now: number):
       if (host) sendHome(s, botId, host, g.troops, now, 'Allied reinforcements returning');
     }
   }
+  if (removed) clearAllianceGeneral(s, botId);
   if (removed && s.alliance) {
     // Drop it from the bound lord's lent view as well.
     s.alliance.members = s.alliance.members.filter((x) => x !== botId);

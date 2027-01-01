@@ -1,3 +1,5 @@
+import { allianceRank } from './allianceGenerals';
+import { setAllianceGeneral } from './allianceGenerals';
 import { recallArmyMarch, withdrawArmyRally, recallArmyExpedition } from './armyRecall';
 import { recallVassalGuard } from './vassals';
 import { recallSelectedGarrison } from './partialRecall';
@@ -77,6 +79,7 @@ export const GAME_ACTIONS: Record<string, Spec[]> = {
   alliance_decree: ['decree'],
   emergency_repair: ['id'],
   start_alliance_research: ['id'],
+  set_alliance_general: ['id', 'bool'],
   // Stage 6: gates and landmarks
   recall_landmark_garrison: ['id'],
   recall_stronghold: ['id'],
@@ -195,7 +198,8 @@ const LEADER_ONLY = new Set(['rename_alliance', 'dismiss_ally', 'alliance_decree
 export function runGameAction(s: GameState, cmd: GameActionCommand, now: number, ctx: GameActionContext): string | null {
   const a = cmd.args as never[];
   const S = (i: number) => a[i] as unknown as string;
-  if (LEADER_ONLY.has(cmd.action) && ctx.inSharedAlliance && !ctx.isLeader) return 'Only the alliance leader can do that.';
+  const delegated = cmd.action === 'start_alliance_research' && allianceRank(s, 'player') === 'General';
+  if (LEADER_ONLY.has(cmd.action) && ctx.inSharedAlliance && !ctx.isLeader && !delegated) return 'Only the alliance leader can do that.';
   switch (cmd.action) {
     case 'cancel_queue': return cancelQueueJob(s, S(0) as QueueKind, a[1] as unknown as 0 | 1, now);
     case 'trade': if (S(0) === S(1)) return 'Choose two different resources.'; return tradeResources(s, S(0) as keyof GameState['towns'][0]['resources'], S(1) as 'food', a[2] as unknown as number, now, a[3] as unknown as boolean);
@@ -245,7 +249,10 @@ export function runGameAction(s: GameState, cmd: GameActionCommand, now: number,
     case 'donate_treasury': return donateToTreasury(s, 'player', a[0] as unknown as { wood?: number; stone?: number; gold?: number }, now);
     case 'alliance_decree': return proclaimAllianceDecree(s, 'player', S(0) as 'war' | 'harvest', now);
     case 'emergency_repair': return emergencyRepair(s, 'player', S(0), now);
-    case 'start_alliance_research': return startAllianceResearch(s, 'player', S(0) as AllianceResearchId, now, { isLeader: !ctx.inSharedAlliance || ctx.isLeader });
+    case 'start_alliance_research': return startAllianceResearch(s, 'player', S(0) as AllianceResearchId, now, { isLeader: !ctx.inSharedAlliance || ctx.isLeader || allianceRank(s, 'player') === 'General' });
+    case 'set_alliance_general':
+      if (ctx.inSharedAlliance && !ctx.isLeader) return 'Only the alliance leader can promote or demote Generals.';
+      return setAllianceGeneral(s, 'player', S(0), a[1] as unknown as boolean);
     case 'recall_landmark_garrison': return a.length > 1 ? recallSelectedGarrison(s, 'player', 'landmark', S(0), a[1] as unknown as Troops, now) : recallLandmarkGarrison(s, 'player', S(0), now);
     case 'recall_stronghold': return a.length > 1 ? recallSelectedGarrison(s, 'player', 'stronghold', S(0), a[1] as unknown as Troops, now) : recallStronghold(s, 'player', S(0), now);
     case 'launch_rally': return launchRally(s, S(0), a[1] as unknown as Troops, a[2] as unknown as HeroId | null, a[3] as unknown as number, now);

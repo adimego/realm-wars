@@ -1,3 +1,4 @@
+import { allianceBuildBlock, allianceRank, processBotGenerals, allianceDevelopmentActor } from './allianceGenerals';
 import { leadsActiveRally } from './rallyLimits';
 import { sortReports } from './reports';
 import { holdingAllianceKey } from './kingdom';
@@ -65,7 +66,7 @@ export const FORTRESS_BUILD_GAME_MIN = 1200; // 60 real min at Standard speed
 export const WATCHPOST_BUILD_GAME_MIN = 500; // 25 real min
 export const WATCHPOST_BUILD_STEP_GAME_MIN = 50; // +2.5 real min per existing post
 export const WATCHPOST_BUILD_CAP_GAME_MIN = 1000; // 50 real min
-export const WATCHPOST_COST_BASE = { wood: 3000, stone: 2200, gold: 750 };
+export const WATCHPOST_COST_BASE = { wood: 2400, stone: 2700, gold: 750 };
 export const WATCHPOST_COST_GROWTH = 1.14;
 export const BUILDER_CUT = 0.10;
 export const BUILDER_MAX_ALLIES = 4;
@@ -76,9 +77,9 @@ export const FOOTHOLD_EXEMPT_GAME_MIN = 28800; // 24 real hours
 export const GATE_BREACH_FREE_GAME_MIN = 600; // 30 real min
 export const TERRITORY_RELOCATE_COOLDOWN_GAME_MIN = 120; // 6 real min
 export const BURN_REFUND_SHARE = 0.5;
-export const INCOME_FORTRESS = { wood: 300, stone: 200, gold: 100 };
-export const INCOME_WATCHPOST = { wood: 100, stone: 70, gold: 30 };
-export const INCOME_GATE = { wood: 100, stone: 80, gold: 40 };
+export const INCOME_FORTRESS = { wood: 360, stone: 150, gold: 100 };
+export const INCOME_WATCHPOST = { wood: 124, stone: 50, gold: 30 };
+export const INCOME_GATE = { wood: 136, stone: 50, gold: 160 };
 export const TERRITORY_GATHER_BONUS = 0.15;
 export const TERRITORY_MARCH_BONUS = 0.10;
 export const TERRITORY_DEFENSE_BONUS = 0.10;
@@ -1487,6 +1488,8 @@ export function structureResourceReason(s: GameState, kind: StructureKind, x: nu
 export function canPlaceWatchpost(s: GameState, actor: string, x: number, y: number, now: number): PlaceCheck {
   const key = actorKey(s, actor);
   if (!key || !territoryAllianceKeys(s).includes(key)) return { ok: false, reason: 'Found an alliance to build Frontier Watchposts.' };
+  const rankBlock = allianceBuildBlock(s, actor);
+  if (rankBlock) return { ok: false, reason: rankBlock };
   const a = allianceTerritory(s, key);
   const fort = a?.structures.find((f) => f.kind === 'fortress');
   if (!a || !fort) return { ok: false, reason: 'Your alliance needs an Alliance Fortress first.' };
@@ -1514,6 +1517,8 @@ export function canPlaceWatchpost(s: GameState, actor: string, x: number, y: num
 export function canPlaceFortress(s: GameState, actor: string, x: number, y: number): PlaceCheck {
   const key = actorKey(s, actor);
   if (!key || !territoryAllianceKeys(s).includes(key)) return { ok: false, reason: 'Found an alliance to raise an Alliance Fortress.' };
+  const rankBlock = allianceBuildBlock(s, actor);
+  if (rankBlock) return { ok: false, reason: rankBlock };
   const a = allianceTerritory(s, key);
   if (a?.structures.some((f) => f.kind === 'fortress')) return { ok: false, reason: 'Your alliance already has an Alliance Fortress.' };
   const gateTerritory = gateTerritoryPlacementReason(s, x, y);
@@ -1598,12 +1603,12 @@ export function donateToTreasury(s: GameState, actor: string, amount: Partial<Tr
   return null;
 }
 
-/** Passive hourly income (per real hour at Standard speed) from connected structures and held gates. */
+/** Passive hourly income (per real hour at Standard speed) from connected structures and held gates. Held gates always pay their alliance. */
 export function treasuryIncomePerHour(s: GameState, key: string): Treasury {
   const out = zeroT();
   const conn = connectedStructures(s, key);
   for (const st of conn) addTres(out, st.kind === 'fortress' ? INCOME_FORTRESS : INCOME_WATCHPOST);
-  if (conn.length) addTres(out, INCOME_GATE, gatesHeldByKey(s, key).length);
+  if (isAllianceKey(s, key)) addTres(out, INCOME_GATE, gatesHeldByKey(s, key).length);
   if (isAllianceKey(s, key) || s.multiplayer) addTres(out, landmarkTreasuryIncomePerHour(s, key, allianceKeyOf));
   const mult = allianceTreasuryIncomeMult(allianceResearchLevels(s, key));
   if (mult !== 1) {
@@ -1821,6 +1826,8 @@ export function demolishStructure(s: GameState, actor: string, structureId: stri
 
 /** Rebuild a burned-down Fortress in place (costs 50% of the 1st Watchpost, 60 real min build). */
 export function rebuildFortress(s: GameState, actor: string, now: number): string | null {
+  const rankBlock = allianceBuildBlock(s, actor);
+  if (rankBlock) return rankBlock;
   const key = allianceKeyOf(s, actor);
   const a = allianceTerritory(s, key);
   const fort = a?.structures.find((x) => x.kind === 'fortress');
@@ -1989,7 +1996,7 @@ export const ALLIANCE_WAR_BANNER_BONUS = 0.08;
 export const ALLIANCE_HARVEST_BONUS = 0.15;
 export const ALLIANCE_DECREE_GAME_HOURS = 4;
 export const ALLIANCE_DECREE_COOLDOWN_GAME_HOURS = 12;
-export const ALLIANCE_DECREE_COST: Treasury = { wood: 6000, stone: 5000, gold: 2500 };
+export const ALLIANCE_DECREE_COST: Treasury = { wood: 4800, stone: 6000, gold: 2500 };
 
 export function allianceDecreeBuffs(s: GameState, owner: string, now: number = s.lastTick): { armyAttack: number; armyDefense: number; gather: number } {
   const a = allianceTerritory(s, allianceKeyOf(s, owner));
@@ -2007,7 +2014,7 @@ function noteSpend(a: AllianceTerritory, c: Treasury) {
 export function emergencyRepairCost(st: TerritoryStructure, s?: GameState): Treasury {
   const base = st.status === 'ruined'
     ? fortressRebuildCost()
-    : (st.kind === 'fortress' ? { wood: 3000, stone: 2400, gold: 900 } : { wood: 1500, stone: 1200, gold: 400 });
+    : (st.kind === 'fortress' ? { wood: 2400, stone: 2900, gold: 900 } : { wood: 1200, stone: 1450, gold: 400 });
   const mult = s ? allianceRepairCostMult(allianceResearchLevels(s, st.allianceKey)) : 1;
   if (mult === 1) return base;
   return { wood: Math.round(base.wood * mult), stone: Math.round(base.stone * mult), gold: Math.round(base.gold * mult) };
@@ -2114,6 +2121,24 @@ function completeBuilds(s: GameState, a: AllianceTerritory, now: number) {
   }
 }
 
+/** Defenders first send reinforcements; automatic treasury repairs are a last resort near the end of a fire. */
+function botFireRepairAt(st: TerritoryStructure): number | null {
+  if (st.status !== 'burning' || st.burnEndsAt === null) return null;
+  const start = st.burnStartedAt ?? st.burnEndsAt;
+  return start + (st.burnEndsAt - start) * 0.9;
+}
+
+function processBotFireRepairs(s: GameState, a: AllianceTerritory, now: number) {
+  for (const st of a.structures) {
+    const at = botFireRepairAt(st);
+    if (at === null || now < at || st.burnEndsAt === null || now >= st.burnEndsAt) continue;
+    if (!canPay(a.treasury, emergencyRepairCost(st, s))) continue;
+    const botIds = new Set(s.bots.map((b) => b.id));
+    const actor = membersOfKey(s, a.allianceKey).find((id) => botIds.has(id) && allianceKeyOf(s, id) === a.allianceKey && botAwake(s, id, now));
+    if (actor && emergencyRepair(s, actor, st.id, now) === null) territoryWarStats(s).repairs++;
+  }
+}
+
 function processBurns(s: GameState, a: AllianceTerritory, now: number) {
   for (const st of [...a.structures]) {
     if (st.status !== 'burning' || st.burnEndsAt === null || st.burnEndsAt > now) continue;
@@ -2183,7 +2208,7 @@ export function canStartAllianceResearch(
   isLeader = true,
 ): string | null {
   if (!key || !territoryAllianceKeys(s).includes(key)) return 'Found an alliance to start alliance research.';
-  if (!isLeader) return 'Only the alliance leader can start alliance research.';
+  if (!isLeader) return 'Only the alliance leader or a General can start alliance research.';
   if (!isAllianceResearchId(id)) return 'Unknown alliance research.';
   const a = allianceTerritory(s, key);
   if (a?.activeResearch) return 'Your alliance is already researching ' + ALLIANCE_RESEARCH_BY_ID[a.activeResearch.id].name + '.';
@@ -2204,7 +2229,12 @@ export function startAllianceResearch(
   opts?: { isLeader?: boolean; actorName?: string },
 ): string | null {
   const key = allianceKeyOf(s, actor);
-  const isLeader = opts?.isLeader ?? true;
+  let isLeader = opts?.isLeader ?? true;
+  if (s.multiplayer) {
+    const rank = allianceRank(s, actor);
+    if (rank === 'General') isLeader = true;
+    else if (allianceBuildBlock(s, actor)) isLeader = false;
+  }
   const err = canStartAllianceResearch(s, key, id, isLeader);
   if (err) return err;
   const a = ensureAllianceTerritory(s, key!, now);
@@ -2252,7 +2282,7 @@ function botConsiderAllianceResearch(s: GameState, a: AllianceTerritory, actor: 
   if ((a.aiResearchNextAt ?? 0) > now) return;
   a.aiResearchNextAt = now + (2.5 + trand(s) * 4.5) * HOUR;
   // Keep a small reserve so bot alliances can still place watchposts or repair structures.
-  const reserve = { wood: 2500, stone: 1800, gold: 700 };
+  const reserve = { wood: 2000, stone: 2200, gold: 700 };
   const candidates: AllianceResearchId[] = [];
   for (const id of BOT_RESEARCH_POOL) {
     const def = ALLIANCE_RESEARCH_BY_ID[id];
@@ -2269,7 +2299,8 @@ function botConsiderAllianceResearch(s: GameState, a: AllianceTerritory, actor: 
   }
   if (!candidates.length) return;
   const pick = chooseAllianceResearch(s, a, candidates);
-  startAllianceResearch(s, actor, pick, now, { isLeader: true });
+  const developer = allianceDevelopmentActor(s, a.allianceKey, actor) ?? actor;
+  startAllianceResearch(s, developer, pick, now, { isLeader: true });
 }
 
 /** Pick the alliance tech that suits the alliance's situation; lower levels stay preferred for balance. */
@@ -2319,10 +2350,12 @@ export function processTerritory(s: GameState, now: number) {
   const ts = s.territory;
   if (!ts) return;
   detectGateCaptures(s, now);
+  processBotGenerals(s, now, botAwake);
   for (const a of ts.alliances) {
     accrueIncome(s, a, now);
     tickAllianceResearch(s, a, now);
     completeBuilds(s, a, now);
+    processBotFireRepairs(s, a, now);
     processBurns(s, a, now);
     processFortressMove(s, a, now);
     a.breaches = a.breaches.filter((b) => b.until > now);
@@ -2374,6 +2407,8 @@ export function territoryNextEvent(s: GameState, t: number, limit: number): numb
     for (const st of a.structures) {
       if (st.status === 'building' && st.buildEndsAt > t && st.buildEndsAt < best) best = st.buildEndsAt;
       if (st.status === 'burning' && st.burnEndsAt !== null && st.burnEndsAt > t && st.burnEndsAt < best) best = st.burnEndsAt;
+      const repairAt = botFireRepairAt(st);
+      if (repairAt !== null && repairAt > t && repairAt < best) best = repairAt;
     }
   }
   return best;
@@ -2484,6 +2519,22 @@ function aiDonate(s: GameState, key: string, now: number) {
     const give: Treasury = { wood: 0, stone: 0, gold: 0 };
     // Bot members of a human alliance donate only modestly from their own surplus.
     for (const k of TK) { const spare = t.resources[k] - 4000; if (spare > 1500) give[k] = Math.floor(spare * (modest ? 0.06 : 0.15)); }
+    // Give the building resource the Treasury needs and avoid piling up a surplus of the other.
+    const need = watchpostCost(s, key);
+    for (const k of ['wood', 'stone'] as const) {
+      const other = k === 'wood' ? 'stone' : 'wood';
+      const have = a.treasury[k] / need[k];
+      const otherHave = a.treasury[other] / need[other];
+      if (have >= 1 && have > otherHave * 1.25 + 0.25) {
+        give[k] = 0;
+      } else if (a.treasury[k] < need[k] && (have < otherHave || otherHave === 0)) {
+        const spare = t.resources[k] - 4000;
+        if (spare > 1500) {
+          const extra = Math.floor(spare * (modest ? 0.12 : 0.25));
+          give[k] = Math.max(give[k], Math.min(extra, Math.max(0, Math.ceil(need[k] - a.treasury[k]))));
+        }
+      }
+    }
     // Bot alliances short of the next Watchpost's cost collect that resource from members' spare stock,
     // so planned posts toward gates and Docks are not stuck waiting on one resource.
     if (!modest && watchpostCount(s, key, now) < watchpostCap(s, key)) {
@@ -2599,7 +2650,7 @@ function aiExpand(s: GameState, key: string, now: number): boolean {
       if (watchpostCount(s, key, now) >= watchpostCap(s, key)) return false;
       const c0 = watchpostCost(s, key);
       if (!canPay(a.treasury, c0)) return false;
-      const actor0 = membersOfKey(s, key).find((m) => isBotLord(s, m));
+      const actor0 = allianceDevelopmentActor(s, key, membersOfKey(s, key).find((m) => isBotLord(s, m)));
       if (!actor0) return false;
       for (const p of assaultAnchorCandidates(target.x, target.y, connectedStructures(s, key), s)) {
         if (!canPlaceWatchpost(s, actor0, p.x, p.y, now).ok) continue;
@@ -2617,7 +2668,7 @@ function aiExpand(s: GameState, key: string, now: number): boolean {
   if (watchpostCount(s, key, now) >= watchpostCap(s, key)) return false;
   const cost = watchpostCost(s, key);
   if (!canPay(a.treasury, cost)) return false;
-  const actor = membersOfKey(s, key).find((m) => isBotLord(s, m)) ?? key;
+  const actor = allianceDevelopmentActor(s, key, membersOfKey(s, key).find((m) => isBotLord(s, m))) ?? key;
   if (key === 'player') return false; // the player's alliance expands only by player decision
   for (const p of expansionCandidates(s, key, target.x, target.y)) {
     if (!canPlaceWatchpost(s, actor, p.x, p.y, now).ok) continue;
@@ -2779,6 +2830,11 @@ function aiTreasurySink(s: GameState, key: string, botId: string, now: number) {
   const actor = key === 'player' ? botId : botId;
   for (const st of a.structures) {
     if (st.status !== 'burning' && st.status !== 'ruined') continue;
+    // Keep the fire running in the background while reinforcements travel to put it out.
+    if (st.status === 'burning') {
+      const repairAt = botFireRepairAt(st);
+      if (repairAt === null || now < repairAt || st.burnEndsAt === null || now >= st.burnEndsAt) continue;
+    }
     const before = st.status;
     if (emergencyRepair(s, actor, st.id, now) === null && before) territoryWarStats(s).repairs++;
   }
@@ -2911,7 +2967,7 @@ export function migrateGateWatchposts(s: GameState): { removed: number; refunds:
       const recorded = st.cost ?? zeroT();
       const paid = (recorded.wood ?? 0) + (recorded.stone ?? 0) + (recorded.gold ?? 0);
       // Free legacy footholds recorded a zero cost; refund half the base Watchpost value for those.
-      const base = paid > 0 ? recorded : WATCHPOST_COST_BASE;
+      const base = paid > 0 ? recorded : { wood: 3000, stone: 2200, gold: 750 };
       const refund = {
         wood: Math.round((base.wood ?? 0) * BURN_REFUND_SHARE),
         stone: Math.round((base.stone ?? 0) * BURN_REFUND_SHARE),
@@ -3035,7 +3091,7 @@ export function resolveStructureAttack(s: GameState, attacker: string, structure
 import { withDefenseReports, defenseResult, rememberBurnRecipients, reportBurnedDown } from './defenseReportHooks';
 
 // ---------- moving the Alliance Fortress ----------
-export const FORTRESS_MOVE_COST: Readonly<Treasury> = { wood: 1000, stone: 1000, gold: 500 };
+export const FORTRESS_MOVE_COST: Readonly<Treasury> = { wood: 850, stone: 1125, gold: 500 };
 export const FORTRESS_MOVE_BUILD_GAME_MIN = 600; // 30 real min at Standard speed
 export const FORTRESS_MOVE_COOLDOWN_GAME_MIN = 28800; // 24 real hours at Standard speed
 

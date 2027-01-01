@@ -50,14 +50,14 @@ describe('profile view models', () => {
     expect(playerProfile(s, 'nobody', T0)).toBeNull();
   });
 
-  it('hides rival garrison strength until scouted, but shows it for you and allies', () => {
+  it('shows full aggregate power for rival lords, you and allies, before and after scouting', () => {
     const s = setup();
     const id = rivalInAlliance(s);
     const t = s.towns.find((x) => x.owner === id)!;
     t.troops = { militia: 5000 };
     const before = profileLordPower(s, id);
-    expect(before.includesTroops).toBe(false);
-    expect(before.power).toBe(t.buildings.castle * 6);
+    expect(before.includesTroops).toBe(true);
+    expect(before.power).toBe(lordPower(s, id));
     s.reports.unshift({ id: 'rs1', at: T0, kind: 'scout', title: 'Scout', lines: [], scout: { targetId: t.id, targetType: 'town' } } as never);
     const after = profileLordPower(s, id);
     expect(after.includesTroops).toBe(true);

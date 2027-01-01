@@ -76,6 +76,8 @@ export interface AllianceAlert {
 
 export interface AllianceState {
   founded: boolean;
+  /** Members appointed as Generals by the alliance leader. */
+  generals?: string[];
   name: string;
   tag: string;
   /** Allied bot ids. */

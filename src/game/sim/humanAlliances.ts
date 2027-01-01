@@ -7,6 +7,7 @@ export interface PublicHumanAlliance {
   tag: string;
   leader: string;
   members: string[];
+  generals?: string[];
 }
 
 declare module './types' {
@@ -19,7 +20,7 @@ declare module './types' {
 interface WorldLike {
   bound?: string | null;
   players: Record<string, { userId: string; ownerKey: string; allianceId: string | null; alliance?: { members?: string[] } }>;
-  alliances: { id: string; name: string; tag: string; leaderId: string; members: string[] }[];
+  alliances: { id: string; name: string; tag: string; leaderId: string; members: string[]; generals?: string[] }[];
   state: GameState;
   host?: { alliance?: unknown } | null;
 }
@@ -47,7 +48,9 @@ export function publicHumanAlliances(w: WorldLike): PublicHumanAlliance[] {
         if (m !== 'player' && !m.startsWith('mp:') && !members.includes(m)) members.push(m);
       }
     }
-    out.push({ id: al.id, name: al.name, tag: al.tag, leader: w.players[al.leaderId]?.ownerKey ?? members[0] ?? '', members });
+    const pub: PublicHumanAlliance = { id: al.id, name: al.name, tag: al.tag, leader: w.players[al.leaderId]?.ownerKey ?? members[0] ?? '', members };
+    if (al.generals) pub.generals = al.generals.filter((m) => members.includes(m) && m !== pub.leader);
+    out.push(pub);
   }
   return out;
 }

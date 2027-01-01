@@ -1,3 +1,4 @@
+import { rebalanceAllianceResearchCost } from './researchCosts';
 // Alliance Research Tree — pure configuration & exact effect math.
 // Imported by both simulation and UI so descriptions always match actual simulation values.
 // Zero imports from sim/ to avoid import cycles.
@@ -136,11 +137,11 @@ export function allianceResearchCost(id: AllianceResearchId, nextLevel: number):
   const def = ALLIANCE_RESEARCH_BY_ID[id];
   const lv = Math.max(1, Math.min(def.maxLevel, Math.floor(nextLevel)));
   const mult = Math.pow(def.costGrowth, lv - 1);
-  return {
+  return rebalanceAllianceResearchCost({
     wood: round10(def.baseCost.wood * mult),
     stone: round10(def.baseCost.stone * mult),
     gold: round10(def.baseCost.gold * mult),
-  };
+  });
 }
 
 /** Real-time duration (ms) to research `nextLevel` (1-based). */
