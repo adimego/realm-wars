@@ -2,7 +2,7 @@ import type { GameState } from '../game/sim/types';
 import { holdingAllianceKey, zoneAt, zoneLabel } from '../game/sim/kingdom';
 import { landmarkDef, landmarkBuffs, landmarkTreasuryIncome, LANDMARK_TIER_NAMES, type LandmarkBuffs } from '../game/sim/landmarks';
 import { docksOf, effectiveDockTariffPct } from '../game/sim/trade';
-import { holdingBenefitsActive, allianceResearchLevels, INCOME_GATE } from '../game/sim/territory';
+import { holdingBenefitsActive, allianceResearchLevels, INCOME_GATE, INCOME_DOCK } from '../game/sim/territory';
 import { allianceTreasuryIncomeMult } from '../game/config/allianceResearch';
 import { fmt } from './format';
 
@@ -39,6 +39,7 @@ export function AllianceHoldingsCard({ s, focusMap }: { s: GameState; focusMap: 
     add(inc);
     return { g, inc };
   });
+  for (const d of docks) if (holdingBenefitsActive(s, d.owner, d.x, d.y, d)) add(scale(INCOME_DOCK));
   const buffs = landmarkBuffs(s, 'player');
   const buffLines = BUFF_LABELS.filter(([k]) => buffs[k] > 0).map(([k, label]) => (k === 'forgeDiscount' ? '−' : '+') + Math.round(buffs[k] * 100) + '% ' + label);
   const count = landmarks.length + docks.length + gates.length;
@@ -60,7 +61,7 @@ export function AllianceHoldingsCard({ s, focusMap }: { s: GameState; focusMap: 
               <div>
                 <span>{def.icon} <b>{def.name}</b></span> <span className="pill" style={{ fontSize: 10 }}>{LANDMARK_TIER_NAMES[def.tier]}</span>
                 <div className="muted" style={{ fontSize: 11 }}>{zoneLabel(zoneAt(lm.x, lm.y))} · Buff for every member: {def.buffText}</div>
-                <div style={{ fontSize: 11 }}>{active ? <>Alliance income: {tres(inc)}</> : <span className="muted">Disconnected · no treasury income (buffs still active)</span>}</div>
+                <div style={{ fontSize: 11 }}>{active ? <>Alliance income: {tres(inc)}</> : <span className="muted">Disconnected · no Alliance Treasury income (buffs still active)</span>}</div>
               </div>
               <button type="button" className="btn small" onClick={() => focusMap(lm.x, lm.y, lm.id)}>Map</button>
             </div>
@@ -76,7 +77,7 @@ export function AllianceHoldingsCard({ s, focusMap }: { s: GameState; focusMap: 
               <div>
                 <span>⚓ <b>{d.name}</b></span>
                 <div className="muted" style={{ fontSize: 11 }}>{zoneLabel(d.zoneId)} · {effectiveDockTariffPct(d)}% tariff on cross-zone trades</div>
-                <div style={{ fontSize: 11 }}>{active ? 'Tariffs go to the Alliance Treasury (no fixed hourly income).' : <span className="muted">Disconnected · no tariff income</span>}</div>
+                <div style={{ fontSize: 11 }}>{active ? <>Alliance income: {tres(scale(INCOME_DOCK))}, plus trade tariffs.</> : <span className="muted">Disconnected · no Alliance Treasury income or tariffs</span>}</div>
               </div>
               <button type="button" className="btn small" onClick={() => focusMap(d.x, d.y, d.id)}>Map</button>
             </div>

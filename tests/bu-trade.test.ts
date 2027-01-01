@@ -19,7 +19,7 @@ describe('Shrine income', () => {
     expect(LANDMARK_TREASURY_INCOME.sanctum.wood).toBeLessThan(LANDMARK_TREASURY_INCOME.citadel.wood);
     expect(LANDMARK_TREASURY_INCOME.shrine.stone).toBeLessThan(LANDMARK_TREASURY_INCOME.sanctum.stone);
     expect(LANDMARK_TREASURY_INCOME.sanctum.stone).toBeLessThan(LANDMARK_TREASURY_INCOME.citadel.stone);
-    expect(LANDMARK_TREASURY_INCOME.shrine.gold).toBe(320);
+    expect(LANDMARK_TREASURY_INCOME.shrine.gold).toBe(115);
     expect(LANDMARK_TREASURY_INCOME.sanctum.gold).toBeLessThan(LANDMARK_TREASURY_INCOME.citadel.gold);
 
     const t0 = 1_700_000_000_000;

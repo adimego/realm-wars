@@ -64,13 +64,14 @@ describe('gold-weighted research costs', () => {
       expect(Math.abs(c.stone / total(c) - 0.4)).toBeLessThan(0.01);
       expect(Math.abs(c.wood / total(c) - 0.2)).toBeLessThan(0.01);
     }
-    expect(INCOME_GATE).toMatchObject({ wood: 136, stone: 50 });
-    expect(value(INCOME_GATE) - value({ wood: 0, stone: 0, gold: INCOME_GATE.gold })).toBeCloseTo(100 + 80 * 1.2);
-    expect(INCOME_GATE.gold).toBeGreaterThan(40);
-    expect(LANDMARK_TREASURY_INCOME.shrine).toMatchObject({ wood: 300, stone: 110 });
-    expect(value(WATCHPOST_COST_BASE)).toBeCloseTo(3000 + 2200 * 1.2 + 750 * 2);
+    expect(INCOME_GATE).toEqual({ wood: 60, stone: 245, gold: 75 });
+    expect(INCOME_GATE.gold).toBeLessThan(160);
+    expect(LANDMARK_TREASURY_INCOME.shrine).toEqual({ wood: 55, stone: 55, gold: 115 });
+    expect(Math.abs(value(WATCHPOST_COST_BASE) - value({ wood: 2400, stone: 2700, gold: 750 }))).toBeLessThanOrEqual(20);
     expect(WATCHPOST_COST_BASE.stone).toBeGreaterThan(WATCHPOST_COST_BASE.wood);
-    expect(LANDMARK_TREASURY_INCOME.shrine.gold).toBeGreaterThan(80);
+    expect(WATCHPOST_COST_BASE.gold).toBeGreaterThan(750);
+    expect(LANDMARK_TREASURY_INCOME.shrine.gold).toBeLessThan(320);
+    expect(LANDMARK_TREASURY_INCOME.shrine.gold).toBeGreaterThan(LANDMARK_TREASURY_INCOME.shrine.wood);
   });
 
   it.each(['solo', 'multiplayer', 'computer'] as const)('charges the new cost in %s', (mode) => {
@@ -139,6 +140,6 @@ describe('gold-weighted research costs', () => {
     expect(html).toContain('Lv 11–15');
     expect(html).toContain('35%');
     expect(html).toContain('50%');
-    expect(html).toContain('Alliance research');
+    expect(html).toContain('Alliance Research');
   });
 });

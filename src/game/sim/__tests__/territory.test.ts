@@ -159,8 +159,8 @@ describe('territory: placement, cap & treasury', () => {
     const key = rivalKey(s);
     const c1 = watchpostCost(s, key);
     const n = allianceTerritory(s, key)!.structures.filter((x) => x.kind === 'watchpost').length;
-    expect(c1.wood).toBe(Math.round(2400 * Math.pow(1.14, n)));
-    expect(c1.stone).toBe(Math.round(2700 * Math.pow(1.14, n)));
+    expect(c1.wood).toBe(Math.round(2200 * Math.pow(1.14, n)));
+    expect(c1.stone).toBe(Math.round(2450 * Math.pow(1.14, n)));
     expect(watchpostBuildMs(s, key)).toBe(gameMinMs(s, Math.min(1000, 500 + 50 * n)));
   });
 

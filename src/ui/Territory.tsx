@@ -10,7 +10,7 @@ import {
   structureById, isConnected, donateToTreasury, sendBuilders, extinguishStructure, demolishStructure, rebuildFortress,
    watchpostCost, fortressRebuildCost, territorySummaryFor, canPlaceWatchpost, canPlaceFortress,
   placeWatchpost, placeFortress, previewReaches, nearestConnected, wouldConnect,
-  type TerritoryStructure, allianceTerritory, emergencyRepair, emergencyRepairCost, proclaimAllianceDecree,
+  type TerritoryStructure, allianceTerritory, emergencyRepair, emergencyRepairCost, emergencyRepairCooldown, proclaimAllianceDecree,
   ALLIANCE_DECREE_COST, ALLIANCE_WAR_BANNER_BONUS, ALLIANCE_HARVEST_BONUS,
   FORTRESS_MOVE_COST, fortressMoveBlock, canMoveFortressTo, moveFortress, cancelFortressMove, fortressMoveBuildMs,
   watchpostsAfterFortressMove, watchpostDismantleRefund, DISCONNECT_CRUMBLE_GAME_MIN, gameMinMs,
@@ -251,12 +251,15 @@ export function TerritorySection({ s, now, act, focusMap, onPlace }: { s: GameSt
             </div>
             {cd > 0 && <div className="muted" style={{ fontSize: 12 }}>Next decree in {dur(cd)}</div>}
             <div style={{ marginTop: 6 }}>
-              {damaged.length === 0 ? <div className="muted" style={{ fontSize: 12 }}>🧯 Emergency Repair: no structures are burning or burned down.</div> : damaged.map((st) => (
+              {damaged.length === 0 ? <div className="muted" style={{ fontSize: 12 }}>🧯 Emergency Repair: no structures are burning or burned down.</div> : damaged.map((st) => {
+                const wait = emergencyRepairCooldown(st, now);
+                return (
                 <div className="row between" key={st.id} style={{ marginTop: 3 }}>
                   <span>🔥 {nameOf(st)} · {st.status === 'ruined' ? 'burned down' : 'burning'}</span>
-                  <button type="button" className="btn small" onClick={() => act((x, t) => emergencyRepair(x, 'player', st.id, t), '🧯 Emergency Repair complete', { type: 'game_action', action: 'emergency_repair', args: [st.id] })}>🧯 Repair ({tres(emergencyRepairCost(st, s))})</button>
+                  <button type="button" className="btn small" disabled={wait > 0} title={wait > 0 ? 'Each structure can be repaired once every 30 minutes. Reinforcements can still put out the fire.' : undefined} onClick={() => act((x, t) => emergencyRepair(x, 'player', st.id, t), st.status === 'ruined' ? 'Fortress rebuild started' : '🧯 Emergency Repair complete', { type: 'game_action', action: 'emergency_repair', args: [st.id] })}>{wait > 0 ? '🧯 Repair cooldown · ' + dur(wait) : st.status === 'ruined' ? '🔧 Rebuild (' + tres(emergencyRepairCost(st, s)) + ')' : '🧯 Repair (' + tres(emergencyRepairCost(st, s)) + ')'}</button>
                 </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         );

@@ -78,9 +78,10 @@ export const FOOTHOLD_EXEMPT_GAME_MIN = 28800; // 24 real hours
 export const GATE_BREACH_FREE_GAME_MIN = 600; // 30 real min
 export const TERRITORY_RELOCATE_COOLDOWN_GAME_MIN = 120; // 6 real min
 export const BURN_REFUND_SHARE = 0.5;
-export const INCOME_FORTRESS = { wood: 360, stone: 150, gold: 100 };
-export const INCOME_WATCHPOST = { wood: 124, stone: 50, gold: 30 };
-export const INCOME_GATE = { wood: 136, stone: 50, gold: 160 };
+export const INCOME_FORTRESS = { wood: 505, stone: 580, gold: 275 };
+export const INCOME_WATCHPOST = { wood: 50, stone: 25, gold: 10 };
+export const INCOME_GATE = { wood: 60, stone: 245, gold: 75 };
+export const INCOME_DOCK = { wood: 80, stone: 30, gold: 55 };
 export const TERRITORY_GATHER_BONUS = 0.15;
 export const TERRITORY_MARCH_BONUS = 0.10;
 export const TERRITORY_DEFENSE_BONUS = 0.10;
@@ -110,6 +111,8 @@ export interface TerritoryStructure {
   garrisonBy: { owner: string; troops: Troops }[];
   burnEndsAt: number | null;
   burnStartedAt: number | null;
+  /** Emergency Repair is unavailable until this time. */
+  emergencyRepairReadyAt?: number;
   /** When this completed structure lost its link to the Fortress (null while connected). */
   disconnectedAt: number | null;
   /** Grandfathered v1 structure: keeps its link distance to other pre-v2 structures so migration never disconnects existing territory. */
@@ -1611,6 +1614,11 @@ export function treasuryIncomePerHour(s: GameState, key: string): Treasury {
   for (const st of conn) addTres(out, st.kind === 'fortress' ? INCOME_FORTRESS : INCOME_WATCHPOST);
   if (isAllianceKey(s, key)) addTres(out, INCOME_GATE, gatesHeldByKey(s, key).length);
   if (isAllianceKey(s, key) || s.multiplayer) addTres(out, landmarkTreasuryIncomePerHour(s, key, allianceKeyOf));
+  if (isAllianceKey(s, key) && s.trade?.docks) {
+    for (const d of s.trade.docks) {
+      if (d.owner !== null && holdingAllianceKey(s, d) === key && holdingBenefitsActive(s, d.owner, d.x, d.y, d)) addTres(out, INCOME_DOCK);
+    }
+  }
   const mult = allianceTreasuryIncomeMult(allianceResearchLevels(s, key));
   if (mult !== 1) {
     out.wood = Math.round(out.wood * mult);
@@ -2023,6 +2031,15 @@ export function emergencyRepairCost(st: TerritoryStructure, s?: GameState): Trea
   return { wood: Math.round(base.wood * mult), stone: Math.round(base.stone * mult), gold: Math.round(base.gold * mult) };
 }
 
+/** Each structure can receive one Emergency Repair every 30 minutes. */
+export const EMERGENCY_REPAIR_COOLDOWN_MS = 30 * MIN;
+
+/** Rebuilding a burned-down Fortress is never blocked by this cooldown. */
+export function emergencyRepairCooldown(st: TerritoryStructure, now: number): number {
+  if (st.status === 'ruined' || typeof st.emergencyRepairReadyAt !== 'number') return 0;
+  return Math.max(0, st.emergencyRepairReadyAt - now);
+}
+
 /**
  * Emergency Repair: spend Alliance Treasury resources to put out a burning Fortress / Watchpost,
  * or to start rebuilding a burned-down Fortress.
@@ -2034,6 +2051,13 @@ export function emergencyRepair(s: GameState, actor: string, structureId: string
   if (key !== st.allianceKey) return 'Only members of this alliance can repair it.';
   const a = allianceTerritory(s, key)!;
   if (st.status !== 'burning' && st.status !== 'ruined') return 'This structure is not damaged.';
+  const cooldown = emergencyRepairCooldown(st, now);
+  if (cooldown > 0) {
+    const secs = Math.ceil(cooldown / 1000);
+    const mins = Math.floor(secs / 60);
+    const left = mins > 0 ? mins + 'm ' + (secs % 60) + 's' : secs + 's';
+    return 'Emergency Repair for this structure is on cooldown for another ' + left + '.';
+  }
   const cost = emergencyRepairCost(st, s);
   if (!canPay(a.treasury, cost)) return 'The Alliance Treasury needs ' + fmtT(cost) + ' for this repair.';
   if (st.status === 'ruined') {
@@ -2044,6 +2068,7 @@ export function emergencyRepair(s: GameState, actor: string, structureId: string
   }
   payT(a.treasury, cost);
   noteSpend(a, cost);
+  st.emergencyRepairReadyAt = now + EMERGENCY_REPAIR_COOLDOWN_MS;
   st.status = 'intact';
   st.burnEndsAt = null;
   st.burnStartedAt = null;
@@ -2135,6 +2160,7 @@ function processBotFireRepairs(s: GameState, a: AllianceTerritory, now: number) 
   for (const st of a.structures) {
     const at = botFireRepairAt(st);
     if (at === null || now < at || st.burnEndsAt === null || now >= st.burnEndsAt) continue;
+    if (emergencyRepairCooldown(st, now) > 0) continue;
     if (!canPay(a.treasury, emergencyRepairCost(st, s))) continue;
     const botIds = new Set(s.bots.map((b) => b.id));
     const actor = membersOfKey(s, a.allianceKey).find((id) => botIds.has(id) && allianceKeyOf(s, id) === a.allianceKey && botAwake(s, id, now));
@@ -2837,6 +2863,7 @@ function aiTreasurySink(s: GameState, key: string, botId: string, now: number) {
     if (st.status === 'burning') {
       const repairAt = botFireRepairAt(st);
       if (repairAt === null || now < repairAt || st.burnEndsAt === null || now >= st.burnEndsAt) continue;
+      if (emergencyRepairCooldown(st, now) > 0) continue;
     }
     const before = st.status;
     if (emergencyRepair(s, actor, st.id, now) === null && before) territoryWarStats(s).repairs++;
@@ -3312,6 +3339,7 @@ function processFortressMove(s: GameState, a: AllianceTerritory, now: number) {
   const next = newStructure(s, a.allianceKey, 'fortress', mv.x, mv.y, now, 0, old.cost ?? zeroT());
   next.id = mv.id;
   next.zone = mv.zone;
+  if (old.emergencyRepairReadyAt !== undefined) next.emergencyRepairReadyAt = old.emergencyRepairReadyAt;
   next.buildStartedAt = mv.startedAt;
   // The whole garrison and all stationed scouts transfer to the new Fortress.
   next.garrison = old.garrison;

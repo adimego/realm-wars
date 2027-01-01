@@ -10,7 +10,7 @@ import type { GameState } from '../game/sim/types';
 import { asset, RES_ICON } from './assets';
 import { BUILDING_HOW_IT_WORKS, chartCostEntries, chartTimeText, chartUnlockText, getBuildingChart } from './buildingCharts';
 import { Updates, UpdatesDot } from './Updates';
-import { INCOME_GATE } from '../game/sim/territory';
+import { INCOME_GATE, INCOME_FORTRESS, INCOME_WATCHPOST, INCOME_DOCK } from '../game/sim/territory';
 import { LANDMARK_TREASURY_INCOME } from '../game/sim/landmarks';
 import './help.css';
 
@@ -140,6 +140,29 @@ export function BuildingHelp({ s }: { s: GameState }) {
           {CASUALTY_ORDER_TEXT} This applies to attackers and defenders in every battle, including rallies, reinforcement garrisons and expeditions. Lower-tier troops protect your higher-tier troops.
           In battles between lords, 80% of defender casualties are wounded and 20% die; 40% of attacker casualties are wounded and 60% die. Wounded troops beyond the Hospital's free beds are lost.
         </p>
+      </section>
+      <section style={{ marginBottom: 14 }} data-testid="help-emergency-repair">
+        <h3>Emergency Repair</h3>
+        <p className="muted" style={{ fontSize: 12 }}>
+          Emergency Repair spends Alliance Treasury resources to put out a burning Alliance Fortress or Frontier Watchpost. After each repair, that structure cannot use Emergency Repair again for 30 minutes. Each structure has its own cooldown, and the repair button shows the time remaining. Reinforcements can still put out the fire during the cooldown. Rebuilding a burned-down Fortress is not affected.
+        </p>
+      </section>
+      <section style={{ marginBottom: 14 }} data-testid="help-alliance-income">
+        <h3>Alliance Treasury income</h3>
+        <p className="muted" style={{ fontSize: 12 }}>
+          Holdings supply different resources, so holding a mix keeps the Alliance Treasury balanced. The Alliance Fortress supplies a large, steady amount of every resource, especially stone. Frontier Watchposts mainly supply wood, Gates supply stone, Docks supply wood and gold, Shrines mainly supply gold, Sanctums supply stone and gold, and the Grand Palace supplies all three.
+          Docks pay this income while connected to your territory, in addition to their trade tariffs.
+        </p>
+        <div className="help-chart-scroll" tabIndex={0} role="region" aria-label="Alliance Treasury income">
+          <table className="help-chart">
+            <thead><tr><th scope="col">Holding (per hour, before bonuses)</th><th scope="col">Wood</th><th scope="col">Stone</th><th scope="col">Gold</th></tr></thead>
+            <tbody>
+              {([['Alliance Fortress', INCOME_FORTRESS], ['Frontier Watchpost', INCOME_WATCHPOST], ['Gate', INCOME_GATE], ['Dock', INCOME_DOCK], ['Shrine', LANDMARK_TREASURY_INCOME.shrine], ['Sanctum', LANDMARK_TREASURY_INCOME.sanctum], ['Grand Palace', LANDMARK_TREASURY_INCOME.citadel]] as const).map(([name, inc]) => (
+                <tr key={name}><th scope="row">{name}</th><td>{inc.wood}</td><td>{inc.stone}</td><td>{inc.gold}</td></tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       </section>
       <p style={{ marginTop: 0 }}>Choose a building to see what every level provides.</p>
       <div className="help-list">
