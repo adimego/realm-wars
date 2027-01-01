@@ -244,7 +244,7 @@ describe('Held gate income', () => {
     expect(income).toEqual({ wood: base.wood + INCOME_GATE.wood, stone: base.stone + INCOME_GATE.stone, gold: base.gold + INCOME_GATE.gold });
     const before = { ...a.treasury };
     processTerritory(s, s.lastTick + 60_000);
-    expect(a.treasury.gold - before.gold).toBeCloseTo(160 / 60);
+    expect(a.treasury.gold - before.gold).toBeCloseTo(INCOME_GATE.gold / 60);
     expect(a.treasury.gold).toBeGreaterThan(before.gold);
     const html = renderToStaticMarkup(createElement(AllianceHoldingsCard, { s: view(), focusMap: () => {} }));
     expect(html).toContain(g.name);
