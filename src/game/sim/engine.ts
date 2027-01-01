@@ -3631,7 +3631,7 @@ function arriveStrongholdInner(s: GameState, m: March, now: number) {
     if (kind === 'gate') {
       const g = gateByIdSafe(s, sh.id);
       if (g) lines.push(`Members of ${holderLabelOf(s, m.owner) === 'You' ? 'your alliance' : 'the holding alliance'} can now march between ${zoneLabelSafe(g.a)} and ${zoneLabelSafe(g.b)}.`);
-    } else if (kind === 'dock') lines.push('Cross-zone trades routed through this Dock now pay tariff into that alliance\'s Alliance Treasury.'); else lines.push('Each Palace Watch-Tower held grants the alliance +6% Palace Attack & Defense during the Siege Day.');
+    } else if (kind === 'dock') lines.push('Cross-zone trades routed through this Dock now pay tariffs into the Alliance Treasury of the capturing alliance.'); else lines.push('Each Palace Watch-Tower held grants the alliance +6% Palace Attack & Defense during the Siege Day.');
     if (isPlayer(m.owner)) lines.push(`Your losses: ${troopList(atkLoss)} (${al.wounded} wounded).`);
     if (isPlayer(m.owner) || isPlayer(prevOwner ?? '')) report(s, 'battle', `Captured: ${sh.name}`, lines, now, isPlayer(m.owner));
     if (!isPlayer(m.owner)) progressBotHero(s, m.owner);

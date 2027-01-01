@@ -78,6 +78,7 @@ export function activeJoinMove(s: GameState, owner: string, now: number): Allian
 export function joinMoveTimeLeft(ms: number): string {
   const mins = Math.max(1, Math.ceil(ms / MIN));
   const d = Math.floor(mins / 1440), h = Math.floor((mins % 1440) / 60), m = mins % 60;
+  if (mins === 1440) return '24h';
   if (d > 0) return d + 'd' + (h ? ' ' + h + 'h' : '');
   if (h > 0) return h + 'h' + (m ? ' ' + m + 'm' : '');
   return m + 'm';

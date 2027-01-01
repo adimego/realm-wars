@@ -1553,7 +1553,7 @@ function RelocateBanner({ s, now, pick, onCancel, onConfirm, onTerritory, onFoot
         {onTerritory && connectedStructures(s, 'player').length > 0 && <button type="button" className="btn small blue" onClick={onTerritory}>🗺️ Move to Alliance Territory</button>}
         {onFoothold && activeBreaches(s, 'player', now).length > 0 && <button type="button" className="btn small gold" onClick={onFoothold}>⚑ Jump to New Foothold (Free!)</button>}
       </div>
-      {!block && <div className="reloc-note muted">{joinMove ? 'Free alliance move · green ring = open spot' : activeJoinMove(s, 'player', now) ? 'Outside alliance territory: normal relocation cooldown applies · green ring = open spot' : 'Free · 4h game-time cooldown (2h inside alliance territory) · green ring = open spot'}</div>}
+      {!block && <div className="reloc-note muted">{joinMove ? 'Free alliance move · green ring = open spot' : activeJoinMove(s, 'player', now) ? (pick ? 'This spot does not use your free alliance move · green ring = open spot' : 'Choose a spot in allied territory to use your free alliance move · green ring = open spot') : 'Free · 4h game-time cooldown (2h inside alliance territory) · green ring = open spot'}</div>}
     </div>
   );
 }
