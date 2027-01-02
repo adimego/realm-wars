@@ -250,7 +250,16 @@ describe('Held gate income', () => {
     expect(html).toContain(g.name);
     expect(html).toContain('Alliance income:');
     expect(html).not.toContain('no gate income');
+    const dock = s.trade!.docks[0];
+    dock.owner = owner; dock.allianceHolder = key;
+    dock.tariffPct = 7;
+    dock.tariffTotal = { wood: 120, stone: 80, gold: 35 };
+    const dockHtml = renderToStaticMarkup(createElement(AllianceHoldingsCard, { s: view(), focusMap: () => {} }));
+    expect(dockHtml).toContain(dock.name);
+    expect(dockHtml).toContain('7% tariff');
+    expect(dockHtml).toContain('Tariffs collected: 120 wood · 80 stone · 35 gold');
     g.owner = null; g.allianceHolder = null;
+    dock.owner = null; dock.allianceHolder = null;
     expect(treasuryIncomePerHour(s, key)).toEqual(base);
   });
 });

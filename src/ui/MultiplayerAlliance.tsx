@@ -25,7 +25,7 @@ import { allianceMemberMax } from '../game/config/alliance';
 
 type ScoutJump = (x: number, y: number, id: string | null, open: boolean) => void;
 
-export type MpAllianceSubTab = 'members' | 'territory' | 'research' | 'diplomacy' | 'relations' | 'requests' | 'rallies' | 'chat' | 'trade';
+export type MpAllianceSubTab = 'members' | 'territory' | 'research' | 'diplomacy' | 'relations' | 'requests' | 'rallies' | 'chat';
 
 function SharedScoutMessage({ c, now, jump, renderReport }: {
   c: AllianceChatMessage;
@@ -62,7 +62,6 @@ export function MultiplayerAlliancePanel({
   renderReport,
   act,
   onPlaceTerritory,
-  renderTradeTab,
   navigation,
 }: {
   s: GameState;
@@ -74,8 +73,6 @@ export function MultiplayerAlliancePanel({
   renderReport?: (intel: ScoutIntel, jump: ScoutJump) => ReactNode;
   act?: Act;
   onPlaceTerritory?: (kind: import('./Territory').PlaceChoice) => void;
-  /** Renders alliance shrine income and Dock tariffs inside the Trade tab. */
-  renderTradeTab?: () => ReactNode;
   navigation?: { sub: MpAllianceSubTab; rallyId: string | null; token: number };
 }) {
   const [sub, setSub] = useState<MpAllianceSubTab>(navigation?.sub ?? 'members');
@@ -190,11 +187,6 @@ export function MultiplayerAlliancePanel({
               <button type="button" role="tab" aria-selected={sub === 'chat'} className={'alliance-subtab' + (sub === 'chat' ? ' active' : '')} onClick={() => setSub('chat')}>
                 💬 Chat{unreadChat.length > 0 ? <span className="badge report-badge subtab-badge" aria-label={unreadChat.length + ' messages'}>{unreadChat.length}</span> : null}
               </button>
-              {renderTradeTab && (
-                <button type="button" role="tab" aria-selected={sub === 'trade'} className={'alliance-subtab' + (sub === 'trade' ? ' active' : '')} onClick={() => setSub('trade')}>
-                  ⚖️ Trade
-                </button>
-              )}
             </div>
 
             {sub === 'members' && (
@@ -292,7 +284,6 @@ export function MultiplayerAlliancePanel({
               </div>
             )}
 
-            {sub === 'trade' && renderTradeTab && renderTradeTab()}
           </>
         ) : (
           <>

@@ -77,6 +77,7 @@ export function AllianceHoldingsCard({ s, focusMap }: { s: GameState; focusMap: 
               <div>
                 <span>⚓ <b>{d.name}</b></span>
                 <div className="muted" style={{ fontSize: 11 }}>{zoneLabel(d.zoneId)} · {effectiveDockTariffPct(d)}% tariff on cross-zone trades</div>
+                <div className="dock-tariffs-collected" style={{ fontSize: 11 }}>Tariffs collected: {fmt(d.tariffTotal?.wood ?? 0)} wood · {fmt(d.tariffTotal?.stone ?? 0)} stone · {fmt(d.tariffTotal?.gold ?? 0)} gold</div>
                 <div style={{ fontSize: 11 }}>{active ? <>Alliance income: {tres(scale(INCOME_DOCK))}, plus trade tariffs.</> : <span className="muted">Disconnected · no Alliance Treasury income or tariffs</span>}</div>
               </div>
               <button type="button" className="btn small" onClick={() => focusMap(d.x, d.y, d.id)}>Map</button>

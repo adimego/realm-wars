@@ -870,27 +870,3 @@ export function botConsiderTrade(s: GameState, botId: string, now: number) {
     }
   }
 }
-
-/** Held Docks belonging to a given alliance key. */
-export function heldDocksByAlliance(s: GameState, allianceKey: string): Dock[] {
-  return docksOf(s).filter((d) => d.owner !== null && holdingAllianceKey(s, d) === allianceKey);
-}
-
-/** Combined recent tariff revenue entries across all Docks held by an alliance. */
-export function allianceDockTariffLog(s: GameState, allianceKey: string): DockTariffLogEntry[] {
-  const out: DockTariffLogEntry[] = [];
-  for (const dk of heldDocksByAlliance(s, allianceKey)) out.push(...dk.tariffLog);
-  out.sort((a, b) => b.at - a.at);
-  return out.slice(0, 30);
-}
-
-/** Sum of lifetime tariff revenue collected across all Docks currently held by an alliance. */
-export function allianceDockTariffTotal(s: GameState, allianceKey: string): { wood: number; stone: number; gold: number } {
-  const out = { wood: 0, stone: 0, gold: 0 };
-  for (const dk of heldDocksByAlliance(s, allianceKey)) {
-    out.wood += dk.tariffTotal.wood;
-    out.stone += dk.tariffTotal.stone;
-    out.gold += dk.tariffTotal.gold;
-  }
-  return out;
-}

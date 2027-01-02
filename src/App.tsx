@@ -43,7 +43,6 @@ import { unreadReports, markReportsSeen } from './game/sim/reports';
 import { ExpeditionPanel } from './ui/Expeditions';
 import { ArmyScreen } from './ui/ArmyScreen';
 import { MarketplaceBoard } from './ui/MarketplaceBoard';
-import { AllianceTradeTab } from './ui/AllianceTrade';
 import { allianceResearchLevels } from './game/sim/territory';
 import { allianceKeyOf as allianceKeyOfViewer } from './game/sim/kingdom';
 import { allianceTreasuryIncomeMult } from './game/config/allianceResearch';
@@ -566,7 +565,6 @@ export default function App() {
               focusAllianceTarget(x, y, resolved); if (open && resolved) openMapTarget(resolved);
             }}
             renderReport={(intel, jump) => <ScoutReportCard intel={intel} now={now} act={act} jump={jump} shared s={state} />}
-            renderTradeTab={() => <AllianceTradeTab s={state} now={now} act={act} isLeader={state.mpIsAllianceLeader ?? true} focusMap={(x, y, id) => focusAllianceTarget(x, y, id ?? null)} />}
           navigation={allianceNavToken === 0 ? undefined : { sub: allianceSub, rallyId: focusRallyId, token: allianceNavToken }} />
           : <AllianceScreen s={state} now={now} act={act} focusMap={focusAllianceTarget} sub={allianceSub} setSub={setAllianceSub} focusRallyId={focusRallyId} nav={profileNav} onPlaceTerritory={startPlace}
             goCity={() => { setScreen('city'); screenRef.current = 'city'; setPanel(null); }}
