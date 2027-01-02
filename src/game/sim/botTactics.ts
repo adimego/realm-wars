@@ -1,5 +1,5 @@
 import { botRevengeAttack, botWarAttack } from './botSocialPlans';
-import { routineAllowsAttack, targetPresenceAllowed, targetAbsence, routineNow, routineRallyMode } from './botRoutine';
+import { routineAllowsAttack, targetPresenceAllowed, routineNow, routineRallyMode } from './botRoutine';
 import { sortReports } from './reports';
 import { bringSiegeEngines } from './wallDurability';
 // SECRET bot war planning. All memory written here must stay out of client projections.
@@ -480,7 +480,6 @@ function scoreIntel(s: GameState, b: BotMind, home: Town, plan: BotAttackPlan): 
   return 1.4 / (1 + strength / 1500)
     + 0.8 * (1 - Math.min(1, dist(home, t) / 1500))
     + 0.9 * Math.min(1, loot / 2000)
-    - (b.routine ? targetAbsence(s, t.id, routineNow(s)) * 3 : 0)
     + revenge;
 }
 
@@ -541,7 +540,6 @@ export function botCastleRaid(s: GameState, b: BotMind, now: number, followUp = 
     score: -dist(home, t) / 1000
       + Math.max(-6, Math.min(6, (home.buildings.castle ?? 1) - (t.buildings.castle ?? 1))) * 0.08
       + (memory.revenge?.targetId === t.id && memory.revenge.until > now ? 0.8 : 0)
-      - (b.routine ? targetAbsence(s, t.id, now) * 3 : 0)
       + rand(s) * 0.45,
   })).sort((a, c) => c.score - a.score);
 

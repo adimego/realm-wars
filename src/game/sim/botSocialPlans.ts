@@ -193,11 +193,10 @@ export function activeRevenge(s: GameState, b: BotMind, now: number): NonNullabl
   const g = r?.grudge;
   if (!r || !g || botInactive(b, now)) return null;
   if (now > g.until) {
-    // A deferred grudge waits up to a week for the human to return.
+    // Grudges deferred by an earlier version can proceed without waiting for the human.
     if (!(g.deferred && now <= g.at + 7 * DAY)) { delete r.grudge; return null; }
     const attacker = current(s, g.attacker);
     if (isHumanOwner(s, attacker)) {
-      if (humanAbsence(s, attacker, now) !== 0) return null;
       g.until = now + 24 * HOUR;
     } else { delete r.grudge; return null; }
   }
@@ -207,19 +206,6 @@ export function activeRevenge(s: GameState, b: BotMind, now: number): NonNullabl
   if (!s.towns.some((t) => stable(s, t.owner) === g.attacker) || sameSide(s, b.id, attacker)) {
     delete r.grudge;
     return null;
-  }
-  if (isHumanOwner(s, attacker)) {
-    const absence = humanAbsence(s, attacker, now);
-    if (absence === 2) {
-      if (!g.deferred) {
-        g.deferred = true;
-        g.until = Math.max(g.until, now + 24 * HOUR);
-        trace(b, now, 'deferred', { attacker: g.attacker, away: true });
-      }
-      if (!g.rare) return null;
-    } else if (g.deferred && absence !== 0 && !g.rare) {
-      return null;
-    }
   }
   if (NAP_HOOKS.current && !NAP_HOOKS.current(s, b.id, attacker)) {
     delete r.grudge;

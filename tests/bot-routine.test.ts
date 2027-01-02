@@ -138,7 +138,7 @@ describe('hidden daily routines', () => {
     }
   });
 
-  it('rarely, but not never, selects a human who has been away for six hours', () => {
+  it('treats recently offline humans and humans away for six hours like any other target', () => {
     const s = solo();
     const p = playerTown(s);
     const other = townOf(s, s.bots[1].id)!;
@@ -146,20 +146,14 @@ describe('hidden daily routines', () => {
     expect(humanAbsence(s, 'player', T0 + 6 * HOUR - 1)).toBe(1);
     expect(humanAbsence(s, 'player', T0 + 6 * HOUR)).toBe(2);
 
-    let away = 0, recent = 0;
     for (const b of s.bots) {
-      if (targetPresenceAllowed(s, b, p.id, T0 + 7 * HOUR)) away++;
-      if (targetPresenceAllowed(s, b, p.id, T0 + HOUR)) recent++;
+      expect(targetPresenceAllowed(s, b, p.id, T0 + 7 * HOUR)).toBe(true);
+      expect(targetPresenceAllowed(s, b, p.id, T0 + HOUR)).toBe(true);
       expect(targetPresenceAllowed(s, b, other.id, T0 + 7 * HOUR)).toBe(true);
     }
-    expect(away).toBeLessThan(s.bots.length * 0.15);
-    expect(away).toBeLessThan(recent);
-
-    let later = 0;
-    for (let i = 0; i < 30; i++) for (const b of s.bots) {
-      if (targetPresenceAllowed(s, b, p.id, T0 + 8 * HOUR + i * 2 * HOUR)) later++;
+    for (let i = 0; i < 30; i++) {
+      expect(s.bots.every((b) => targetPresenceAllowed(s, b, p.id, T0 + 8 * HOUR + i * 2 * HOUR))).toBe(true);
     }
-    expect(later).toBeGreaterThan(0);
 
     setHumanPresence(s, 'player', T0 + 7 * HOUR, true);
     expect(s.bots.every((b) => targetPresenceAllowed(s, b, p.id, T0 + 7 * HOUR))).toBe(true);

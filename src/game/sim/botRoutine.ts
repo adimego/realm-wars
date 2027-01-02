@@ -589,10 +589,6 @@ export function withRoutineRally<T>(b: BotMind, mode: 'rally' | 'surprise', acti
   }
 }
 
-function humanTargetIsAway(s: GameState, targetId: string, now: number): boolean {
-  return targetAbsence(s, targetId, now) === 2;
-}
-
 function clockHour(d: RoutineDate): number {
   return d.getHours() + d.getMinutes() / 60;
 }
@@ -894,14 +890,10 @@ export function allianceAbsence(s: GameState, alliance: string, now: number): 0 
   return Math.min(...humans.map((h) => humanAbsence(s, h, now))) as 0 | 1 | 2;
 }
 
-/** Stable within an hour so scouting, validating and launching agree. Rare, never an absolute shield. */
+/** Human presence does not affect targeting; only an existing truce can prevent an attack here. */
 export function targetPresenceAllowed(s: GameState, b: BotMind, targetId: string, now: number): boolean {
   if (s.allianceWars && WAR_HOOKS.truce?.(s, b.id, targetId, now)) return false;
-  if (!b.routine) return true;
-  const absence = targetAbsence(s, targetId, now);
-  if (absence === 0) return true;
-  const roll = unit(b.routine.key + ':' + targetId + ':' + Math.floor(now / (2 * HOUR)) + ':presence');
-  return roll < (absence === 2 ? 0.05 : 0.35);
+  return true;
 }
 
 function dailyAttackLimit(r: BotRoutine, day: string): number {
@@ -926,7 +918,6 @@ export function routineAllowsAttack(s: GameState, owner: string, targetId: strin
   const rallyMode = rallyActions.get(b);
   if (rallyMode === 'surprise') {
     if (dailyAttacksExhausted(r, now)) return false;
-    if (humanTargetIsAway(s, targetId, now)) return false;
     return targetPresenceAllowed(s, b, targetId, now);
   }
   if (botRoutineStatus(b, now) !== 'free') return false;

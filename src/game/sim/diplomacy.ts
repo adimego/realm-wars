@@ -2,7 +2,7 @@ import type { BotMind as SocialBot } from './types';
 import { botInactive } from './botRoutine';
 import { revengeTargets, belongsToRevenge, finishRevenge, activeRevenge, siegeRallyTarget } from './botSocialPlans';
 import { NAP_HOOKS as socialNapHooks } from './botPlanHooks';
-import { routineAllowsAttack, recordRoutineAttack, botRoutineStatus, targetPresenceAllowed, targetAbsence, routineNow, routineCanHelpAlliance, requestRoutineQuickLogin, routineRallyTimeAllowed, recordRoutineRallyTime, allianceRoutineOffset, allianceRallyEvening, routineRallyMode, withRoutineRally, markSurpriseRally, isSurpriseRally, routineHash } from './botRoutine';
+import { routineAllowsAttack, recordRoutineAttack, botRoutineStatus, targetPresenceAllowed, routineNow, routineCanHelpAlliance, requestRoutineQuickLogin, routineRallyTimeAllowed, recordRoutineRallyTime, allianceRoutineOffset, allianceRallyEvening, routineRallyMode, withRoutineRally, markSurpriseRally, isSurpriseRally, routineHash } from './botRoutine';
 import { battleCasualties, CASUALTY_ORDER_TEXT } from './tierCasualties';
 import { UNITS } from '../config/units';
 import { leadsActiveRally, rallyLimitReason } from './rallyLimits';
@@ -726,7 +726,6 @@ function pickAlliedRallyTarget(s: GameState, leaderId: string): { id: string } |
     cands.push({ id: t.id, score: 1.2 - dist(lt.x, lt.y, t.x, t.y) / 3000 });
   }
   const leader = mindOf(s, leaderId);
-  if (leader?.routine) for (const c of cands) c.score -= targetAbsence(s, c.id, routineNow(s)) * 10;
   if (leader?.routine) {
     const allowed = cands.filter((c) => routineAllowsAttack(s, leaderId, c.id, routineNow(s)));
     cands.splice(0, cands.length, ...allowed);

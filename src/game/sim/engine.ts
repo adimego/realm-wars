@@ -1,4 +1,4 @@
-import { routineSurpriseDue, takeSurpriseCheckIn, routineQuickDue, beginQuickSession, finishRoutineLogin, withRoutineQuickAction, withRoutineTime, routineNow, routineAllowsGrowth, migrateBotRoutines, botRoutineStatus, routineIsSleeping, workBreakCheck, nextRoutineLogin, chooseBotSession, routineRoll, routineAllowsAttack, recordRoutineAttack, PERSONA_ACTIVITY, targetAbsence } from './botRoutine';
+import { routineSurpriseDue, takeSurpriseCheckIn, routineQuickDue, beginQuickSession, finishRoutineLogin, withRoutineQuickAction, withRoutineTime, routineNow, routineAllowsGrowth, migrateBotRoutines, botRoutineStatus, routineIsSleeping, workBreakCheck, nextRoutineLogin, chooseBotSession, routineRoll, routineAllowsAttack, recordRoutineAttack, PERSONA_ACTIVITY } from './botRoutine';
 import { battleCasualties, tierCasualties, retreatSurvivors, CASUALTY_ORDER_TEXT } from './tierCasualties';
 import { reconcileJoinMoves, migrateStarterAllianceMoves } from './allianceJoinMove';
 import { rebalanceResearchCost } from '../config/researchCosts';
@@ -3779,8 +3779,7 @@ function botConsiderLandmark(s: GameState, b: BotMind, now: number): boolean {
     if (ap < dp * 1.15) continue;
     // Prefer neutral Heartland shrines and sanctums, then weaker rival holdings.
     const tier = landmarkDef(lm).tier;
-    const absence = targetAbsence(s, lm.id, routineNow(s));
-    const score = (lm.owner === null ? 3 : 1) + (tier === 'shrine' ? 1.5 : tier === 'sanctum' ? 1 : 0.5) - d / 1500 - (absence === 2 ? 10 : absence === 1 ? 3 : 0);
+    const score = (lm.owner === null ? 3 : 1) + (tier === 'shrine' ? 1.5 : tier === 'sanctum' ? 1 : 0.5) - d / 1500;
     if (score > bestScore) { bestScore = score; best = lm; }
   }
   if (b.routine && (botSiegeAttack(s, b, now) || botWarAttack(s, b, now) || botRevengeAttack(s, b, now))) return true;

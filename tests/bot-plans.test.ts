@@ -191,7 +191,7 @@ describe.each(['solo', 'multiplayer'] as const)('%s hidden bot plans', (mode) =>
     expect(t.healQueue.length).toBe(1);
   });
 
-  it('records persona-based revenge and delays revenge against an away human', () => {
+  it('records persona-based revenge and retaliates whether the human is away or online', () => {
     const { s, w } = world(mode);
     age(s);
     wakeAll(s);
@@ -223,9 +223,10 @@ describe.each(['solo', 'multiplayer'] as const)('%s hidden bot plans', (mode) =>
     const g = dedicated.routine!.grudge!;
     g.response = 'counter'; g.rare = false; g.readyAt = s.lastTick;
     setHumanPresence(s, human, s.lastTick - 7 * HOUR, false);
-    expect(activeRevenge(s, dedicated, s.lastTick)).toBeNull();
-    expect(g.deferred).toBe(true);
-    expect(botRevengeAttack(s, dedicated, s.lastTick)).toBe(false);
+    expect(activeRevenge(s, dedicated, s.lastTick)).toBe(g);
+    expect(g.deferred).toBeFalsy();
+    g.deferred = true;
+    expect(activeRevenge(s, dedicated, s.lastTick)).toBe(g);
     setHumanPresence(s, human, s.lastTick, true);
     expect(activeRevenge(s, dedicated, s.lastTick)).toBe(g);
   });
