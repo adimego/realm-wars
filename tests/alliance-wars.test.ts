@@ -6,13 +6,14 @@ import {
 } from '../src/game/sim/multiplayer';
 import { allianceOf, inviteToAlliance, diploOf } from '../src/game/sim/alliances';
 import {
-  declareWar, proposePeace, beginAllianceBattle, recordAllianceBattleResult, finishAllianceBattle, beginFieldBattle, botWarLogin, inviteGrudge, respondPeace, findRelation, relationOf, letIncidentGo, atWar, WAR_COOLDOWN_MS,
+  declareWar, proposePeace, beginAllianceBattle, recordAllianceBattleResult, finishAllianceBattle, beginFieldBattle, botWarLogin, inviteGrudge, respondPeace, findRelation, relationOf, declareWarBlock, relationLabel, letIncidentGo, atWar, botTruceBlocks,
 } from '../src/game/sim/allianceWars';
 import { botInviteLogin, queueBotInvite, decideBotInvite } from '../src/game/sim/botInvites';
 import { gatesOf, palaceStatus } from '../src/game/sim/kingdom';
 import { recordDiplomaticConflict } from '../src/game/sim/diplomacy';
 import { isWarTerritory, territoryColorOf } from '../src/ui/pixi/territoryBorders';
 import type { GameState, March } from '../src/game/sim/types';
+import { routineAllowsAttack } from '../src/game/sim/botRoutine';
 
 const T0 = Date.parse('2026-06-06T12:00:00Z');
 const HOUR = 3600_000, DAY = 24 * HOUR;
@@ -224,8 +225,8 @@ describe.each(['solo', 'multiplayer'] as const)('%s alliance wars', (mode) => {
     expect(respondPeace(f.s, f.bots[2], f.key, true)).toMatch(/leader or a General/);
     expect(respondPeace(f.s, f.bots[1], f.key, true)).toBeNull();
     expect(atWar(f.s, f.key, 'ai_test_a')).toBe(false);
-    expect(declareWar(f.s, f.player, 'ai_test_a', f.s.lastTick + WAR_COOLDOWN_MS - 1)).toMatch(/Peace was recently/);
-    expect(declareWar(f.s, f.player, 'ai_test_a', f.s.lastTick + WAR_COOLDOWN_MS)).toBeNull();
+    expect(declareWar(f.s, f.bots[0], f.key, f.s.lastTick)).toBeNull();
+    expect(atWar(f.s, f.key, 'ai_test_a')).toBe(true);
   });
 
   it('answers invitations only at a later login and hides the reason for declining', () => {
@@ -316,6 +317,98 @@ describe.each(['solo', 'multiplayer'] as const)('%s alliance wars', (mode) => {
         expect(added.filter((r) => r.title.includes('Carol') || r.title === 'Free alliance move available' || r.title === 'Joined the alliance')).toEqual([]);
       }
     }
+  });
+
+  it('keeps a hidden truce after peace and lets the wronged alliance respond when it is broken', () => {
+    const f = setup(mode);
+    const s = f.s;
+    s.createdAt = T0 - 7 * DAY;
+    const peace = (a: string, officerA: string, b: string, officerB: string) => {
+      expect(declareWar(s, officerA, b, s.lastTick)).toBeNull();
+      expect(proposePeace(s, officerA, b, s.lastTick)).toBeNull();
+      expect(respondPeace(s, officerB, a, true, s.lastTick)).toBeNull();
+    };
+    const fight = (attacker: string, target: string) => {
+      const b = beginAllianceBattle(s, target, attacker, s.lastTick, { militia: 100 });
+      expect(b).not.toBeNull();
+      recordAllianceBattleResult(s, { atkLoss: { militia: 5 }, defLoss: { militia: 10 } });
+      finishAllianceBattle(s, b!, true, null);
+    };
+    peace(f.key, f.player, 'ai_test_a', f.bots[0]);
+    peace('ai_test_b', f.bots[4], 'ai_test_a', f.bots[0]);
+
+    const r = findRelation(s, f.key, 'ai_test_a')!;
+    const other = findRelation(s, 'ai_test_a', 'ai_test_b')!;
+    const now = s.lastTick;
+    const until = r.truce!.until;
+    expect(until - now).toBeGreaterThanOrEqual(24 * HOUR);
+    expect(until - now).toBeLessThanOrEqual(48 * HOUR);
+    const gate = gatesOf(s)[0];
+    Object.assign(gate, { owner: f.player, allianceHolder: f.key, garrison: { militia: 20 }, capturedAt: now });
+    const humanTownTarget = townOf(s, f.player)!;
+    const botTown = townOf(s, f.bots[0])!;
+    expect(botTruceBlocks(s, f.bots[1], humanTownTarget.id, now)).toBe(true);
+    expect(botTruceBlocks(s, f.bots[1], gate.id, now)).toBe(true);
+    expect(botTruceBlocks(s, f.bots[1], townOf(s, f.bots[4])!.id, now)).toBe(true);
+    expect(botTruceBlocks(s, f.bots[1], townOf(s, f.bots[7])!.id, now)).toBe(false);
+    expect(routineAllowsAttack(s, f.bots[1], gate.id, now)).toBe(false);
+    expect(botTruceBlocks(s, f.bots[1], gate.id, until - 1)).toBe(true);
+    expect(botTruceBlocks(s, f.bots[1], gate.id, until)).toBe(false);
+
+    if (f.w) expect(JSON.stringify(projectStateForPlayer(f.w, 'alice'))).not.toContain('"truce"');
+
+    // Legacy saves may still carry the old cooldown; it no longer blocks declarations.
+    r.cooldownUntil = now + 48 * HOUR;
+    expect(declareWarBlock(s, f.player, 'ai_test_a', now)).toBeNull();
+
+    fight(f.player, botTown.id);
+    expect(r.incidents[0].brokePeace).toBe(true);
+    const alert = s.allianceWars!.alerts.find((a) => a.kind === 'incident' && a.alliance === 'ai_test_a')!;
+    expect(alert.text).toContain('broke the peace and attacked your');
+    expect(botTruceBlocks(s, f.bots[1], humanTownTarget.id, now)).toBe(false);
+    expect(other.truce!.brokenBy).toBeUndefined();
+
+    // A structure target uses the same wording.
+    fight(f.player, townOf(s, f.bots[4])!.id);
+    expect(findRelation(s, f.key, 'ai_test_b')?.incidents[0]?.brokePeace).toBeUndefined();
+    Object.assign(gate, { owner: f.bots[4], allianceHolder: 'ai_test_b' });
+    fight(f.bots[0], gate.id);
+    expect(s.allianceWars!.alerts.find((a) => a.kind === 'incident' && a.alliance === 'ai_test_b' && a.other === 'ai_test_a')!.text)
+      .toBe(relationLabel(s, 'ai_test_a') + ' broke the peace and attacked your ' + gate.name + '.');
+
+    // The wronged side can redeclare sooner, despite the usual recovery period.
+    const savedWars = structuredClone(s.allianceWars!);
+    const savedMemory = s.botRelations ? structuredClone(s.botRelations) : undefined;
+    let betrayed = 0, ordinary = 0;
+    try {
+      for (let n = 0; n < 40; n++) {
+        for (const kind of ['betrayed', 'ordinary'] as const) {
+          s.allianceWars = structuredClone(savedWars);
+          const cr = findRelation(s, f.key, 'ai_test_a')!;
+          if (kind === 'ordinary') {
+            cr.truce!.until = now;
+            delete cr.truce!.brokenBy;
+            delete cr.truce!.brokenAt;
+          }
+          s.botRelations ??= { personal: [] };
+          s.botRelations.decisions = [];
+          botWarLogin(s, s.bots[0], now + 1 + n * 1000);
+          if (atWar(s, f.key, 'ai_test_a')) {
+            if (kind === 'betrayed') betrayed++; else ordinary++;
+          }
+        }
+      }
+    } finally {
+      s.allianceWars = savedWars;
+      if (savedMemory) s.botRelations = savedMemory; else delete s.botRelations;
+    }
+    expect(betrayed).toBeGreaterThan(ordinary);
+
+    if (f.w) {
+      expect(applyPlayerCommand(f.w, 'alice', { type: 'game_action', action: 'declare_alliance_war', args: ['ai_test_a'] })).toEqual({ ok: true });
+    } else expect(declareWar(s, f.player, 'ai_test_a')).toBeNull();
+    expect(atWar(s, f.key, 'ai_test_a')).toBe(true);
+    expect(findRelation(s, f.key, 'ai_test_a')!.truce).toBeUndefined();
   });
 
   it('hands a tiny alliance to another member before its leader moves', () => {

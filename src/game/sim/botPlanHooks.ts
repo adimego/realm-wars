@@ -8,4 +8,6 @@ export const NAP_HOOKS: { current: null | ((s: GameState, botId: string, owner: 
 export const WAR_HOOKS: {
   allianceOf: null | ((s: GameState, lord: string) => string | null);
   forget: null | ((s: GameState, key: string, now: number) => void);
+  truce?: null | ((s: GameState, bot: string, targetId: string, now: number) => boolean);
+  truceLord?: null | ((s: GameState, bot: string, lord: string, now: number) => boolean);
 } = { allianceOf: null, forget: null };

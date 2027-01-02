@@ -3,6 +3,7 @@
 import type { BotMind, GameState } from './types';
 import { humanAllianceWorld } from './humanAlliances';
 import { powerTotals } from './power';
+import { WAR_HOOKS } from './botPlanHooks';
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -895,6 +896,7 @@ export function allianceAbsence(s: GameState, alliance: string, now: number): 0 
 
 /** Stable within an hour so scouting, validating and launching agree. Rare, never an absolute shield. */
 export function targetPresenceAllowed(s: GameState, b: BotMind, targetId: string, now: number): boolean {
+  if (s.allianceWars && WAR_HOOKS.truce?.(s, b.id, targetId, now)) return false;
   if (!b.routine) return true;
   const absence = targetAbsence(s, targetId, now);
   if (absence === 0) return true;
@@ -916,6 +918,7 @@ function dailyAttacksExhausted(r: BotRoutine, now: number): boolean {
 
 export function routineAllowsAttack(s: GameState, owner: string, targetId: string, now: number): boolean {
   if (!owner.startsWith('bot')) return true;
+  if (s.allianceWars && WAR_HOOKS.truce?.(s, owner, targetId, now)) return false;
   const b = s.bots.find((x) => x.id === owner);
   const r = b?.routine;
   if (!b || !r) return true;

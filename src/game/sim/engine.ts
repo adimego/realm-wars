@@ -1177,6 +1177,8 @@ export function validateMarch(s: GameState, owner: string, req: MarchRequest): s
   const town = townOf(s, owner);
   if (!town) return 'No town.';
   if (owner.startsWith('bot') && botInactive(s.bots.find((b) => b.id === owner), routineNow(s))) return 'This lord is away right now.';
+  if (owner.startsWith('bot') && s.allianceWars && (req.kind === 'attack' || req.kind === 'siege' || req.kind === 'capture')
+      && truceWarHooks.truce?.(s, owner, req.targetId, routineNow(s))) return 'This lord is not ready to attack right now.';
   if (owner.startsWith('bot') && (req.kind === 'attack' || req.kind === 'siege' || req.kind === 'capture')
       && !counterRallyJoin(s, owner, req) && !routineAllowsAttack(s, owner, req.targetId, routineNow(s))) {
     return 'This lord is not ready to attack right now.';
@@ -1818,6 +1820,10 @@ function arriveGather(s: GameState, m: March, now: number) {
   }
   if (n.gathererMarchId && n.gathererMarchId !== m.id) {
     const other = s.marches.find((x) => x.id === n.gathererMarchId);
+    if (other && other.owner !== m.owner && m.owner.startsWith('bot') && s.allianceWars
+        && truceWarHooks.truceLord?.(s, m.owner, other.owner, now)) {
+      beginReturn(s, m, m.tx, m.ty, now); return;
+    }
     if (other && other.owner !== m.owner) {
       // contest: field battle against the gatherer
       const hero = marchHero(s, m.owner, m.heroId);
@@ -4248,7 +4254,7 @@ import { beginFieldBattle, cleanAllianceWars, botWarLogin } from './allianceWars
 const warCleanup = new WeakMap<GameState, number>();
 
 import { botInviteLogin, queueBotInvite } from './botInvites';
-import { INVITE_HOOKS } from './botPlanHooks';
+import { INVITE_HOOKS, WAR_HOOKS as truceWarHooks } from './botPlanHooks';
 INVITE_HOOKS.queue = queueBotInvite;
 function botDiplomacyLogin(s: GameState, b: BotMind, now: number): void {
   botInviteLogin(s, b, now);

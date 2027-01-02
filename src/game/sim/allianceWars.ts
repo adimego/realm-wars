@@ -13,7 +13,6 @@ import { deliverPersonalReport } from './defenseReports';
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
-export const WAR_COOLDOWN_MS = 48 * HOUR;
 export type Relation = 'Friendly' | 'Neutral' | 'Tense' | 'War';
 
 export interface WarScore { structures: number; troops: number }
@@ -22,7 +21,9 @@ export interface ActiveWar {
   scores: [WarScore, WarScore];
   peace?: { by: string; at: number };
 }
-export interface AllianceIncident { at: number; attacker: string; target: string }
+export interface AllianceIncident { at: number; attacker: string; target: string; brokePeace?: boolean }
+/** SECRET bot behavior. Never projected to players. */
+export interface AllianceTruce { since: number; until: number; brokenBy?: string; brokenAt?: number }
 export interface AllianceRelation {
   /** Stable alliance ids, independent of the Multiplayer viewer. */
   sides: [string, string];
@@ -31,7 +32,9 @@ export interface AllianceRelation {
   lastIncidentAt?: number;
   incidents: AllianceIncident[];
   war?: ActiveWar;
+  /** Legacy cooldown on older saves; no longer restricts declarations. */
   cooldownUntil?: number;
+  truce?: AllianceTruce;
   /** Hidden memory used by computer opponents. */
   grudge?: number;
   grudgeAt?: number;
@@ -310,7 +313,42 @@ export function inviteGrudge(s: GameState, bot: string, alliance: string, now: n
   return g;
 }
 
-export function declareWarBlock(s: GameState, actor: string, target: string, now = s.lastTick): string | null {
+function makeTruce(s: GameState, r: AllianceRelation, since: number): AllianceTruce {
+  const pair = [...r.sides].sort().join('|');
+  const fraction = routineHash(s.seed + ':truce:' + pair + ':' + since + ':' + (r.wars ?? 0)) / 4294967296;
+  return { since, until: since + DAY + Math.floor(fraction * DAY) };
+}
+function truceOf(s: GameState, r: AllianceRelation | undefined): AllianceTruce | undefined {
+  if (!r || r.war) return undefined;
+  if (r.truce) return r.truce;
+  if (r.cooldownUntil !== undefined && r.endedAt !== undefined) return makeTruce(s, r, r.endedAt);
+  return undefined;
+}
+function lordTruce(s: GameState, bot: string, alliance: string | null | undefined, now: number): boolean {
+  if (!s.allianceWars || !alliance) return false;
+  const mine = relationAllianceOf(s, bot);
+  if (!mine || mine === alliance) return false;
+  const t = truceOf(s, findRelation(s, mine, alliance));
+  return !!t && now >= t.since && now < t.until && (!t.brokenBy || t.brokenBy === mine);
+}
+/** SECRET: whether a computer opponent is still observing peace with this target. */
+export function botTruceBlocks(s: GameState, bot: string, targetId: string, now: number): boolean {
+  if (!s.allianceWars) return false;
+  let active = false;
+  for (const r of s.allianceWars.relations) {
+    if (!r.war && ((r.truce && now < r.truce.until) || (r.cooldownUntil !== undefined && now < r.cooldownUntil))) { active = true; break; }
+  }
+  if (!active) return false;
+  const target = battleTarget(s, targetId);
+  return !!target && lordTruce(s, bot, target.alliance, now);
+}
+function wrongedBy(r: AllianceRelation | undefined, key: string, now: number): boolean {
+  const t = r?.truce;
+  return !!r && !r.war && !!t?.brokenBy && t.brokenBy !== key && r.sides.includes(key)
+    && now - (t.brokenAt ?? t.since) < 2 * DAY;
+}
+
+export function declareWarBlock(s: GameState, actor: string, target: string, _now = s.lastTick): string | null {
   const mine = relationAllianceOf(s, actor);
   if (!mine) return 'You are not in an alliance.';
   if (!isRelationOfficer(s, actor)) return 'Only the alliance leader or a General can declare war.';
@@ -319,10 +357,6 @@ export function declareWarBlock(s: GameState, actor: string, target: string, now
   if (mine === other) return 'You cannot declare war on your own alliance.';
   const r = findRelation(s, mine, other);
   if (r?.war) return 'Your alliances are already at war.';
-  if (r?.cooldownUntil && now < r.cooldownUntil) {
-    const hours = Math.ceil((r.cooldownUntil - now) / HOUR);
-    return 'Peace was recently agreed. War can be declared again in ' + hours + 'h.';
-  }
   return null;
 }
 
@@ -335,6 +369,7 @@ export function declareWar(s: GameState, actor: string, target: string, now = s.
   r.score = Math.min(-30, relationScore(r, now));
   r.updatedAt = now;
   delete r.cooldownUntil;
+  delete r.truce;
   r.war = { id: nextId(s, 'war_'), startedAt: now, by: mine, scores: [{ structures: 0, troops: 0 }, { structures: 0, troops: 0 }] };
   r.wars = (r.wars ?? 0) + 1;
   warTrace.current?.({ now, event: 'war-started', alliance: mine, other });
@@ -368,7 +403,9 @@ function endWar(s: GameState, r: AllianceRelation, now: number, announce = true)
   if (d.history.length > 60) d.history.length = 60;
   delete r.war;
   r.endedAt = now;
-  r.cooldownUntil = now + WAR_COOLDOWN_MS;
+  delete r.cooldownUntil;
+  delete r.truce;
+  if (announce) r.truce = makeTruce(s, r, now);
   r.score = -24;
   r.updatedAt = now;
   addGrudge(r, 0, now);
@@ -390,7 +427,7 @@ export function proposePeace(s: GameState, actor: string, target: string, now = 
     return 'Your alliance has already offered peace.';
   }
   r.war.peace = { by: mine, at: now };
-  addAlert(s, 'peace', other, mine, relationLabel(s, mine) + ' offers peace to ' + relationLabel(s, other) + '. Accepting ends the war and prevents another declaration between you for 48 hours.', now);
+  addAlert(s, 'peace', other, mine, relationLabel(s, mine) + ' offers peace to ' + relationLabel(s, other) + '. Accepting ends the war. Either side can break the peace and declare war again at any time.', now);
   return null;
 }
 
@@ -530,11 +567,21 @@ export function finishAllianceBattle(s: GameState, b: BattleCapture, ok: boolean
   if (eventFight && !(b.mine && theirs && atWar(s, b.mine, theirs))) return;
   if (b.mine && theirs) {
     const r = ensureRelation(s, b.mine, theirs, now);
+    const t = truceOf(s, r);
+    const brokePeace = !eventFight && !!t && now >= t.since && now < t.until && (!t.brokenBy || t.brokenBy === b.mine);
+    if (brokePeace && t) {
+      r.truce = t;
+      if (!t.brokenBy) {
+        t.brokenBy = b.mine;
+        t.brokenAt = now;
+      }
+      delete r.cooldownUntil;
+    }
     if (!eventFight) {
-    r.incidents.unshift({ at: now, attacker: b.attacker, target: b.target.name });
+    r.incidents.unshift({ at: now, attacker: b.attacker, target: b.target.name, ...(brokePeace ? { brokePeace: true } : {}) });
     if (r.incidents.length > 12) r.incidents.length = 12;
     r.lastIncidentAt = now;
-    addGrudge(r, 1, now);
+    addGrudge(r, brokePeace ? 2 : 1, now);
     }
     if (r.war) {
       const ai = r.sides[0] === b.mine ? 0 : 1;
@@ -548,7 +595,17 @@ export function finishAllianceBattle(s: GameState, b: BattleCapture, ok: boolean
     } else {
       r.score = Math.max(-100, relationScore(r, now) - (captured ? 22 : 16));
       r.updatedAt = now;
-      addAlert(s, 'incident', theirs, b.mine, townName(s, b.attacker) + ' of ' + relationLabel(s, b.mine) + (captured ? ' took or damaged ' : ' attacked ') + b.target.name + '.', now);
+      const victim = b.target.kind === 'town'
+        ? (b.targetId ? 'alliance castle at ' + b.target.name : 'gatherers from ' + townName(s, b.target.owner ?? ''))
+        : b.target.name;
+      const text = brokePeace
+        ? relationLabel(s, b.mine) + ' broke the peace and attacked your ' + victim + '.'
+        : townName(s, b.attacker) + ' of ' + relationLabel(s, b.mine) + (captured ? ' took or damaged ' : ' attacked ') + b.target.name + '.';
+      if (brokePeace && !data(s).alerts.some((a) => a.kind === 'incident' && a.alliance === theirs && a.other === b.mine && a.text.includes(' broke the peace and '))) {
+        // The first breach gets a new alert and report even if an older incident alert is still open.
+        data(s).alerts = data(s).alerts.filter((a) => !(a.kind === 'incident' && a.alliance === theirs && a.other === b.mine));
+      }
+      addAlert(s, 'incident', theirs, b.mine, text, now);
     }
   } else if (theirs) personalGrudge(s, b.attacker, theirs, now);
   else if (b.mine && b.target.owner) personalGrudge(s, stableLordId(s, b.target.owner), b.mine, now);
@@ -616,8 +673,10 @@ export function botWarLogin(s: GameState, b: BotMind, now: number): void {
   const p = b.routine.tactician ? 'tactician' : b.routine.persona;
   const incoming = (s.allianceWars?.relations ?? []).filter((r) => r.war?.peace && r.sides.includes(key) && r.war.peace.by !== key);
   const weary = (s.allianceWars?.relations ?? []).some((r) => r.war && r.sides.includes(key) && now - r.war.startedAt >= 2.2 * DAY);
-  if (!incoming.length && !weary && now - d.at < (p === 'tactician' ? 2 : 4) * HOUR) return;
-  if (!leader && !incoming.length && !weary && roll(b, 'general:' + now) > 0.35) return;
+  const betrayed = (s.allianceWars?.relations ?? []).some((r) => wrongedBy(r, key, now));
+  const newBetrayal = (s.allianceWars?.relations ?? []).some((r) => wrongedBy(r, key, now) && (r.truce!.brokenAt ?? 0) > d.at);
+  if (!incoming.length && !weary && !newBetrayal && now - d.at < (p === 'tactician' ? 2 : 4) * HOUR) return;
+  if (!leader && !incoming.length && !weary && !betrayed && roll(b, 'general:' + now) > 0.35) return;
   d.at = now;
   let powers: Map<string, number> | null = null;
   const pw = (a: RelationAlliance) => alliancePower(s, a, powers ??= powerTotals(s));
@@ -653,14 +712,18 @@ export function botWarLogin(s: GameState, b: BotMind, now: number): void {
   const relations = s.allianceWars?.relations ?? [];
   const resting = (alliance: string, days: number): boolean =>
     relations.some((r) => r.sides.includes(alliance) && r.endedAt !== undefined && now - r.endedAt < days * DAY);
-  if (resting(key, p === 'tactician' ? 3 : p === 'casual' ? 5 : 4)) return;
+  const restingNow = resting(key, p === 'tactician' ? 3 : p === 'casual' ? 5 : 4);
+  if (restingNow && !betrayed) return;
   const recentWars = relations.reduce((n, r) => n + (r.war && now - r.war.startedAt < DAY ? 1 : 0), 0)
     + (s.allianceWars?.history ?? []).filter((h) => now - h.startedAt < DAY).length;
   const candidates: { other: RelationAlliance; chance: number; weight: number }[] = [];
   for (const other of all) {
     if (other.key === key || declareWarBlock(s, b.id, other.key, now)) continue;
-    if (warEnemies(s, other.key).length > 0 || resting(other.key, 4)) continue;
     const r = findRelation(s, key, other.key);
+    const revengeForPeace = wrongedBy(r, key, now);
+    if ((restingNow && !revengeForPeace) || (warEnemies(s, other.key).length > 0) || (resting(other.key, 4) && !revengeForPeace)) continue;
+    const t = truceOf(s, r);
+    if (t && now >= t.since && now < t.until && !t.brokenBy) continue;
     const grudge = currentGrudge(r, now);
     const recent = (r?.incidents ?? []).filter((x) => now - x.at <= 2 * DAY);
     const attacksOnMe = recent.filter((x) => relationAllianceOf(s, x.attacker) === other.key).length;
@@ -675,7 +738,9 @@ export function botWarLogin(s: GameState, b: BotMind, now: number): void {
     const incident = spontaneous ? 0.5 : Math.min(2, 0.45 + attacksOnMe * 0.3 + grudge * 0.15);
     const friendly = relationOf(s, key, other.key, now) === 'Friendly' ? 0.3 : 1;
     const pace = recentWars >= Math.max(2, Math.ceil(all.length / 10)) ? 0.35 : 1;
-    const chance = Math.min(0.85, base * strength * history * incident * friendly * (active ? 0.4 : 1)) * 0.32 * pace;
+    const normal = Math.min(0.85, base * strength * history * incident * friendly * (active ? 0.4 : 1)) * 0.32 * pace;
+    const betrayedChance = Math.max(normal * 4, (p === 'casual' ? 0.15 : 0.35) * pace);
+    const chance = revengeForPeace ? Math.min(0.85, betrayedChance) : normal;
     candidates.push({ other, chance, weight: chance });
   }
   candidates.sort((a, b2) => b2.weight - a.weight || a.other.key.localeCompare(b2.other.key));
@@ -711,7 +776,7 @@ export function projectAllianceWars(source: GameState, view: GameState): void {
   const mine = relationAllianceOf(source, 'player');
   const officer = !!mine && isRelationOfficer(source, 'player');
   for (const r of d.relations) {
-    delete r.grudge; delete r.grudgeAt; delete r.wars;
+    delete r.grudge; delete r.grudgeAt; delete r.wars; delete r.truce; delete r.cooldownUntil;
   }
   d.alerts = d.alerts.filter((a) => a.alliance === mine && (officer || a.kind === 'war' || a.kind === 'peaceEnded'));
 }
@@ -719,3 +784,5 @@ export function projectAllianceWars(source: GameState, view: GameState): void {
 import { WAR_HOOKS as allianceWarHooks } from './botPlanHooks';
 allianceWarHooks.allianceOf = relationAllianceOf;
 allianceWarHooks.forget = forgetAllianceWars;
+allianceWarHooks.truce = botTruceBlocks;
+allianceWarHooks.truceLord = (s, bot, lord, now) => s.allianceWars ? lordTruce(s, bot, relationAllianceOf(s, lord), now) : false;

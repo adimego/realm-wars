@@ -155,7 +155,6 @@ export function AllianceRelations({ s, now, act }: { s: GameState; now: number; 
               </div>
               {r?.war && <Score s={s} r={r} mine={mine} other={a.key} now={now} />}
               {last && <div className="relation-incident">Last incident: {lord(s, last.attacker)} attacked {last.target} · {dur(Math.max(0, now - last.at))} ago</div>}
-              {r?.cooldownUntil && r.cooldownUntil > now && <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>War can be declared again in {dur(r.cooldownUntil - now)}.</div>}
               {officer && (
                 <div className="relation-actions">
                   {!r?.war && <button type="button" className="btn small red" disabled={!!block} title={block ?? undefined} onClick={() => declare(act, s, a.key)}>⚔️ Declare War</button>}
