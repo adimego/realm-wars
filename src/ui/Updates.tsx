@@ -87,7 +87,7 @@ export function Updates() {
               const items = release.notes[group];
               if (!items?.length) return null;
               return (
-                <section key={group} className={'updates-group updates-' + group.toLowerCase()}>
+                <section key={group} className={'updates-group updates-' + group.toLowerCase().replace(/\s+/g, '-')}>
                   <h4>{group}</h4>
                   <ul>{items.map((item, j) => <li key={j}>{item}</li>)}</ul>
                 </section>

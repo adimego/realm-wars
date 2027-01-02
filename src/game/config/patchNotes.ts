@@ -1,4 +1,4 @@
-export type PatchNoteGroup = 'New' | 'Changes' | 'Fixes';
+export type PatchNoteGroup = 'New' | 'Changes' | 'Fixes' | 'Alliance Wars' | 'Alliances' | 'Fixes and improvements';
 
 export interface PatchNotes {
   /** Unique, stable id for this release. */
@@ -11,11 +11,36 @@ export interface PatchNotes {
   notes: Partial<Record<PatchNoteGroup, readonly string[]>>;
 }
 
-export const PATCH_NOTE_GROUPS: readonly PatchNoteGroup[] = ['New', 'Changes', 'Fixes'];
+export const PATCH_NOTE_GROUPS: readonly PatchNoteGroup[] = ['New', 'Changes', 'Fixes', 'Alliance Wars', 'Alliances', 'Fixes and improvements'];
 
 /** With every update, add its release to the top of this list. Newest first.
  * Keep these notes about gameplay, without behind-the-scenes details. */
 export const PATCH_NOTES: readonly PatchNotes[] = [
+  {
+    "id": "2027-01-02-alliance-wars",
+    "name": "Alliance Wars",
+    "date": "2027-01-02",
+    "notes": {
+      "Alliance Wars": [
+        "Alliances now have relations: Friendly, Neutral, Tense, or War. Attacking another alliance's members or structures is recorded as an incident. Relations recover slowly during peace, and the new Alliance → Relations tab shows where you stand. Fights during Sunday Siege don't count as incidents.",
+        "When another alliance attacks yours, your leader and Generals receive an alert and can choose Declare War or Let It Go.",
+        "Alliance leaders and Generals can declare war on any alliance. War begins immediately, and the other alliance is alerted.",
+        "During war, enemy territory is tinted red on the map, battle reports are tagged War, and the Relations tab tracks structures taken, troops defeated, and days at war. War gives no combat bonus, and you can still attack without declaring war.",
+        "Either side can offer peace. A leader or General from both alliances must agree. Peace can be broken at any time, and war can be declared again right away."
+      ],
+      "Alliances": [
+        "Your alliance may now receive join requests from lords without an alliance. The leader and Generals can approve or decline them in the new Alliance → Requests tab, and the Alliance button shows a badge while requests are pending. Requests expire after 24 hours."
+      ],
+      "Fixes and improvements": [
+        "You no longer receive a report every time a lord joins an alliance.",
+        "Reinforcements sent to allied gates, towers, and docks now join the structure correctly instead of turning back on arrival.",
+        "Save prompts now clearly distinguish between a Solo save on this device and a Solo cloud save.",
+        "The Alliance Trade tab has been removed. Holding income and Dock tariffs are shown in the Territory tab, and leaders set Dock tariffs from each Dock's panel.",
+        "Multiplayer now reconnects automatically and reloads the latest world after your phone sleeps or you return to the game. If the connection is stuck, you can use Retry without signing in again.",
+        "The game now works in more mobile browsers, including private and in-app browsers that block storage, and shows a helpful message if it cannot load."
+      ]
+    }
+  },
   {
     "id": "2027-01-01-smooth-marches",
     "name": "Smoother Marches",
