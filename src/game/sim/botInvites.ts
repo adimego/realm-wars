@@ -333,3 +333,15 @@ export function pendingInvite(s: GameState, bot: string): boolean {
   const key = relationAllianceOf(s, 'player');
   return !!key && !!s.botRelations?.invites?.some((i) => i.bot === bot && i.alliance === key);
 }
+
+export const lordIsActive = active;
+export const allianceActivity = activity;
+export function requesterDistance(s: GameState, lord: string, a: RelationAlliance): number {
+  const b = s.bots.find((x) => x.id === lord);
+  return b ? territoryDistance(s, b, a) : Infinity;
+}
+export function joinDestinationForRequest(s: GameState, b: BotMind, alliance: string, actor: string, now: number): boolean {
+  const ok = joinDestination(s, b, { id: 'request', bot: b.id, alliance, inviter: stableLordId(s, actor), at: now, source: 'human' }, now);
+  if (ok) noteMembership(s, b.id, now);
+  return ok;
+}

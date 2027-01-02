@@ -1,4 +1,5 @@
 import type { GameState, Town } from './types';
+import { JOIN_REQUEST_HOOKS } from './botPlanHooks';
 import { humanAllianceWorld } from './humanAlliances';
 
 const MIN = 60_000;
@@ -106,6 +107,7 @@ export function consumeAllianceMove(t: Town): void {
 
 /** Called only when a lord successfully joins an existing alliance. */
 export function grantJoinMove(s: GameState, owner: string, now: number): boolean {
+  if (s.allianceJoinRequests?.pending.length && joinMoveAlliance(s, owner)) JOIN_REQUEST_HOOKS.joined?.(s, owner);
   const t: Town | undefined = s.towns.find((x) => x.owner === owner);
   const alliance = joinMoveAlliance(s, owner);
   if (!t || !alliance) return false;

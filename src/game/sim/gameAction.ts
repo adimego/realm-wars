@@ -100,6 +100,7 @@ export const GAME_ACTIONS: Record<string, Spec[]> = {
   invite_ally: ['id'],
   send_ally_resources: ['id'],
   propose_nap: ['id'],
+  respond_alliance_join_request: ['id', 'bool'],
   declare_alliance_war: ['id'],
   dismiss_relation_alert: ['id'],
   propose_alliance_peace: ['id'],
@@ -286,6 +287,7 @@ export function runGameAction(s: GameState, cmd: GameActionCommand, now: number,
     case 'send_gift': return sendGift(s, S(0), now);
     case 'invite_ally': return (s.multiplayer ? sharedInviteBlock(s) : null) ?? inviteToAlliance(s, S(0), now);
     case 'send_ally_resources': return sendAllyResources(s, S(0), now);
+    case 'respond_alliance_join_request': return respondJoinRequest(s, 'player', S(0), a[1] as unknown as boolean, now);
     case 'declare_alliance_war': return declareWar(s, 'player', S(0), now);
     case 'dismiss_relation_alert': return letIncidentGo(s, 'player', S(0), now);
     case 'propose_alliance_peace': return proposePeace(s, 'player', S(0), now);
@@ -314,3 +316,4 @@ export function runGameAction(s: GameState, cmd: GameActionCommand, now: number,
 }
 
 import { declareWar, letIncidentGo, proposePeace, respondPeace } from './allianceWars';
+import { respondJoinRequest } from './allianceRequests';

@@ -250,7 +250,7 @@ function shiftClock(d: RoutineDate, offset: number): RoutineDate {
     getHours: () => h, getMinutes: () => mi, getDay: () => day,
   };
 }
-function routineDate(r: Pick<BotRoutine, 'timeZone' | 'timeOffset'>, ms: number): RoutineDate {
+export function routineDate(r: Pick<BotRoutine, 'timeZone' | 'timeOffset'>, ms: number): RoutineDate {
   if (r.timeOffset) {
     const key = Math.floor(ms / MIN) + ':' + r.timeOffset + ':' + (r.timeZone ?? '');
     const cached = shiftedCache.get(key);

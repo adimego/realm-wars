@@ -1,4 +1,6 @@
 import { AllianceRelations, visibleRelationAlerts } from './AllianceRelations';
+import { AllianceRequests, canSeeJoinRequests } from './AllianceRequests';
+import { visibleJoinRequests } from '../game/sim/allianceRequests';
 import { allianceResearchBadge } from './AllianceScreen';
 import { allianceResearchBadgeId, isWarAlertRead } from '../game/sim/allianceWarAlerts';
 import { useAllianceBadgeState, useReadVisibleAlerts } from './AllianceWarAlerts';
@@ -23,7 +25,7 @@ import { allianceMemberMax } from '../game/config/alliance';
 
 type ScoutJump = (x: number, y: number, id: string | null, open: boolean) => void;
 
-export type MpAllianceSubTab = 'members' | 'territory' | 'research' | 'diplomacy' | 'relations' | 'rallies' | 'chat' | 'trade';
+export type MpAllianceSubTab = 'members' | 'territory' | 'research' | 'diplomacy' | 'relations' | 'requests' | 'rallies' | 'chat' | 'trade';
 
 function SharedScoutMessage({ c, now, jump, renderReport }: {
   c: AllianceChatMessage;
@@ -165,6 +167,11 @@ export function MultiplayerAlliancePanel({
               <button type="button" role="tab" aria-selected={sub === 'members'} className={'alliance-subtab' + (sub === 'members' ? ' active' : '')} onClick={() => setSub('members')}>
                 👥 Members
               </button>
+              {canSeeJoinRequests(s) && (
+                <button type="button" role="tab" aria-selected={sub === 'requests'} className={'alliance-subtab' + (sub === 'requests' ? ' active' : '')} onClick={() => setSub('requests')}>
+                  📜 Requests{visibleJoinRequests(s, now).length > 0 && <span className="badge report-badge subtab-badge" aria-label={visibleJoinRequests(s, now).length + ' pending join requests'}>{visibleJoinRequests(s, now).length}</span>}
+                </button>
+              )}
               <button type="button" role="tab" aria-selected={sub === 'territory'} className={'alliance-subtab' + (sub === 'territory' ? ' active' : '')} onClick={() => setSub('territory')}>
                 🗺️ Territory
               </button>
@@ -245,6 +252,8 @@ export function MultiplayerAlliancePanel({
                 ? <DiplomacyPanel s={s} now={now} act={act} focusMap={focusMap} hideRallies />
                 : <div className="card"><p className="muted" style={{ margin: 0 }}>Diplomacy controls are unavailable right now.</p></div>
             )}
+
+            {sub === 'requests' && canSeeJoinRequests(s) && (act ? <AllianceRequests s={s} now={now} act={act} /> : <div className="card" role="status">Requests are unavailable while the game reconnects.</div>)}
 
             {sub === 'relations' && (act ? <AllianceRelations s={s} now={now} act={act} /> : <div className="card" role="status">Relations are unavailable while the game reconnects.</div>)}
 

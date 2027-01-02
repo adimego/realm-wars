@@ -1221,6 +1221,7 @@ export function projectStateForPlayer(world: MultiplayerWorld, userId: string): 
     delete view.botRelations;
     delete view.botLifeCheckedAt;
     if (view.allianceWars) projectAllianceWars(s, view);
+    projectJoinRequests(s, view);
     {
       const viewer = world.players[userId];
       const sharedAlliance = viewer.allianceId ? world.alliances.find((x) => x.id === viewer.allianceId && x.members.includes(userId)) : undefined;
@@ -1534,3 +1535,4 @@ export function allianceChatFor(world: MultiplayerWorld, userId: string): Allian
 }
 
 import { projectAllianceWars } from './allianceWars';
+import { projectJoinRequests } from './allianceRequests';

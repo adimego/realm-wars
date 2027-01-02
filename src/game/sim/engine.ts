@@ -2870,6 +2870,7 @@ function processBots(s: GameState, now: number) {
   if (!s.botRoutineV1 || s.bots.some((b) => !b.routine || b.routine.scheduleVersion !== 2 || b.routine.tactician === undefined
       || (b.routine.tactician && b.routine.surpriseAt === undefined))) migrateBotRoutines(s);
   updateBotLife(s, now);
+  if (s.allianceJoinRequests && now - (requestCleanup.get(s) ?? -Infinity) >= 60_000) { requestCleanup.set(s, now); cleanJoinRequests(s, now); }
   if (s.allianceWars && now - (warCleanup.get(s) ?? -Infinity) >= 60_000) { warCleanup.set(s, now); cleanAllianceWars(s, now); }
   processBotWarFollowUps(s, now);
   for (const b of s.bots) {
@@ -4252,11 +4253,14 @@ function arriveTerritory(s: GameState, m: March, now: number): void {
 
 import { beginFieldBattle, cleanAllianceWars, botWarLogin } from './allianceWars';
 const warCleanup = new WeakMap<GameState, number>();
+const requestCleanup = new WeakMap<GameState, number>();
 
 import { botInviteLogin, queueBotInvite } from './botInvites';
+import { botJoinRequestLogin, cleanJoinRequests } from './allianceRequests';
 import { INVITE_HOOKS, WAR_HOOKS as truceWarHooks } from './botPlanHooks';
 INVITE_HOOKS.queue = queueBotInvite;
 function botDiplomacyLogin(s: GameState, b: BotMind, now: number): void {
   botInviteLogin(s, b, now);
+  botJoinRequestLogin(s, b, now);
   botWarLogin(s, b, now);
 }

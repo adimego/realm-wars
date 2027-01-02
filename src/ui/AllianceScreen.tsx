@@ -1,4 +1,6 @@
 import { AllianceRelations, visibleRelationAlerts } from './AllianceRelations';
+import { AllianceRequests, canSeeJoinRequests } from './AllianceRequests';
+import { visibleJoinRequests } from '../game/sim/allianceRequests';
 import { allianceResearchBadgeId, diplomacyBadgeId, isWarAlertRead, rallyBadgeId, visibleAllianceRallies, warAlerts } from '../game/sim/allianceWarAlerts';
 import { useAllianceBadgeState, useReadVisibleAlerts } from './AllianceWarAlerts';
 import { AllianceRankBadge, AllianceRankButton, AllianceRankSummary } from './AllianceRanks';
@@ -27,7 +29,7 @@ import { AllianceResearchSection } from './AllianceResearch';
 
 import { AllianceTradeTab } from './AllianceTrade';
 
-export type AllianceSubTab = 'members' | 'territory' | 'research' | 'trade' | 'rallies' | 'diplomacy' | 'relations';
+export type AllianceSubTab = 'members' | 'territory' | 'research' | 'trade' | 'rallies' | 'diplomacy' | 'relations' | 'requests';
 
 /** Alliance features open at Castle Lv 5 (when the Embassy can be built), or earlier if already built/founded. */
 export function allianceUnlocked(s: GameState): boolean {
@@ -73,7 +75,7 @@ export function allianceResearchBadge(s: GameState): number {
 
 /** Alliance nav badge: Rallies badge + Diplomacy badge. */
 export function allianceAttentionCount(s: GameState, now: number): number {
-  return allianceRalliesBadge(s, now) + allianceDiplomacyBadge(s);
+  return allianceRalliesBadge(s, now) + allianceDiplomacyBadge(s) + visibleJoinRequests(s, now).length;
 }
 
 export interface AllianceScreenProps {
@@ -107,11 +109,13 @@ export function AllianceScreen(props: AllianceScreenProps) {
   const rallyBadge = allianceRalliesBadge(badgeState, props.now);
   const diploBadge = allianceDiplomacyBadge(badgeState);
   const activeRes = allianceResearchBadge(badgeState) > 0;
+  const requestCount = visibleJoinRequests(s, props.now).length;
   return (
     <div className="list-screen alliance-screen">
       <div className="alliance-subtabs" role="tablist" aria-label="Alliance sections">
-        {([['members', '👥 Members'], ['territory', '🗺️ Territory'], ['research', '🔬 Research'], ['trade', '⚖️ Trade'], ['rallies', '⚔️ Rallies'], ['diplomacy', '🕊️ Diplomacy'], ['relations', '🛡️ Relations']] as [AllianceSubTab, string][]).map(([id, label]) => (
+        {([['members', '👥 Members'], ...(canSeeJoinRequests(s) ? [['requests', '📜 Requests'] as [AllianceSubTab, string]] : []), ['territory', '🗺️ Territory'], ['research', '🔬 Research'], ['trade', '⚖️ Trade'], ['rallies', '⚔️ Rallies'], ['diplomacy', '🕊️ Diplomacy'], ['relations', '🛡️ Relations']] as [AllianceSubTab, string][]).map(([id, label]) => (
           <button key={id} role="tab" aria-selected={sub === id} className={'alliance-subtab' + (sub === id ? ' active' : '')} onClick={() => setSub(id)}>
+            {id === 'requests' && requestCount > 0 && <span className="badge report-badge subtab-badge" aria-label={requestCount + ' pending join requests'}>{requestCount}</span>}
             {label}{id === 'research' && activeRes && <span className="badge report-badge subtab-badge" aria-label="active research">1</span>}
             {id === 'rallies' && rallyBadge > 0 && <span className="badge report-badge subtab-badge" aria-label={rallyBadge + ' rallies'}>{rallyBadge}</span>}
             {id === 'relations' && visibleRelationAlerts(s).length > 0 && <span className="badge report-badge subtab-badge">{visibleRelationAlerts(s).length}</span>}
@@ -125,6 +129,7 @@ export function AllianceScreen(props: AllianceScreenProps) {
       {sub === 'trade' && <AllianceTradeTab s={s} now={props.now} act={props.act} isLeader={!s.multiplayer || (s.mpIsAllianceLeader ?? true)} focusMap={(x, y, id) => props.focusMap(x, y, id ?? null)} />}
       {sub === 'rallies' && <RalliesTab {...props} />}
       {sub === 'diplomacy' && <DiplomacyTab {...props} />}
+      {sub === 'requests' && <AllianceRequests s={s} now={props.now} act={props.act} />}
       {sub === 'relations' && <AllianceRelations s={s} now={props.now} act={props.act} />}
     </div>
   );
