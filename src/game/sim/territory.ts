@@ -1,3 +1,4 @@
+import { botInactive } from './botRoutine';
 import { routineAllowsAttack, targetAbsence } from './botRoutine';
 import { battleCasualties, CASUALTY_ORDER_TEXT } from './tierCasualties';
 import { allianceBuildBlock, allianceRank, processBotGenerals, allianceDevelopmentActor } from './allianceGenerals';
@@ -2621,6 +2622,7 @@ function aiDefend(s: GameState, key: string, now: number): boolean {
     if (threatened && st.status !== 'burning' && countT(st.garrison) >= 150) continue;
     for (const id of membersOfKey(s, key)) {
       if (!isBotLord(s, id)) continue;
+      if (botInactive(s.bots.find((b) => b.id === id), now)) continue;
       const t = s.towns.find((x) => x.owner === id);
       if (!t || countT(t.troops) < 60) continue;
       if (s.marches.some((m) => m.owner === id && m.targetId === st.id)) continue;

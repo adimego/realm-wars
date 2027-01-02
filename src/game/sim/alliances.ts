@@ -1,7 +1,7 @@
 import { scoutWorld, switchScoutPerspective } from './multiplayerScout';
-import { targetPresenceAllowed, requestRoutineQuickLogin, routineCanHelpAlliance } from './botRoutine';
+import { targetPresenceAllowed, requestRoutineQuickLogin, routineCanHelpAlliance, botInactive } from './botRoutine';
 import { battleCasualties, retreatSurvivors, tierCasualties, CASUALTY_ORDER_TEXT } from './tierCasualties';
-import { grantJoinMove, joinMoveAlliance } from './allianceJoinMove';
+import { joinMoveAlliance } from './allianceJoinMove';
 import { clearAllianceGeneral } from './allianceGenerals';
 import { rallyLimitReason } from './rallyLimits';
 import { sortReports } from './reports';
@@ -222,6 +222,7 @@ export function inviteBlockReason(s: GameState, botId: string): string | null {
   if (embassyLevel(s) < 1) return 'Construct the Embassy first.';
   if (!a.founded) return 'Found your alliance first.';
   if (a.members.includes(botId)) return 'Already an ally.';
+  if (pendingInvite(s, botId)) return 'Invitation already sent.';
   if (s.multiplayer) { const shared = sharedInviteBlock(s); if (shared) return shared; }
   const slots = embassyAllySlots(embassyLevel(s), s);
   if (a.members.length >= slots) return 'Your alliance is full (' + (slots + 1) + ' lords, leader included).';
@@ -234,11 +235,10 @@ export function inviteToAlliance(s: GameState, botId: string, now: number): stri
   now = Math.max(now, s.lastTick);
   const why = inviteBlockReason(s, botId);
   if (why) return why;
-  const a = allianceOf(s);
-  a.members.push(botId);
-  grantJoinMove(s, botId, now);
-  const bt = townOf(s, botId)!;
-  report(s, 'info', bt.name + ' joined [' + a.tag + '] ' + a.name, [bt.name + ' accepted your invitation.', 'Allies will not attack your castle or your landmarks, and will answer reinforcement calls and rallies when they can.'], now);
+  if (!townOf(s, botId) || !s.bots.some((b) => b.id === botId)) return 'Lord not found.';
+  const key = relationAllianceOf(s, 'player');
+  if (!key) return 'Found your alliance first.';
+  queueBotInvite(s, botId, key, 'player', now, 'human');
   return null;
 }
 
@@ -273,6 +273,7 @@ export function leaveAlliance(s: GameState, now: number): string | null {
   now = Math.max(now, s.lastTick);
   const a = allianceOf(s);
   if (!a.founded) return 'You have no alliance.';
+  if (!s.multiplayer) forgetAllianceWars(s, 'player', now);
   for (const m of [...a.members]) removeAlly(s, m, now, 'The alliance was disbanded.');
   for (const r of [...a.rallies]) if (r.phase === 'prep') cancelRally(s, r.id, now);
   a.founded = false;
@@ -671,6 +672,7 @@ export function launchRally(s: GameState, targetId: string, troops: Troops, hero
 
 function allyJoinRally(s: GameState, r: Rally, botId: string, now: number) {
   if (r.handled.includes(botId)) return;
+  if (botInactive(s.bots.find((b) => b.id === botId), now)) return;
   const joiningMind = s.bots.find((b) => b.id === botId);
   if (joiningMind?.routine && (!routineCanHelpAlliance(joiningMind, now) || !targetPresenceAllowed(s, joiningMind, r.targetId, now))) return;
   const bt = townOf(s, botId);
@@ -680,6 +682,7 @@ function allyJoinRally(s: GameState, r: Rally, botId: string, now: number) {
   if (troopCount(send) < 3) { r.handled.push(botId); return; }
   r.handled.push(botId);
   if (!botJoinCastleRally(s, botId, r.id, r.targetId, 'player', rallyCombinedTroops(r), send, now, true)) return;
+  if (!stageBotForRally(s, botId, r, 'player', send, now)) return;
   if (startMarch(s, botId, { kind: 'reinforce', targetId: p.id, troops: send, heroId: null }, now) !== null) return;
   const m = [...s.marches].reverse().find((x) => x.owner === botId && x.kind === 'reinforce' && x.targetId === p.id && x.phase === 'outbound' && !x.allianceRole);
   if (m) {
@@ -1426,3 +1429,17 @@ function resolveRally(s: GameState, m: March, now: number): void {
   return withDefenseReports(s, m.targetId, 'player', m.troops, m.rallyAllies, now, true, () => resolveRallyInner(s, m, now));
 }
 import { withDefenseReports, defenseResult, defenseLoot, updateRallyAttackLosses, hospitalizePooled, returnPooledSurvivors } from './defenseReportHooks';
+
+import { stageBotForRally } from './botTeleport';
+
+import { INVITE_HOOKS } from './botPlanHooks';
+const pendingInvite = (s: GameState, bot: string): boolean =>
+  !!s.botRelations?.invites?.some((i) => i.bot === bot && i.alliance === relationAllianceOf(s, 'player'));
+const queueBotInvite = (...args: Parameters<NonNullable<typeof INVITE_HOOKS.queue>>): void => {
+  if (!INVITE_HOOKS.queue) throw new Error('Alliance invitations are not installed.');
+  INVITE_HOOKS.queue(...args);
+};
+
+import { WAR_HOOKS } from './botPlanHooks';
+const relationAllianceOf = (s: GameState, lord: string): string | null => WAR_HOOKS.allianceOf?.(s, lord) ?? null;
+const forgetAllianceWars = (s: GameState, key: string, now: number): void => { WAR_HOOKS.forget?.(s, key, now); };

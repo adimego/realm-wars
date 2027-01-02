@@ -1,3 +1,4 @@
+import { inviteAndAccept } from './helpers/accepted-invite';
 import { describe, it, expect } from 'vitest';
 import { newGame, playerTown } from '../src/game/sim/engine';
 import * as A from '../src/game/sim/alliances';
@@ -26,7 +27,7 @@ function solo() {
   playerTown(s).buildings.embassy = 15;
   A.createAlliance(s, 'Crown Vanguard', 'CRW', s.lastTick);
   A.diploOf(s, 'bot1').trust = 90;
-  A.inviteToAlliance(s, 'bot1', s.lastTick);
+  inviteAndAccept(s, 'bot1', s.lastTick);
   clearTerritory(s);
   return s;
 }

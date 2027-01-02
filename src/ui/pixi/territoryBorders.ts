@@ -1,3 +1,4 @@
+import { relationAllianceOf, stableRelationKey, atWar } from '../../game/sim/allianceWars';
 import { holdingAllianceKey } from '../../game/sim/kingdom';
 import { gateTerritoryNodes, landmarkTerritoryNodes, territoryExtent, gateTerritoryVisibleAt, OBJECTIVE_NEUTRAL_RADIUS, territoryVisualSampler, territoryOwnerAt, TERRITORY_JOIN_RADIUS } from '../../game/sim/territory';
 import { gateShape, copyGateShape, insideGateCorridor } from '../../game/sim/gateShape';
@@ -401,7 +402,15 @@ const RIVAL_COLORS: TerritoryColor[] = ['red', 'green', 'purple', 'amber'];
 export const TERRITORY_HEX: Record<TerritoryColor, number> = { blue: 0x3b82f6, red: 0xe0413a, green: 0x3fae4a, purple: 0x9b59d0, amber: 0xe0a526 };
 
 /** Stable colour for an alliance: the player's alliance is blue; rivals cycle through the recoloured variants. */
+export function isWarTerritory(s: GameState, key: string): boolean {
+  if (!s.allianceWars) return false;
+  const mine = relationAllianceOf(s, 'player');
+  const other = stableRelationKey(s, key);
+  return !!mine && !!other && mine !== other && atWar(s, mine, other);
+}
+
 export function territoryColorOf(s: GameState, key: string): TerritoryColor {
+  if (isWarTerritory(s, key)) return 'red';
   if (key === 'player') return 'blue';
   const ids = (s.kingdom?.aiAlliances ?? []).map((a) => a.id);
   let idx = ids.indexOf(key);
@@ -413,5 +422,3 @@ export function territorySprite(kind: 'fortress' | 'watchpost', color: Territory
   const base = kind === 'fortress' ? 'alliance_fortress' : 'frontier_watchpost';
   return 'map/territory/' + base + (color === 'blue' ? '' : '_' + color) + '.webp';
 }
-
-

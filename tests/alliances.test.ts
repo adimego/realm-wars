@@ -1,3 +1,4 @@
+import { inviteAndAccept } from './helpers/accepted-invite';
 // These tests exercise individual game mechanics independently of the daily bot routine,
 // which is covered separately in tests/bot-routine.test.ts.
 vi.mock('../src/game/sim/botRoutine', async (importOriginal) => {
@@ -57,7 +58,7 @@ function advance(s: GameState, ms: number, step = 10_000) {
 }
 function foundWithAllies(s: GameState, ids: string[]) {
   expect(createAlliance(s, 'Crown Vanguard', 'CRW', s.lastTick)).toBeNull();
-  for (const id of ids) { diploOf(s, id).trust = 80; expect(inviteToAlliance(s, id, s.lastTick)).toBeNull(); }
+  for (const id of ids) { diploOf(s, id).trust = 80; expect(inviteAndAccept(s, id, s.lastTick)).toBeNull(); }
 }
 
 describe('alliance & diplomacy', () => {
@@ -118,9 +119,13 @@ describe('alliance & diplomacy', () => {
     const hostile = s.bots.find((b) => standingOf(diploOf(s, b.id).trust) === 'Hostile')!;
     expect(inviteToAlliance(s, hostile.id, T0)).toMatch(/Hostile/);
     expect(inviteToAlliance(s, friendly[0], T0)).toBeNull();
+    expect(isAlly(s, friendly[0])).toBe(false);
+    expect(inviteBlockReason(s, friendly[0])).toBe('Invitation already sent.');
+    s.alliance!.members.push(friendly[0]);
+    s.botRelations!.invites = [];
     expect(isAlly(s, friendly[0])).toBe(true);
     expect(inviteBlockReason(s, friendly[1])).toBeNull();
-    expect(inviteToAlliance(s, friendly[1], T0)).toBeNull();
+    expect(inviteAndAccept(s, friendly[1], T0)).toBeNull();
     expect(s.alliance!.members.length).toBe(2);
     expect(dismissAlly(s, friendly[0], T0)).toBeNull();
     expect(isAlly(s, friendly[0])).toBe(false);

@@ -1176,6 +1176,7 @@ function counterRallyJoin(s: GameState, owner: string, req: MarchRequest): boole
 export function validateMarch(s: GameState, owner: string, req: MarchRequest): string | null {
   const town = townOf(s, owner);
   if (!town) return 'No town.';
+  if (owner.startsWith('bot') && botInactive(s.bots.find((b) => b.id === owner), routineNow(s))) return 'This lord is away right now.';
   if (owner.startsWith('bot') && (req.kind === 'attack' || req.kind === 'siege' || req.kind === 'capture')
       && !counterRallyJoin(s, owner, req) && !routineAllowsAttack(s, owner, req.targetId, routineNow(s))) {
     return 'This lord is not ready to attack right now.';
@@ -1746,7 +1747,11 @@ let reportArrival: { s: GameState; m: March } | null = null;
 function onArrive(s: GameState, m: March, now: number) {
   const previous = reportArrival;
   reportArrival = { s, m };
-  try { onArriveCurrent(s, m, now); }
+  const remember = s.kingdom ? socialSnapshot(s, m, now) : null;
+  try {
+    onArriveCurrent(s, m, now);
+    remember?.();
+  }
   finally { reportArrival = previous; }
 }
 function onArriveCurrent(s: GameState, m: March, now: number) {
@@ -1798,6 +1803,7 @@ function onArriveCurrent(s: GameState, m: March, now: number) {
   if (m.kind === 'attack' || m.kind === 'scout') return arriveAttack(s, m, now);
   // Legacy 'siege' marches (older saves / callers) resolve as a direct castle attack.
   if (m.kind === 'siege') return arriveAttack(s, m, now);
+  if (m.kind === 'reinforce' && (m.targetType === 'gate' || m.targetType === 'tower' || m.targetType === 'dock')) return arriveStronghold(s, m, now);
   if (m.kind === 'reinforce') return arriveReinforce(s, m, now);
   if (m.targetType === 'territory') return arriveTerritory(s, m, now);
   if (m.targetType === 'gate' || m.targetType === 'tower' || m.targetType === 'dock') return arriveStronghold(s, m, now);
@@ -1827,6 +1833,7 @@ function arriveGather(s: GameState, m: March, now: number) {
         lo = applyLosses(s, ot, other.troops, res.defLoss, DEFENDER_WOUNDED_SHARE);
         fieldOk = true;
       } finally { endKillTrace(fieldKills, fieldOk); }
+      const finishField = beginFieldBattle(s, m.owner, other.owner, res, now);
       if (isPlayer(m.owner) || isPlayer(other.owner)) {
         const won = isPlayer(m.owner) ? res.win : !res.win;
         report(s, 'battle', `Node contested at ${NODE_NAMES[n.kind]} Lv ${n.tier}`, [
@@ -1890,6 +1897,7 @@ function arriveGather(s: GameState, m: March, now: number) {
         }
       }
 
+      finishField();
       if (res.win) {
         finishGathering(s, other, n, now, true);
         if (troopCount(m.troops) === 0) { beginReturn(s, m, m.tx, m.ty, now); return; }
@@ -2613,7 +2621,9 @@ function botMarchHeroId(s: GameState, owner: string): HeroId | null {
 
 function botAct(s: GameState, b: BotMind, now: number) {
   const t = townOf(s, b.id);
-  if (!t || t.owner !== b.id) return;
+  if (!t || t.owner !== b.id || botInactive(b, now)) return;
+  botSocialVisit(s, b, now);
+  botTeleportLogin(s, b, now, 'full');
   const p = PERSONALITIES[b.personality];
   b.lastActionAt = now;
   progressBotHero(s, b.id);
@@ -2767,6 +2777,8 @@ function botSocialTurn(s: GameState, b: BotMind, now: number, collectOnlyChance 
   const t = townOf(s, b.id);
   if (!t || t.owner !== b.id) return;
   b.lastActionAt = now;
+  if (b.routine?.siegePlan?.attend && b.routine.siegePlan.windows.some((w) => now >= w.from - 2 * 60 * MIN && now < w.from)
+      && t.resources.food >= storageCap(t) * 0.35) return;
   const busy = s.marches.some((m) => m.owner === b.id && m.kind === 'gather' && m.phase !== 'returning');
   if (!busy && troopCount(t.troops) > 15 && routineRoll(b, now, 'collect') < collectOnlyChance) {
     const n = botPickGatherNode(s, b.id, t, s.nodes, storageCap(t), b.personality, routineRoll(b, now, 'node'), dist);
@@ -2795,7 +2807,8 @@ function botShortTurn(s: GameState, b: BotMind, now: number) {
     && buildQueueLockReason(t, id, t.buildQueue.length > 0) === null
     && (id !== 'castle' || castleOk)
     && canAfford(t.resources, buildingCost(id, t.buildings[id] + 1)));
-  if (t.buildQueue.length === 0 && options.length) {
+  const savingForSiege = botPreparingSiege(s, b, now) && RES_KEYS.some((k) => t.resources[k] < storageCap(t) * 0.35);
+  if (t.buildQueue.length === 0 && options.length && !savingForSiege) {
     const chosen = options.includes('embassy') && (t.buildings.embassy ?? 0) === 0 ? 'embassy'
       : options.includes('castle') && routineRoll(b, now, 'short-build') < 0.45 ? 'castle'
       : weightedPick(options, (id) => botBuildingWeight(t, id, b.personality, storageCap(t)), routineRoll(b, now, 'short-choice'));
@@ -2826,9 +2839,11 @@ function botShortTurn(s: GameState, b: BotMind, now: number) {
 
 function botQuickTurn(s: GameState, b: BotMind, now: number) {
   const t = townOf(s, b.id);
-  if (!t || t.owner !== b.id) return;
+  if (!t || t.owner !== b.id || botInactive(b, now)) return;
   withRoutineQuickAction(b, () => {
     b.lastActionAt = now;
+    botSocialVisit(s, b, now);
+    botTeleportLogin(s, b, now, 'quick');
     botQuickCollect(s, b, now);
     if (t.healQueue.length === 0 && troopCount(t.wounded) > 0) healWounded(s, b.id, now);
     AH()?.botQuickTurn?.(s, b.id, now);
@@ -2838,17 +2853,31 @@ function botQuickTurn(s: GameState, b: BotMind, now: number) {
   });
 }
 
+function botBeforeSession(s: GameState, b: BotMind, now: number, session: string): void {
+  if (session !== 'full' && session !== 'idle') {
+    botSocialVisit(s, b, now);
+    botTeleportLogin(s, b, now, 'short');
+  }
+}
+
 function processBots(s: GameState, now: number) {
   if (!s.botRoutineV1 || s.bots.some((b) => !b.routine || b.routine.scheduleVersion !== 2 || b.routine.tactician === undefined
       || (b.routine.tactician && b.routine.surpriseAt === undefined))) migrateBotRoutines(s);
+  updateBotLife(s, now);
+  if (s.allianceWars && now - (warCleanup.get(s) ?? -Infinity) >= 60_000) { warCleanup.set(s, now); cleanAllianceWars(s, now); }
   processBotWarFollowUps(s, now);
   for (const b of s.bots) {
     const r = b.routine;
     if (r) {
       b.groggyWakeAt = null;
+      if (botInactive(b, now)) {
+        if (now >= b.nextLoginAt) holdInactiveBot(b);
+        continue;
+      }
       if (now < b.nextLoginAt) continue;
       if (routineSurpriseDue(b, now)) {
         if (takeSurpriseCheckIn(s, b, now)) {
+          botDiplomacyLogin(s, b, now);
           b.lastActionAt = now;
           r.visits = (r.visits ?? 0) + 1;
           AH()?.botRallyTurn?.(s, b.id, now, true);
@@ -2860,6 +2889,7 @@ function processBots(s: GameState, now: number) {
         const previousAt = r.sessionAt;
         const previousMinutes = r.sessionMinutes;
         if (beginQuickSession(b, now)) {
+          botDiplomacyLogin(s, b, now);
           botQuickTurn(s, b, now);
           // Keep deferred actions from an earlier normal session able to finish.
           if (previousSession === undefined) delete r.session; else r.session = previousSession;
@@ -2881,11 +2911,22 @@ function processBots(s: GameState, now: number) {
       }
       if (work) r.lastWorkCheck = work;
       const previousFollowUp = !!r.followUp;
-      const session = previousFollowUp && status === 'free' ? 'short' : chooseBotSession(s, b, now, !!work);
+      let session = previousFollowUp && status === 'free' ? 'short' : chooseBotSession(s, b, now, !!work);
+      const plannedSiege = !!r.siegePlan?.logins.some((t) => t <= now && now - t <= 30 * MIN);
+      // Extra siege visits prepare or fight without always adding a full development session.
+      if (plannedSiege && (session === 'idle' || session === 'full')) {
+        if (session === 'idle' || routineRoll(b, now, 'siege-development') < 0.6) {
+          session = 'social';
+          r.session = 'social';
+          r.followUp = false;
+        }
+      }
       if (previousFollowUp) {
         r.followUp = false;
         r.session = 'short';
       }
+      botDiplomacyLogin(s, b, now);
+      botBeforeSession(s, b, now, session);
       const rallied = status === 'free' && (session === 'social' || session === 'short') && now - s.createdAt >= 120 * MIN
         && routineRoll(b, now, 'short-rally-visit') < 0.6
         && !!AH()?.botRallyTurn?.(s, b.id, now);
@@ -2906,6 +2947,8 @@ function processBots(s: GameState, now: number) {
         botAct(s, b, now);
         takeBotFollowUp(s, b.id);
       }
+      if (plannedSiege && !rallied && status === 'free') botSiegeParticipate(s, b, now);
+      if (r.siegePlan) r.siegePlan.logins = r.siegePlan.logins.filter((t) => t > now);
       if (!rallied && (r.sessionAttacks ?? 0) > 0 && (r.attackUntil ?? 0) >= now && status === 'free' && now - s.createdAt >= 120 * MIN) {
         if (!botConsiderKingdom(s, b, now) && !botConsiderLandmark(s, b, now)) botCastleRaid(s, b, now);
       }
@@ -3727,6 +3770,7 @@ function botConsiderLandmark(s: GameState, b: BotMind, now: number): boolean {
     const score = (lm.owner === null ? 3 : 1) + (tier === 'shrine' ? 1.5 : tier === 'sanctum' ? 1 : 0.5) - d / 1500 - (absence === 2 ? 10 : absence === 1 ? 3 : 0);
     if (score > bestScore) { bestScore = score; best = lm; }
   }
+  if (b.routine && (botWarAttack(s, b, now) || botRevengeAttack(s, b, now) || botSiegeAttack(s, b, now))) return true;
   if (!best) return false;
   return startMarch(s, b.id, { kind: 'capture', targetId: best.id, troops: send, heroId }, now) === null;
 }
@@ -3738,11 +3782,20 @@ function strongholdAttackPower(s: GameState, owner: string, troops: Troops, hero
 }
 
 function arriveStrongholdReinforce(s: GameState, m: March, sh: StrongholdLike, now: number) {
-  if (!holdsForLord(s, sh, m.owner)) { beginReturn(s, m, sh.x, sh.y, now); return; }
+  if (!holdsForLord(s, sh, m.owner)) {
+    if (m.kind === 'reinforce') deliverPersonalReport(s, m.owner, {
+      at: now, kind: 'info', title: 'Reinforcements returning: ' + sh.name,
+      lines: ['Your alliance does not hold ' + sh.name + '. Your troops (' + troopList(m.troops) + ') are returning home.'],
+    });
+    beginReturn(s, m, sh.x, sh.y, now); return;
+  }
   if (sh.owner === null) { sh.owner = m.owner; attachHoldingToAlliance(s, sh, m.owner); if (s.multiplayer) invalidateHoldingIntel(s, sh.id); }
   addPooledReinforcement(s, sh, m.owner, m.troops);
   for (const u of UNIT_IDS) if (m.troops[u]) sh.garrison[u] = (sh.garrison[u] ?? 0) + m.troops[u]!;
-  if (m.owner === 'player') report(s, 'info', 'Reinforced: ' + sh.name, ['Your troops joined the garrison (' + troopList(sh.garrison) + ').'], now);
+  deliverPersonalReport(s, m.owner, {
+    at: now, kind: 'info', title: 'Reinforced: ' + sh.name,
+    lines: ['Your troops (' + troopList(m.troops) + ') joined the garrison (' + troopList(sh.garrison) + ').'],
+  });
   m.troops = {};
   beginReturn(s, m, sh.x, sh.y, now);
 }
@@ -3959,6 +4012,7 @@ function botConsiderKingdom(s: GameState, b: BotMind, now: number): boolean {
     cands.length = 0;
     cands.push(...allowed);
   cands.sort((a, c) => c.score - a.score);
+  if (b.routine && (botWarAttack(s, b, now) || botRevengeAttack(s, b, now) || botSiegeAttack(s, b, now))) return true;
   for (const c of cands) {
     const ap = captureAttackPower(s, b.id, send, heroId, c.troops);
     const dp = Math.max(1, UNIT_IDS.reduce((a, u) => a + (c.troops[u] ?? 0) * UNITS[u].defense, 0));
@@ -3985,6 +4039,24 @@ import { resolveScoutArrival, SCOUT_SPEED_MULT } from './scout';
 import { migrateTrainedScouts, homeScouts, completeScoutTraining, scoutTrainingEnd, scoutUpkeep, SCOUT_MISSION_LIMIT, SCOUT_UNIT_SPEED } from './trainedScouts';
 import { botManageScouts, sendBotScout, botCastleRaid, botMarchReturned, pickArmy, processBotWarFollowUps, recordBotCastleBattle } from './botTactics';
 installAllianceHooks(beginReturn);
+import { botTeleportLogin, installBotTeleport } from './botTeleport';
+installBotTeleport();
+import { botInactive, updateBotLife, holdInactiveBot } from './botRoutine';
+import { botWarAttack, installBotSocialPlans, socialSnapshot, botSocialVisit, botRevengeAttack, botSiegeAttack, botSiegeParticipate, botPreparingSiege } from './botSocialPlans';
+import { diplomacyRevengeRally } from './diplomacy';
+import { botCastleRallyFree, botIntel as socialIntel, sendBotScout as socialScout, markSocialCastleAttack } from './botTactics';
+installBotSocialPlans({
+  startMarch, validateMarch, heal: healWounded, train: trainTroops, unlocked: unitUnlocked,
+  collect: botQuickCollect, cap: storageCap, armyFull: botCasualArmyFull,
+  castleAllowed: (s, b, t, now) => botCastleRallyFree(s, b.id, t, now),
+  castleIntel: (s, b, t) => {
+    const i = socialIntel(s, b, t, routineNow(s));
+    return i ? i.troops : null;
+  },
+  scout: (s, b, t, now) => socialScout(s, b, t, now, 'raid'),
+  revengeRally: diplomacyRevengeRally,
+  markCastle: markSocialCastleAttack,
+});
 
 // ---------- progression & economy overhaul migration ----------
 const OLD_STORAGE_BASE = 6000;
@@ -4173,4 +4245,15 @@ reportHeroHook.current = (s, targetId, leader, explicitHero) => {
 function arriveTerritory(s: GameState, m: March, now: number): void {
   if (!m.rallyAllies?.length || m.kind === 'reinforce') return arriveTerritoryInner(s, m, now);
   return withDefenseReports(s, m.targetId, m.owner, m.troops, m.rallyAllies, now, true, () => arriveTerritoryInner(s, m, now));
+}
+
+import { beginFieldBattle, cleanAllianceWars, botWarLogin } from './allianceWars';
+const warCleanup = new WeakMap<GameState, number>();
+
+import { botInviteLogin, queueBotInvite } from './botInvites';
+import { INVITE_HOOKS } from './botPlanHooks';
+INVITE_HOOKS.queue = queueBotInvite;
+function botDiplomacyLogin(s: GameState, b: BotMind, now: number): void {
+  botInviteLogin(s, b, now);
+  botWarLogin(s, b, now);
 }

@@ -1,3 +1,4 @@
+import { inviteAndAccept } from './helpers/accepted-invite';
 // These tests exercise individual game mechanics independently of the daily bot routine,
 // which is covered separately in tests/bot-routine.test.ts.
 vi.mock('../src/game/sim/botRoutine', async (importOriginal) => {
@@ -7,7 +8,7 @@ vi.mock('../src/game/sim/botRoutine', async (importOriginal) => {
 import { describe, it, expect, vi } from 'vitest';
 import { newGame, playerTown, townOf } from '../src/game/sim/engine';
 import {
-  allianceOf, createAlliance, inviteToAlliance, diploOf, launchRally,
+  allianceOf, createAlliance, diploOf, launchRally,
   ensureDiplomacy, startAlliedRally, joinAlliedRally, validateExactTroops,
 } from '../src/game/sim/alliances';
 import type { Troops } from '../src/game/sim/types';
@@ -23,7 +24,7 @@ function setup() {
   for (const h of s.heroes) h.unlocked = true;
   allianceOf(s);
   createAlliance(s);
-  for (const id of ['bot1', 'bot2']) { diploOf(s, id).trust = 80; inviteToAlliance(s, id, s.lastTick); }
+  for (const id of ['bot1', 'bot2']) { diploOf(s, id).trust = 80; inviteAndAccept(s, id, s.lastTick); }
   return s;
 }
 

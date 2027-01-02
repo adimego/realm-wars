@@ -1,3 +1,4 @@
+import { trackAllianceBattle, trackAllianceBattleResult } from './allianceWarHooks';
 import { CASUALTY_ORDER_TEXT } from './tierCasualties';
 import { sortReports } from './reports';
 import { holdingAllianceKey } from './kingdom';
@@ -403,6 +404,7 @@ export function defenseLoot(s: GameState, loot: Res): void {
 }
 
 export function defenseResult(s: GameState, result: Result): void {
+  trackAllianceBattleResult(s, result);
   for (let i = stack.length - 1; i >= 0; i--) {
     if (stack[i].s === s) {
       const wt = wallTargetById(s, stack[i].target.id);
@@ -415,6 +417,14 @@ export function defenseResult(s: GameState, result: Result): void {
 }
 
 export function withDefenseReports<T>(
+  s: GameState, targetId: string, leader: string, troops: Troops,
+  allies: Contingent[] | undefined, now: number, rally: boolean, run: () => T, heroId?: string | null,
+): T {
+  return trackAllianceBattle(s, targetId, leader, troops, now,
+    () => withDefenseReportsTracked(s, targetId, leader, troops, allies, now, rally, run, heroId));
+}
+
+function withDefenseReportsTracked<T>(
   s: GameState, targetId: string, leader: string, troops: Troops,
   allies: Contingent[] | undefined, now: number, rally: boolean, run: () => T, heroId?: string | null,
 ): T {

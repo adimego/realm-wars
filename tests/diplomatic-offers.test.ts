@@ -1,3 +1,4 @@
+import { inviteAndAccept } from './helpers/accepted-invite';
 // These tests exercise individual game mechanics independently of the daily bot routine,
 // which is covered separately in tests/bot-routine.test.ts.
 vi.mock('../src/game/sim/botRoutine', async (importOriginal) => {
@@ -9,7 +10,7 @@ import { describe, it, expect, vi } from 'vitest';
 // Multiplayer migration tests can be slow on shared CI runners.
 vi.setConfig({ testTimeout: 60_000 });
 import { newGame, playerTown, townOf } from '../src/game/sim/engine';
-import { allianceOf, freshAlliance, diploOf, inviteToAlliance, createAlliance } from '../src/game/sim/alliances';
+import { allianceOf, freshAlliance, diploOf, createAlliance } from '../src/game/sim/alliances';
 import {
   ensureDiplomacy, diplomacyBotTurn, diplomacyProcess, proposeNap, respondNapProposal,
   ensureBotOffers, recordDiplomaticConflict, napProtects, pushFeed,
@@ -141,7 +142,7 @@ describe('strategic bot offers', () => {
     expect(proposeNap(s, 'player', sender, s.lastTick)).toBeNull();
     createAlliance(s);
     const recruit = blocked.includes('bot5') ? 'bot4' : 'bot5';
-    expect(inviteToAlliance(s, recruit, s.lastTick)).toBeNull();
+    expect(inviteAndAccept(s, recruit, s.lastTick)).toBeNull();
 
     const t1 = T0 + BOT_OFFER_DECLINE_MS + 2 * H;
     act(s, blocked[blocked.length - 1], t1);

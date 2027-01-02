@@ -1,3 +1,4 @@
+import { inviteAndAccept } from './helpers/accepted-invite';
 // These tests exercise individual game mechanics independently of the daily bot routine,
 // which is covered separately in tests/bot-routine.test.ts.
 vi.mock('../src/game/sim/botRoutine', async (importOriginal) => {
@@ -8,7 +9,7 @@ import { seedLegacyRivalAlliances } from './legacyAlliances';
 import { describe, it, expect, vi } from 'vitest';
 import { newGame, tick, startMarch, playerTown, townOf, MIN } from '../src/game/sim/engine';
 import {
-  allianceOf, createAlliance, inviteToAlliance, diploOf, launchRally,
+  allianceOf, createAlliance, diploOf, launchRally,
   proposeNap, respondNapProposal, breakNap, activePactWith, rivalAllianceKeys, membersOfAllianceKey,
   ensureDiplomacy, startAlliedRally, joinAlliedRally, noteHoldingCaptured, migrateAlliances,
   diplomacyVisibleText, rivalAllianceRows,
@@ -51,7 +52,7 @@ function advance(s: GameState, ms: number) {
 }
 function foundWithAllies(s: GameState, ids: string[]) {
   createAlliance(s);
-  for (const id of ids) { diploOf(s, id).trust = 80; inviteToAlliance(s, id, s.lastTick); }
+  for (const id of ids) { diploOf(s, id).trust = 80; inviteAndAccept(s, id, s.lastTick); }
 }
 function rivalKey(s: GameState, notAllied = true) {
   const keys = rivalAllianceKeys(s);

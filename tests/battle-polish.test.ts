@@ -1,3 +1,4 @@
+import { inviteAndAccept } from './helpers/accepted-invite';
 // These tests exercise individual game mechanics independently of the daily bot routine,
 // which is covered separately in tests/bot-routine.test.ts.
 vi.mock('../src/game/sim/botRoutine', async (importOriginal) => {
@@ -174,7 +175,7 @@ describe('structured battle details', () => {
     playerTown(s).buildings.embassy = 3;
     expect(createAlliance(s, undefined, undefined, T0)).toBeNull();
     diploOf(s, 'bot1').trust = 80;
-    expect(inviteToAlliance(s, 'bot1', T0)).toBeNull();
+    expect(inviteAndAccept(s, 'bot1', T0)).toBeNull();
     const target = townOf(s, 'bot6')!;
     target.x = playerTown(s).x; target.y = playerTown(s).y;
     target.troops = { militia: 20 };

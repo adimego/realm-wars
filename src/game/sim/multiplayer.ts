@@ -226,7 +226,7 @@ function remapGeneric(value: unknown, map: Record<string, string>): void {
 function cloneProjection(s: GameState): GameState {
   const src = s as unknown as Record<string, unknown>;
   const hidden = src.bots;
-  const omitted = ['botGrowth', 'botRoutineV1', 'botHumanPresence', 'botRallyTimes', 'botArena', 'botCastleLimits', 'diplomaticConflicts', 'rankings'].filter((k) => Object.prototype.hasOwnProperty.call(src, k));
+  const omitted = ['botRelations', 'botGrowth', 'botRoutineV1', 'botHumanPresence', 'botRallyTimes', 'botArena', 'botCastleLimits', 'diplomaticConflicts', 'rankings'].filter((k) => Object.prototype.hasOwnProperty.call(src, k));
   const saved = omitted.map((k) => src[k]);
   let view: GameState;
   try {
@@ -1218,6 +1218,8 @@ export function projectStateForPlayer(world: MultiplayerWorld, userId: string): 
     delete view.botHumanPresence;
     delete view.botRallyTimes;
     delete view.diplomaticConflicts;
+    delete view.botRelations;
+    if (view.allianceWars) projectAllianceWars(s, view);
     {
       const viewer = world.players[userId];
       const sharedAlliance = viewer.allianceId ? world.alliances.find((x) => x.id === viewer.allianceId && x.members.includes(userId)) : undefined;
@@ -1529,3 +1531,5 @@ export function allianceChatFor(world: MultiplayerWorld, userId: string): Allian
     return c.scout ? { ...base, scout: { reportId: c.scout.reportId, intel: tierLimitedIntel(c.scout.intel) } } : base;
   });
 }
+
+import { projectAllianceWars } from './allianceWars';

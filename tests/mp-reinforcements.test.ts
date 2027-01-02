@@ -1,3 +1,4 @@
+import { acceptWorldInvite } from './helpers/accepted-invite';
 import { describe, it, expect } from 'vitest';
 import {
   createMultiplayerWorld, joinMultiplayerWorld, tickMultiplayerWorld, applyPlayerCommand, projectStateForPlayer,
@@ -156,7 +157,7 @@ describe('shared alliance AI allies', () => {
     for (const b of bots) {
       const d = w.players[who].alliance!.diplo.find((x) => x.botId === b);
       if (d) d.trust = 90; else w.players[who].alliance!.diplo.push({ botId: b, trust: 90, giftReadyAt: 0 } as never);
-      if (send(w, who, ga('invite_ally', [b])).ok) return b;
+      if (send(w, who, ga('invite_ally', [b])).ok) { acceptWorldInvite(w, b); return b; }
     }
     return null;
   }

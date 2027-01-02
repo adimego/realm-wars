@@ -222,7 +222,7 @@ export function AllianceEmbassy({ s, now, act, focusMap, openAlliance }: { s: Ga
           <div className="trust-bar" aria-hidden="true"><div className={'trust-fill ' + r.standing.toLowerCase()} style={{ width: r.trust + '%' }} /></div>
           <div className="row" style={{ marginTop: 4 }}>
             <button className="btn small gold" disabled={r.giftReadyIn > 0 || RES.some((k) => p.resources[k] < GIFT_COST[k])} onClick={() => act((st, t) => sendGift(st, r.botId, t), '🎁 Gift sent to ' + r.name, { type: 'game_action', action: 'send_gift', args: [r.botId] })}>🎁 {r.giftReadyIn > 0 ? 'Gift in ' + dur(r.giftReadyIn) : 'Send Gift'}</button>
-            <button className="btn small" disabled={!!r.inviteWhy} title={r.inviteWhy ?? 'Invite to alliance'} onClick={() => act((st, t) => inviteToAlliance(st, r.botId, t), '🤝 ' + r.name + ' joined your alliance', { type: 'game_action', action: 'invite_ally', args: [r.botId] })}>Invite to Alliance</button>
+            <button className="btn small" disabled={!!r.inviteWhy} title={r.inviteWhy ?? 'Invite to alliance'} onClick={() => act((st, t) => inviteToAlliance(st, r.botId, t), '✉️ Invitation sent to ' + r.name, { type: 'game_action', action: 'invite_ally', args: [r.botId] })}>Invite to Alliance</button>
             {focusMap && <button className="btn small blue" onClick={() => focusMap(r.x, r.y, r.townId)}>🗺️</button>}
           </div>
           {r.inviteWhy && a.founded && r.standing !== 'Friendly' && <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>{r.inviteWhy}</div>}
@@ -252,7 +252,7 @@ export function CastleDiplomacy({ s, now, townId, act }: { s: GameState; now: nu
       </div>
       <div className="row" style={{ marginTop: 4 }}>
         {!r.allied && <button className="btn small gold" disabled={r.giftReadyIn > 0} onClick={() => act((st, t) => sendGift(st, r.botId, t), '🎁 Gift sent to ' + r.name, { type: 'game_action', action: 'send_gift', args: [r.botId] })}>🎁 {r.giftReadyIn > 0 ? 'Gift in ' + dur(r.giftReadyIn) : 'Send Gift'}</button>}
-        {!r.allied && <button className="btn small" disabled={!!r.inviteWhy} title={r.inviteWhy ?? ''} onClick={() => act((st, t) => inviteToAlliance(st, r.botId, t), '🤝 ' + r.name + ' joined your alliance', { type: 'game_action', action: 'invite_ally', args: [r.botId] })}>Invite to Alliance</button>}
+        {!r.allied && <button className="btn small" disabled={!!r.inviteWhy} title={r.inviteWhy ?? ''} onClick={() => act((st, t) => inviteToAlliance(st, r.botId, t), '✉️ Invitation sent to ' + r.name, { type: 'game_action', action: 'invite_ally', args: [r.botId] })}>Invite to Alliance</button>}
         {r.allied && <button className="btn small red" onClick={() => act((st, t) => dismissAlly(st, r.botId, t), 'Ally dismissed', { type: 'game_action', action: 'dismiss_ally', args: [r.botId] })}>Dismiss Ally</button>}
       </div>
       {!r.allied && r.inviteWhy && <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>{r.inviteWhy}</div>}

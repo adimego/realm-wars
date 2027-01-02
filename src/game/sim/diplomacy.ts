@@ -1,3 +1,7 @@
+import type { BotMind as SocialBot } from './types';
+import { botInactive } from './botRoutine';
+import { revengeTargets, belongsToRevenge, finishRevenge, activeRevenge, siegeRallyTarget } from './botSocialPlans';
+import { NAP_HOOKS as socialNapHooks } from './botPlanHooks';
 import { routineAllowsAttack, recordRoutineAttack, botRoutineStatus, targetPresenceAllowed, targetAbsence, routineNow, routineCanHelpAlliance, requestRoutineQuickLogin, routineRallyTimeAllowed, recordRoutineRallyTime, allianceRoutineOffset, allianceRallyEvening, routineRallyMode, withRoutineRally, markSurpriseRally, isSurpriseRally, routineHash } from './botRoutine';
 import { battleCasualties, CASUALTY_ORDER_TEXT } from './tierCasualties';
 import { UNITS } from '../config/units';
@@ -753,7 +757,15 @@ export function startAlliedRally(s: GameState, leaderId: string, targetId: strin
   if (a.alliedRallies!.some((r) => r.phase === 'prep')) return 'An allied rally is already gathering.';
   const lt = townOf(s, leaderId);
   if (!lt) return 'Leader not found.';
-  const tid = targetId ?? pickAlliedRallyTarget(s, leaderId)?.id ?? null;
+  let tid = targetId ?? null;
+  const planning = mindOf(s, leaderId);
+  if (planning?.routine && botInactive(planning, now)) return 'The rally leader is unavailable.';
+  if (!tid && planning?.routine) {
+    if (planning.routine.grudge?.response === 'rally') tid = rallyRevengeChoice(s, planning, now);
+    if (!tid) tid = siegeRallyTarget(s, planning, now).find((id) => !!alliedRallyTargetInfo(s, id, leaderId)?.ok) ?? null;
+  }
+  if (!tid && planning?.routine) tid = warRallyTargets(s, planning, now).find((id) => !!alliedRallyTargetInfo(s, id, leaderId)?.ok) ?? null;
+  tid ??= pickAlliedRallyTarget(s, leaderId)?.id ?? null;
   if (!tid) return 'No suitable target.';
   const info = alliedRallyTargetInfo(s, tid, leaderId);
   if (!info || !info.ok) return 'Invalid target.';
@@ -789,6 +801,7 @@ export function startAlliedRally(s: GameState, leaderId: string, targetId: strin
   };
   a.alliedRallies!.push(r);
   markSurpriseRally(s, leaderId, r.id);
+  if (planning?.routine && planning.routine.grudge && belongsToRevenge(s, planning, tid, now)) finishRevenge(s, planning, now, 'started-rally', tid);
   const surprise = isSurpriseRally(s, r.id);
   for (const id of new Set(a.members)) {
     if (id === leaderId) continue;
@@ -822,6 +835,7 @@ function allyMaybeStartRally(s: GameState, botId: string, now: number) {
 }
 
 function joinBotAfterScout(s: GameState, botId: string, rallyId: string, now: number) {
+  if (botInactive(mindOf(s, botId), now)) return;
   const w = scoutWorld(s);
   const tryHere = (): boolean => {
     const a = s.alliance;
@@ -864,6 +878,8 @@ export const joinHumanRallyAfterScout: { current: null | ((s: GameState, r: Rall
 
 function allyJoinAlliedRally(s: GameState, r: AlliedRally, botId: string, now: number) {
   if (botId === r.leaderId || r.handled.includes(botId) || !isAlly(s, botId)) return;
+  const inactiveJoiner = mindOf(s, botId);
+  if (botInactive(inactiveJoiner, now)) return;
   const joining = mindOf(s, botId);
   if (joining?.routine && (!routineCanHelpAlliance(joining, now) || !targetPresenceAllowed(s, joining, r.targetId, now))) return;
   const bt = townOf(s, botId);
@@ -873,9 +889,13 @@ function allyJoinAlliedRally(s: GameState, r: AlliedRally, botId: string, now: n
   const [send] = splitEmbassyTroops(spare(bt, 0.4), rallyRoom(s, r, r.leaderId));
   if (troopCount(send) < 3) return;
   if (!botJoinCastleRally(s, botId, r.id, r.targetId, r.leaderId, mergeBotTroops(r.troops, ...r.joined.map((j) => j.troops)), send, now)) return;
+  if (!stageBotForRally(s, botId, r, r.leaderId, send, now)) return;
   if (startMarch(s, botId, { kind: 'reinforce', targetId: lt.id, troops: send, heroId: null }, now) !== null) return;
   const m = [...s.marches].reverse().find((x) => x.owner === botId && x.kind === 'reinforce' && x.targetId === lt.id && x.phase === 'outbound' && !x.allianceRole);
-  if (m) { m.allianceRole = 'alliedRallyJoin'; m.rallyId = r.id; }
+  if (m) {
+    m.allianceRole = 'alliedRallyJoin'; m.rallyId = r.id;
+    if (joining?.routine?.grudge?.response === 'rally' && belongsToRevenge(s, joining, r.targetId, now)) finishRevenge(s, joining, now, 'joined-rally', r.targetId);
+  }
 }
 
 export function joinAlliedRally(s: GameState, rallyId: string, troops: Troops, heroId: HeroId | null, now: number): string | null {
@@ -1343,13 +1363,32 @@ function counterTargetFor(s: GameState, c: DefenseCoalition, leaderId: string): 
   return ok[0]?.id ?? null;
 }
 
-export function startCounterRally(s: GameState, c: DefenseCoalition, leaderId: string, now: number): string | null {
+export function startCounterRally(s: GameState, c: DefenseCoalition, leaderId: string, now: number, chosenTarget?: string): string | null {
   const limit = rallyLimitReason(s, leaderId);
   if (limit) return limit;
   const a = ensureDiplomacy(s);
   const lt = townOf(s, leaderId);
   if (!lt) return 'Leader not found.';
-  const tid = counterTargetFor(s, c, leaderId);
+  const mind = mindOf(s, leaderId);
+  let tid: string | null = chosenTarget ?? null;
+  if (!tid && mind?.routine) {
+    const revenge = revengeTargets(s, mind, now).find((t) => {
+      const target = townById(s, t.id);
+      if (target) {
+        const i = botIntel(s, mind, target, now);
+        return !!i && now - i.at <= BOT_INTEL_FRESH_MS && botCastleRallyFree(s, leaderId, target, now);
+      }
+      if (t.kind === 'territory') return false;
+      return allianceKeyOf(s, t.owner) === c.againstKey && routineAllowsAttack(s, leaderId, t.id, now);
+    });
+    if (revenge && (mind.routine.grudge?.response === 'rally')) tid = revenge.id;
+    if (!tid) tid = siegeRallyTarget(s, mind, now).find((id) => {
+      const o = targetOwnerOf(s, id);
+      return !!o && allianceKeyOf(s, o) === c.againstKey;
+    }) ?? null;
+  }
+  if (!tid && mind?.routine) tid = warRallyTargets(s, mind, now, c.againstKey)[0] ?? null;
+  tid ??= counterTargetFor(s, c, leaderId);
   if (!tid) return 'No target.';
   if (!routineAllowsAttack(s, leaderId, tid, now)) return 'The rally leader is unavailable.';
   const counterMembers = c.members.flatMap((k) => membersOfAllianceKey(s, k));
@@ -1377,6 +1416,7 @@ export function startCounterRally(s: GameState, c: DefenseCoalition, leaderId: s
   };
   a.counterRallies!.push(r);
   markSurpriseRally(s, leaderId, r.id);
+  if (mind?.routine && mind.routine.grudge && belongsToRevenge(s, mind, tid, now)) finishRevenge(s, mind, now, 'started-rally', tid);
   recordRoutineRallyTime(s, leaderId, now, counterMembers);
   const surprise = isSurpriseRally(s, r.id);
   let called = 0;
@@ -1401,6 +1441,7 @@ export function startCounterRally(s: GameState, c: DefenseCoalition, leaderId: s
 }
 
 function coalitionBotTurn(s: GameState, botId: string, now: number) {
+  diplomacyTeamHelp(s, botId, now);
   const a = ensureDiplomacy(s);
   const key = allianceKeyOf(s, botId);
   if (!key || key === 'player') return;
@@ -1473,6 +1514,7 @@ export function diplomacyOnArrive(s: GameState, m: March, now: number): boolean 
 export function diplomacyQuickTurn(s: GameState, botId: string, now: number): void {
   const b = s.bots.find((x) => x.id === botId);
   if (!b || !routineCanHelpAlliance(b, now)) return;
+  joinTeamCounterRallies(s, botId, now);
   const a = ensureDiplomacy(s);
   if (isAlly(s, botId)) {
     for (const r of a.alliedRallies ?? []) if (r.phase === 'prep' && now < r.departsAt) allyJoinAlliedRally(s, r, botId, now);
@@ -1495,7 +1537,7 @@ function unitForRally(text: string): number {
 /** Consider starting a rally during a shorter visit, or lead a planned surprise rally. */
 export function diplomacyStartRallyTurn(s: GameState, botId: string, now: number, surprise = false): boolean {
   const b = mindOf(s, botId);
-  if (!b?.routine) return false;
+  if (!b?.routine || botInactive(b, now)) return false;
   if (surprise ? !b.routine.tactician : botRoutineStatus(b, now) !== 'free') return false;
   const started = () => [...(s.alliance?.alliedRallies ?? []), ...(s.alliance?.counterRallies ?? [])];
   const once = (): boolean => {
@@ -1688,6 +1730,7 @@ void busyMarches;
 
 botRallyHooks.current = {
   lead(s, botId, initialTargetId, now) {
+    if (botInactive(mindOf(s, botId), routineNow(s))) return;
     let targetId = initialTargetId;
     const attempt = () => {
     const a = s.alliance;
@@ -1734,3 +1777,161 @@ import { withDefenseReports, defenseResult, defenseLegacyTitle, hospitalizePoole
 function resolveBotRally(s: GameState, m: March, now: number): void {
   return withDefenseReports(s, m.targetId, m.owner, m.troops, m.rallyAllies, now, true, () => resolveBotRallyInner(s, m, now));
 }
+
+import { stageBotForRally } from './botTeleport';
+
+
+function rallyRevengeChoice(s: GameState, b: SocialBot, now: number): string | null {
+  for (const t of revengeTargets(s, b, now)) {
+    if (t.kind === 'territory') continue;
+    if (!routineAllowsAttack(s, b.id, t.id, now)) continue;
+    const castle = townById(s, t.id);
+    if (castle) {
+      if (!botCastleRallyFree(s, b.id, castle, now)) continue;
+      const i = botIntel(s, b, castle, now);
+      if (!i || now - i.at > BOT_INTEL_FRESH_MS) {
+        if (!b.war?.pending) sendBotScout(s, b, castle, now, 'rally');
+        continue;
+      }
+      const home = townOf(s, b.id)!;
+      if (prepareBotCastleRally(s, b.id, castle, spare(home, 0.5), membersOfAllianceKey(s, allianceKeyOf(s, b.id) ?? b.id), now, null) !== null) continue;
+    }
+    return t.id;
+  }
+  return null;
+}
+
+function joinAllianceCounter(s: GameState, b: SocialBot, r: CounterRally, now: number): boolean {
+  if (r.phase !== 'prep' || now >= r.departsAt || r.leaderId === b.id || r.handled.includes(b.id)) return false;
+  if (botInactive(b, now) || !routineCanHelpAlliance(b, now) || !targetPresenceAllowed(s, b, r.targetId, now)) return false;
+  if (r.joined.some((j) => j.owner === b.id) || s.marches.some((m) => m.owner === b.id && m.rallyId === r.id)) return false;
+  const bt = townOf(s, b.id), lt = townOf(s, r.leaderId);
+  if (!bt || !lt) return false;
+  r.handled.push(b.id);
+  const [send] = splitEmbassyTroops(spare(bt, 0.4), rallyRoom(s, r, r.leaderId));
+  if (troopCount(send) < 3) return false;
+  if (!botJoinCastleRally(s, b.id, r.id, r.targetId, r.leaderId, mergeBotTroops(r.troops, ...r.joined.map((j) => j.troops)), send, now)) return false;
+  if (!stageBotForRally(s, b.id, r, r.leaderId, send, now)) return false;
+  const req = { kind: 'attack' as const, targetId: lt.id, troops: send, heroId: null };
+  if (validateMarch(s, b.id, req) !== null || startMarch(s, b.id, req, now) !== null) return false;
+  const m = [...s.marches].reverse().find((x) => x.owner === b.id && x.targetId === lt.id && x.phase === 'outbound' && !x.allianceRole);
+  if (!m) return false;
+  m.allianceRole = 'counterJoin'; m.rallyId = r.id; m.kind = 'reinforce';
+  if (b.routine?.grudge?.response === 'rally' && belongsToRevenge(s, b, r.targetId, now)) finishRevenge(s, b, now, 'joined-rally', r.targetId);
+  return true;
+}
+
+/** Members of a bot-led alliance answer a counter-rally called by one of their own. */
+function joinTeamCounterRallies(s: GameState, botId: string, now: number): void {
+  const b = mindOf(s, botId);
+  if (!b?.routine || botInactive(b, now)) return;
+  const key = allianceKeyOf(s, botId);
+  if (!key || !s.kingdom?.aiAlliances.some((a) => a.id === key)) return;
+  for (const r of s.alliance?.counterRallies ?? []) {
+    if (r.coalitionId === 'a:' + key) joinAllianceCounter(s, b, r, now);
+  }
+}
+
+export function diplomacyRevengeRally(s: GameState, b: SocialBot, now: number, joinOnly: boolean): boolean {
+  const g = activeRevenge(s, b, now);
+  if (!g || g.response !== 'rally') return false;
+  const once = (): boolean => {
+    const targets = new Set(revengeTargets(s, b, now).map((t) => t.id));
+    if (!targets.size) return false;
+    const a = s.alliance;
+    const key = allianceKeyOf(s, b.id);
+    if (!key) return false;
+    if (a && isAlly(s, b.id)) {
+      if (!a.founded) return false;
+      for (const r of a.alliedRallies ?? []) if (r.phase === 'prep' && now < r.departsAt && targets.has(r.targetId)) {
+        allyJoinAlliedRally(s, r, b.id, now);
+        if (b.routine?.grudge?.response === 'ignore') return true;
+      }
+      for (const r of a.rallies ?? []) if (r.phase === 'prep' && now < r.departsAt && targets.has(r.targetId)) {
+        joinHumanRallyAfterScout.current?.(s, r, b.id, now);
+        if (s.marches.some((m) => m.owner === b.id && m.rallyId === r.id) || r.joined.some((j) => j.owner === b.id)) {
+          if (b.routine?.grudge?.response === 'rally') finishRevenge(s, b, now, 'joined-rally', r.targetId);
+          return true;
+        }
+      }
+      if (joinOnly || leadsActiveRally(s, b.id)) return false;
+      if ((a.alliedRallies ?? []).some((r) => r.phase === 'prep') || a.rallies.some((r) => r.phase === 'prep')) return false;
+      return withRoutineRally(b, 'rally', () => {
+        if (!routineRallyTimeAllowed(s, b.id, now, a.members)) return false;
+        const tid = rallyRevengeChoice(s, b, now);
+        if (!tid || !alliedRallyTargetInfo(s, tid, b.id)?.ok) return false;
+        if (startAlliedRally(s, b.id, tid, now) !== null) return false;
+        a.alliedRallyNextAt = now + 45 * MIN;
+        return true;
+      });
+    }
+    const ai = s.kingdom?.aiAlliances.find((x) => x.id === key);
+    if (!ai) return false;
+    for (const r of a?.counterRallies ?? []) {
+      if (r.phase !== 'prep' || !targets.has(r.targetId)) continue;
+      const c = a?.coalitions?.find((x) => x.id === r.coalitionId && x.expiresAt > now && x.members.includes(key));
+      if (c || r.coalitionId === 'a:' + key) {
+        if (joinAllianceCounter(s, b, r, now)) return true;
+      }
+    }
+    if (joinOnly || leadsActiveRally(s, b.id)) return false;
+    const attacker = s.towns.find((t) => {
+      const w = scoutWorld(s);
+      return (w ? stableOwner(w, t.owner) : t.owner) === g.attacker;
+    });
+    const against = allianceKeyOf(s, attacker?.owner);
+    if (!against || against === key) return false;
+    if ((a?.counterRallies ?? []).some((r) => r.phase === 'prep' && allianceKeyOf(s, r.leaderId) === key)) return false;
+    return withRoutineRally(b, 'rally', () => {
+      if (!routineRallyTimeAllowed(s, b.id, now, ai.members)) return false;
+      const tid = rallyRevengeChoice(s, b, now);
+      if (!tid) return false;
+      const existing = a?.coalitions?.find((c) => c.expiresAt > now && c.againstKey === against && c.members.includes(key));
+      const c: DefenseCoalition = existing ?? {
+        id: 'a:' + key, againstKey: against, members: [key], formedAt: now, expiresAt: g.until,
+        targetId: tid, targetName: '', reason: '',
+      };
+      if (startCounterRally(s, c, b.id, now, tid) !== null) return false;
+      ensureDiplomacy(s).counterNextAt = now + 30 * 60_000;
+      return true;
+    });
+  };
+  if (once()) return true;
+  const w = scoutWorld(s);
+  if (!w) return false;
+  const previous = w.bound ?? null;
+  for (const id of Object.keys(w.players)) {
+    if (id === previous) continue;
+    const a = w.players[id].alliance;
+    const key = allianceKeyOf(s, b.id);
+    if (!a) continue;
+    const relevant = a.members?.includes(b.id) || (a.counterRallies ?? []).some((r) =>
+      r.phase === 'prep' && (r.coalitionId === 'a:' + key || allianceKeyOf(s, r.leaderId) === key));
+    if (!relevant) continue;
+    switchScoutPerspective(s, id);
+    try { if (b.routine?.grudge?.response === 'rally' && once()) return true; }
+    finally { switchScoutPerspective(s, previous); }
+  }
+  return false;
+}
+
+function diplomacyTeamHelp(s: GameState, botId: string, now: number): void {
+  joinTeamCounterRallies(s, botId, now);
+  const w = scoutWorld(s);
+  if (!w) return;
+  const b = mindOf(s, botId);
+  if (!b) return;
+  const key = allianceKeyOf(s, botId);
+  const previous = w.bound ?? null;
+  for (const id of Object.keys(w.players)) {
+    if (id === previous) continue;
+    if (!(w.players[id].alliance?.counterRallies ?? []).some((r) => r.phase === 'prep' && r.coalitionId === 'a:' + key)) continue;
+    switchScoutPerspective(s, id);
+    try { joinTeamCounterRallies(s, botId, now); }
+    finally { switchScoutPerspective(s, previous); }
+  }
+}
+
+socialNapHooks.current = (s, botId, owner) => diplomacyAllowsBotTarget(s, botId, owner);
+
+import { warRallyTargets } from './botSocialPlans';

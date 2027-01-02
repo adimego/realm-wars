@@ -1,9 +1,10 @@
+import { inviteAndAccept } from './helpers/accepted-invite';
 import { describe, it, expect } from 'vitest';
 import { newGame, playerTown, createAlliance, zoneAt, gatesOf, reachableZones, allianceKeyOf } from '../src/game/sim/engine';
 import { relocateTown, canRelocateTo, botConsiderRelocation, relocationBlockReason, usesJoinMove, relocationZones } from '../src/game/sim/relocation';
 import { activeJoinMove, grantJoinMove, JOIN_MOVE_WINDOW_MS, JOIN_MOVE_COOLDOWN_MS } from '../src/game/sim/allianceJoinMove';
 import { bootstrapTerritory, seedAllianceTerritory, connectedTerritoryNodes, inConnectedTerritory, radiusOf, territoryState } from '../src/game/sim/territory';
-import { inviteToAlliance, dismissAlly, diploOf } from '../src/game/sim/alliances';
+import { dismissAlly, diploOf } from '../src/game/sim/alliances';
 import { createMultiplayerWorld, joinMultiplayerWorld, applyPlayerCommand, projectStateForPlayer, serializeMultiplayerWorld, deserializeMultiplayerWorld } from '../src/game/sim/multiplayer';
 import { seedLegacyRivalAlliances } from './legacyAlliances';
 import type { GameState } from '../src/game/sim/types';
@@ -53,7 +54,7 @@ function solo(botId?: string) {
 
 function joinSolo(s: GameState, id: string, now = T0) {
   diploOf(s, id).trust = 80;
-  expect(inviteToAlliance(s, id, now)).toBeNull();
+  expect(inviteAndAccept(s, id, now)).toBeNull();
 }
 
 function multi() {

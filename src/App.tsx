@@ -1,3 +1,4 @@
+import { RelationAlertBanner } from './ui/AllianceRelations';
 import { setHumanPresence } from './game/sim/botRoutine';
 import { CASUALTY_ORDER_TEXT } from './game/sim/tierCasualties';
 import { AllianceJoinMoveNotice } from './ui/AllianceJoinMoveNotice';
@@ -617,6 +618,7 @@ export default function App() {
         <WarAlertBanner key={isMp ? 'mp:' + (state.mpTownId ?? '') : 'solo:' + state.createdAt} s={alertReads.view} now={now}
           viewingReports={screen === 'reports' && typeof document !== 'undefined' && document.visibilityState !== 'hidden'}
           scope={isMp ? 'mp:' + state.createdAt + ':' + (state.mpTownId ?? '') : 'solo:' + state.createdAt + ':' + state.seed} />
+        <RelationAlertBanner key={'relations:' + (isMp ? 'mp:' + (state.mpTownId ?? '') : 'solo:' + state.createdAt)} s={state} now={now} act={act} hidden={!isMp && screen === 'alliance' && allianceSub === 'relations'} />
         {accountOpen && (
           <AccountModal manager={cloud} close={() => setAccountOpen(false)} localSummary={() => {
             const st = stateRef.current; const pt = playerTown(st);
@@ -2133,7 +2135,7 @@ function ReportsScreen({ s, now, act, jump }: { s: GameState; now: number; act: 
         return (
           <div className={'card report' + (r.win === true ? ' win' : r.win === false ? ' loss' : '') + (detailed ? ' detailed' : '')} key={r.id}>
             <div className="row between">
-              <b>{r.title}</b>
+              <b>{r.war && <span className="report-war-tag">War</span>}{r.title}</b>
               <span className="row" style={{ gap: 6 }}>
                 <span className="muted">{new Date(r.at).toLocaleDateString()} {clock(r.at)}</span>
                 {detailed && <button type="button" className="btn small report-toggle" aria-expanded={open} onClick={() => toggle(r.id)}>{open ? 'Hide details ▴' : 'Details ▾'}</button>}
@@ -2438,5 +2440,3 @@ function MapFinder({ s, onFind, close }: { s: GameState; onFind: (hit: { id: str
     </div>
   );
 }
-
-

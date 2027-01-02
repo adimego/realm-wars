@@ -1,0 +1,17 @@
+
+.alliance-relations, .relation-list { display: flex; flex-direction: column; gap: 10px; }
+.relation-badge { display: inline-block; color: #fff; border-radius: 999px; padding: 3px 10px; font-size: 12px; font-weight: 800; }
+.relation-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
+.relation-card.at-war, .relation-alert.relation-war, .relation-alert.relation-incident { border: 2px solid #c6402b; }
+.relation-alert.relation-peace, .relation-alert.relation-peaceEnded { border: 2px solid #4f79a8; }
+.relation-score { margin-top: 8px; background: rgba(179,38,30,.07); border-radius: 8px; padding: 6px 8px; }
+.relation-score table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.relation-score th, .relation-score td { text-align: left; padding: 4px; overflow-wrap: anywhere; }
+.relation-score th { border-bottom: 1px solid rgba(122,74,18,.2); }
+.relation-days, .relation-incident { font-size: 12.5px; margin-top: 5px; }
+.relation-banner { position: fixed; top: 64px; right: 12px; width: min(420px, calc(100% - 24px)); z-index: 6200; color: #4a2c12; }
+.relation-banner .card { margin: 0; background: linear-gradient(180deg, #fff6df, #f6e1b0); box-shadow: 0 4px 16px rgba(50,28,5,.4); font-size: 14px; }
+.relation-banner .relation-war, .relation-banner .relation-incident { background: linear-gradient(180deg, #fff0e6, #fbd8c8); }
+.relation-banner .relation-peace { background: linear-gradient(180deg, #fff8e7, #e8eef0); }
+.relation-more { margin-top: 4px; background: #fff6df; border-radius: 6px; padding: 4px 8px; font-size: 12px; text-align: center; }
+.report-war-tag { display: inline-block; margin-right: 6px; padding: 1px 7px; border-radius: 999px; background: #b3261e; color: #fff; font-size: 11px; vertical-align: middle; }

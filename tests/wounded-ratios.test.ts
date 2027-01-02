@@ -1,5 +1,6 @@
+import { inviteAndAccept } from './helpers/accepted-invite';
 import { describe, it, expect } from 'vitest';
-import { newGame, tick, playerTown, townOf, hospitalCap, createAlliance, inviteToAlliance, diploOf } from '../src/game/sim/engine';
+import { newGame, tick, playerTown, townOf, hospitalCap, createAlliance, diploOf } from '../src/game/sim/engine';
 import { gatesOf, towersOf, zoneAt, allianceKeyOf, GRAND_PALACE_ID } from '../src/game/sim/kingdom';
 import { allianceOf } from '../src/game/sim/alliances';
 import { bootstrapTerritory, territoryState, resolveStructureAttack, type TerritoryStructure } from '../src/game/sim/territory';
@@ -88,7 +89,7 @@ describe('wounded ratios in fights between lords', () => {
     p.buildings.embassy = 5;
     expect(createAlliance(s, 'Test Alliance', 'TST', T0)).toBeNull();
     diploOf(s, 'bot1').trust = 80;
-    expect(inviteToAlliance(s, 'bot1', T0)).toBeNull();
+    expect(inviteAndAccept(s, 'bot1', T0)).toBeNull();
     const a = allianceOf(s);
     const ally = town(s, 'bot1');
     for (const t of s.towns) t.troops = {};

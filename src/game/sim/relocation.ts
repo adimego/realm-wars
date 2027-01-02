@@ -1,4 +1,4 @@
-import { botRoutineStatus } from './botRoutine';
+import { botRoutineStatus, botInactive } from './botRoutine';
 import { sortReports } from './reports';
 import { activeJoinMove, consumeAllianceMove, joinMoveAlliance } from './allianceJoinMove';
 // Castle Relocation & Forward Staging.
@@ -367,6 +367,9 @@ function botRelocateOtherwise(s: GameState, owner: string, x: number, y: number,
 
 export function botConsiderRelocation(s: GameState, owner: string, now: number, rng: () => number): boolean {
   if (!s.kingdom) return false;
+  if (botInactive(s.bots.find((b) => b.id === owner), now)) return false;
+  const lastMove = s.bots.find((b) => b.id === owner)?.moveMemory?.lastAt;
+  if (lastMove !== undefined && now - lastMove < 12 * 60 * MIN) return false;
   if (botConsiderJoinMove(s, owner, now, rng)) return true;
   if (relocationBlockReason(s, owner, now)) return false;
   let zones = forwardZonesFor(s, owner);

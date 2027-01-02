@@ -1,3 +1,4 @@
+import { AllianceRelations, visibleRelationAlerts } from './AllianceRelations';
 import { allianceResearchBadge } from './AllianceScreen';
 import { allianceResearchBadgeId, isWarAlertRead } from '../game/sim/allianceWarAlerts';
 import { useAllianceBadgeState, useReadVisibleAlerts } from './AllianceWarAlerts';
@@ -22,7 +23,7 @@ import { allianceMemberMax } from '../game/config/alliance';
 
 type ScoutJump = (x: number, y: number, id: string | null, open: boolean) => void;
 
-export type MpAllianceSubTab = 'members' | 'territory' | 'research' | 'diplomacy' | 'rallies' | 'chat' | 'trade';
+export type MpAllianceSubTab = 'members' | 'territory' | 'research' | 'diplomacy' | 'relations' | 'rallies' | 'chat' | 'trade';
 
 function SharedScoutMessage({ c, now, jump, renderReport }: {
   c: AllianceChatMessage;
@@ -173,6 +174,9 @@ export function MultiplayerAlliancePanel({
               <button type="button" role="tab" aria-selected={sub === 'diplomacy'} className={'alliance-subtab' + (sub === 'diplomacy' ? ' active' : '')} onClick={() => setSub('diplomacy')}>
                 🕊️ Diplomacy{dBadge > 0 ? <span className="badge report-badge subtab-badge" aria-label={dBadge + ' pending offers'}>{dBadge}</span> : null}
               </button>
+              <button type="button" role="tab" aria-selected={sub === 'relations'} className={'alliance-subtab' + (sub === 'relations' ? ' active' : '')} onClick={() => setSub('relations')}>
+                🛡️ Relations{visibleRelationAlerts(s).length > 0 && <span className="badge report-badge subtab-badge">{visibleRelationAlerts(s).length}</span>}
+              </button>
               <button type="button" role="tab" aria-selected={sub === 'rallies'} className={'alliance-subtab' + (sub === 'rallies' ? ' active' : '')} onClick={() => setSub('rallies')}>
                 ⚔️ Rallies{rBadge > 0 ? <span className="badge report-badge subtab-badge" aria-label={rBadge + ' rallies'}>{rBadge}</span> : null}
               </button>
@@ -241,6 +245,8 @@ export function MultiplayerAlliancePanel({
                 ? <DiplomacyPanel s={s} now={now} act={act} focusMap={focusMap} hideRallies />
                 : <div className="card"><p className="muted" style={{ margin: 0 }}>Diplomacy controls are unavailable right now.</p></div>
             )}
+
+            {sub === 'relations' && (act ? <AllianceRelations s={s} now={now} act={act} /> : <div className="card" role="status">Relations are unavailable while the game reconnects.</div>)}
 
             {sub === 'rallies' && (
               act ? <RalliesTab s={s} now={now} act={act} focusMap={(x, y, id) => focusMap?.(x, y, id)}

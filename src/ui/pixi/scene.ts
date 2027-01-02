@@ -1,3 +1,5 @@
+import { isWarTerritory } from './territoryBorders';
+import { warEnemies, relationAllianceOf } from '../../game/sim/allianceWars';
 import { structureAllianceName } from '../../game/sim/kingdom';
 import { Application, Assets, Container, Graphics, Sprite, Text, Texture, type TextStyleOptions } from 'pixi.js';
 import type { GameState } from '../../game/sim/types';
@@ -776,7 +778,7 @@ export class WorldScene {
   /** Merged outer territory outlines: crisp alliance-coloured stroke + light tint; disconnected posts get dashed grey. */
   private drawTerritoryBorders(s: GameState) {
     const outlines = territoryOutlines(s);
-    const colors = outlines.map((o) => territoryColorOf(s, o.key)).join(',');
+    const colors = String(!!s.allianceWars && warEnemies(s, relationAllianceOf(s, 'player')).length > 0) + '|' + outlines.map((o) => territoryColorOf(s, o.key) + (isWarTerritory(s, o.key) ? ':war' : '')).join(',');
     const neutral = neutralGateTerritoryOutlines(s);
     if (this.territoryDrawBuilt && this.territoryDrawOutlines === outlines && this.territoryDrawColors === colors &&
         neutral.length === this.territoryDrawNeutral.length && neutral.every((l, i) => l === this.territoryDrawNeutral[i])) return;
@@ -787,10 +789,14 @@ export class WorldScene {
     this.territoryLayer.removeChildren().forEach((c) => c.destroy());
     this.territoryLayer.eventMode = 'none';
     for (const o of outlines) {
-      const col = TERRITORY_HEX[territoryColorOf(s, o.key)];
+      const war = isWarTerritory(s, o.key);
+      const base = TERRITORY_HEX[territoryColorOf(s, o.key)];
+      // While at war, keep non-enemy red alliances distinct from enemy land.
+      const viewerAtWar = !!s.allianceWars && warEnemies(s, relationAllianceOf(s, 'player')).length > 0;
+      const col = war ? 0xd7191c : viewerAtWar && base === TERRITORY_HEX.red ? 0x7a6a58 : base;
       if (o.connected.loops.length) {
         const g = new Graphics();
-        fillTerritory(g, o.connected.loops, col, 0.11);
+        fillTerritory(g, o.connected.loops, col, war ? 0.38 : 0.11);
         for (const lp of o.connected.loops) g.poly(lp, true);
         g.stroke({ color: col, width: 7, alpha: 0.95, join: 'round', cap: 'round' });
         for (const lp of o.connected.loops) g.poly(lp, true);
@@ -799,7 +805,7 @@ export class WorldScene {
       }
       if (o.disconnected.loops.length) {
         const g = new Graphics();
-        fillTerritory(g, o.disconnected.loops, 0x9a9a9a, 0.06);
+        fillTerritory(g, o.disconnected.loops, war ? 0xd7191c : 0x9a9a9a, war ? 0.30 : 0.06);
         for (const lp of o.disconnected.loops) dashedLoop(g, lp, 34, 22);
         g.stroke({ color: 0xbdbdbd, width: 6, alpha: 0.85 });
         this.territoryLayer.addChild(g);

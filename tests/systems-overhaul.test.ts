@@ -1,3 +1,4 @@
+import { inviteAndAccept } from './helpers/accepted-invite';
 // These tests exercise individual game mechanics independently of the daily bot routine,
 // which is covered separately in tests/bot-routine.test.ts.
 vi.mock('../src/game/sim/botRoutine', async (importOriginal) => {
@@ -9,7 +10,7 @@ import { seedAllianceTerritory } from '../src/game/sim/territory';
 import { describe, it, expect, vi } from 'vitest';
 import { inPlayerZone } from './homezone';
 import {
-  newGame, tick, playerTown, startMarch, createAlliance, inviteToAlliance, diploOf, launchRally, MIN,
+  newGame, tick, playerTown, startMarch, createAlliance, diploOf, launchRally, MIN,
   applyVassalConquest, vassalsOfOwner, processVassalTribute, productionPerHour, storageCap, vassalTributePerHour,
   heroBonus, landmarkBuffs, territoryAssaultBlock, startExpedition, expeditionState, bestExpeditionSquad,
   chapterViews, claimChapterObjective, claimChapterChest, migrateChapters,
@@ -25,7 +26,7 @@ function found(s: GameState, allies: string[] = ['bot1']) {
   const p = playerTown(s);
   p.buildings.embassy = 5; p.buildings.castle = Math.max(p.buildings.castle, 6);
   expect(createAlliance(s, 'Test Alliance', 'TST', s.lastTick)).toBeNull();
-  for (const id of allies) { diploOf(s, id).trust = 90; inviteToAlliance(s, id, s.lastTick); }
+  for (const id of allies) { diploOf(s, id).trust = 90; inviteAndAccept(s, id, s.lastTick); }
   bootstrapTerritory(s, s.lastTick);
 }
 

@@ -1,8 +1,10 @@
+import { acceptWorldInvite } from './helpers/accepted-invite';
+import { inviteAndAccept } from './helpers/accepted-invite';
 import { newGame, playerTown } from '../src/game/sim/engine';
 import { describe, it, expect } from 'vitest';
 import { allianceMemberMax } from '../src/game/config/alliance';
 import { embassyAllySlots, getBuildingUpgradeEffects } from '../src/game/sim/city';
-import { createAlliance, inviteToAlliance, inviteBlockReason, allianceOf, diploOf } from '../src/game/sim/alliances';
+import { createAlliance, inviteBlockReason, allianceOf, diploOf } from '../src/game/sim/alliances';
 import {
   createMultiplayerWorld, joinMultiplayerWorld, applyPlayerCommand, projectStateForPlayer,
   serializeMultiplayerWorld, deserializeMultiplayerWorld, type MultiplayerWorld,
@@ -39,7 +41,9 @@ function mp(humans = 3) {
 
 function invite(w: MultiplayerWorld, user: string, bot: string) {
   diploOf({ alliance: w.players[user].alliance } as any, bot).trust = 100;
-  return applyPlayerCommand(w, user, { type: 'game_action', action: 'invite_ally', args: [bot] });
+  const result = applyPlayerCommand(w, user, { type: 'game_action', action: 'invite_ally', args: [bot] });
+  if (result.ok) acceptWorldInvite(w, bot);
+  return result;
 }
 
 describe('researched alliance member capacity', () => {
@@ -55,7 +59,7 @@ describe('researched alliance member capacity', () => {
     const bots = s.bots.map((b) => b.id);
     expect(bots.length).toBeGreaterThanOrEqual(cap);
     for (const id of bots) diploOf(s, id).trust = 100;
-    for (let i = 0; i < 4; i++) expect(inviteToAlliance(s, bots[i], s.lastTick)).toBeNull();
+    for (let i = 0; i < 4; i++) expect(inviteAndAccept(s, bots[i], s.lastTick)).toBeNull();
 
     const data = new Map<string, string>();
     const storage: StorageLike = {
@@ -70,10 +74,10 @@ describe('researched alliance member capacity', () => {
     expect(embassyAllySlots(1, s)).toBe(cap - 1);
     const effect = getBuildingUpgradeEffects(s, playerTown(s), 'embassy', 1, 2).find((e) => e.label === 'Allied lord slots');
     expect(effect?.from).toContain(String(cap - 1));
-    for (let i = 4; i < cap - 1; i++) expect(inviteToAlliance(s, bots[i], s.lastTick)).toBeNull();
+    for (let i = 4; i < cap - 1; i++) expect(inviteAndAccept(s, bots[i], s.lastTick)).toBeNull();
     expect(allianceOf(s).members.length + 1).toBe(cap);
     expect(inviteBlockReason(s, bots[cap - 1])).toContain('Your alliance is full');
-    expect(inviteToAlliance(s, bots[cap - 1], s.lastTick)).toContain('Your alliance is full');
+    expect(inviteAndAccept(s, bots[cap - 1], s.lastTick)).toContain('Your alliance is full');
   });
 
   it.each([0, 1, 2, 5])('Multiplayer server invites bots up to the cap at research level %i', (level) => {

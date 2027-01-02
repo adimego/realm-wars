@@ -46,6 +46,32 @@ export interface BotRoutine {
   lastAllianceResponse?: number;
   /** Hidden: occasionally leads surprise alliance rallies at irregular hours. */
   tactician?: boolean;
+  inactiveFrom?: number;
+  inactiveUntil?: number;
+  inactiveCycle?: number;
+  inactiveExtended?: boolean;
+  inactiveReturnedAt?: number;
+  lifeVersion?: 1;
+  siegePlan?: {
+    event: number;
+    attend: boolean;
+    windows: { from: number; until: number }[];
+    logins: number[];
+    preparedAt?: number;
+    staged?: boolean;
+  };
+  grudge?: {
+    attacker: string;
+    attackerAlliance: string | null;
+    at: number;
+    readyAt: number;
+    until: number;
+    size: number;
+    response: 'ignore' | 'help' | 'counter' | 'rally';
+    helped?: boolean;
+    deferred?: boolean;
+    rare?: boolean;
+  };
   surpriseAt?: number;
   surprises?: number;
 }
@@ -190,6 +216,7 @@ export function migrateBotRoutines(s: GameState): number {
     }
   }
   s.botRoutineV1 = true;
+  updateBotLife(s, s.lastTick);
   const w = s.multiplayer ? humanAllianceWorld(s) : undefined;
   const present = (s.botHumanPresence ??= []);
   if (w) {
@@ -324,9 +351,32 @@ export function routineIsSleeping(r: BotRoutine, ms: number): boolean {
   return h + 24 >= previous && h + 24 < previous + r.sleepHours;
 }
 
+export function botInactive(b: BotMind | undefined, ms: number): boolean {
+  const r = b?.routine;
+  return !!r && r.inactiveUntil !== undefined && ms < r.inactiveUntil && ms >= (r.inactiveFrom ?? -Infinity);
+}
+
+export function siegeAttending(b: BotMind, ms: number): boolean {
+  const p = b.routine?.siegePlan;
+  if (!p || !p.attend) return false;
+  for (const w of p.windows) if (ms >= w.from && ms < w.until) return true;
+  return false;
+}
+
+function siegeStagingTime(b: BotMind, ms: number): boolean {
+  const p = b.routine?.siegePlan;
+  if (!p?.attend) return false;
+  for (const t of p.logins) {
+    if (ms >= t && ms < t + 10 * MIN && p.windows.some((w) => t < w.from && t >= w.from - 75 * MIN)) return true;
+  }
+  return false;
+}
+
 export function botRoutineStatus(b: BotMind, ms: number): BotRoutineStatus {
   const r = b.routine;
   if (!r) return 'free';
+  if (r.inactiveUntil !== undefined && ms < r.inactiveUntil && ms >= (r.inactiveFrom ?? -Infinity)) return 'offline';
+  if (r.siegePlan?.attend && (siegeAttending(b, ms) || siegeStagingTime(b, ms))) return 'free';
   const d = routineDate(r, ms);
   const h = d.getHours() + d.getMinutes() / 60;
   if (routineIsSleeping(r, ms)) return 'sleep';
@@ -492,6 +542,8 @@ export function beginQuickSession(b: BotMind, now: number): boolean {
 export function finishRoutineLogin(b: BotMind, now: number, next: number): number {
   const r = b.routine!;
   if (r.scheduleVersion !== 2) return next;
+  const planned = r.siegePlan?.logins.find((t) => t > now);
+  if (planned !== undefined && planned < next && !botInactive(b, planned)) next = planned;
   r.mainAt = next;
   if (r.quickAt === undefined || r.quickAt <= now) {
     r.quickAt = scheduleQuick(b, now);
@@ -865,6 +917,7 @@ export function routineAllowsAttack(s: GameState, owner: string, targetId: strin
   const b = s.bots.find((x) => x.id === owner);
   const r = b?.routine;
   if (!b || !r) return true;
+  if (botInactive(b, now)) return false;
   const rallyMode = rallyActions.get(b);
   if (rallyMode === 'surprise') {
     if (dailyAttacksExhausted(r, now)) return false;
@@ -945,8 +998,206 @@ export function routineAllowsGrowth(s: GameState, owner: string, castle = false)
   if (!owner.startsWith('bot')) return true;
   const b = s.bots.find((x) => x.id === owner);
   if (!b?.routine) return true;
+  if (botInactive(b, routineNow(s))) return false;
   if (quickActions.has(b)) return false;
   const pace = botPace(s, owner);
   if (!pace.power && !(castle && pace.castle)) return true;
   return routineRoll(b, routineNow(s), castle ? 'limit-castle' : 'limit-growth') < 0.65;
+}
+
+
+// ---------- planned breaks and Sunday Siege schedules ----------
+const DAY = 24 * HOUR;
+const lifeChecks = new WeakMap<GameState, number>();
+
+export function allianceLeaderIds(s: GameState): Set<string> {
+  const out = new Set<string>();
+  for (const ai of s.kingdom?.aiAlliances ?? []) {
+    const id = ai.founder && ai.members.includes(ai.founder) ? ai.founder : ai.members[0];
+    if (id) out.add(id);
+    if (ai.founder) out.add(ai.founder);
+  }
+  const w = humanAllianceWorld(s);
+  if (w) for (const al of w.alliances) {
+    out.add(al.leaderId);
+    const owner = w.players[al.leaderId]?.ownerKey;
+    if (owner) out.add(owner);
+  }
+  return out;
+}
+
+function clearInactive(b: BotMind, now: number): void {
+  const r = b.routine!;
+  delete r.inactiveFrom;
+  delete r.inactiveUntil;
+  delete r.inactiveExtended;
+  r.inactiveReturnedAt = now;
+  r.followUp = false;
+  r.quickResponse = false;
+  r.mainAt = now;
+  r.quickAt = scheduleQuick(b, now);
+  if (r.surpriseAt !== undefined && r.surpriseAt <= now) r.surpriseAt = now + 2 * DAY + Math.floor(unit(r.key + ':' + now + ':back') * 3 * DAY);
+  b.nextLoginAt = now;
+}
+
+/** Skip a due login without doing anything while the lord is away. */
+export function holdInactiveBot(b: BotMind): void {
+  const r = b.routine!;
+  const until = r.inactiveUntil!;
+  r.followUp = false;
+  r.quickResponse = false;
+  r.mainAt = until;
+  r.quickAt = until + 3 * HOUR;
+  if (r.surpriseAt !== undefined && r.surpriseAt <= until) r.surpriseAt = until + 2 * DAY + Math.floor(unit(r.key + ':' + until + ':away-surprise') * 3 * DAY);
+  b.nextLoginAt = until;
+}
+
+function rallyInProgress(s: GameState): Set<string> {
+  const out = new Set<string>();
+  const w = humanAllianceWorld(s);
+  const list = [s.alliance, ...(w ? Object.values(w.players).map((p) => p.alliance as GameState['alliance']) : [])];
+  for (const a of list) if (a) for (const r of [...(a.alliedRallies ?? []), ...(a.counterRallies ?? [])]) {
+    if (r.phase === 'prep') {
+      out.add(r.leaderId);
+      for (const j of r.joined) out.add(j.owner);
+    }
+  }
+  return out;
+}
+
+function planSiege(s: GameState, b: BotMind, now: number): void {
+  const r = b.routine!;
+  const d = new Date(now);
+  const sunday = new Date(d.getFullYear(), d.getMonth(), d.getDate() + (d.getDay() === 0 ? 0 : 7 - d.getDay()));
+  let event = sunday.getTime();
+  const preview = s.kingdom?.event?.preview;
+  if (preview) {
+    // Solo previews start at an arbitrary time; use the current phase.
+    const cur = r.siegePlan;
+    if (!cur || cur.event > now || now - cur.event >= DAY) {
+      event = preview.phaseStartedAt - (preview.phase === 'vanguard' ? 0 : preview.phase === 'siege' ? 6 : 20) * HOUR;
+    } else event = cur.event;
+  }
+  if (now < event - 36 * HOUR) {
+    if (r.siegePlan && now >= r.siegePlan.event + DAY) delete r.siegePlan;
+    return;
+  }
+  if (r.siegePlan?.event === event) return;
+  const roll = (salt: string) => unit(r.key + ':siege:' + event + ':' + salt);
+  const base = r.persona === 'casual' ? 0.42 : r.persona === 'regular' ? 0.88 : 1;
+  const attend = roll('attend') < (r.tactician ? Math.max(base, 0.95) : base);
+  const windows: { from: number; until: number }[] = [];
+  const logins: number[] = [];
+  if (attend) {
+    // Align allies loosely around the same event times.
+    const group = s.kingdom?.aiAlliances.find((a) => a.members.includes(b.id))?.id ?? 'alliance';
+    const candidates: { at: number; score: number }[] = [];
+    for (let h = 6; h <= 22; h++) {
+      const at = event + h * HOUR + Math.floor(roll('minute:' + h) * 4) * 10 * MIN;
+      const local = routineDate(r, at);
+      const lh = local.getHours() + local.getMinutes() / 60;
+      const early = r.persona === 'casual' ? 8 : 7;
+      const late = r.persona === 'casual' ? 22 : r.persona === 'regular' ? 23 : 23.75;
+      if (lh < early || lh > late) continue;
+      if (!preview && at < now - 2 * HOUR) continue;
+      const favored = 11 + routineHash(s.seed + ':' + group + ':' + event + ':siege-group') % 9;
+      const sleeping = routineIsSleeping(r, at);
+      const score = roll('hour:' + h) * 1.4 - Math.abs(h - favored) * 0.09 - (sleeping ? 0.45 : 0);
+      candidates.push({ at, score });
+    }
+    candidates.sort((a, c) => c.score - a.score);
+    const length = (r.persona === 'casual' ? 2 : r.persona === 'regular' ? 3 : 4) * HOUR;
+    if (candidates[0]) windows.push({ from: candidates[0].at, until: Math.min(event + DAY, candidates[0].at + length) });
+    if (r.persona === 'dedicated' || (r.persona === 'regular' && roll('second') < 0.45) || r.tactician) {
+      const second = candidates.find((c) => windows.every((w) => Math.abs(c.at - w.from) >= 5 * HOUR));
+      if (second) windows.push({ from: second.at, until: Math.min(event + DAY, second.at + length) });
+    }
+    if (!windows.length && preview) windows.push({ from: now + 5 * MIN, until: Math.min(event + DAY, now + 2 * HOUR) });
+    windows.sort((a, c) => a.from - c.from);
+
+    // One preparation visit during the preceding day, if an ordinary visit may be too late to stage.
+    const prepStart = event - 18 * HOUR;
+    let prep: number | undefined;
+    for (let t = Math.max(now + 10 * MIN, prepStart + Math.floor(roll('prep') * 6 * HOUR)); t < event + 4 * HOUR; t += 30 * MIN) {
+      const local = routineDate(r, t);
+      const h = local.getHours();
+      if (!botInactive(b, t) && !routineIsSleeping(r, t) && h >= 8 && h < 22) { prep = Math.ceil(t / (5 * MIN)) * 5 * MIN; break; }
+    }
+    if (prep !== undefined) logins.push(prep);
+    if (windows.length) {
+      const staging = windows[0].from - (30 + Math.floor(roll('stage') * 4) * 15) * MIN;
+      if (staging > now) logins.push(staging);
+      for (const w of windows) logins.push(Math.max(w.from, now + MIN));
+    }
+    logins.sort((a, c) => a - c);
+  }
+  r.siegePlan = { event, attend: attend && windows.length > 0, windows, logins };
+  const planned = logins.find((t) => t > now);
+  if (planned !== undefined && !botInactive(b, now) && planned < b.nextLoginAt) {
+    syncRoutineLogin(b);
+    r.mainAt = Math.min(r.mainAt ?? b.nextLoginAt, planned);
+    b.nextLoginAt = earliestLogin(r);
+  }
+}
+
+/** Deterministic migration and ongoing breaks. Towns and their possessions are left untouched. */
+export function updateBotLife(s: GameState, now: number, force = false): void {
+  if (!s.kingdom || !s.bots?.length) return;
+  const last = lifeChecks.get(s);
+  const missing = s.bots.some((b) => b.routine && b.routine.lifeVersion !== 1);
+  const due = s.bots.some((b) => b.routine?.inactiveUntil !== undefined && now >= b.routine.inactiveUntil);
+  if (!force && !missing && !due && last !== undefined && now >= last && now - last < 15 * MIN) return;
+  lifeChecks.set(s, now);
+  const leaders = allianceLeaderIds(s);
+  for (const b of s.bots) {
+    const r = b.routine;
+    if (!r) continue;
+    if (r.inactiveUntil !== undefined && (now >= r.inactiveUntil || leaders.has(b.id))) clearInactive(b, now);
+  }
+
+  const total = s.bots.length;
+  let inactive = s.bots.filter((b) => botInactive(b, now)).length;
+  // New Solo kingdoms settle in before some lords start taking longer breaks.
+  const settled = !!s.multiplayer || now - s.createdAt >= DAY;
+  if (settled && total >= 12) {
+    const target = Math.max(1, Math.round(total * 0.065));
+    const lower = Math.max(1, Math.min(target, Math.floor(total * 0.06)));
+    const upper = Math.max(target, Math.floor(total * 0.08));
+    if (inactive < lower || (missing && inactive < target)) {
+      const busy = rallyInProgress(s);
+      const candidates = s.bots.filter((b) => {
+        const r = b.routine;
+        if (!r || botInactive(b, now) || leaders.has(b.id) || busy.has(b.id)) return false;
+        if (r.inactiveReturnedAt !== undefined && now - r.inactiveReturnedAt < 5 * DAY) return false;
+        return s.towns.some((t) => t.owner === b.id);
+      }).map((b) => {
+        const r = b.routine!;
+        const weight = r.persona === 'casual' ? 10 : r.persona === 'regular' ? 2 : 0.4;
+        const u = (routineHash(r.key + ':break:' + (r.inactiveCycle ?? 0) + ':' + Math.floor(now / HOUR)) + 0.5) / 4294967296;
+        return { b, score: -Math.log(u) / weight };
+      }).sort((a, c) => a.score - c.score || (a.b.id < c.b.id ? -1 : 1));
+      for (const { b } of candidates) {
+        if (inactive >= Math.min(target, upper)) break;
+        const r = b.routine!;
+        const cycle = r.inactiveCycle ?? 0;
+        const roll = (salt: string) => unit(r.key + ':break:' + cycle + ':' + salt);
+        const initial = (3 + roll('initial') * 4) * DAY;
+        const extended = roll('extended') >= 0.5;
+        const duration = extended ? (14 + roll('long') * 7) * DAY : initial;
+        // Stagger the first migration so not every returning lord comes back together.
+        const elapsed = r.lifeVersion !== 1 ? duration * roll('elapsed') * 0.75 : 0;
+        r.inactiveCycle = cycle + 1;
+        r.inactiveFrom = now;
+        r.inactiveUntil = now + Math.round(duration - elapsed);
+        r.inactiveExtended = extended;
+        holdInactiveBot(b);
+        inactive++;
+      }
+    }
+  }
+  for (const b of s.bots) {
+    if (!b.routine) continue;
+    b.routine.lifeVersion = 1;
+    planSiege(s, b, now);
+  }
 }

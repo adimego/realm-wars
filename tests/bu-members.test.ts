@@ -1,9 +1,10 @@
+import { inviteAndAccept } from './helpers/accepted-invite';
 // Load the engine first, as the app does, to reproduce the circular-import initialization order.
 import { newGame, playerTown } from '../src/game/sim/engine';
 import { describe, it, expect } from 'vitest';
 import { allianceMemberMax, botAllianceMemberMax } from '../src/game/config/alliance';
 import { embassyAllySlots, ENDGAME_PERKS } from '../src/game/sim/city';
-import { createAlliance, inviteToAlliance, allianceOf } from '../src/game/sim/alliances';
+import { createAlliance, allianceOf } from '../src/game/sim/alliances';
 import { diploOf } from '../src/game/sim/alliances';
 import {
   createMultiplayerWorld, joinMultiplayerWorld, applyPlayerCommand,
@@ -34,11 +35,11 @@ describe('alliance member limit', () => {
     expect(bots.length).toBeGreaterThanOrEqual(5);
     for (const id of bots.slice(0, 4)) {
       diploOf(s, id).trust = 100;
-      expect(inviteToAlliance(s, id, s.lastTick)).toBeNull();
+      expect(inviteAndAccept(s, id, s.lastTick)).toBeNull();
     }
     expect(allianceOf(s).members.length).toBe(4);
     diploOf(s, bots[4]).trust = 100;
-    expect(inviteToAlliance(s, bots[4], s.lastTick)).toMatch(/full/);
+    expect(inviteAndAccept(s, bots[4], s.lastTick)).toMatch(/full/);
   });
 
   it('lets a Multiplayer alliance hold 5 lords and rejects the sixth', () => {

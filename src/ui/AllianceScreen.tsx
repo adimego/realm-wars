@@ -1,3 +1,4 @@
+import { AllianceRelations, visibleRelationAlerts } from './AllianceRelations';
 import { allianceResearchBadgeId, diplomacyBadgeId, isWarAlertRead, rallyBadgeId, visibleAllianceRallies, warAlerts } from '../game/sim/allianceWarAlerts';
 import { useAllianceBadgeState, useReadVisibleAlerts } from './AllianceWarAlerts';
 import { AllianceRankBadge, AllianceRankButton, AllianceRankSummary } from './AllianceRanks';
@@ -26,7 +27,7 @@ import { AllianceResearchSection } from './AllianceResearch';
 
 import { AllianceTradeTab } from './AllianceTrade';
 
-export type AllianceSubTab = 'members' | 'territory' | 'research' | 'trade' | 'rallies' | 'diplomacy';
+export type AllianceSubTab = 'members' | 'territory' | 'research' | 'trade' | 'rallies' | 'diplomacy' | 'relations';
 
 /** Alliance features open at Castle Lv 5 (when the Embassy can be built), or earlier if already built/founded. */
 export function allianceUnlocked(s: GameState): boolean {
@@ -109,10 +110,11 @@ export function AllianceScreen(props: AllianceScreenProps) {
   return (
     <div className="list-screen alliance-screen">
       <div className="alliance-subtabs" role="tablist" aria-label="Alliance sections">
-        {([['members', '👥 Members'], ['territory', '🗺️ Territory'], ['research', '🔬 Research'], ['trade', '⚖️ Trade'], ['rallies', '⚔️ Rallies'], ['diplomacy', '🕊️ Diplomacy']] as [AllianceSubTab, string][]).map(([id, label]) => (
+        {([['members', '👥 Members'], ['territory', '🗺️ Territory'], ['research', '🔬 Research'], ['trade', '⚖️ Trade'], ['rallies', '⚔️ Rallies'], ['diplomacy', '🕊️ Diplomacy'], ['relations', '🛡️ Relations']] as [AllianceSubTab, string][]).map(([id, label]) => (
           <button key={id} role="tab" aria-selected={sub === id} className={'alliance-subtab' + (sub === id ? ' active' : '')} onClick={() => setSub(id)}>
             {label}{id === 'research' && activeRes && <span className="badge report-badge subtab-badge" aria-label="active research">1</span>}
             {id === 'rallies' && rallyBadge > 0 && <span className="badge report-badge subtab-badge" aria-label={rallyBadge + ' rallies'}>{rallyBadge}</span>}
+            {id === 'relations' && visibleRelationAlerts(s).length > 0 && <span className="badge report-badge subtab-badge">{visibleRelationAlerts(s).length}</span>}
             {id === 'diplomacy' && diploBadge > 0 && <span className="badge report-badge subtab-badge" aria-label={diploBadge + ' pending offers'}>{diploBadge}</span>}
           </button>
         ))}
@@ -123,6 +125,7 @@ export function AllianceScreen(props: AllianceScreenProps) {
       {sub === 'trade' && <AllianceTradeTab s={s} now={props.now} act={props.act} isLeader={!s.multiplayer || (s.mpIsAllianceLeader ?? true)} focusMap={(x, y, id) => props.focusMap(x, y, id ?? null)} />}
       {sub === 'rallies' && <RalliesTab {...props} />}
       {sub === 'diplomacy' && <DiplomacyTab {...props} />}
+      {sub === 'relations' && <AllianceRelations s={s} now={props.now} act={props.act} />}
     </div>
   );
 }
@@ -216,7 +219,7 @@ function MembersTab({ s, now, act, focusMap, reinforce, nav }: AllianceScreenPro
           <div className="trust-bar" aria-hidden="true"><div className={'trust-fill ' + r.standing.toLowerCase()} style={{ width: r.trust + '%' }} /></div>
           <div className="row" style={{ marginTop: 4 }}>
             <button className="btn small gold" disabled={r.giftReadyIn > 0} onClick={() => act((st, t) => sendGift(st, r.botId, t), '🎁 Gift sent to ' + r.name, { type: 'game_action', action: 'send_gift', args: [r.botId] })}>🎁 {r.giftReadyIn > 0 ? 'Gift in ' + dur(r.giftReadyIn) : 'Send Gift'}</button>
-            <button className="btn small" disabled={!!r.inviteWhy} title={r.inviteWhy ?? 'Invite to alliance'} onClick={() => act((st, t) => inviteToAlliance(st, r.botId, t), '🤝 ' + r.name + ' joined your alliance', { type: 'game_action', action: 'invite_ally', args: [r.botId] })}>Invite to Alliance</button>
+            <button className="btn small" disabled={!!r.inviteWhy} title={r.inviteWhy ?? 'Invite to alliance'} onClick={() => act((st, t) => inviteToAlliance(st, r.botId, t), '✉️ Invitation sent to ' + r.name, { type: 'game_action', action: 'invite_ally', args: [r.botId] })}>Invite to Alliance</button>
             <button className="btn small blue" onClick={() => focusMap(r.x, r.y, r.townId)}>🗺️</button>
           </div>
           {r.inviteWhy && a.founded && r.standing !== 'Friendly' && <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>{r.inviteWhy}</div>}

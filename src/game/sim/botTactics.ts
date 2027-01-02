@@ -1,3 +1,4 @@
+import { botRevengeAttack, botWarAttack } from './botSocialPlans';
 import { routineAllowsAttack, targetPresenceAllowed, targetAbsence, routineNow, routineRallyMode } from './botRoutine';
 import { sortReports } from './reports';
 import { bringSiegeEngines } from './wallDurability';
@@ -492,6 +493,7 @@ export function botCastleRaid(s: GameState, b: BotMind, now: number, followUp = 
   if (!home || botIsAsleep(b, now)) return false;
   if (b.routine && (b.routine.attackUntil ?? 0) < now) return false;
   if (now - s.createdAt < 120 * MIN) return false;
+  if (botWarAttack(s, b, now) || botRevengeAttack(s, b, now)) return true;
   const memory = mem(b);
   memory.avoid = memory.avoid.filter((a) => a.until > now);
   memory.intel = memory.intel.filter((i) => now - i.at <= BOT_INTEL_STALE_MS);
@@ -582,7 +584,7 @@ export function recordBotCastleBattle(s: GameState, attacker: string, target: To
     }
   }
   const d = mindOf(s, target.owner);
-  if (d && attacker !== target.owner) {
+  if (d && attacker !== target.owner && !d.routine) {
     const from = townOf(s, attacker);
     if (from) mem(d).revenge = { targetId: from.id, until: now + 4 * 60 * MIN };
   }
@@ -775,4 +777,8 @@ export function botWithdrawFromHumanRally(s: GameState, botId: string, targetId:
   const home = townOf(s, 'player');
   if (!i || !home) return false;
   return estimate(s, home, i, combined, heroId).ratio < 0.85;
+}
+
+export function markSocialCastleAttack(s: GameState, t: Town, now: number): void {
+  setLimit(s, t.id, 'attackAt', now);
 }

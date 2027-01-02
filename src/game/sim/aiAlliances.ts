@@ -1,4 +1,4 @@
-import { botRoutineStatus } from './botRoutine';
+import { botRoutineStatus, botInactive } from './botRoutine';
 import { grantJoinMove } from './allianceJoinMove';
 import { sortReports } from './reports';
 // Organic rival alliances: AI lords found, join and grow alliances during play on the same rules as the player
@@ -276,7 +276,7 @@ function nearbyAlliance(s: GameState, ai: AiAlliance, z: number): boolean {
 
 function eligible(s: GameState, id: string, now: number): boolean {
   if (!canBotJoinAiAlliance(s, id) || botPrefersSolo(s, id)) return false;
-  if (inactive(mindOf(s, id), now)) return false;
+  if (botInactive(mindOf(s, id), now) || inactive(mindOf(s, id), now)) return false;
   return (s.kingdom?.aiPolitics?.social?.cooldown[id] ?? 0) <= now;
 }
 
@@ -501,7 +501,12 @@ function prune(s: GameState, ai: AiAlliance, botId: string, now: number) {
   let removed = 0;
   for (const id of [...ai.members]) {
     if (id === botId || !isBot(s, id) || isPlayerAlly(s, id)) continue;
-    if (!inactive(mindOf(s, id), now)) continue;
+    const member = mindOf(s, id);
+    if (!inactive(member, now)) continue;
+    // Lords taking a planned break keep their place and return to the same alliance.
+    if (botInactive(member, now)) continue;
+    const returned = member?.routine?.inactiveReturnedAt;
+    if (returned !== undefined && now - returned < 3 * DAY) continue;
     returnStationedTroops(s, ai, id);
     ai.members = ai.members.filter((m) => m !== id);
     current?.members.delete(id);
@@ -510,7 +515,7 @@ function prune(s: GameState, ai: AiAlliance, botId: string, now: number) {
     report(s, lordName(s, id) + ' left [' + ai.tag + '] ' + ai.name, [lordName(s, id) + ' was removed from ' + ai.name + ' after a long absence.'], now);
   }
   if (removed && (!ai.founder || !ai.members.includes(ai.founder))) {
-    ai.founder = [...ai.members].sort((a, b) => strength(s, b) - strength(s, a))[0];
+    ai.founder = [...ai.members].sort((a, b) => Number(botInactive(mindOf(s, a), now)) - Number(botInactive(mindOf(s, b), now)) || strength(s, b) - strength(s, a))[0];
   }
 }
 
@@ -584,7 +589,8 @@ function recruit(s: GameState, ai: AiAlliance, botId: string, now: number) {
   if (typeof ai.nextRecruitAt === 'number' && now < ai.nextRecruitAt) return;
   const p = politics(s, now);
   for (const [id, inv] of Object.entries(p.invites)) if (inv.expiresAt <= now || current?.members.has(id)) delete p.invites[id];
-  const outstanding = Object.values(p.invites).filter((inv) => inv.alliance === ai.id).length;
+  const pending = (s.botRelations?.invites ?? []);
+  const outstanding = Object.values(p.invites).filter((inv) => inv.alliance === ai.id).length + pending.filter((inv) => inv.alliance === ai.id).length;
   const room = Math.min(2, cap - ai.members.length - outstanding);
   ai.nextRecruitAt = now + (RECRUIT_GAP_MIN + arand(s) * RECRUIT_GAP_SPREAD_MIN) * MIN;
   if (room <= 0) return;
@@ -592,7 +598,13 @@ function recruit(s: GameState, ai: AiAlliance, botId: string, now: number) {
   const camp = allianceCamp(s, ai);
   const cands: { id: string; score: number }[] = [];
   for (const b of s.bots) {
-    if (p.invites[b.id] || !eligible(s, b.id, now)) continue;
+    if (p.invites[b.id] || pending.some((inv) => inv.bot === b.id)) continue;
+    if (!eligible(s, b.id, now)) {
+      // Occasionally invite a lord from another nearby alliance.
+      const other = current?.members.get(b.id) ?? s.kingdom?.aiAlliances.find((a) => a.members.includes(b.id));
+      if (!other || other.id === ai.id || !aiAllianceReady(townOfBot(s, b.id)) || isPlayerAlly(s, b.id)) continue;
+      if (botInactive(b, now) || hash('switch-invite:' + ai.id + ':' + b.id + ':' + Math.floor(now / (12 * HOUR))) > 0.12) continue;
+    }
     const z = zoneOfBot(s, b.id);
     if (!nearbyAlliance(s, ai, z)) continue;
     const t = townOfBot(s, b.id);
@@ -607,7 +619,8 @@ function recruit(s: GameState, ai: AiAlliance, botId: string, now: number) {
   for (const c of cands) {
     if (sent >= room) break;
     if (campOf(mindOf(s, c.id)?.personality) !== camp && arand(s) < 0.35) continue;
-    p.invites[c.id] = { alliance: ai.id, readyAt: now + (20 + arand(s) * 100) * MIN, expiresAt: now + DAY };
+    if (INVITE_HOOKS.queue) INVITE_HOOKS.queue(s, c.id, ai.id, botId, now, 'ai');
+    else p.invites[c.id] = { alliance: ai.id, readyAt: now + (20 + arand(s) * 100) * MIN, expiresAt: now + DAY };
     sent++;
   }
 }
@@ -662,12 +675,14 @@ export function botConsiderAlliance(s: GameState, botId: string, now: number): v
       if (inv.expiresAt <= now) { delete p.invites[botId]; return; }
       if (now < inv.readyAt) return;
       delete p.invites[botId];
-      if (options.length && arand(s) < 0.9) join(s, options[0], botId, now);
+      if (INVITE_HOOKS.queue) INVITE_HOOKS.queue(s, botId, inv.alliance, botId, now, 'ai');
+      else if (options.length && arand(s) < 0.9) join(s, options[0], botId, now);
       return;
     }
     // After some time unaligned, a lord may approach an open alliance on its own.
     if (options.length && arand(s) < JOIN_CHANCE * 0.5) {
-      p.invites[botId] = { alliance: options[0].id, readyAt: now + (30 + arand(s) * 120) * MIN, expiresAt: now + DAY };
+      if (INVITE_HOOKS.queue) INVITE_HOOKS.queue(s, botId, options[0].id, leader(options[0]), now, 'ai');
+      else p.invites[botId] = { alliance: options[0].id, readyAt: now + (30 + arand(s) * 120) * MIN, expiresAt: now + DAY };
     }
   } finally {
     current = previous;
@@ -713,3 +728,5 @@ function organicFortressSpot(s: GameState, ai: AiAlliance, anchor: Town | undefi
   }
   return null;
 }
+
+import { INVITE_HOOKS } from './botPlanHooks';

@@ -1,3 +1,4 @@
+import { inviteAndAccept } from './helpers/accepted-invite';
 // These tests exercise individual game mechanics independently of the daily bot routine,
 // which is covered separately in tests/bot-routine.test.ts.
 vi.mock('../src/game/sim/botRoutine', async (importOriginal) => {
@@ -7,7 +8,7 @@ vi.mock('../src/game/sim/botRoutine', async (importOriginal) => {
 import { describe, it, expect, vi } from 'vitest';
 import { newGame, tick, playerTown, townOf, troopCount, startMarch, crossZoneBlock } from '../src/game/sim/engine';
 import { botCastleRaid, botIntel, botJoinCastleRally, planBotAttack, processBotWarFollowUps } from '../src/game/sim/botTactics';
-import { createAlliance, inviteToAlliance, diploOf, allianceOf } from '../src/game/sim/alliances';
+import { createAlliance, diploOf, allianceOf } from '../src/game/sim/alliances';
 import { ensureDiplomacy, startAlliedRally } from '../src/game/sim/diplomacy';
 import {
   createMultiplayerWorld, joinMultiplayerWorld, tickMultiplayerWorld, projectStateForPlayer,
@@ -199,7 +200,7 @@ describe('strategic bot castle attacks', () => {
     p.buildings.castle = 5; p.buildings.embassy = 1;
     createAlliance(s, 'Test', 'TST', T0);
     diploOf(s, b.id).trust = 80;
-    inviteToAlliance(s, b.id, T0);
+    inviteAndAccept(s, b.id, T0);
     const enemy: Town = s.towns.find((t) => t.owner === s.bots[2].id)!;
     enemy.x = home.x + 20; enemy.y = home.y;
     enemy.troops = { militia: 500 };

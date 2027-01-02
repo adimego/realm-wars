@@ -1,3 +1,4 @@
+import { inviteAndAccept } from './helpers/accepted-invite';
 // These tests exercise individual game mechanics independently of the daily bot routine,
 // which is covered separately in tests/bot-routine.test.ts.
 vi.mock('../src/game/sim/botRoutine', async (importOriginal) => {
@@ -6,7 +7,7 @@ vi.mock('../src/game/sim/botRoutine', async (importOriginal) => {
 });
 import { describe, it, expect, vi } from 'vitest';
 import { newGame, tick, playerTown, townOf, MIN } from '../src/game/sim/engine';
-import { allianceOf, createAlliance, diploOf, inviteToAlliance } from '../src/game/sim/alliances';
+import { allianceOf, createAlliance, diploOf } from '../src/game/sim/alliances';
 import { ensureDiplomacy, startAlliedRally, joinAlliedRally } from '../src/game/sim/diplomacy';
 import { activeAlliedRallies, activeRallies, activeCounterRallies } from '../src/game/sim/alliances';
 import { sendScout, buildScoutIntel, scoutIntelTier, resolveScoutArrival, sendAllyResources } from '../src/game/sim/scout';
@@ -129,7 +130,7 @@ describe('alliance tab and rally joining', () => {
   it('lets the player join an allied rally (the flow the Alliance → Rallies tab uses) and flags attention', () => {
     const s = setup();
     createAlliance(s, 'Test', 'TST', T0);
-    for (const id of ['bot1', 'bot2']) { diploOf(s, id).trust = 80; inviteToAlliance(s, id, T0); }
+    for (const id of ['bot1', 'bot2']) { diploOf(s, id).trust = 80; inviteAndAccept(s, id, T0); }
     for (const b of s.bots) { b.sleepStart = 0; b.sleepEnd = 23.99; b.groggyWakeAt = null; }
     ensureDiplomacy(s);
     expect(startAlliedRally(s, 'bot1', null, T0)).toBeNull();
@@ -146,7 +147,7 @@ describe('alliance tab and rally joining', () => {
   it('sends resources to allies only with a Marketplace', () => {
     const s = setup();
     createAlliance(s, 'Test', 'TST', T0);
-    diploOf(s, 'bot1').trust = 80; inviteToAlliance(s, 'bot1', T0);
+    diploOf(s, 'bot1').trust = 80; inviteAndAccept(s, 'bot1', T0);
     playerTown(s).buildings.marketplace = 0;
     expect(sendAllyResources(s, 'bot1', T0)).toMatch(/Marketplace/);
     playerTown(s).buildings.marketplace = 1;
@@ -161,7 +162,7 @@ describe('alliance badge counts match the Rallies view', () => {
     const { allianceRallyList, allianceRalliesBadge, allianceDiplomacyBadge, allianceAttentionCount } = await import('../src/ui/AllianceScreen');
     const s = setup();
     createAlliance(s, 'Test', 'TST', T0);
-    for (const id of ['bot1', 'bot2']) { diploOf(s, id).trust = 80; inviteToAlliance(s, id, T0); }
+    for (const id of ['bot1', 'bot2']) { diploOf(s, id).trust = 80; inviteAndAccept(s, id, T0); }
     ensureDiplomacy(s);
     expect(startAlliedRally(s, 'bot1', null, T0)).toBeNull();
     // Two pending incoming pact offers must not inflate the Rallies badge.
