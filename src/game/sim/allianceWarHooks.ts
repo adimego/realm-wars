@@ -28,3 +28,6 @@ export function trackAllianceBattle<T>(s: GameState, targetId: string, attacker:
 export function trackAllianceBattleResult(s: GameState, result: { atkLoss: Troops; defLoss: Troops }): void {
   impl?.result(s, result);
 }
+import type { BattleHeroImpact } from './types';
+export type CapturedHeroes = (atk: Troops, def: Troops) => { owner: string; impact: BattleHeroImpact }[];
+export const reportHeroHook: { current: null | ((s: GameState, targetId: string, leader: string, heroId?: string | null) => CapturedHeroes) } = { current: null };

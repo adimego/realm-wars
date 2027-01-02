@@ -1,3 +1,5 @@
+import '../src/game/sim/engine';
+import { botInviteLogin, decideBotInvite } from '../src/game/sim/botInvites';
 // These tests exercise individual game mechanics independently of the daily bot routine,
 // which is covered separately in tests/bot-routine.test.ts.
 vi.mock('../src/game/sim/botRoutine', async (importOriginal) => {
@@ -16,6 +18,7 @@ import type { GameState } from '../src/game/sim/types';
 
 const T0 = new Date(2026, 5, 1, 10, 0, 0).getTime();
 const H = 3600000;
+const MINUTE = 60000;
 const town = (s: GameState, id: string) => s.towns.find((t) => t.owner === id)!;
 
 function prepare(s: GameState) {
@@ -32,11 +35,12 @@ function prepare(s: GameState) {
   }
   return s;
 }
-function run(s: GameState, from: number, to: number) {
+function run(s: GameState, from: number, to: number, resolveInvites = false) {
   for (let now = from; now <= to; now += H / 2) {
     for (const b of s.bots) {
       if (botIsAsleep(b, now)) { botConsiderAlliance(s, b.id, now); continue; }
       b.lastActionAt = now;
+      if (resolveInvites) botInviteLogin(s, b, now);
       botConsiderAlliance(s, b.id, now);
     }
   }
@@ -60,7 +64,7 @@ describe('smarter rival alliance formation', () => {
     town(s, leader).buildings.castle = 30;
     const growth = (s as any).botGrowth ??= {};
     for (const id of ids) growth[id] = { ...(growth[id] ?? {}), drive: id === leader ? 'ambitious' : 'steady' };
-    run(s, T0 + H / 2, T0 + 4 * 24 * H);
+    run(s, T0 + H / 2, T0 + 4 * 24 * H, true);
     const ais = s.kingdom!.aiAlliances;
     expect(ais.length).toBeGreaterThan(0);
     expect(ais[0].founder).toBe(leader);
@@ -87,29 +91,35 @@ describe('smarter rival alliance formation', () => {
   });
 
   it('invites recruits who accept only on a later waking visit', () => {
-    const s = prepare(newGame(T0, 11));
-    const ids = social(s);
-    const a = add(s, 'ai_test_a', [ids[0]]);
-    botConsiderAlliance(s, ids[0], T0);
-    let now = T0 + 2 * H;
-    botConsiderAlliance(s, ids[0], now);
-    const invites = s.kingdom!.aiPolitics!.social!.invites;
-    const recruit = Object.keys(invites)[0];
-    expect(recruit).toBeTruthy();
-    expect(a.members).toEqual([ids[0]]);
-    botConsiderAlliance(s, recruit, now);
-    expect(a.members).not.toContain(recruit);
-    const mind = s.bots.find((b) => b.id === recruit)!;
-    now += 6 * H;
-    mind.sleepStart = 0; mind.sleepEnd = 24;
-    botConsiderAlliance(s, recruit, now);
-    expect(a.members).not.toContain(recruit);
-    mind.sleepEnd = 0;
-    for (let i = 0; i < 12 && !a.members.includes(recruit); i++) {
-      now += 2 * H;
+    let tested = false;
+    for (let attempt = 0; attempt < 20 && !tested; attempt++) {
+      const s = prepare(newGame(T0, 11));
+      const ids = social(s);
+      const a = add(s, 'ai_test_a', [ids[0]]);
+      botConsiderAlliance(s, ids[0], T0);
+      let now = T0 + 2 * H + attempt * MINUTE;
+      botConsiderAlliance(s, ids[0], now);
+      const invite = s.botRelations?.invites?.[0];
+      expect(invite).toBeTruthy();
+      const recruit = invite!.bot;
+      expect(a.members).toEqual([ids[0]]);
       botConsiderAlliance(s, recruit, now);
+      expect(a.members).not.toContain(recruit);
+      const mind = s.bots.find((b) => b.id === recruit)!;
+      now += 6 * H;
+      mind.sleepStart = 0; mind.sleepEnd = 24;
+      botConsiderAlliance(s, recruit, now);
+      expect(a.members).not.toContain(recruit);
+      expect(s.botRelations!.invites).toContain(invite);
+      if (!decideBotInvite(s, mind, invite!, now).accepted) continue;
+      mind.sleepEnd = 0;
+      mind.groggyWakeAt = null;
+      mind.nextLoginAt = now;
+      botInviteLogin(s, mind, now);
+      expect(s.kingdom!.aiAlliances.some((x) => x.members.includes(recruit))).toBe(true);
+      tested = true;
     }
-    expect(s.kingdom!.aiAlliances.some((x) => x.members.includes(recruit))).toBe(true);
+    expect(tested).toBe(true);
   });
 
   it('prunes long-inactive bot members, returns their troops and preserves humans', () => {

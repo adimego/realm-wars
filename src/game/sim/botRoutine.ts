@@ -1008,7 +1008,7 @@ export function routineAllowsGrowth(s: GameState, owner: string, castle = false)
 
 // ---------- planned breaks and Sunday Siege schedules ----------
 const DAY = 24 * HOUR;
-const lifeChecks = new WeakMap<GameState, number>();
+
 
 export function allianceLeaderIds(s: GameState): Set<string> {
   const out = new Set<string>();
@@ -1143,11 +1143,11 @@ function planSiege(s: GameState, b: BotMind, now: number): void {
 /** Deterministic migration and ongoing breaks. Towns and their possessions are left untouched. */
 export function updateBotLife(s: GameState, now: number, force = false): void {
   if (!s.kingdom || !s.bots?.length) return;
-  const last = lifeChecks.get(s);
+  const last = s.botLifeCheckedAt;
   const missing = s.bots.some((b) => b.routine && b.routine.lifeVersion !== 1);
   const due = s.bots.some((b) => b.routine?.inactiveUntil !== undefined && now >= b.routine.inactiveUntil);
   if (!force && !missing && !due && last !== undefined && now >= last && now - last < 15 * MIN) return;
-  lifeChecks.set(s, now);
+  s.botLifeCheckedAt = now;
   const leaders = allianceLeaderIds(s);
   for (const b of s.bots) {
     const r = b.routine;
@@ -1200,4 +1200,8 @@ export function updateBotLife(s: GameState, now: number, force = false): void {
     b.routine.lifeVersion = 1;
     planSiege(s, b, now);
   }
+}
+
+declare module './types' {
+  interface GameState { botLifeCheckedAt?: number }
 }

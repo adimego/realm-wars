@@ -1,3 +1,4 @@
+import { reportHeroHook, type CapturedHeroes } from './allianceWarHooks';
 import { trackAllianceBattle, trackAllianceBattleResult } from './allianceWarHooks';
 import { CASUALTY_ORDER_TEXT } from './tierCasualties';
 import { sortReports } from './reports';
@@ -55,8 +56,6 @@ interface Result {
   /** Wall damage dealt by siege engines in this battle. */
   wall?: WallHit;
 }
-type CapturedHeroes = (atk: Troops, def: Troops) => { owner: string; impact: BattleHeroImpact }[];
-export const reportHeroHook: { current: null | ((s: GameState, targetId: string, leader: string, heroId?: string | null) => CapturedHeroes) } = { current: null };
 
 interface Trace {
   structure: boolean;
@@ -836,3 +835,4 @@ export function updateRallyAttackLosses(s: GameState, losses: Troops): void {
 import * as defenseReportsModule from './defenseReports';
 import { registerDefenseReports } from './defenseReportHooks';
 registerDefenseReports(defenseReportsModule);
+export { reportHeroHook };

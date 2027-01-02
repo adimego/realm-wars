@@ -2966,6 +2966,7 @@ function processBots(s: GameState, now: number) {
       if (b.groggyWakeAt !== null && b.groggyWakeAt > now) b.nextLoginAt = Math.min(b.nextLoginAt, b.groggyWakeAt);
       continue;
     }
+    botDiplomacyLogin(s, b, now);
     if (takeBotFollowUp(s, b.id)) {
       const ft = townOf(s, b.id);
       if (ft && ft.owner === b.id) {
@@ -4176,9 +4177,10 @@ function arriveStronghold(s: GameState, m: March, now: number): void {
 }
 
 
-import { withDefenseReports, defenseResult, defenseLoot, deliverPersonalReport, reportHeroHook, addPooledReinforcement, hospitalizePooled, returnPooledSurvivors, stable as stableReportOwner } from './defenseReports';
+import { withDefenseReports, defenseResult, defenseLoot, deliverPersonalReport, addPooledReinforcement, hospitalizePooled, returnPooledSurvivors, stable as stableReportOwner } from './defenseReports';
 import { scoutWorld as reportScoutWorld, humanByOwner as reportHumanByOwner, heroesOf as reportHeroesOf } from './multiplayerScout';
 
+import { reportHeroHook } from './allianceWarHooks';
 reportHeroHook.current = (s, targetId, leader, explicitHero) => {
   const w = reportScoutWorld(s);
   const same = (a: string | null | undefined, b: string | null | undefined) => !!a && !!b && stableReportOwner(s, a) === stableReportOwner(s, b);
