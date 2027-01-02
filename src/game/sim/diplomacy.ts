@@ -7,7 +7,7 @@ import { battleCasualties, CASUALTY_ORDER_TEXT } from './tierCasualties';
 import { UNITS } from '../config/units';
 import { leadsActiveRally, rallyLimitReason } from './rallyLimits';
 import { sortReports } from './reports';
-import { holdingAllianceKey, holdsForLord } from './kingdom';
+import { holdingAllianceKey, holdsForLord, palaceStatus } from './kingdom';
 import { attachHoldingToAlliance } from './allianceHoldings';
 import { noteBotProgress } from './botGrowth';
 import { strikeWall, wallHitLines, type WallHit } from './wallDurability';
@@ -328,7 +328,9 @@ export function recordDiplomaticConflict(s: GameState, attacker: string | null |
   if (!attacker || !defender || attacker === defender) return;
   const list = (s.diplomaticConflicts ?? []).filter((c) =>
     now - c.at < CONFLICT_MEMORY_MS && !(c.attacker === attacker && c.defender === defender));
-  list.push({ attacker, defender, at: now });
+  const phase = s.kingdom ? palaceStatus(s, now).phase : 'locked';
+  if (phase === 'siege' || phase === 'final') list.push({ attacker, defender, at: now, sundaySiege: true });
+  else list.push({ attacker, defender, at: now });
   if (list.length > 80) list.splice(0, list.length - 80);
   s.diplomaticConflicts = list;
 }

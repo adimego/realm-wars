@@ -6,11 +6,11 @@ import { UNITS, UNIT_IDS } from '../config/units';
 import type { HeroId } from '../config/heroes';
 import {
   allianceKeyOf, gatesOf, holdingAllianceKey, holdsForLord, strongholdById, strongholdDefenders,
-  palaceStatus, palaceLockReason, grandPalace, GRAND_PALACE_ID, zoneAt, crossZoneBlock,
+  palaceStatus, palaceLockReason, grandPalace, GRAND_PALACE_ID, zoneAt, crossZoneBlock, reachableZones, type Gate,
 } from './kingdom';
 import { landmarksOf, landmarkDefenders } from './landmarks';
 import { isAllianceKey } from './humanAlliances';
-import { structureById } from './territory';
+import { structureById, territoryAssaultBlock } from './territory';
 import { scoutWorld, stableOwner } from './multiplayerScout';
 import {
   botInactive, botRoutineStatus, routineCanHelpAlliance, routineHash, humanAbsence,
@@ -347,16 +347,51 @@ function siegeObjectives(s: GameState, b: BotMind, now: number): Holding[] {
   return [palace, ...towers];
 }
 
+/** Gates bordering the area the lord can already reach, ordered by progress toward the Palace. */
+function siegeFrontier(s: GameState, b: BotMind): Gate[] {
+  const home = homeOf(s, b), palace = grandPalace(s);
+  if (!home || !palace || !s.kingdom) return [];
+  const center = zoneAt(palace.x, palace.y);
+  const gates = gatesOf(s);
+  const distance = new Map<number, number>([[center, 0]]);
+  const queue = [center];
+  while (queue.length) {
+    const z = queue.shift()!;
+    for (const g of gates) {
+      const other = g.a === z ? g.b : g.b === z ? g.a : null;
+      if (other !== null && !distance.has(other)) {
+        distance.set(other, distance.get(z)! + 1);
+        queue.push(other);
+      }
+    }
+  }
+  const reach = reachableZones(s, b.id, zoneAt(home.x, home.y));
+  if (reach.has(center) || !isAllianceKey(s, allianceKeyOf(s, b.id))) return [];
+  const score = (g: Gate): number => {
+    const next = [g.a, g.b].filter((z) => !reach.has(z));
+    const d = Math.min(...next.map((z) => distance.get(z) ?? 99));
+    const here = [g.a, g.b].filter((z) => reach.has(z));
+    const currentDistance = Math.min(...here.map((z) => distance.get(z) ?? 99));
+    if (d >= currentDistance) return Infinity;
+    const marching = s.marches.filter((m) => m.kind === 'capture' && m.phase === 'outbound' && m.targetId === g.id && sameSide(s, b.id, m.owner)).length;
+    const blocked = territoryAssaultBlock(s, b.id, g.id) ? 1000 : 0;
+    const protectedTarget = g.owner && (NAP_HOOKS.current && !NAP_HOOKS.current(s, b.id, g.owner)) ? 2000 : 0;
+    return blocked + protectedTarget + d * 100 + count(strongholdDefenders(s, g, 'gate').troops) / 20
+      + dist(home, g) / 5000 - Math.min(3, marching) * 3;
+  };
+  return gates.filter((g) => (reach.has(g.a) || reach.has(g.b)) && !holdsForLord(s, g, b.id))
+    .map((g) => ({ g, v: score(g) })).filter((x) => Number.isFinite(x.v))
+    .sort((x, y) => x.v - y.v || x.g.id.localeCompare(y.g.id)).map((x) => x.g);
+}
+
 function stagingTarget(s: GameState, b: BotMind): Point | null {
   const home = homeOf(s, b);
   const palace = grandPalace(s);
   if (!home || !palace || !s.kingdom) return null;
-  const friendly = gatesOf(s).filter((g) => holdsForLord(s, g, b.id)).sort((a, c) => dist(a, palace) - dist(c, palace));
   const zone = zoneAt(palace.x, palace.y);
-  if (zoneAt(home.x, home.y) === zone || (friendly[0] && (friendly[0].a === zone || friendly[0].b === zone))) return palace;
-  const towers = [...s.kingdom.towers].sort((a, c) => dist(home, a) - dist(home, c));
-  for (const t of towers) if (!crossZoneBlock(s, b.id, t.x, t.y, t.id)) return t;
-  return friendly[0] ?? palace;
+  if (reachableZones(s, b.id, zoneAt(home.x, home.y)).has(zone)) return palace;
+  const frontier = siegeFrontier(s, b);
+  return frontier[0] ?? palace;
 }
 
 export function botPreparingSiege(s: GameState, b: BotMind, now: number): boolean {
@@ -402,7 +437,12 @@ export function botSocialVisit(s: GameState, b: BotMind, now: number): void {
       }
     }
     const soon = p.windows.some((w) => now >= w.from - 2 * HOUR && now < w.until);
-    if (!p.staged && (soon || now >= p.event + 6 * HOUR)) {
+    const retryForward = p.staged && siegeAttending(b, now) && grandPalace(s) &&
+      zoneAt(home.x, home.y) !== zoneAt(grandPalace(s)!.x, grandPalace(s)!.y) &&
+      reachableZones(s, b.id, zoneAt(home.x, home.y)).has(zoneAt(grandPalace(s)!.x, grandPalace(s)!.y));
+    if (retryForward) p.staged = false;
+    const preparing = now >= p.event - 12 * HOUR && now < p.event && r.persona !== 'casual';
+    if (!p.staged && (soon || preparing || (p.windows.length > 0 && siegeAttending(b, now)))) {
       const target = stagingTarget(s, b);
       if (target) {
         if (dist(home, target) <= 1100) p.staged = true;
@@ -439,46 +479,119 @@ export function botSocialVisit(s: GameState, b: BotMind, now: number): void {
   if (g?.response === 'rally' && botRoutineStatus(b, now) === 'free') h.revengeRally(s, b, now, true);
 }
 
-/** Use an ordinary attack opportunity during the Sunday Siege to fight over the Palace and its towers. */
+function siegeDefenders(s: GameState, t: Holding): Troops {
+  const sh = strongholdById(s, t.id);
+  const lm = sh ? undefined : landmarksOf(s).find((l) => l.id === t.id);
+  return sh ? strongholdDefenders(s, sh.sh, sh.kind).troops : lm ? landmarkDefenders(lm).troops : t.garrison;
+}
+
+/** Fight over the Palace and its towers, or open the next gate leading toward them. */
 export function botSiegeAttack(s: GameState, b: BotMind, now: number): boolean {
   const h = hooks.current;
   const home = homeOf(s, b);
-  if (!h || !home || !s.kingdom || !siegeAttending(b, now) || botInactive(b, now)) return false;
-  const send = portion(home.troops, count(home.troops) * 0.6);
-  if (count(send) < 12) return false;
-  for (const t of siegeObjectives(s, b, now)) {
+  const r = b.routine;
+  const p = r?.siegePlan;
+  if (!h || !home || !s.kingdom || !r || !p || !siegeAttending(b, now) || botInactive(b, now)) return false;
+  const phase = palaceStatus(s, now).phase;
+  if (phase === 'locked') return false;
+  if (p.committedAt !== undefined && now - p.committedAt < 2 * HOUR) return false;
+  if (r.persona === 'casual' && !r.tactician && roll(b, 'siege-troops:' + p.event) >= 0.7) return false;
+  const share = r.persona === 'casual' && !r.tactician ? 0.65 : r.persona === 'regular' && !r.tactician ? 0.75 : 0.8;
+  const send = portion(home.troops, count(home.troops) * share);
+  if (count(send) < 8) return false;
+  const objectives: Holding[] = [...siegeObjectives(s, b, now), ...siegeFrontier(s, b)];
+  let checked = 0;
+  for (const t of objectives) {
     if (holdsForLord(s, t, b.id) || palaceLockReason(s, t.id, now)) continue;
     if (t.owner && (sameSide(s, b.id, t.owner) || (NAP_HOOKS.current && !NAP_HOOKS.current(s, b.id, t.owner)))) continue;
+    if (crossZoneBlock(s, b.id, t.x, t.y, t.id)) continue;
     if (s.marches.some((m) => m.owner === b.id && m.targetId === t.id && m.phase === 'outbound')) continue;
-    const sh = strongholdById(s, t.id);
-    const lm = sh ? undefined : landmarksOf(s).find((l) => l.id === t.id);
-    const def = sh ? strongholdDefenders(s, sh.sh, sh.kind).troops : lm ? landmarkDefenders(lm).troops : t.garrison;
-    if (power(send, 'attack') < power(def, 'defense') * 1.1) continue;
+    if (!routineAllowsAttack(s, b.id, t.id, now)) continue;
+    const def = siegeDefenders(s, t);
+    const dp = power(def, 'defense');
+    const ap = power(send, 'attack');
+    const incoming = s.marches.filter((m) => m.kind === 'capture' && m.phase === 'outbound' && m.targetId === t.id && sameSide(s, b.id, m.owner));
+    if (incoming.length >= 5) continue;
+    if (ap < dp * 1.1) {
+      // Allies weaken and then take a target that no single lord could capture.
+      const coming = incoming.reduce((n, m) => n + power(m.troops, 'attack'), 0);
+      let support = 0;
+      for (const ally of s.bots) {
+        if (ally.id === b.id || !sameSide(s, b.id, ally.id) || botInactive(ally, now) || !ally.routine?.siegePlan?.attend) continue;
+        if (incoming.some((m) => m.owner === ally.id)) continue;
+        const t2 = homeOf(s, ally);
+        if (t2 && !crossZoneBlock(s, ally.id, t.x, t.y, t.id)) support += power(t2.troops, 'attack') * 0.6;
+      }
+      if (ap + coming + support < dp * 0.8 || ap < dp * 0.12) continue;
+    }
+    if (++checked > 10) break;
     const req: Request = { kind: 'capture', targetId: t.id, troops: send, heroId: null };
-    if (routineAllowsAttack(s, b.id, t.id, now) && h.validateMarch(s, b.id, req) === null && h.startMarch(s, b.id, req, now) === null) return true;
+    if (h.validateMarch(s, b.id, req) === null && h.startMarch(s, b.id, req, now) === null) {
+      p.committedAt = now;
+      trace(b, now, 'siege-attack', { targetId: t.id });
+      return true;
+    }
   }
   return false;
 }
 
-/** During a planned visit, support an alliance holding or fight for the Palace within the normal attack allowance. */
+function reinforceSiege(s: GameState, b: BotMind, now: number, targets: Holding[]): boolean {
+  const h = hooks.current, home = homeOf(s, b), p = b.routine?.siegePlan;
+  if (!h || !home || !p) return false;
+  for (const t of targets) {
+    if (!holdsForLord(s, t, b.id) || palaceLockReason(s, t.id, now)) continue;
+    if (count(t.garrison) >= 1000) continue;
+    const incoming = s.marches.filter((m) => m.targetId === t.id && m.kind === 'reinforce' && m.phase === 'outbound').length;
+    if (incoming >= 8) continue;
+    if (crossZoneBlock(s, b.id, t.x, t.y, t.id)) continue;
+    const send = portion(home.troops, count(home.troops) * 0.35);
+    if (count(send) < 5) continue;
+    const req: Request = { kind: 'reinforce', targetId: t.id, troops: send, heroId: null };
+    if (h.validateMarch(s, b.id, req) === null && h.startMarch(s, b.id, req, now) === null) {
+      p.committedAt = now;
+      trace(b, now, 'siege-reinforce', { targetId: t.id });
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Commit troops at the start of an active Siege visit, before other tasks take them away. */
 export function botSiegeParticipate(s: GameState, b: BotMind, now: number): void {
   const h = hooks.current;
   const home = homeOf(s, b);
-  if (!h || !home || !s.kingdom || !siegeAttending(b, now) || botInactive(b, now)) return;
+  const r = b.routine;
+  const p = r?.siegePlan;
+  if (!h || !home || !s.kingdom || !r || !p || !siegeAttending(b, now) || botInactive(b, now)) return;
+  const phase = palaceStatus(s, now).phase;
+  if (phase === 'locked') return;
+  if (r.persona === 'casual' && !r.tactician && roll(b, 'siege-troops:' + p.event) >= 0.7) return;
+  const gap = r.persona === 'dedicated' || r.tactician ? 3 * HOUR : 5 * HOUR;
+  if (p.committedAt !== undefined && now - p.committedAt < gap) return;
   const ids = new Set([GRAND_PALACE_ID, ...s.kingdom.towers.map((t) => t.id)]);
   if (s.marches.some((m) => m.owner === b.id && ids.has(m.targetId) && m.phase !== 'returning')) return;
 
-  for (const t of siegeObjectives(s, b, now)) {
-    if (!holdsForLord(s, t, b.id)) continue;
-    if (count(t.garrison) >= 300) continue;
-    const incoming = s.marches.filter((m) => m.targetId === t.id && m.kind === 'reinforce' && m.phase === 'outbound').length;
-    if (incoming >= 3) continue;
-    const send = portion(home.troops, count(home.troops) * 0.3);
-    if (count(send) < 10) continue;
-    const req: Request = { kind: 'reinforce', targetId: t.id, troops: send, heroId: null };
-    if (h.validateMarch(s, b.id, req) === null && h.startMarch(s, b.id, req, now) === null) return;
+  const objectives = siegeObjectives(s, b, now);
+  // Support an allied Palace immediately; otherwise try to capture an objective first.
+  const palace = objectives.filter((t) => t.id === GRAND_PALACE_ID);
+  if (reinforceSiege(s, b, now, palace)) return;
+
+  if (!routineQuickActive(b)) {
+    const previousUntil = r.attackUntil;
+    // Keep using the ordinary daily attack allowance.
+    if ((r.attackUntil ?? 0) < now) r.attackUntil = now + HOUR;
+    const sent = botSiegeAttack(s, b, now);
+    if (sent) return;
+    if (previousUntil === undefined) delete r.attackUntil;
+    else r.attackUntil = previousUntil;
   }
-  if ((b.routine!.attackUntil ?? 0) >= now) botSiegeAttack(s, b, now);
+  if (reinforceSiege(s, b, now, objectives)) return;
+  const palacePoint = grandPalace(s);
+  if (palacePoint && p.committedAt === undefined) {
+    const friendly = gatesOf(s).filter((g) => holdsForLord(s, g, b.id))
+      .sort((x, y) => dist(x, palacePoint) - dist(y, palacePoint));
+    reinforceSiege(s, b, now, friendly.slice(0, 3));
+  }
 }
 
 export function siegeRallyTarget(s: GameState, b: BotMind, now: number): string[] {

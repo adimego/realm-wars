@@ -327,7 +327,6 @@ function join(s: GameState, ai: AiAlliance, id: string, now: number) {
   current?.members.set(id, ai);
   delete politics(s, now).invites[id];
   attachPersonalHoldings(s, [id]);
-  report(s, lordName(s, id) + ' joined [' + ai.tag + '] ' + ai.name, [lordName(s, id) + ' swore to [' + ai.tag + '] ' + ai.name + ' (' + ai.members.length + ' / ' + aiAllianceCapacity(s, ai) + ' members).'], now);
 }
 
 function found(s: GameState, id: string, now: number): AiAlliance {
@@ -362,7 +361,7 @@ function zoneHasRoomForAlliance(s: GameState, z: number): boolean {
 
 function hostile(s: GameState, a: AiAlliance, b: AiAlliance, now: number): boolean {
   for (const c of s.diplomaticConflicts ?? []) {
-    if (now - c.at > 2 * DAY) continue;
+    if (now - c.at > 2 * DAY || c.sundaySiege) continue;
     if ((a.members.includes(c.attacker) && b.members.includes(c.defender)) ||
         (b.members.includes(c.attacker) && a.members.includes(c.defender))) return true;
   }

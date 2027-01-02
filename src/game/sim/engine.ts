@@ -2927,6 +2927,12 @@ function processBots(s: GameState, now: number) {
       }
       botDiplomacyLogin(s, b, now);
       botBeforeSession(s, b, now, session);
+      if (siegeAttending(b, now)) {
+        if (session === 'full') {
+          botSocialVisit(s, b, now);
+        } else if (session === 'idle') botSocialVisit(s, b, now);
+        if (status === 'free') botSiegeParticipate(s, b, now);
+      }
       const rallied = status === 'free' && (session === 'social' || session === 'short') && now - s.createdAt >= 120 * MIN
         && routineRoll(b, now, 'short-rally-visit') < 0.6
         && !!AH()?.botRallyTurn?.(s, b.id, now);
@@ -2947,7 +2953,6 @@ function processBots(s: GameState, now: number) {
         botAct(s, b, now);
         takeBotFollowUp(s, b.id);
       }
-      if (plannedSiege && !rallied && status === 'free') botSiegeParticipate(s, b, now);
       if (r.siegePlan) r.siegePlan.logins = r.siegePlan.logins.filter((t) => t > now);
       if (!rallied && (r.sessionAttacks ?? 0) > 0 && (r.attackUntil ?? 0) >= now && status === 'free' && now - s.createdAt >= 120 * MIN) {
         if (!botConsiderKingdom(s, b, now) && !botConsiderLandmark(s, b, now)) botCastleRaid(s, b, now);
@@ -3771,7 +3776,7 @@ function botConsiderLandmark(s: GameState, b: BotMind, now: number): boolean {
     const score = (lm.owner === null ? 3 : 1) + (tier === 'shrine' ? 1.5 : tier === 'sanctum' ? 1 : 0.5) - d / 1500 - (absence === 2 ? 10 : absence === 1 ? 3 : 0);
     if (score > bestScore) { bestScore = score; best = lm; }
   }
-  if (b.routine && (botWarAttack(s, b, now) || botRevengeAttack(s, b, now) || botSiegeAttack(s, b, now))) return true;
+  if (b.routine && (botSiegeAttack(s, b, now) || botWarAttack(s, b, now) || botRevengeAttack(s, b, now))) return true;
   if (!best) return false;
   return startMarch(s, b.id, { kind: 'capture', targetId: best.id, troops: send, heroId }, now) === null;
 }
@@ -3783,20 +3788,10 @@ function strongholdAttackPower(s: GameState, owner: string, troops: Troops, hero
 }
 
 function arriveStrongholdReinforce(s: GameState, m: March, sh: StrongholdLike, now: number) {
-  if (!holdsForLord(s, sh, m.owner)) {
-    if (m.kind === 'reinforce') deliverPersonalReport(s, m.owner, {
-      at: now, kind: 'info', title: 'Reinforcements returning: ' + sh.name,
-      lines: ['Your alliance does not hold ' + sh.name + '. Your troops (' + troopList(m.troops) + ') are returning home.'],
-    });
-    beginReturn(s, m, sh.x, sh.y, now); return;
-  }
+  if (!holdsForLord(s, sh, m.owner)) { beginReturn(s, m, sh.x, sh.y, now); return; }
   if (sh.owner === null) { sh.owner = m.owner; attachHoldingToAlliance(s, sh, m.owner); if (s.multiplayer) invalidateHoldingIntel(s, sh.id); }
   addPooledReinforcement(s, sh, m.owner, m.troops);
   for (const u of UNIT_IDS) if (m.troops[u]) sh.garrison[u] = (sh.garrison[u] ?? 0) + m.troops[u]!;
-  deliverPersonalReport(s, m.owner, {
-    at: now, kind: 'info', title: 'Reinforced: ' + sh.name,
-    lines: ['Your troops (' + troopList(m.troops) + ') joined the garrison (' + troopList(sh.garrison) + ').'],
-  });
   m.troops = {};
   beginReturn(s, m, sh.x, sh.y, now);
 }
@@ -4013,7 +4008,7 @@ function botConsiderKingdom(s: GameState, b: BotMind, now: number): boolean {
     cands.length = 0;
     cands.push(...allowed);
   cands.sort((a, c) => c.score - a.score);
-  if (b.routine && (botWarAttack(s, b, now) || botRevengeAttack(s, b, now) || botSiegeAttack(s, b, now))) return true;
+  if (b.routine && (botSiegeAttack(s, b, now) || botWarAttack(s, b, now) || botRevengeAttack(s, b, now))) return true;
   for (const c of cands) {
     const ap = captureAttackPower(s, b.id, send, heroId, c.troops);
     const dp = Math.max(1, UNIT_IDS.reduce((a, u) => a + (c.troops[u] ?? 0) * UNITS[u].defense, 0));
@@ -4042,7 +4037,7 @@ import { botManageScouts, sendBotScout, botCastleRaid, botMarchReturned, pickArm
 installAllianceHooks(beginReturn);
 import { botTeleportLogin, installBotTeleport } from './botTeleport';
 installBotTeleport();
-import { botInactive, updateBotLife, holdInactiveBot } from './botRoutine';
+import { botInactive, updateBotLife, holdInactiveBot, siegeAttending } from './botRoutine';
 import { botWarAttack, installBotSocialPlans, socialSnapshot, botSocialVisit, botRevengeAttack, botSiegeAttack, botSiegeParticipate, botPreparingSiege } from './botSocialPlans';
 import { diplomacyRevengeRally } from './diplomacy';
 import { botCastleRallyFree, botIntel as socialIntel, sendBotScout as socialScout, markSocialCastleAttack } from './botTactics';

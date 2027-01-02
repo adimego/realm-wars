@@ -59,6 +59,8 @@ export interface BotRoutine {
     logins: number[];
     preparedAt?: number;
     staged?: boolean;
+    version?: 2;
+    committedAt?: number;
   };
   grudge?: {
     attacker: string;
@@ -1082,33 +1084,44 @@ function planSiege(s: GameState, b: BotMind, now: number): void {
     if (r.siegePlan && now >= r.siegePlan.event + DAY) delete r.siegePlan;
     return;
   }
-  if (r.siegePlan?.event === event) return;
+  if (r.siegePlan?.event === event && r.siegePlan.version === 2) return;
   const roll = (salt: string) => unit(r.key + ':siege:' + event + ':' + salt);
-  const base = r.persona === 'casual' ? 0.42 : r.persona === 'regular' ? 0.88 : 1;
-  const attend = roll('attend') < (r.tactician ? Math.max(base, 0.95) : base);
+  const base = r.persona === 'casual' ? 0.85 : r.persona === 'regular' ? 0.99 : 1;
+  const attend = roll('attend') < (r.tactician ? Math.max(base, 0.98) : base);
   const windows: { from: number; until: number }[] = [];
   const logins: number[] = [];
   if (attend) {
     // Align allies loosely around the same event times.
     const group = s.kingdom?.aiAlliances.find((a) => a.members.includes(b.id))?.id ?? 'alliance';
     const candidates: { at: number; score: number }[] = [];
-    for (let h = 6; h <= 22; h++) {
+    for (let h = 6; h <= 23; h++) {
       const at = event + h * HOUR + Math.floor(roll('minute:' + h) * 4) * 10 * MIN;
       const local = routineDate(r, at);
       const lh = local.getHours() + local.getMinutes() / 60;
-      const early = r.persona === 'casual' ? 8 : 7;
-      const late = r.persona === 'casual' ? 22 : r.persona === 'regular' ? 23 : 23.75;
+      const early = r.persona === 'casual' ? 7 : 6;
+      const late = r.persona === 'casual' ? 23 : 23.75;
       if (lh < early || lh > late) continue;
       if (!preview && at < now - 2 * HOUR) continue;
-      const favored = 11 + routineHash(s.seed + ':' + group + ':' + event + ':siege-group') % 9;
+      const favored = 12 + routineHash(s.seed + ':' + group + ':' + event + ':siege-group') % 3;
       const sleeping = routineIsSleeping(r, at);
-      const score = roll('hour:' + h) * 1.4 - Math.abs(h - favored) * 0.09 - (sleeping ? 0.45 : 0);
+      const score = roll('hour:' + h) * 0.45 - Math.abs(h - favored) * 0.25 - (sleeping ? 1.2 : 0);
       candidates.push({ at, score });
     }
     candidates.sort((a, c) => c.score - a.score);
     const length = (r.persona === 'casual' ? 2 : r.persona === 'regular' ? 3 : 4) * HOUR;
     if (candidates[0]) windows.push({ from: candidates[0].at, until: Math.min(event + DAY, candidates[0].at + length) });
-    if (r.persona === 'dedicated' || (r.persona === 'regular' && roll('second') < 0.45) || r.tactician) {
+    if (windows.length === 0) {
+      // Make a short visit even when the event overlaps another time zone's late evening.
+      for (let h = 6; h <= 23; h++) {
+        const at = event + h * HOUR + Math.floor(roll('fallback') * 4) * 10 * MIN;
+        const lh = routineDate(r, at).getHours();
+        if (at > now && lh >= 5 && lh <= 23 && !routineIsSleeping(r, at)) {
+          windows.push({ from: at, until: Math.min(event + DAY, at + 2 * HOUR) });
+          break;
+        }
+      }
+    }
+    if (r.persona === 'dedicated' || r.persona === 'regular' || r.tactician) {
       const second = candidates.find((c) => windows.every((w) => Math.abs(c.at - w.from) >= 5 * HOUR));
       if (second) windows.push({ from: second.at, until: Math.min(event + DAY, second.at + length) });
     }
@@ -1127,11 +1140,18 @@ function planSiege(s: GameState, b: BotMind, now: number): void {
     if (windows.length) {
       const staging = windows[0].from - (30 + Math.floor(roll('stage') * 4) * 15) * MIN;
       if (staging > now) logins.push(staging);
-      for (const w of windows) logins.push(Math.max(w.from, now + MIN));
+      for (const w of windows) {
+        const first = Math.max(w.from, now + MIN);
+        logins.push(first);
+        for (let t = first + 60 * MIN; t < w.until; t += 60 * MIN) logins.push(t);
+      }
     }
     logins.sort((a, c) => a - c);
   }
-  r.siegePlan = { event, attend: attend && windows.length > 0, windows, logins };
+  const previous = r.siegePlan?.event === event ? r.siegePlan : undefined;
+  r.siegePlan = { event, attend: attend && windows.length > 0, windows, logins, version: 2,
+    ...(previous?.preparedAt !== undefined ? { preparedAt: previous.preparedAt } : {}),
+    ...(previous?.staged ? { staged: true } : {}) };
   const planned = logins.find((t) => t > now);
   if (planned !== undefined && !botInactive(b, now) && planned < b.nextLoginAt) {
     syncRoutineLogin(b);

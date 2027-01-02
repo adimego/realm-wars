@@ -76,10 +76,10 @@ describe.each(['solo', 'multiplayer'] as const)('%s stronghold reinforcements', 
     f.advance(m.arriveAt);
     expect(target.garrison).toEqual({ militia: 50 });
     expect(target.pooledContributors?.shares.find((x) => x.owner === f.owner)?.troops).toEqual({ militia: 40 });
-    expect(f.reports().some((r) => r.title === 'Reinforced: ' + target.name)).toBe(true);
+    expect(f.reports().some((r) => r.title === 'Reinforced: ' + target.name)).toBe(false);
   });
 
-  it.each(['gate', 'tower', 'dock'] as const)('returns intact with a report when the %s is lost in transit', (kind) => {
+  it.each(['gate', 'tower', 'dock'] as const)('returns intact without a report when the %s is lost in transit', (kind) => {
     const f = setup(mode);
     const target = kind === 'gate' ? gatesOf(f.s)[0] : kind === 'tower' ? f.s.kingdom!.towers[0] : f.s.trade!.docks[0];
     Object.assign(target, { owner: f.ally, allianceHolder: f.key, garrison: { militia: 10 }, capturedAt: T0 });
@@ -93,7 +93,7 @@ describe.each(['solo', 'multiplayer'] as const)('%s stronghold reinforcements', 
     expect(target.owner).toBe(enemy.id);
     expect(m.phase).toBe('returning');
     expect(m.troops).toEqual({ militia: 40 });
-    expect(f.reports().some((r) => r.title === 'Reinforcements returning: ' + target.name)).toBe(true);
+    expect(f.reports().some((r) => r.title === 'Reinforcements returning: ' + target.name)).toBe(false);
     f.advance(m.arriveAt);
     expect(f.s.marches.includes(m)).toBe(false);
     expect(f.home.troops.militia ?? 0).toBe(before + 40);

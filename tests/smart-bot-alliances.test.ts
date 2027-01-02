@@ -117,6 +117,7 @@ describe('smarter rival alliance formation', () => {
       mind.nextLoginAt = now;
       botInviteLogin(s, mind, now);
       expect(s.kingdom!.aiAlliances.some((x) => x.members.includes(recruit))).toBe(true);
+      expect(s.reports.filter((r) => r.title.startsWith(town(s, recruit).name + ' joined'))).toEqual([]);
       tested = true;
     }
     expect(tested).toBe(true);

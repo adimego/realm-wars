@@ -4,7 +4,7 @@ import type { AllianceState } from './allianceTypes';
 import {
   relationOf,
   relationAlliances, relationAllianceOf, stableLordId, botMemory, inviteGrudge, alliancePower,
-  relationLabel, forgetAllianceWars, realAlliance, type BotInvite, type RelationAlliance,
+  forgetAllianceWars, realAlliance, type BotInvite, type RelationAlliance,
 } from './allianceWars';
 import { botInactive, routineHash } from './botRoutine';
 import { scoutWorld, switchScoutPerspective, privateAlliance } from './multiplayerScout';
@@ -145,13 +145,27 @@ export function decideBotInvite(s: GameState, b: BotMind, inv: BotInvite, now: n
     if (elapsed < 1) chance *= 0.25;
     chance -= Math.min(0.3, recent * 0.12);
     if (destActivity === 0) chance *= 0.1;
-    if (role === 'leader') {
+    const nearby = distance <= 2500;
+    const clearlyStronger = destPower >= ownPower * 1.3;
+    const clearlyMoreActive = destActivity >= 0.6 && destActivity - ownActivity >= 0.2;
+    const attractive = nearby && destActivity > 0 && (clearlyStronger || clearlyMoreActive);
+    if (role === 'member') {
+      if (attractive) {
+        chance = 0.13 + (persona === 'casual' ? 0.015 : persona === 'dedicated' ? -0.015 : persona === 'tactician' ? 0.005 : 0);
+        if (elapsed >= 7 || recent > 0) chance -= 0.01;
+        chance = Math.max(0.10, Math.min(0.15, chance));
+      } else {
+        chance = Math.max(0.01, Math.min(0.04, 0.02 + 0.02 * near));
+        if (elapsed < 1 || recent > 0) chance *= 0.5;
+        if (destActivity === 0) chance *= 0.1;
+      }
+    } else {
       const others = mine.members.filter((x) => x !== b.id);
       const activeOthers = others.filter((x) => active(s, x, now)).length;
       const dying = others.length > 0 && activeOthers / others.length <= 0.4;
       const tiny = mine.members.length <= 2;
-      if (tiny || dying) chance = Math.min(0.65, Math.max(0.08, chance + 0.12));
-      else chance = Math.min(0.01, Math.max(0, chance * 0.02));
+      if (tiny || dying) chance = attractive ? 0.08 : 0.06;
+      else chance = attractive ? 0.05 : 0.03;
     }
   }
   chance = Math.max(0, Math.min(0.95, chance));
@@ -283,15 +297,13 @@ function addToHuman(s: GameState, b: BotMind, now: number): boolean {
 }
 
 function notify(s: GameState, b: BotMind, inv: BotInvite, accepted: boolean, now: number): void {
-  if (inv.source !== 'human') return;
+  // Joining an alliance is visible in its roster; only the inviter hears about a declined invitation.
+  if (inv.source !== 'human' || accepted) return;
   const name = s.towns.find((t) => t.owner === b.id)?.name ?? 'The lord';
-  const label = relationLabel(s, inv.alliance);
   deliverPersonalReport(s, local(s, inv.inviter), {
     at: now, kind: 'info',
-    title: accepted ? name + ' joined ' + label : name + ' declined your invitation',
-    lines: accepted
-      ? [name + ' accepted your invitation.', 'Allies will not attack your castle or your landmarks, and will answer reinforcement calls and rallies when they can.']
-      : [name + ' declined your invitation.'],
+    title: name + ' declined your invitation',
+    lines: [name + ' declined your invitation.'],
   });
 }
 

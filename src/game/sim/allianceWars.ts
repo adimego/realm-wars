@@ -5,7 +5,7 @@ import type { MultiplayerWorld } from './multiplayer';
 const humanAllianceWorld = (s: GameState): MultiplayerWorld | undefined => relationHumanWorld(s) as unknown as MultiplayerWorld | undefined;
 import { stableAllianceOfLord } from './allianceHoldings';
 import { allianceRank } from './allianceGenerals';
-import { strongholdById, holdingAllianceKey } from './kingdom';
+import { strongholdById, holdingAllianceKey, palaceStatus } from './kingdom';
 import { landmarksOf, landmarkDef } from './landmarks';
 import { powerTotals } from './power';
 import { botInactive, routineHash } from './botRoutine';
@@ -299,6 +299,7 @@ export function inviteGrudge(s: GameState, bot: string, alliance: string, now: n
   // Compatibility with conflicts recorded before this version.
   for (const c of s.diplomaticConflicts ?? []) {
     if (now - c.at >= 2 * DAY) continue;
+    if (c.sundaySiege) continue;
     const attacker = stableLordId(s, c.attacker), defender = stableLordId(s, c.defender);
     const ka = relationAllianceOf(s, attacker), kb = relationAllianceOf(s, defender);
     if ((ka === alliance && (defender === bot || (!!mine && kb === mine))) ||
@@ -525,12 +526,16 @@ export function finishAllianceBattle(s: GameState, b: BattleCapture, ok: boolean
   if (!b.fought && !captured) return;
   const theirs = b.target.alliance;
   const now = b.now;
+  const eventFight = sundaySiegeFight(s, now);
+  if (eventFight && !(b.mine && theirs && atWar(s, b.mine, theirs))) return;
   if (b.mine && theirs) {
     const r = ensureRelation(s, b.mine, theirs, now);
+    if (!eventFight) {
     r.incidents.unshift({ at: now, attacker: b.attacker, target: b.target.name });
     if (r.incidents.length > 12) r.incidents.length = 12;
     r.lastIncidentAt = now;
     addGrudge(r, 1, now);
+    }
     if (r.war) {
       const ai = r.sides[0] === b.mine ? 0 : 1;
       const di = ai === 0 ? 1 : 0;
@@ -548,6 +553,13 @@ export function finishAllianceBattle(s: GameState, b: BattleCapture, ok: boolean
   } else if (theirs) personalGrudge(s, b.attacker, theirs, now);
   else if (b.mine && b.target.owner) personalGrudge(s, stableLordId(s, b.target.owner), b.mine, now);
 }
+/** Fights in the open and final phases of Sunday Siege are not diplomatic incidents. */
+export function sundaySiegeFight(s: GameState, now: number): boolean {
+  if (!s.kingdom) return false;
+  const phase = palaceStatus(s, now).phase;
+  return phase === 'siege' || phase === 'final';
+}
+
 export function allianceBattleStatus(s: GameState, b: BattleCapture | null): string | null {
   return b?.target.kind === 'territory' ? territoryStatus(s, b.targetId) : null;
 }
@@ -577,6 +589,7 @@ export function peaceWillingness(_s: GameState, b: BotMind, r: AllianceRelation,
   const i = r.sides[0] === mine ? 0 : 1;
   const own = r.war.scores[i], enemy = r.war.scores[i === 0 ? 1 : 0];
   const losing = enemy.structures - own.structures;
+  if (days >= 2.2) return 0.97;
   let chance = (p === 'casual' ? 0.22 : p === 'regular' ? 0.12 : p === 'dedicated' ? 0.08 : 0.1);
   chance += Math.min(0.75, days * 0.25);
   if (losing > 0) chance += Math.min(0.15, losing * 0.04);
@@ -602,8 +615,9 @@ export function botWarLogin(s: GameState, b: BotMind, now: number): void {
   if (!d) { d = { alliance: key, at: 0 }; decisions.push(d); }
   const p = b.routine.tactician ? 'tactician' : b.routine.persona;
   const incoming = (s.allianceWars?.relations ?? []).filter((r) => r.war?.peace && r.sides.includes(key) && r.war.peace.by !== key);
-  if (!incoming.length && now - d.at < (p === 'tactician' ? 2 : 4) * HOUR) return;
-  if (!leader && !incoming.length && roll(b, 'general:' + now) > 0.35) return;
+  const weary = (s.allianceWars?.relations ?? []).some((r) => r.war && r.sides.includes(key) && now - r.war.startedAt >= 2.2 * DAY);
+  if (!incoming.length && !weary && now - d.at < (p === 'tactician' ? 2 : 4) * HOUR) return;
+  if (!leader && !incoming.length && !weary && roll(b, 'general:' + now) > 0.35) return;
   d.at = now;
   let powers: Map<string, number> | null = null;
   const pw = (a: RelationAlliance) => alliancePower(s, a, powers ??= powerTotals(s));
@@ -618,12 +632,15 @@ export function botWarLogin(s: GameState, b: BotMind, now: number): void {
     const x = roll(b, 'peace:' + r.war.id + ':' + now);
     if (r.war.peace) {
       if (r.war.peace.by === otherKey && now > r.war.peace.at) {
-        if (x < willing) {
+        const botOffer = !!s.kingdom.aiAlliances.some((a) => a.id === otherKey);
+        const early = botOffer && now - r.war.startedAt < DAY;
+        if (!early && x < willing) {
           respondPeace(s, b.id, otherKey, true, now);
           warTrace.current?.({ now, event: 'peace', alliance: key, other: otherKey, bot: b.id });
         } else respondPeace(s, b.id, otherKey, false, now);
       }
-    } else if (now - r.war.startedAt >= 12 * HOUR && x < Math.max(0, willing - 0.35) * 0.65) {
+    } else if (now - r.war.startedAt >= DAY &&
+        (now - r.war.startedAt >= 2 * DAY || x < Math.max(0, willing - 0.35) * 0.8)) {
       proposePeace(s, b.id, otherKey, now);
       warTrace.current?.({ now, event: 'propose', alliance: key, other: otherKey, bot: b.id });
     }
@@ -631,10 +648,18 @@ export function botWarLogin(s: GameState, b: BotMind, now: number): void {
 
   if (now - s.createdAt < 2 * HOUR) return;
   const active = warEnemies(s, key).length;
-  if (active >= (p === 'tactician' ? 2 : 1)) return;
+  // Bots concentrate on one war at a time and recover between wars.
+  if (active > 0 && !(p === 'tactician' && active === 1 && roll(b, 'second-war:' + Math.floor(now / DAY)) < 0.01)) return;
+  const relations = s.allianceWars?.relations ?? [];
+  const resting = (alliance: string, days: number): boolean =>
+    relations.some((r) => r.sides.includes(alliance) && r.endedAt !== undefined && now - r.endedAt < days * DAY);
+  if (resting(key, p === 'tactician' ? 3 : p === 'casual' ? 5 : 4)) return;
+  const recentWars = relations.reduce((n, r) => n + (r.war && now - r.war.startedAt < DAY ? 1 : 0), 0)
+    + (s.allianceWars?.history ?? []).filter((h) => now - h.startedAt < DAY).length;
   const candidates: { other: RelationAlliance; chance: number; weight: number }[] = [];
   for (const other of all) {
     if (other.key === key || declareWarBlock(s, b.id, other.key, now)) continue;
+    if (warEnemies(s, other.key).length > 0 || resting(other.key, 4)) continue;
     const r = findRelation(s, key, other.key);
     const grudge = currentGrudge(r, now);
     const recent = (r?.incidents ?? []).filter((x) => now - x.at <= 2 * DAY);
@@ -644,11 +669,13 @@ export function botWarLogin(s: GameState, b: BotMind, now: number): void {
     if (hasPact(s, key, other.key, now)) continue;
     const base = p === 'tactician' ? 0.38 : p === 'dedicated' ? 0.22 : p === 'regular' ? 0.12 : 0.035;
     const ratio = ratioTo(other);
+    if (ratio < 0.65 && attacksOnMe < 2) continue;
     const strength = Math.max(0.35, Math.min(1.6, 0.55 + ratio * 0.45));
     const history = 1 + Math.min(0.6, (r?.wars ?? 0) * 0.2);
     const incident = spontaneous ? 0.5 : Math.min(2, 0.45 + attacksOnMe * 0.3 + grudge * 0.15);
     const friendly = relationOf(s, key, other.key, now) === 'Friendly' ? 0.3 : 1;
-    const chance = Math.min(0.85, base * strength * history * incident * friendly * (active ? 0.4 : 1));
+    const pace = recentWars >= Math.max(2, Math.ceil(all.length / 10)) ? 0.35 : 1;
+    const chance = Math.min(0.85, base * strength * history * incident * friendly * (active ? 0.4 : 1)) * 0.32 * pace;
     candidates.push({ other, chance, weight: chance });
   }
   candidates.sort((a, b2) => b2.weight - a.weight || a.other.key.localeCompare(b2.other.key));
