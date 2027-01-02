@@ -1,3 +1,4 @@
+import { browserStorage } from '../game/save/browserStorage';
 import { useState, useSyncExternalStore, type FormEvent } from 'react';
 import type { CloudSaveManager } from '../game/save/cloudSave';
 import { SAVE_KEY, deserialize } from '../game/save/save';
@@ -94,7 +95,7 @@ function AccountSection({ manager }: { manager: CloudSaveManager }) {
 
 export function ModeSelectScreen({ manager, enterSolo, enterMultiplayer }: { manager: CloudSaveManager; enterSolo: () => void; enterMultiplayer: (serverUrl: string) => void }) {
   const s = useCloud(manager);
-  const [solo] = useState(() => readSoloSummary(localStorage));
+  const [solo] = useState(() => readSoloSummary(browserStorage()));
   const [showServer, setShowServer] = useState(false);
   const [customUrl, setCustomUrl] = useState(() => { try { return localStorage.getItem(MP_SERVER_URL_KEY) ?? ''; } catch { return ''; } });
   const serverUrl = customUrl.trim() || ENV_MULTIPLAYER_SERVER_URL || DEFAULT_MULTIPLAYER_SERVER_URL;

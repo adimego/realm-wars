@@ -1,4 +1,5 @@
 import { createClient } from '@supabase/supabase-js';
+import { browserStorage } from './browserStorage';
 
 /**
  * Realm Wars Supabase project (public frontend config).
@@ -41,6 +42,8 @@ export interface CloudBackend {
   signInWithPassword(email: string, password: string): Promise<AuthResult>;
   signOut(): Promise<{ error: string | null }>;
   getSession(): Promise<CloudSession | null>;
+  getConnectionSession?(): Promise<CloudSession | null>;
+  refreshSession?(): Promise<CloudSession | null>;
   onAuthStateChange(cb: (event: string, session: CloudSession | null) => void): () => void;
   /** Returns the row, null when none exists. Throws on network / permission errors. */
   fetchSave(userId: string): Promise<CloudSaveRow | null>;
@@ -76,6 +79,20 @@ export function wrapSupabaseClient(client: AnyClient): CloudBackend {
       const { data } = await client.auth.getSession();
       return toSession(data?.session);
     },
+    async getConnectionSession() {
+      const { data, error } = await client.auth.getSession();
+      if (error && !data?.session) throw error;
+      return toSession(data?.session);
+    },
+    async refreshSession() {
+      const { data, error } = await client.auth.refreshSession();
+      if (error && !data?.session) {
+        const status = (error as { status?: number }).status;
+        if (!status || status >= 500 || status === 429) throw error;
+        return null;
+      }
+      return toSession(data?.session);
+    },
     onAuthStateChange(cb) {
       const { data } = client.auth.onAuthStateChange((event, session) => cb(event, toSession(session)));
       return () => data.subscription.unsubscribe();
@@ -102,7 +119,7 @@ let cached: CloudBackend | null = null;
 export function getCloudBackend(): CloudBackend {
   if (!cached) {
     cached = wrapSupabaseClient(createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
-      auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
+      auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, ...(typeof window !== 'undefined' ? { storage: browserStorage() } : {}) },
     }));
   }
   return cached;

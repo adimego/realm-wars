@@ -22,11 +22,13 @@ import { TrialsPanel } from './ui/TrialsPanel';
 import { heroTraining } from './game/sim/heroTraining';
 import './index.css';
 import { loadGame, saveGame, clearSave, menuPlaceholderState } from './game/save/save';
+import { browserStorage } from './game/save/browserStorage';
 import { CloudSaveManager } from './game/save/cloudSave';
 import { getCloudBackend, emailRedirectUrl } from './game/save/supabase';
 import { AccountButton, AccountModal } from './ui/AccountModal';
 import { ModeSelectScreen } from './ui/ModeSelectScreen';
 import { MultiplayerClient, type MpSnapshot } from './game/net/mpClient';
+import { ConnectionNotice } from './ui/ConnectionNotice';
 import type { PlayerCommand } from './game/sim/multiplayer';
 import { MultiplayerAlliancePanel } from './ui/MultiplayerAlliance';
 import { PushNotificationSettings, SoloNotificationSettings } from './ui/PushNotificationSettings';
@@ -124,7 +126,7 @@ export default function App() {
   const ensureSoloLoaded = (): GameState => {
     if (!soloLoadedRef.current) {
       soloLoadedRef.current = true;
-      const loaded = loadGame(localStorage, Date.now()).state;
+      const loaded = loadGame(browserStorage(), Date.now()).state;
       soloLoadedAtRef.current = Date.now();
       soloStateRef.current = loaded;
       setSoloState(loaded);
@@ -157,7 +159,7 @@ export default function App() {
   if (!cloudRef.current) {
     cloudRef.current = new CloudSaveManager({
       backend: getCloudBackend(),
-      storage: localStorage,
+      storage: browserStorage(),
       getState: () => ensureSoloLoaded(),
       applyState: (st) => { soloLoadedRef.current = true; soloLoadedAtRef.current = Date.now(); soloStateRef.current = st; setSoloState(st); },
       isSoloLoaded: () => soloLoadedRef.current,
@@ -267,11 +269,11 @@ export default function App() {
       setNow(t);
       force((x) => x + 1);
     }, 500);
-    const save = window.setInterval(() => { if (modeRef.current !== 'solo') return; saveGame(localStorage, soloStateRef.current); cloud.markDirty(); }, 5000);
+    const save = window.setInterval(() => { if (modeRef.current !== 'solo') return; saveGame(browserStorage(), soloStateRef.current); cloud.markDirty(); }, 5000);
     const onHide = () => {
       if (modeRef.current !== 'solo') return;
       setHumanPresence(soloStateRef.current, 'player', soloStateRef.current.lastTick, false);
-      saveGame(localStorage, soloStateRef.current); cloud.markDirty();
+      saveGame(browserStorage(), soloStateRef.current); cloud.markDirty();
     };
     const onVis = () => { if (document.visibilityState === 'hidden') { onHide(); cloud.flush(); } };
     const onPageHide = () => { onHide(); cloud.flush(); };
@@ -312,7 +314,7 @@ export default function App() {
     const err = fn(soloStateRef.current, t);
     if (err) notify(err); else if (okMsg) notify(okMsg);
     syncTutorialProgress(soloStateRef.current, screenRef.current);
-    saveGame(localStorage, soloStateRef.current); cloud.markDirty();
+    saveGame(browserStorage(), soloStateRef.current); cloud.markDirty();
     force((x) => x + 1);
     return err;
   }, [notify, cloud, sendMpCommand]);
@@ -342,6 +344,8 @@ export default function App() {
     const client = new MultiplayerClient({
       serverUrl,
       getAccessToken: () => cloud.getAccessToken(),
+      getConnectionToken: () => cloud.getConnectionToken(),
+      refreshAccessToken: () => cloud.getConnectionToken(true),
       lordName: defaultName,
       onUpdate: (snap) => {
         setMpSnap(snap);
@@ -367,7 +371,7 @@ export default function App() {
   // Reports that arrive while the player is viewing the Reports screen count as read (and stay read after reload).
   useEffect(() => {
     if (modeRef.current === 'solo' && screen === 'reports' && markReportsSeen(soloStateRef.current)) {
-      saveGame(localStorage, soloStateRef.current);
+      saveGame(browserStorage(), soloStateRef.current);
       cloud.markDirty();
       force((x) => x + 1);
     }
@@ -412,7 +416,7 @@ export default function App() {
 
   const alertReads = useWarAlertReads({
     mode, state, soloState: soloStateRef, client: mpClientRef,
-    saveSolo: () => { saveGame(localStorage, soloStateRef.current); cloud.markDirty(); },
+    saveSolo: () => { saveGame(browserStorage(), soloStateRef.current); cloud.markDirty(); },
     rerender: () => force((x) => x + 1),
   });
 
@@ -438,7 +442,7 @@ export default function App() {
     }
     fn(stateRef.current);
     syncTutorialProgress(stateRef.current, screenRef.current);
-    saveGame(localStorage, stateRef.current); cloud.markDirty();
+    saveGame(browserStorage(), stateRef.current); cloud.markDirty();
     force((x) => x + 1);
   };
 
@@ -473,9 +477,10 @@ export default function App() {
             <div className="muted mode-small">{mpSnap?.serverUrl}</div>
             {mpSnap?.error && <div className="account-note err" role="alert">{mpSnap.error}</div>}
             <div className="row" style={{ justifyContent: 'center', gap: 10 }}>
-              {mpSnap?.status === 'error' && (
-                <button type="button" className="btn gold" onClick={() => enterMultiplayer(mpSnap.serverUrl)}>Retry</button>
-              )}
+              <button type="button" className="btn gold" onClick={() => {
+                if (mpClientRef.current) mpClientRef.current.retry();
+                else if (mpSnap) enterMultiplayer(mpSnap.serverUrl);
+              }}>Retry</button>
               <button type="button" className="btn" onClick={leaveMultiplayerToMenu}>🏠 Back to Main Menu</button>
             </div>
           </section>
@@ -500,6 +505,7 @@ export default function App() {
     {scoutPick && state && <ScoutPicker s={state} targetId={scoutPick.targetId} message={scoutPick.message} close={() => setScoutPick(null)} act={act} />}
     <WarAlertContext.Provider value={warAlertNav}>
     <div className="app">
+      {isMp && <ConnectionNotice snap={mpSnap} retry={() => mpClientRef.current?.retry()} />}
       <div className="topbar">
         <span className="brand">Realm Wars</span>
         {isMp && (
@@ -677,7 +683,7 @@ export default function App() {
                 if (isMp) {
                   leaveMultiplayerToMenu();
                 } else {
-                  saveGame(localStorage, soloStateRef.current); cloud.markDirty();
+                  saveGame(browserStorage(), soloStateRef.current); cloud.markDirty();
                   setPanel(null); setAccountOpen(false);
                   setMode('menu'); modeRef.current = 'menu';
                 }
@@ -686,7 +692,7 @@ export default function App() {
             {!isMp && <PalacePreviewSettings s={state} now={now} act={act} multiplayer={isMp} />}
             {!isMp && (
               <div className="row">
-                <button className="btn red" onClick={() => { if (confirm('Start a new realm? Your current progress will be lost.')) { clearSave(localStorage); const fresh = loadGame(localStorage, Date.now()).state; soloLoadedRef.current = true; soloStateRef.current = fresh; setSoloState(fresh); cloud.markDirty(); setScreen('city'); setPanel(null); } }}>New Game</button>
+                <button className="btn red" onClick={() => { if (confirm('Start a new realm? Your current progress will be lost.')) { clearSave(browserStorage()); const fresh = loadGame(browserStorage(), Date.now()).state; soloLoadedRef.current = true; soloStateRef.current = fresh; setSoloState(fresh); cloud.markDirty(); setScreen('city'); setPanel(null); } }}>New Game</button>
               </div>
             )}
             </SettingsTabs>
@@ -698,7 +704,7 @@ export default function App() {
           <button key={id} data-nav={id} className={'navbtn' + (screen === id ? ' active' : '') + (navHighlight.includes(id) ? ' tutorial-pulse' : '')} onClick={() => {
             setScreen(id); screenRef.current = id;
             if (id === 'reports') {
-              if (modeRef.current === 'solo' && markReportsSeen(soloStateRef.current)) { saveGame(localStorage, soloStateRef.current); cloud.markDirty(); }
+              if (modeRef.current === 'solo' && markReportsSeen(soloStateRef.current)) { saveGame(browserStorage(), soloStateRef.current); cloud.markDirty(); }
             }
             if (modeRef.current === 'solo') syncTutorialProgress(soloStateRef.current, id);
             else if (modeRef.current === 'multiplayer' && stateRef.current.tutorial?.active) mpClientRef.current?.sendCommand({ type: 'game_action', action: 'tutorial_sync', args: [id] });

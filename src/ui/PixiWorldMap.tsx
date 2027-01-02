@@ -1,4 +1,5 @@
-import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react';
+import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import { RecoveryNotice } from './ConnectionNotice';
 import type { GameState } from '../game/sim/types';
 import { playerTown, grandPalace } from '../game/sim/engine';
 import { clampCamera } from './cameraClamp';
@@ -56,6 +57,8 @@ export interface RelocateView {
  */
 export const PixiWorldMap = forwardRef<PixiWorldMapHandle, Props>(function PixiWorldMap({ s, now, highlightId, focusReq, open, relocate, onRelocatePick, place, onPlacePick, onEmptyTap }, ref) {
   const hostRef = useRef<HTMLDivElement>(null);
+  const [mapAttempt, setMapAttempt] = useState(0);
+  const [mapStuck, setMapStuck] = useState(false);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const p0 = playerTown(s);
   const view = useRef<View>({ x: p0.x, y: p0.y, z: 0.8 });
@@ -90,6 +93,37 @@ export const PixiWorldMap = forwardRef<PixiWorldMapHandle, Props>(function PixiW
     if (!host || !canvas) return;
     let cancelled = false;
     let cleanup: (() => void) | null = null;
+    let contextTimer: ReturnType<typeof setTimeout> | null = null;
+    setMapStuck(false);
+    canvas.removeAttribute('data-ready');
+    const retryMap = () => { if (!cancelled) setMapAttempt((n) => n + 1); };
+    const failMap = () => {
+      if (cancelled) return;
+      if (mapAttempt === 0 && document.visibilityState !== 'hidden') retryMap();
+      else setMapStuck(true);
+    };
+    const loadTimer = setTimeout(() => {
+      if (cancelled || canvas.dataset.ready === '1') return;
+      setMapStuck(true);
+    }, 30_000);
+    const onContextLost = (e: Event) => {
+      e.preventDefault();
+      if (contextTimer) clearTimeout(contextTimer);
+      contextTimer = setTimeout(failMap, 3_000);
+    };
+    const onContextRestored = () => {
+      if (contextTimer) { clearTimeout(contextTimer); contextTimer = null; }
+    };
+    const onResume = () => {
+      if (cancelled || document.visibilityState === 'hidden') return;
+      dirty.current = true; stateDirty.current = true;
+      const app = appRef.current;
+      if (app) { try { app.ticker.start(); } catch { failMap(); } }
+    };
+    canvas.addEventListener('webglcontextlost', onContextLost);
+    canvas.addEventListener('webglcontextrestored', onContextRestored);
+    document.addEventListener('visibilitychange', onResume);
+    window.addEventListener('pageshow', onResume);
     size.current = { w: host.clientWidth, h: host.clientHeight };
 
     (async () => {
@@ -98,6 +132,8 @@ export const PixiWorldMap = forwardRef<PixiWorldMapHandle, Props>(function PixiW
         created = await createApp(canvas, size.current.w, size.current.h);
       } catch (err) {
         console.warn('World Map renderer unavailable', err);
+        clearTimeout(loadTimer);
+        failMap();
         return;
       }
       const { app, kind } = created;
@@ -117,7 +153,9 @@ export const PixiWorldMap = forwardRef<PixiWorldMapHandle, Props>(function PixiW
       for (const k of ['citadel', 'gate_forest', 'gate_mountain', 'gate_outer', 'gate_promised', 'gate_river', 'sanctum_fury', 'sanctum_iron', 'shrine_forge', 'shrine_harvest', 'shrine_march', 'shrine_plenty', 'shrine_valor', 'shrine_wisdom', 'watch_tower', 'dock_front', 'dock_back']) paths.add('map/landmarks/' + k + '.webp');
       for (const k of ['alliance_fortress', 'alliance_fortress_red', 'alliance_fortress_green', 'alliance_fortress_purple', 'alliance_fortress_amber', 'frontier_watchpost', 'frontier_watchpost_red', 'frontier_watchpost_green', 'frontier_watchpost_purple', 'frontier_watchpost_amber']) paths.add('map/territory/' + k + '.webp');
       await scene.load([...paths]);
+      clearTimeout(loadTimer);
       if (cancelled) return;
+      setMapStuck(false);
       stateDirty.current = true;
       canvas.dataset.ready = '1';
 
@@ -316,13 +354,20 @@ export const PixiWorldMap = forwardRef<PixiWorldMapHandle, Props>(function PixiW
 
     return () => {
       cancelled = true;
+      clearTimeout(loadTimer);
+      if (contextTimer) clearTimeout(contextTimer);
+      canvas.removeEventListener('webglcontextlost', onContextLost);
+      canvas.removeEventListener('webglcontextrestored', onContextRestored);
+      document.removeEventListener('visibilitychange', onResume);
+      window.removeEventListener('pageshow', onResume);
       cleanup?.();
     };
-  }, []);
+  }, [mapAttempt]);
 
   return (
     <div ref={hostRef} className="pixi-map-host" aria-label="World Map">
-      <canvas ref={canvasRef} className="pixi-map" />
+      <canvas key={mapAttempt} ref={canvasRef} className="pixi-map" />
+      {mapStuck && <RecoveryNotice text="The map has not finished loading." retry={() => setMapAttempt((n) => n + 1)} />}
       {s.multiplayer && (
         <div className="mp-human-legend" title="Castles of other players are shown in yellow.">
           <i />Yellow = player

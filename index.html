@@ -11,9 +11,86 @@
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-title" content="Realm Wars" />
     <title>Realm Wars</title>
+    <style>
+      .startup-screen { box-sizing: border-box; min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 1.5em; background: #3a2414; color: #fff6df; font: 1rem/1.5 system-ui, -apple-system, sans-serif; text-align: center; }
+      .startup-screen h1 { margin: 0 0 .5em; font-size: 1.75rem; }
+      .startup-screen p { max-width: 28em; margin: .5em auto; }
+      .startup-screen button { margin: 1em auto 0; padding: .75em 1.5em; border: 0; border-radius: .5em; background: #f2c45c; color: #3a2414; font: inherit; font-weight: 700; cursor: pointer; }
+    </style>
+    <script>
+      (function () {
+        var failed = false;
+        function reload() {
+          try {
+            var url = new URL(window.location.href);
+            url.searchParams.set('reload', String(Date.now()));
+            window.location.replace(url.href);
+          } catch (e) { window.location.reload(); }
+        }
+        function show(kind) {
+          var root = document.getElementById('root');
+          if (!root) return;
+          failed = true;
+          root.innerHTML = '';
+          var box = document.createElement('div');
+          box.className = 'startup-screen';
+          box.setAttribute('role', 'alert');
+          var inner = document.createElement('div');
+          var title = document.createElement('h1');
+          var text = document.createElement('p');
+          var button = document.createElement('button');
+          if (kind === 'unsupported') {
+            title.textContent = 'Please update your browser';
+            text.textContent = 'This browser cannot run Realm Wars. Update it, or open this page in a current version of Chrome or Safari. If you opened the game inside another app, use its menu to open it in your browser.';
+          } else {
+            title.textContent = 'Realm Wars could not load';
+            text.textContent = 'A new version may have been released, or your connection may have dropped. Check your connection and reload the game. If it still does not load, update your browser or open the game in Chrome or Safari.';
+          }
+          button.type = 'button';
+          button.textContent = 'Reload game';
+          button.onclick = reload;
+          inner.appendChild(title); inner.appendChild(text); inner.appendChild(button);
+          box.appendChild(inner); root.appendChild(box);
+        }
+        function supported() {
+          try {
+            var module = document.createElement('script');
+            return 'noModule' in module && typeof Promise !== 'undefined' && typeof Promise.allSettled === 'function' &&
+              typeof Map !== 'undefined' && typeof Set !== 'undefined' && typeof WebSocket !== 'undefined' &&
+              typeof ResizeObserver !== 'undefined' && typeof Array.prototype.flat === 'function';
+          } catch (e) { return false; }
+        }
+        var compatible = supported();
+        window.__realmStartup = {
+          show: show,
+          failed: function () { return failed; },
+          reset: function () { failed = false; },
+          supported: compatible
+        };
+        window.addEventListener('error', function (e) {
+          var t = e && e.target;
+          if (t && t.tagName === 'SCRIPT' && t.type === 'module') show(compatible ? 'load' : 'unsupported');
+          else if (!window.__realmReady && e && e.message) {
+            var err = e.error;
+            show(!compatible || (err && err.name === 'SyntaxError') ? 'unsupported' : 'load');
+          }
+        }, true);
+        window.addEventListener('vite:preloadError', function () {
+          // A tab or chunk from an older deployment is missing.
+          show('load');
+        });
+        document.addEventListener('DOMContentLoaded', function () {
+          if (!compatible) show('unsupported');
+        });
+        setTimeout(function () {
+          if (!window.__realmReady && !failed) show(compatible ? 'load' : 'unsupported');
+        }, 45000);
+      })();
+    </script>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root"><div class="startup-screen"><div><h1>Realm Wars</h1><p>Loading your kingdom…</p></div></div></div>
+    <noscript><div class="startup-screen"><div><h1>Realm Wars</h1><p>Please enable JavaScript or open this page in a current version of Chrome or Safari.</p></div></div></noscript>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

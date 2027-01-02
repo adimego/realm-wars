@@ -31,6 +31,10 @@ class SlowTestsFirst extends BaseSequencer {
 export default defineConfig({
   base: '/realm-wars/',
   plugins: [react()],
+  build: {
+    target: ['es2020', 'safari15', 'ios15', 'chrome87', 'firefox78', 'edge88'],
+    cssTarget: ['safari15', 'ios15', 'chrome87', 'firefox78', 'edge88'],
+  },
   test: {
     environment: 'node',
     include: suite === 'slow' ? (slowFile ? slowTests.filter((f) => f === slowFile) : slowTests) : ['tests/**/*.test.ts', 'src/**/__tests__/**/*.test.ts'],

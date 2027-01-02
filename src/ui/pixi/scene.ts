@@ -266,12 +266,24 @@ export class WorldScene {
   }
 
   async load(paths: string[]): Promise<void> {
-    await Promise.all(paths.map(async (p) => {
+    let timedOut = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const all = Promise.all(paths.map(async (p) => {
       try {
         const t = await Assets.load<Texture>({ alias: p, src: asset(p) });
         this.tex.set(p, t);
       } catch { /* missing art: leave empty */ }
     }));
+    await Promise.race([
+      all,
+      new Promise<void>((resolve) => { timer = setTimeout(() => { timedOut = true; resolve(); }, 35_000); }),
+    ]);
+    if (timer) clearTimeout(timer);
+    if (timedOut) {
+      void all.then(() => {
+        if (!this.world.destroyed) this.staticSig = '';
+      });
+    }
   }
 
   private sprite(path: string, w: number): Sprite {

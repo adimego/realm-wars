@@ -186,6 +186,14 @@ export class CloudSaveManager {
     for (const fn of this.listeners) fn();
   }
 
+  /** Connection attempts retry temporary session errors instead of treating them as a sign-out. */
+  async getConnectionToken(refresh = false): Promise<string | null> {
+    const b = this.o.backend;
+    const session = refresh && b.refreshSession ? await b.refreshSession()
+      : b.getConnectionSession ? await b.getConnectionSession() : await b.getSession();
+    return session?.accessToken ?? null;
+  }
+
   private readLink(): CloudLink | null {
     try {
       const raw = this.o.storage.getItem(CLOUD_LINK_KEY);
