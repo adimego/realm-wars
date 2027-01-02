@@ -13,11 +13,11 @@ function fmtTime(t: number | null): string {
 
 export function syncLabel(s: CloudSnapshot): string {
   switch (s.status) {
-    case 'saving': return 'Saving to cloud…';
-    case 'saved': return 'Synced ' + fmtTime(s.lastSyncedAt);
-    case 'offline': return 'Offline — saved on this device';
-    case 'error': return 'Cloud sync problem — saved on this device';
-    default: return s.lastSyncedAt ? 'Synced ' + fmtTime(s.lastSyncedAt) : 'Not synced yet';
+    case 'saving': return 'Saving Solo game to cloud…';
+    case 'saved': return 'Solo cloud save synced ' + fmtTime(s.lastSyncedAt);
+    case 'offline': return 'Offline — Solo save on this device';
+    case 'error': return 'Solo cloud sync problem — saved on this device';
+    default: return s.lastSyncedAt ? 'Solo cloud save synced ' + fmtTime(s.lastSyncedAt) : 'Solo cloud save not synced yet';
   }
 }
 
@@ -35,7 +35,7 @@ export function AccountButton({ manager, open }: { manager: CloudSaveManager; op
   const s = useCloudSnapshot(manager);
   if (!s.user) {
     return (
-      <button type="button" className="iconbtn account-btn" onClick={open} title="Sign in to sync your game across phone & desktop" aria-label="Sign In">
+      <button type="button" className="iconbtn account-btn" onClick={open} title="Sign in to sync your Solo save across phone & desktop" aria-label="Sign In">
         <span aria-hidden="true">👤</span><span className="account-btn-label"> Sign In</span>
       </button>
     );
@@ -99,21 +99,22 @@ export function AccountModal({ manager, close, localSummary }: {
     <div className="panel-back account-back" onClick={close}>
       <div className="panel account-panel" role="dialog" aria-modal="true" aria-label="Account" onClick={(e) => e.stopPropagation()}>
         <div className="panel-head">
-          <h2>{s.user ? '☁️ Account & Cloud Save' : '👤 Account'}</h2>
+          <h2>{s.user ? '☁️ Account & Solo Cloud Save' : '👤 Account'}</h2>
           <button className="close" onClick={close} aria-label="Close">✕</button>
         </div>
         <div className="panel-body account-body">
           {s.conflict && s.user && (
             <div className="account-conflict" role="alert">
-              <h3>Which save do you want to keep?</h3>
-              <p>This device and your cloud both have progress. Pick one — the other will be replaced.</p>
+              <h3>Which Solo save do you want to keep?</h3>
+              <p>Your Solo save on this device and your Solo cloud save are different. Choose one to keep and replace the other.</p>
+              <p>This only affects your Solo kingdom. Your Multiplayer lord is saved on the server and isn't affected.</p>
               <div className="account-save-cards">
-                <SaveCard title="This device" icon="📱" {...s.conflict.local} />
-                <SaveCard title="Cloud save" icon="☁️" {...s.conflict.cloud} />
+                <SaveCard title="Solo save on this device" icon="📱" {...s.conflict.local} />
+                <SaveCard title="Solo cloud save" icon="☁️" {...s.conflict.cloud} />
               </div>
               <div className="row account-actions">
-                <button className="btn gold" disabled={s.busy} onClick={() => void manager.chooseCloud()}>☁️ Load Cloud Save</button>
-                <button className="btn blue" disabled={s.busy} onClick={() => void manager.chooseLocal()}>📱 Keep Local &amp; Overwrite Cloud</button>
+                <button className="btn gold" disabled={s.busy} onClick={() => void manager.chooseCloud()}>Use Cloud Save</button>
+                <button className="btn blue" disabled={s.busy} onClick={() => void manager.chooseLocal()}>Use Device Save</button>
               </div>
             </div>
           )}
@@ -142,8 +143,8 @@ export function AccountModal({ manager, close, localSummary }: {
                   {s.busy ? 'Please wait…' : tab === 'signin' ? 'Sign In' : 'Create Account'}
                 </button>
               </form>
-              <p className="muted account-hint">Your progress stays safe on this device. Sign in to sync it across your phone &amp; desktop.</p>
-              <p className="muted account-local">This device: <b>{local.lordName}</b> · Castle Lv {local.castleLevel}</p>
+              <p className="muted account-hint">Your Solo save stays on this device. Sign in to keep a Solo cloud save and play across your phone &amp; desktop.</p>
+              <p className="muted account-local">Solo save on this device: <b>{local.lordName}</b> · Castle Lv {local.castleLevel}</p>
             </>
           ) : (
             <>
@@ -152,21 +153,21 @@ export function AccountModal({ manager, close, localSummary }: {
                 <div className={'account-sync status-' + s.status}>{syncIcon(s.status, !!s.conflict)} {syncLabel(s)}</div>
               </div>
               <div className="account-save-cards">
-                <SaveCard title="This device" icon="📱" {...local} />
-                <SaveCard title="Cloud save" icon="☁️" lordName={s.cloudInfo?.lordName ?? '—'} castleLevel={s.cloudInfo?.castleLevel ?? 1} savedAt={s.cloudInfo?.savedAt ?? s.lastSyncedAt} />
+                <SaveCard title="Solo save on this device" icon="📱" {...local} />
+                <SaveCard title="Solo cloud save" icon="☁️" lordName={s.cloudInfo?.lordName ?? '—'} castleLevel={s.cloudInfo?.castleLevel ?? 1} savedAt={s.cloudInfo?.savedAt ?? s.lastSyncedAt} />
               </div>
               {s.error && <div className="account-note err" role="alert">{s.error}</div>}
               {s.message && !s.error && <div className="account-note ok" role="status">{s.message}</div>}
               {!s.conflict && (
                 <div className="row account-actions">
-                  <button className="btn gold" disabled={s.busy} onClick={() => void manager.saveNow()}>☁️ Save to Cloud Now</button>
-                  <button className="btn blue" disabled={s.busy} onClick={() => { if (confirm('Replace this device\'s game with your cloud save?')) void manager.reloadFromCloud(); }}>⬇️ Reload from Cloud</button>
+                  <button className="btn gold" disabled={s.busy} onClick={() => void manager.saveNow()}>Save to Cloud</button>
+                  <button className="btn blue" disabled={s.busy} onClick={() => { if (confirm('Replace the Solo save on this device with your Solo cloud save?')) void manager.reloadFromCloud(); }}>Load Cloud Save</button>
                 </div>
               )}
               <div className="row account-actions">
                 <button className="btn red" disabled={s.busy} onClick={() => void manager.signOut()}>Sign Out</button>
               </div>
-              <p className="muted account-hint">Signing out keeps your current game on this device. Cloud syncing pauses until you sign back in.</p>
+              <p className="muted account-hint">Signing out keeps your Solo save on this device. Solo cloud syncing pauses until you sign back in.</p>
             </>
           )}
         </div>

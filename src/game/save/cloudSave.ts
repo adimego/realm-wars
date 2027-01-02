@@ -246,7 +246,7 @@ export class CloudSaveManager {
     this.clearTimer();
     this.dirty = false;
     this.writeLink(null);
-    this.set({ user: null, status: 'idle', conflict: null, cloudInfo: null, lastSyncedAt: null, message: 'Signed out. Your progress stays saved on this device.' });
+    this.set({ user: null, status: 'idle', conflict: null, cloudInfo: null, lastSyncedAt: null, message: 'Signed out. Your Solo save stays on this device.' });
   }
 
   private rowSummary(row: CloudSaveRow, state: GameState | null): SaveSummary {
@@ -275,8 +275,8 @@ export class CloudSaveManager {
       st ? summarizeState(st, st.lastTick ?? null) : { lordName: 'My Castle', castleLevel: 1, savedAt: null };
     if (!row) {
       this.writeLink({ userId: user.id, lastSyncedAt: null, cloudUpdatedAt: null });
-      const ok = await this.push('Uploaded this device\'s game to your cloud save.');
-      if (ok) this.o.notify?.('☁️ No cloud save yet — your current game was uploaded.');
+      const ok = await this.push('Uploaded your Solo save from this device to your Solo cloud save.');
+      if (ok) this.o.notify?.('☁️ No Solo cloud save yet — your Solo save from this device was uploaded.');
       return;
     }
     const cloudRaw = rawSaveOf(row.save_data);
@@ -296,7 +296,7 @@ export class CloudSaveManager {
     if (!cloudReadable) {
       // Unreadable cloud save: never overwrite it automatically.
       this.writeLink({ userId: user.id, lastSyncedAt: null, cloudUpdatedAt: row.updated_at ?? null });
-      this.set({ status: 'error', error: 'Your cloud save could not be read. Use "Save to Cloud Now" to replace it with this device\'s game.' });
+      this.set({ status: 'error', error: 'Your Solo cloud save could not be read. Use "Save to Cloud" to replace it with your Solo save from this device.' });
       return;
     }
     const linked = this.link?.userId === user.id;
@@ -319,12 +319,12 @@ export class CloudSaveManager {
     // Fresh sign-in on this device.
     if (localIsStarter) {
       this.applyCloud(cloudState(), row, cloudRaw);
-      this.o.notify?.('☁️ Cloud save loaded.');
+      this.o.notify?.('☁️ Solo cloud save loaded.');
       return;
     }
     if (isUntouchedStarter(deserialize(cloudRaw!)!)) {
       this.writeLink({ userId: user.id, lastSyncedAt: null, cloudUpdatedAt: row.updated_at ?? null });
-      await this.push('Saved this device\'s game to the cloud.');
+      await this.push('Saved your Solo save from this device to your Solo cloud save.');
       return;
     }
     this.set({ conflict: { local: localSummary(local), cloud: cloudInfo }, status: 'idle' });
@@ -342,13 +342,13 @@ export class CloudSaveManager {
         if (user0) this.writeLink({ userId: user0.id, lastSyncedAt: this.now(), cloudUpdatedAt: row?.updated_at ?? null });
         this.dirty = false;
         this.clearTimer();
-        this.set({ status: 'saved', lastSyncedAt: this.now(), conflict: null, message: 'Cloud save loaded.' });
+        this.set({ status: 'saved', lastSyncedAt: this.now(), conflict: null, message: 'Solo cloud save loaded.' });
         return;
       }
     }
     if (!state) state = rawCloud ? parseCloudSave(rawCloud, this.now()) : null;
     if (!state) {
-      this.set({ status: 'error', error: 'Your cloud save could not be read. Use "Save to Cloud Now" to replace it with this device\'s game.' });
+      this.set({ status: 'error', error: 'Your Solo cloud save could not be read. Use "Save to Cloud" to replace it with your Solo save from this device.' });
       return;
     }
     this.o.applyState(state);
@@ -357,7 +357,7 @@ export class CloudSaveManager {
     if (user) this.writeLink({ userId: user.id, lastSyncedAt: this.now(), cloudUpdatedAt: row?.updated_at ?? null });
     this.dirty = false;
     this.clearTimer();
-    this.set({ status: 'saved', lastSyncedAt: this.now(), conflict: null, cloudInfo: this.rowSummary(row ?? { user_id: '', save_data: null, save_version: 1, castle_level: 1, lord_name: '' }, state), message: 'Cloud save loaded.' });
+    this.set({ status: 'saved', lastSyncedAt: this.now(), conflict: null, cloudInfo: this.rowSummary(row ?? { user_id: '', save_data: null, save_version: 1, castle_level: 1, lord_name: '' }, state), message: 'Solo cloud save loaded.' });
   }
 
   /** Conflict choice: replace this device's game with the cloud save. */
@@ -368,11 +368,11 @@ export class CloudSaveManager {
     try {
       const row = await this.o.backend.fetchSave(user.id);
       const state = row ? parseCloudSave(row.save_data, this.now()) : null;
-      if (!row || !state) { this.set({ error: 'Could not load the cloud save. Try again.' }); return; }
+      if (!row || !state) { this.set({ error: 'Could not load the Solo cloud save. Try again.' }); return; }
       this.applyCloud(state, row);
-      this.o.notify?.('☁️ Cloud save loaded.');
+      this.o.notify?.('☁️ Solo cloud save loaded.');
     } catch (e) {
-      this.set({ status: !this.online() || isNetworkError(e) ? 'offline' : 'error', error: 'Could not reach the cloud. Your local game is unchanged.' });
+      this.set({ status: !this.online() || isNetworkError(e) ? 'offline' : 'error', error: 'Could not reach your Solo cloud save. Your Solo save on this device is unchanged.' });
     } finally {
       this.set({ busy: false });
     }
@@ -384,7 +384,7 @@ export class CloudSaveManager {
     if (!user) return;
     this.set({ busy: true, conflict: null });
     this.writeLink({ userId: user.id, lastSyncedAt: this.link?.lastSyncedAt ?? null, cloudUpdatedAt: this.link?.cloudUpdatedAt ?? null });
-    await this.push('Cloud save updated with this device\'s game.');
+    await this.push('Solo cloud save updated with your Solo save from this device.');
     this.set({ busy: false });
   }
 
@@ -430,7 +430,7 @@ export class CloudSaveManager {
       } catch (e) {
         this.dirty = true;
         const offline = !this.online() || isNetworkError(e);
-        this.set({ status: offline ? 'offline' : 'error', error: offline ? null : (e instanceof Error ? e.message : 'Cloud save failed.') });
+        this.set({ status: offline ? 'offline' : 'error', error: offline ? null : (e instanceof Error ? e.message : 'Solo cloud save failed.') });
         return false;
       }
     })();
@@ -440,12 +440,12 @@ export class CloudSaveManager {
   /** Manual "Save to Cloud Now". */
   async saveNow(): Promise<boolean> {
     if (!this.snap.user) return false;
-    if (this.snap.conflict) { this.set({ message: 'Choose which save to keep first.' }); return false; }
+    if (this.snap.conflict) { this.set({ message: 'Choose which Solo save to keep first.' }); return false; }
     this.set({ busy: true });
     this.clearTimer();
     if (this.link?.userId !== this.snap.user.id) this.writeLink({ userId: this.snap.user.id, lastSyncedAt: null, cloudUpdatedAt: null });
     const ok = await this.push();
-    this.set({ busy: false, message: ok ? 'Saved to cloud.' : this.snap.status === 'offline' ? 'Offline — saved on this device. It will sync when you are back online.' : 'Cloud save failed. Your game is still saved on this device.' });
+    this.set({ busy: false, message: ok ? 'Solo cloud save updated.' : this.snap.status === 'offline' ? 'Offline — your Solo save is on this device. Your Solo cloud save will sync when you are back online.' : 'Solo cloud save failed. Your Solo save is still on this device.' });
     return ok;
   }
 
@@ -456,15 +456,15 @@ export class CloudSaveManager {
     this.set({ busy: true, error: null });
     try {
       const row = await this.o.backend.fetchSave(user.id);
-      if (!row) { this.set({ message: 'No cloud save yet.' }); return false; }
+      if (!row) { this.set({ message: 'No Solo cloud save yet.' }); return false; }
       const state = parseCloudSave(row.save_data, this.now());
-      if (!state) { this.set({ error: 'Your cloud save could not be read.' }); return false; }
+      if (!state) { this.set({ error: 'Your Solo cloud save could not be read.' }); return false; }
       this.applyCloud(state, row);
-      this.set({ message: 'Cloud save loaded.' });
+      this.set({ message: 'Solo cloud save loaded.' });
       return true;
     } catch (e) {
       const offline = !this.online() || isNetworkError(e);
-      this.set({ status: offline ? 'offline' : 'error', error: 'Could not reach the cloud. Your local game is unchanged.' });
+      this.set({ status: offline ? 'offline' : 'error', error: 'Could not reach your Solo cloud save. Your Solo save on this device is unchanged.' });
       return false;
     } finally {
       this.set({ busy: false });

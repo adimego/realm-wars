@@ -40,7 +40,7 @@ function AccountSection({ manager }: { manager: CloudSaveManager }) {
           <div>
             <div className="mode-kicker">Signed in</div>
             <div className="account-email"><b>{s.user.email ?? 'Your account'}</b></div>
-            <div className="muted mode-small">Solo progress syncs to the cloud while you are signed in.</div>
+            <div className="muted mode-small">Your Solo cloud save syncs while you are signed in.</div>
           </div>
           <button type="button" className="btn small" disabled={s.busy} onClick={() => void manager.signOut()}>Sign Out</button>
         </div>
@@ -87,7 +87,7 @@ function AccountSection({ manager }: { manager: CloudSaveManager }) {
         {(localError || s.error) && <div className="account-note err" role="alert">{localError ?? s.error}</div>}
         <button type="submit" className="btn gold account-submit" disabled={s.busy}>{tab === 'signin' ? 'Sign In' : 'Create Account'}</button>
       </form>
-      <p className="muted mode-small">Solo Kingdom can also be played as a guest without signing in — your progress is saved on this device.</p>
+      <p className="muted mode-small">Solo Kingdom can also be played as a guest without signing in — your Solo save stays on this device.</p>
     </section>
   );
 }
@@ -120,12 +120,12 @@ export function ModeSelectScreen({ manager, enterSolo, enterMultiplayer }: { man
           <section className="mode-card mode-choice" aria-label="Solo Kingdom">
             <div className="mode-choice-icon" aria-hidden="true">🏰</div>
             <h2>Solo Kingdom</h2>
-            <p>Your own realm against rival lords. Play as a guest or sign in to sync across devices.</p>
+            <p>Your own realm against rival lords. Play as a guest or sign in to sync your Solo cloud save across devices.</p>
             <div className="mode-summary">
               {solo.exists
-                ? <>Saved kingdom: <b>{solo.lordName}</b> · Castle Lv {solo.castleLevel}</>
-                : <>No saved kingdom yet — start a fresh realm.</>}
-              {cloud && s.user && <div className="muted mode-small">☁️ Cloud save: <b>{cloud.lordName}</b> · Castle Lv {cloud.castleLevel}</div>}
+                ? <>Solo save on this device: <b>{solo.lordName}</b> · Castle Lv {solo.castleLevel}</>
+                : <>No Solo save on this device — start a fresh realm.</>}
+              {cloud && s.user && <div className="muted mode-small">☁️ Solo cloud save: <b>{cloud.lordName}</b> · Castle Lv {cloud.castleLevel}</div>}
             </div>
             <button type="button" className="btn gold mode-primary" onClick={enterSolo}>Enter Solo Kingdom</button>
           </section>
